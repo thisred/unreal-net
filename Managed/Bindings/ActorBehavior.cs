@@ -23,7 +23,7 @@ public abstract partial class ActorBehavior
         lifetime?.Cancel();
     }
     internal Func<int, int>[] Calls { get; set; } = [];
-    internal Action<ScriptFrame>?[] FrameCalls { get; set; } = [];
+    internal Delegate?[] FrameCalls { get; set; } = [];
     internal ScriptAccess? Access
     {
         get;
@@ -80,6 +80,11 @@ public abstract partial class ActorBehavior
     protected ScriptFrame BeginBlueprintCall(string name)
     {
         return Native.CreateFrame(name);
+    }
+
+    protected ScriptCall OpenBlueprintCall(string name)
+    {
+        return Native.RentCall(name);
     }
 
     public virtual void BeginPlay()

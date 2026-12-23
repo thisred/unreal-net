@@ -9,6 +9,7 @@ public readonly unsafe partial struct ScriptValue
     private readonly string? _name;
     private readonly ScriptFrame? _frame;
     private readonly int _index;
+    private readonly uint _generation;
 
     internal ScriptValue(ScriptAccess access, string name)
     {
@@ -16,11 +17,12 @@ public readonly unsafe partial struct ScriptValue
         _name = name;
     }
 
-    internal ScriptValue(ScriptAccess access, ScriptFrame frame, int index)
+    internal ScriptValue(ScriptAccess access, ScriptFrame frame, int index, uint generation)
     {
         _access = access;
         _frame = frame;
         _index = index;
+        _generation = generation;
     }
 
     private string Name
@@ -61,7 +63,7 @@ public readonly unsafe partial struct ScriptValue
     private int Transfer(ScriptValueKind kind, void* data, int count, bool write)
     {
         int result = _frame != null
-            ? _frame.Transfer(_index, kind, data, count, write)
+            ? _frame.Transfer(_generation, _index, kind, data, count, write)
             : _access.Transfer(_name!, kind, data, count, write);
         if (result == -4)
         {

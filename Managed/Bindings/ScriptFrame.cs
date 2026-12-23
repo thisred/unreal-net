@@ -2,17 +2,59 @@ namespace Orbit.Bindings;
 
 internal sealed unsafe partial class ScriptAccess
 {
-    internal ScriptFrame CreateFrame(string name)
+    private ScriptFrame?[]? _frames;
+
+    private nint CreateHandle(string name, out int slot)
     {
         CheckEnabled();
-        int slot = events[name];
+        slot = events[name];
         var create = (delegate* unmanaged[Cdecl]<nint>)world.Function(ActorWorld.NewScriptFrameSlot);
         nint handle = create();
         if (handle == 0)
         {
             throw new InvalidOperationException($"UE could not allocate arguments for {name}.");
         }
+        return handle;
+    }
+
+    internal ScriptFrame CreateFrame(string name)
+    {
+        nint handle = CreateHandle(name, out int slot);
         return new ScriptFrame(this, handle, slot);
+    }
+
+    internal ScriptCall RentCall(string name)
+    {
+        nint handle = CreateHandle(name, out int slot);
+        return StartCall(handle, slot);
+    }
+
+    internal ScriptCall BorrowCall(nint handle)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(handle);
+        return StartCall(handle, -1);
+    }
+
+    private ScriptCall StartCall(nint handle, int slot)
+    {
+        // A generated event and its synchronous callback normally occupy the first two entries.
+        var frames = _frames ??= new ScriptFrame?[2];
+        int index = 0;
+        while (index < frames.Length && frames[index] is { Active: true })
+        {
+            index++;
+        }
+        if (index == frames.Length)
+        {
+            Array.Resize(ref frames, frames.Length * 2);
+            _frames = frames;
+        }
+        var frame = frames[index];
+        if (frame == null || frame.Exhausted)
+        {
+            frame = frames[index] = new ScriptFrame(this, 0);
+        }
+        return frame.Start(handle, slot);
     }
 
     internal void InvokeFrame(int slot, nint handle)
@@ -28,19 +70,84 @@ internal sealed unsafe partial class ScriptAccess
     }
 }
 
-/// <summary>Generated call sites own outgoing frames. Incoming frames are borrowed until the callback returns.</summary>
+/// <summary>One synchronous generated call. Copies expire together when the call ends.</summary>
+public readonly ref struct ScriptCall
+{
+    private readonly ScriptFrame _frame;
+    private readonly uint _generation;
+
+    internal ScriptCall(ScriptFrame frame, uint generation)
+    {
+        _frame = frame;
+        _generation = generation;
+    }
+
+    public ScriptValue this[int index]
+    {
+        get
+        {
+            _frame.Validate(_generation);
+            return _frame[index];
+        }
+    }
+
+    public void Invoke()
+    {
+        _frame.Invoke(_generation);
+    }
+
+    public void Dispose()
+    {
+        _frame?.Release(_generation);
+    }
+}
+
+/// <summary>Older generated assemblies receive a dedicated frame that is never recycled.</summary>
 public sealed unsafe class ScriptFrame : IDisposable
 {
     private readonly ScriptAccess _access;
-    private readonly int _event;
+    private int _event;
     private nint _handle;
-    private bool _invoking;
+    private const int Invoking = -2;
+    private uint _generation;
+
+    internal bool Active
+    {
+        get { return _handle != 0; }
+    }
+
+    // Never wrap to the generation of an escaped ScriptValue.
+    internal bool Exhausted
+    {
+        get { return _generation == uint.MaxValue; }
+    }
 
     internal ScriptFrame(ScriptAccess access, nint handle, int eventSlot = -1)
     {
         _access = access;
         _handle = handle;
         _event = eventSlot;
+    }
+
+    internal ScriptCall Start(nint handle, int slot)
+    {
+        _handle = handle;
+        _event = slot;
+        return new ScriptCall(this, ++_generation);
+    }
+
+    internal void Validate(uint generation)
+    {
+        ObjectDisposedException.ThrowIf(_handle == 0 || generation != _generation, this);
+    }
+
+    internal void Release(uint generation)
+    {
+        if (_handle == 0 || generation != _generation)
+        {
+            return;
+        }
+        Dispose();
     }
 
     public ScriptValue this[int index]
@@ -51,31 +158,37 @@ public sealed unsafe class ScriptFrame : IDisposable
             {
                 throw new ArgumentOutOfRangeException(nameof(index));
             }
-            return new ScriptValue(_access, this, index);
+            return new ScriptValue(_access, this, index, _generation);
         }
     }
 
     public void Invoke()
     {
-        ObjectDisposedException.ThrowIf(_handle == 0, this);
-        if (_event < 0 || _invoking)
+        Invoke(_generation);
+    }
+
+    internal void Invoke(uint generation)
+    {
+        Validate(generation);
+        int slot = _event;
+        if (slot < 0)
         {
             throw new InvalidOperationException("Expected an idle outgoing Blueprint call.");
         }
-        _invoking = true;
+        _event = Invoking;
         try
         {
-            _access.InvokeFrame(_event, _handle);
+            _access.InvokeFrame(slot, _handle);
         }
         finally
         {
-            _invoking = false;
+            _event = slot;
         }
     }
 
-    internal int Transfer(int index, ScriptValueKind kind, void* data, int count, bool write)
+    internal int Transfer(uint generation, int index, ScriptValueKind kind, void* data, int count, bool write)
     {
-        ObjectDisposedException.ThrowIf(_handle == 0, this);
+        Validate(generation);
         var transfer = (delegate* unmanaged[Cdecl]<nint, int, int, void*, int, byte, int>)
             _access.Function(ActorWorld.TransferScriptArgumentSlot);
         return transfer(_handle, index, (int)kind, data, count, write ? (byte)1 : (byte)0);
@@ -87,7 +200,7 @@ public sealed unsafe class ScriptFrame : IDisposable
         {
             return;
         }
-        if (_invoking)
+        if (_event == Invoking)
         {
             throw new InvalidOperationException("The native call has not returned.");
         }

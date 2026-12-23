@@ -45,7 +45,7 @@ internal sealed class ScriptBinder(ActorWorld world)
         }
 
         var calls = new Func<int, int>[surface.Functions.Count];
-        var frameCalls = new Action<ScriptFrame>?[surface.Functions.Count];
+        var frameCalls = new Delegate?[surface.Functions.Count];
         for (int i = 0; i < calls.Length; i++)
         {
             var method = surface.Functions[i];
@@ -55,13 +55,17 @@ internal sealed class ScriptBinder(ActorWorld world)
                 calls[i] = static _ => -1;
                 if (kind is FunctionKind.Callable or FunctionKind.BlueprintNativeEvent)
                 {
-                    var thunk = type.GetMethod("__OrbitCall_" + method.Name, BindingFlags.NonPublic | BindingFlags.Instance |
-                        BindingFlags.ExactBinding, [typeof(ScriptFrame)]);
+                    const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.ExactBinding;
+                    string name = "__OrbitCall_" + method.Name;
+                    var thunk = type.GetMethod(name, flags, [typeof(ScriptCall)]) ??
+                        type.GetMethod(name, flags, [typeof(ScriptFrame)]);
                     if (thunk == null || !thunk.IsDefined(typeof(GeneratedBindingAttribute)))
                     {
                         throw new InvalidDataException($"Missing generated binding for {type.Name}.{method.Name}.");
                     }
-                    frameCalls[i] = thunk.CreateDelegate<Action<ScriptFrame>>(script);
+                    frameCalls[i] = thunk.GetParameters()[0].ParameterType == typeof(ScriptCall)
+                        ? thunk.CreateDelegate<Action<ScriptCall>>(script)
+                        : thunk.CreateDelegate<Action<ScriptFrame>>(script);
                 }
                 continue;
             }

@@ -265,11 +265,15 @@ Granted = Grant();
                 if (($group.Round | Sort-Object) -join ',' -ne '1,2,3,4,5,6,7,8,9') {
                     throw "Missing or invalid Actor samples for $actor $case."
                 }
+                $bytes = @($group | ForEach-Object { [double]$_.ManagedBytesPerOp } | Sort-Object)[4]
+                if ($case -in 'ScaleScore','GetOffset' -and $bytes -ne 0) {
+                    throw "Expected no steady-state frame allocations for $actor $case. Measured $bytes B/op."
+                }
                 [pscustomobject]@{
                     Actor = $actor
                     Scenario = $case
                     MedianNs = @($group | ForEach-Object { [double]$_.NanosecondsPerOp } | Sort-Object)[4]
-                    ManagedBytes = @($group | ForEach-Object { [double]$_.ManagedBytesPerOp } | Sort-Object)[4]
+                    ManagedBytes = $bytes
                 }
             }
         }

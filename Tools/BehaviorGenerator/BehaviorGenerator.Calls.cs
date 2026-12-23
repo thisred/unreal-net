@@ -111,7 +111,7 @@ public sealed partial class BehaviorGenerator
         string parameters = string.Join(", ", method.Parameters.Select(p => Modifier(p) + TypeName(p.Type) + " " + Escape(p.Name)));
         code.AppendLine($"public partial {TypeName(method.ReturnType)} {name}({parameters})");
         code.AppendLine("    {");
-        code.AppendLine($"        using var __orbitFrame = this.BeginBlueprintCall(nameof(this.{name}));");
+        code.AppendLine($"        using var __orbitFrame = this.OpenBlueprintCall(nameof(this.{name}));");
         foreach (var p in method.Parameters.Where(p => p.RefKind != RefKind.Out))
         {
             Write(code, p.Type, p.Ordinal, Escape(p.Name));
@@ -139,7 +139,7 @@ public sealed partial class BehaviorGenerator
 
     private static void EmitCallback(StringBuilder code, IMethodSymbol method, bool native)
     {
-        code.AppendLine($"    private void __OrbitCall_{method.Name}(global::Orbit.Bindings.ScriptFrame __orbitFrame)");
+        code.AppendLine($"    private void __OrbitCall_{method.Name}(global::Orbit.Bindings.ScriptCall __orbitFrame)");
         code.AppendLine("    {");
         foreach (var p in method.Parameters)
         {

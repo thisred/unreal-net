@@ -145,9 +145,15 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
                 {
                     return -1;
                 }
-                using (var arguments = new ScriptFrame(access, frame))
+                if (invoke is Action<ScriptCall> call)
                 {
-                    invoke(arguments);
+                    using var arguments = access.BorrowCall(frame);
+                    call(arguments);
+                }
+                else
+                {
+                    using var arguments = new ScriptFrame(access, frame);
+                    ((Action<ScriptFrame>)invoke)(arguments);
                 }
                 return 0;
             case -1 when current is AActor actor:
