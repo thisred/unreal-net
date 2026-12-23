@@ -143,7 +143,7 @@ internal static class Program
             entries.Add((type, name, surface));
         }
         if (entries.Any(entry => entry.Surface.Functions.Any(FunctionEmitter.UsesContainers) ||
-            entry.Surface.Properties.Any(p => ScriptSurface.UsesContainer(p.Property.PropertyType))))
+            entry.Surface.Properties.Any(p => p.Structure != null || ScriptSurface.UsesContainer(p.Property.PropertyType))))
         {
             code.AppendLine("#include \"UObject/UnrealType.h\"");
         }
@@ -377,6 +377,10 @@ internal static class Program
                 if (typed || type.IsArray || type == typeof(Dictionary<int, int>) || type == typeof(HashSet<int>))
                 {
                     code.AppendLine($"            if (Kind == 15) return FOrbitScriptBuffer::TransferElement({reflected}, Data, Count, bWrite);");
+                }
+                if (field.Structure != null)
+                {
+                    code.AppendLine($"            if (Kind == 16) return FOrbitScriptBuffer::TransferNestedElement({reflected}, Data, Count, bWrite);");
                 }
                 code.AppendLine($"            return FOrbitScriptBuffer::{method}({argument}, Kind, Data, Count, bWrite);");
             }

@@ -63,11 +63,17 @@ internal static partial class SurfaceTests
     private static void VerifyElementRoutes()
     {
         string header = Program.Generate([typeof(ACollectionProbe), typeof(ANestedReward), typeof(AStackList)], report: false);
-        string[] properties = ["Assets", "Bundles", "Targets", "Textures", "Costs", "Inventory", "Items"];
-        const string route = "if (Kind == 15) return FOrbitScriptBuffer::TransferElement(";
+        VerifyRoutes(header, "if (Kind == 15) return FOrbitScriptBuffer::TransferElement(",
+            ["Assets", "Bundles", "Targets", "Textures", "Costs", "Inventory", "Items"]);
+        VerifyRoutes(header, "if (Kind == 16) return FOrbitScriptBuffer::TransferNestedElement(",
+            ["Bundle", "Bundles", "Items"]);
+    }
+
+    private static void VerifyRoutes(string header, string route, string[] properties)
+    {
         if (header.Split(route).Length != properties.Length + 1)
         {
-            throw new InvalidDataException("Expected one element route per live collection and none for scalar properties.");
+            throw new InvalidDataException($"Unexpected number of element routes for {route}.");
         }
         foreach (string name in properties)
         {

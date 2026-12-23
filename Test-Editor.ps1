@@ -4,12 +4,16 @@ param(
     [string] $Engine = 'C:\Program Files\Epic Games\UE_5.7',
     [switch] $VerifyShipping,
     [switch] $MeasureContainers,
-    [switch] $MeasureElements
+    [switch] $MeasureElements,
+    [switch] $MeasureNested
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($MeasureContainers -or $MeasureElements) { $VerifyShipping = $true }
+if ($MeasureContainers -or $MeasureElements -or $MeasureNested) { $VerifyShipping = $true }
+$operationSuites = @{}
+if ($MeasureElements) { $operationSuites.Elements = @('Map','Array','Set') }
+if ($MeasureNested) { $operationSuites.Nested = @('Map','Array','Set','Current','Deep','Item') }
 $cli = "$PSScriptRoot/unreal-net.ps1"
 $editor = "$Engine/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
 $folder = "$PSScriptRoot/out/Editor-$([guid]::NewGuid().ToString('N').Substring(0,8))"
@@ -165,14 +169,18 @@ Granted = Grant();
 '@
         [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('Granted = Grant();',$hook))
     }
-    if ($MeasureElements) {
-        Copy-Item -LiteralPath "$PSScriptRoot/Tools/Benchmarks/ElementBenchmark.cs" -Destination "$game/Managed/ElementBenchmark.cs"
-        $hook = @'
+    if ($operationSuites.Count) {
+        Copy-Item -LiteralPath "$PSScriptRoot/Tools/Benchmarks/OperationTiming.cs" -Destination "$game/Managed"
+    }
+    foreach ($suite in $operationSuites.Keys) {
+        $file = if ($suite -eq 'Elements') { 'ElementBenchmark.cs' } else { 'NestedBenchmark.cs' }
+        Copy-Item -LiteralPath "$PSScriptRoot/Tools/Benchmarks/$file" -Destination "$game/Managed"
+        $hook = @"
 Granted = Grant();
 #if GAME_PATCH
-        MeasureElements();
+        Measure${suite}();
 #endif
-'@
+"@
         [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('Granted = Grant();',$hook))
     }
     & $cli verify $game
@@ -227,14 +235,15 @@ Granted = Grant();
         }
     }
     $rows | ConvertTo-Json | Set-Content -LiteralPath "$folder/Shipping.json" -Encoding utf8NoBOM
-    if ($MeasureElements) {
-        $metrics = "$game/out/Package/Windows/PlayLab/Binaries/Win64/Elements-$processId.csv"
+    foreach ($suite in $operationSuites.Keys) {
+        $metrics = "$game/out/Package/Windows/PlayLab/Binaries/Win64/$suite-$processId.csv"
         $samples = @(Import-Csv -LiteralPath $metrics)
-        if ($samples.Count -ne 648 -or @($samples | Where-Object Process -ne $processId).Count) {
-            throw "Incomplete element benchmark in $metrics."
+        $cases = $operationSuites[$suite]
+        if ($samples.Count -ne (3 * $cases.Count * 4 * 2 * 9) -or @($samples | Where-Object Process -ne $processId).Count) {
+            throw "Incomplete $suite benchmark in $metrics."
         }
         $summary = foreach ($size in 1,64,256) {
-            foreach ($container in 'Map','Array','Set') {
+            foreach ($container in $cases) {
                 foreach ($operation in 'Read','Update','Add','Remove') {
                     $case = "$container$operation"
                     $values = foreach ($mode in 'Snapshot','Live') {
@@ -261,8 +270,8 @@ Granted = Grant();
                 }
             }
         }
-        Copy-Item -LiteralPath $metrics -Destination "$folder/Elements.csv"
-        $summary | ConvertTo-Json | Set-Content -LiteralPath "$folder/Elements.json" -Encoding utf8NoBOM
+        Copy-Item -LiteralPath $metrics -Destination "$folder/$suite.csv"
+        $summary | ConvertTo-Json | Set-Content -LiteralPath "$folder/$suite.json" -Encoding utf8NoBOM
         $summary | Format-Table -AutoSize | Out-Host
     }
     if ($MeasureContainers) {

@@ -483,6 +483,12 @@ class FOrbitStructTransfer
   public:
     FOrbitStructTransfer(const void* Input, int32 Size) : Source(static_cast<const uint8*>(Input)), Remaining(Size) {}
 
+    static const FProperty* MemberAt(UScriptStruct* Type, int32 Ordinal)
+    {
+        const auto Members = Describe(Type);
+        return Members.IsValidIndex(Ordinal) ? Members[Ordinal].Field : nullptr;
+    }
+
     int32 RunElement(const FProperty* Property, void* Value)
     {
         if (!TransferField(Property, Value, 0))
@@ -579,6 +585,11 @@ int32 TransferValue(UScriptStruct* Type, void* Address, bool bArray, void* Data,
         FMemory::Memcpy(Data, Encoded.GetData(), Encoded.Num());
     return Encoded.Num();
 }
+}
+
+const FProperty* OrbitElements::MemberAt(UScriptStruct* Type, int32 Ordinal)
+{
+    return FOrbitStructTransfer::MemberAt(Type, Ordinal);
 }
 
 bool OrbitElements::Decode(const FProperty* Property, TConstArrayView<uint8>& Input, void* Value)

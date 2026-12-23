@@ -93,6 +93,18 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
                     }
                 """;
             }
+            else if (StructView(property.Type) is { } structView)
+            {
+                string viewName = LiveName(context, property);
+                source += $$"""
+
+
+                    public {{structView}} {{viewName}}
+                    {
+                        get { return new {{structView}}(base.OpenPath(nameof(this.{{name}}))); }
+                    }
+                """;
+            }
         }
         else
         {

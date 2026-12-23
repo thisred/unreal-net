@@ -243,6 +243,9 @@ int32 AOrbitBlueprintActor::TransferScriptValue(int32 Slot, int32 Kind, void* Da
     if (Kind == 15)
         return FOrbitScriptBuffer::TransferElement(Field, Field->ContainerPtrToValuePtr<void>(this), Data, Count,
                                                    bWrite);
+    if (Kind == 16)
+        return FOrbitScriptBuffer::TransferNestedElement(Field, Field->ContainerPtrToValuePtr<void>(this), Data, Count,
+                                                         bWrite);
     if (Kind == 14)
         return FOrbitScriptBuffer::TransferContainer(Field, Field->ContainerPtrToValuePtr<void>(this), Kind, Data,
                                                      Count, bWrite);

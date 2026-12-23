@@ -22,6 +22,7 @@ struct FOrbitPendingValue
 namespace OrbitElements
 {
 constexpr int32 MaxBytes = 65536;
+const FProperty* MemberAt(UScriptStruct* Type, int32 Ordinal);
 bool Decode(const FProperty* Property, TConstArrayView<uint8>& Input, void* Value);
 int32 Encode(const FProperty* Property, void* Value, void* Output);
 }

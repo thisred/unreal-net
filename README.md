@@ -85,9 +85,12 @@ var pickup = world.SpawnActor(type, new FVector(100, 0, 0));
 [UStruct]
 public struct FItemStack
 {
+    public FItemStack() { }
+
     [UProperty] public int Count { get; set; }
     [UProperty] public float Weight { get; set; }
     [UProperty] public bool IsRare { get; set; }
+    [UProperty] public int[] Ids { get; set; } = [];
 }
 ```
 
@@ -272,9 +275,40 @@ public bool UseOne(int itemId)
 
 - 写入可直接调用 `CatalogByIdLive.Set(42, stack)`。如需索引器赋值，先存局部变量 `var items = CatalogByIdLive;`，再写 `items[42] = stack;`。直接给值类型属性返回值的索引器赋值会触发 C# 的 CS1612。
 - 重复添加或删除不存在的键、集合成员时返回 `false`。数组越界时 `TryGet`、`TrySet`、`RemoveAt` 返回 `false`，索引器则抛出异常。对于引用值，`TryGetValue` 返回 `true` 且值为 `null` 表示键存在。
-- `Live` 仅适用于顶层实时属性。结构体成员、函数和事件参数仍按值传递。每次调用都会重新定位属性，Actor 销毁或脚本退役后请重新取得访问器。名字冲突时生成器保留业务成员，使用 `LiveView` 等后缀并给出 ORBIT002 提示。
-- 请求和响应各自的上限是 65,536 字节，请求包含 8 字节头及带标签的键和值。单元素写入可以让通用容器超过整份快照的字节上限，此时仍可按键或下标读写，读取完整快照会失败。数组和通用字典、集合最多可通过此接口增长到 65,536 项，整数字典和整数集合沿用 8,191 对和 16,383 项的上限。
-- 升级到带单元素操作的 SDK 时，编辑器工程先运行一次 `prepare`，已发布的游戏需要重打原生包。之后兼容的方法体可以继续热更。
+- `Live` 从 Actor 的实时属性开始，支持沿结构体成员继续访问内部容器。函数和事件参数仍按值传递。Actor 销毁或脚本退役后请重新取得访问器。名字冲突时生成器保留业务成员，使用 `LiveView` 等后缀并给出 ORBIT002 提示。
+- 请求和响应各自的上限是 65,536 字节，请求包含 8 字节头、可选的成员路径及带标签的键和值。单元素写入可以让通用容器超过整份快照的字节上限，此时仍可按键或下标读写，读取完整快照会失败。数组和通用字典、集合最多可通过此接口增长到 65,536 项，整数字典和整数集合沿用 8,191 对和 16,383 项的上限。
+- 升级到带嵌套单元素操作的 SDK 时，编辑器工程先运行一次 `prepare`，已发布的游戏需要重打原生包。之后兼容的方法体可以继续热更。
+
+### 直接修改嵌套结构体里的容器
+
+沿用上面的 `FItemStack.Ids`、`Inventory` 和 `CatalogPage`。在 Actor 中加入以下方法，先用 `IndexLoot` 放入一个道具，再调用 `AppendId`。蓝图能在 `Indexed` 里看到新增编号，独立存储的 `Entries` 保持原值。
+
+```csharp
+[UFunction]
+public bool AppendId(int itemId, int id)
+{
+    var items = CatalogPageLive.Indexed;
+    if (!items.ContainsKey(itemId))
+    {
+        return false;
+    }
+    items.At(itemId).Ids.Add(id);
+    return true;
+}
+```
+
+| 想做的事 | C# 调用 |
+|---|---|
+| 查询当前道具的第一个编号 | `InventoryLive.Current.Ids.TryGet(0, out int id)` |
+| 修改数量或添加新键 | `InventoryLive.Counts.Set(42, 3)` |
+| 删除一个标记 | `InventoryLive.Flags.Remove(7)` |
+| 修改数组中第一个道具的编号 | `CatalogPageLive.Entries.At(0).Ids.TrySet(0, 9)` |
+| 从字典中指定的道具移除一个编号 | `CatalogByIdLive.At(42).Ids.RemoveAt(0)` |
+
+- `At` 适用于包含容器的结构体元素。跨命名空间时，导入结构体所在的命名空间即可使用扩展方法。访问器只保存路径，执行末端操作时才调用一次原生接口。上面的 `ContainsKey` 是额外一次查询，已知键存在时可以省略。
+- 保存 `var ids = items.At(42).Ids;` 后，每次访问都查找当前键 42。删除再插入该键会读到新值。数组按当前下标定位，移除前面的元素会改变该位置对应的道具。
+- 中途的键或下标不存在时，末端操作会抛出 `KeyNotFoundException`，包括 `TrySet`。只有末端的下标越界时，`TrySet` 才返回 `false`。路径最多经过 16 层结构体，成员和元素选择合计最多 32 步。
+- 每次写操作立即生效。避免随后把先前读到的整份快照写回同一属性，否则会覆盖这次修改。
 
 ### 测量实时容器属性的读写开销
 
@@ -287,6 +321,17 @@ public bool UseOne(int itemId)
 结构体和容器属性在一次原生调用中读回，临时字节缓冲区在调用结束时归还。C# 仍然获得独立快照。UE 在单次传输内复用嵌套结构体的字段顺序。若一帧内要改多个道具，先取一次快照，在本地改完后整体写回。
 
 用 `./Test-Editor.ps1 -MeasureElements` 对比整份快照和单元素操作。脚本会执行编辑器回归、打包并热更到 V2，在同一进程的同一 Actor 上交替测量两种方式。[基准代码](Tools/Benchmarks/ElementBenchmark.cs)覆盖道具字典、道具数组和整数集合的查询、修改、添加、删除。数组在尾部添加和删除，中间删除还需移动后续元素。每种规模预热后记录九轮，结果在 `out/Editor-*/Elements.csv` 和 `Elements.json`。每次写操作都立即让 UE 看到结果，整份快照的写操作包含读取、修改和整体写回。
+
+用 `./Test-Editor.ps1 -MeasureNested` 复测[嵌套容器](Tools/Benchmarks/NestedBenchmark.cs)，也可同时指定 `-MeasureElements`。在 `out/Editor-*/Nested.csv` 查看原始记录，`Nested.json` 给出九轮中位数。下表中的 N 分别取 1、64、256。
+
+| 场景 | 单次操作目标 | 对照组读取的范围 |
+|---|---|---|
+| Map / Array | 页内字典或数组中的一个道具 | 整页，字典和数组各 N 项 |
+| Deep | 页内字典中一个道具的编号，单个道具固定有两个编号 | 同上 |
+| Set / Current | 库存标记集合或当前道具的编号数组 | 整份库存，集合和编号各 N 项 |
+| Item | `CatalogByIdLive.At(key).Ids` 中一个编号 | 上一版的 `CatalogByIdLive[key]`，只读一个含 N 个编号的道具 |
+
+修改、添加、删除的对照组都包含读出和写回。每次测量都会重新构造访问路径，数组的添加和删除位于末尾。选择方案时也要看绝对耗时，较小的道具可能一次读完整个元素更快。
 
 ### 不重启编辑器新增蓝图函数和事件
 

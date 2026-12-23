@@ -1,24 +1,32 @@
 using System.Buffers.Binary;
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 
 namespace Orbit.Bindings;
 
 public abstract partial class ActorBehavior
 {
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    protected LivePath OpenPath(string name)
+    {
+        return new LivePath(Native, name, LifetimeToken);
+    }
+
     protected LiveMap<TKey, TValue, TKeyCodec, TValueCodec> OpenMap<TKey, TValue, TKeyCodec, TValueCodec>(string name)
         where TKey : notnull where TKeyCodec : IScriptElement<TKey> where TValueCodec : IScriptElement<TValue>
     {
-        return new(new LiveCollection(Native, name, LifetimeToken));
+        return new(OpenPath(name));
     }
 
     protected LiveSet<T, TCodec> OpenSet<T, TCodec>(string name) where TCodec : IScriptElement<T>
     {
-        return new(new LiveCollection(Native, name, LifetimeToken));
+        return new(OpenPath(name));
     }
 
     protected LiveArray<T, TCodec> OpenArray<T, TCodec>(string name) where TCodec : IScriptElement<T>
     {
-        return new(new LiveCollection(Native, name, LifetimeToken));
+        return new(OpenPath(name));
     }
 }
 
@@ -26,9 +34,9 @@ public abstract partial class ActorBehavior
 public readonly struct LiveMap<TKey, TValue, TKeyCodec, TValueCodec>
     where TKey : notnull where TKeyCodec : IScriptElement<TKey> where TValueCodec : IScriptElement<TValue>
 {
-    private readonly LiveCollection _field;
+    private readonly LivePath _field;
 
-    internal LiveMap(LiveCollection field)
+    internal LiveMap(LivePath field)
     {
         _field = field;
     }
@@ -42,6 +50,12 @@ public readonly struct LiveMap<TKey, TValue, TKeyCodec, TValueCodec>
     {
         get { return TryGetValue(key, out var value) ? value : throw new KeyNotFoundException(); }
         set { Set(key, value); }
+    }
+
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public LivePath ElementPath(TKey key)
+    {
+        return _field.Select<TKey, TKeyCodec>(key);
     }
 
     public bool ContainsKey(TKey key)
@@ -82,9 +96,9 @@ public readonly struct LiveMap<TKey, TValue, TKeyCodec, TValueCodec>
 /// <summary>A live UE set. Uniqueness is evaluated by the reflected UE property.</summary>
 public readonly struct LiveSet<T, TCodec> where TCodec : IScriptElement<T>
 {
-    private readonly LiveCollection _field;
+    private readonly LivePath _field;
 
-    internal LiveSet(LiveCollection field)
+    internal LiveSet(LivePath field)
     {
         _field = field;
     }
@@ -119,9 +133,9 @@ public readonly struct LiveSet<T, TCodec> where TCodec : IScriptElement<T>
 /// <summary>A live UE array. Each lookup returns an independent value at the current index.</summary>
 public readonly struct LiveArray<T, TCodec> where TCodec : IScriptElement<T>
 {
-    private readonly LiveCollection _field;
+    private readonly LivePath _field;
 
-    internal LiveArray(LiveCollection field)
+    internal LiveArray(LivePath field)
     {
         _field = field;
     }
@@ -135,6 +149,12 @@ public readonly struct LiveArray<T, TCodec> where TCodec : IScriptElement<T>
     {
         get { return TryGet(index, out var value) ? value : throw new ArgumentOutOfRangeException(nameof(index)); }
         set { Set(index, value); }
+    }
+
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public LivePath ElementPath(int index)
+    {
+        return _field.Select<int, ScriptContainers.Integer>(index);
     }
 
     public bool TryGet(int index, [MaybeNullWhen(false)] out T value)
@@ -180,8 +200,49 @@ internal enum ElementOp
     Upsert = 7
 }
 
-internal readonly struct LiveCollection(ScriptAccess access, string name, CancellationToken lifetime)
+/// <summary>Generated paths address a property by member ordinals and current container keys, never by native addresses.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public readonly struct LivePath
 {
+    private readonly ScriptAccess _access;
+    private readonly string _name;
+    private readonly CancellationToken _lifetime;
+    private readonly ScriptStructWriter.ElementPath _path;
+
+    internal LivePath(ScriptAccess access, string name, CancellationToken lifetime, ScriptStructWriter.ElementPath path = default)
+    {
+        _access = access;
+        _name = name;
+        _lifetime = lifetime;
+        _path = path;
+    }
+
+    public LivePath Member(int ordinal)
+    {
+        return new(_access, _name, _lifetime, _path.Member(ordinal));
+    }
+
+    internal LivePath Select<TKey, TKeyCodec>(TKey key) where TKeyCodec : IScriptElement<TKey>
+    {
+        return new(_access, _name, _lifetime, _path.Select<TKey, TKeyCodec>(key));
+    }
+
+    public LiveMap<TKey, TValue, TKeyCodec, TValueCodec> OpenMap<TKey, TValue, TKeyCodec, TValueCodec>()
+        where TKey : notnull where TKeyCodec : IScriptElement<TKey> where TValueCodec : IScriptElement<TValue>
+    {
+        return new(this);
+    }
+
+    public LiveSet<T, TCodec> OpenSet<T, TCodec>() where TCodec : IScriptElement<T>
+    {
+        return new(this);
+    }
+
+    public LiveArray<T, TCodec> OpenArray<T, TCodec>() where TCodec : IScriptElement<T>
+    {
+        return new(this);
+    }
+
     internal int Count
     {
         get
@@ -222,41 +283,154 @@ internal readonly struct LiveCollection(ScriptAccess access, string name, Cancel
 
     private ScriptStructWriter.ElementRequest Begin()
     {
-        ObjectDisposedException.ThrowIf(access == null || lifetime.IsCancellationRequested, typeof(LiveCollection));
-        return new ScriptStructWriter.ElementRequest(access, name, lifetime);
+        ObjectDisposedException.ThrowIf(_access == null || _lifetime.IsCancellationRequested, typeof(LivePath));
+        return new ScriptStructWriter.ElementRequest(_access, _name, _lifetime, _path);
     }
 }
 
 public sealed partial class ScriptStructWriter
 {
-    // Kind 15 exchanges one bounded packet in place. The native reply overwrites the request prefix.
+    // Kind 16 prefixes the usual kind 15 payload with a count and ordinal/key steps.
+    internal readonly struct ElementPath
+    {
+        private const int MaxDepth = 32;
+        private readonly Prefix? _prefix;
+        private readonly ulong _members;
+        private readonly int _index;
+        private readonly byte _indexAt;
+        private readonly byte _memberCount;
+        internal byte Depth { get; }
+
+        private ElementPath(byte depth, Prefix? prefix, ulong members = 0, byte memberCount = 0, int index = 0, byte indexAt = 0)
+        {
+            ArgumentOutOfRangeException.ThrowIfGreaterThan((int)depth, MaxDepth);
+            Depth = depth;
+            _prefix = prefix;
+            _members = members;
+            _memberCount = memberCount;
+            _index = index;
+            _indexAt = indexAt;
+        }
+
+        internal ElementPath Member(int ordinal)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(ordinal);
+            // Keep short field chains and a single integer key inline, regardless of that key's position.
+            if (ordinal <= byte.MaxValue && _memberCount < sizeof(ulong))
+            {
+                ulong members = _members | ((ulong)ordinal << (8 * _memberCount));
+                return new((byte)(Depth + 1), _prefix, members, (byte)(_memberCount + 1), _index, _indexAt);
+            }
+            return new((byte)(Depth + 1), new MemberPrefix(this, ordinal));
+        }
+
+        internal ElementPath Select<TKey, TKeyCodec>(TKey key) where TKeyCodec : IScriptElement<TKey>
+        {
+            if (_indexAt == 0 && typeof(TKey) == typeof(int) && typeof(TKeyCodec) == typeof(ScriptContainers.Integer))
+            {
+                int index = Unsafe.As<TKey, int>(ref key);
+                return new((byte)(Depth + 1), _prefix, _members, _memberCount, index, (byte)(_memberCount + 1));
+            }
+            return new((byte)(Depth + 1), new KeyPrefix<TKey, TKeyCodec>(this, key));
+        }
+
+        private abstract class Prefix
+        {
+            internal abstract void Write(ScriptStructWriter writer);
+        }
+
+        private sealed class MemberPrefix(ElementPath parent, int ordinal) : Prefix
+        {
+            internal override void Write(ScriptStructWriter writer)
+            {
+                parent.Write(writer);
+                WriteMember(writer, ordinal);
+            }
+        }
+
+        private sealed class KeyPrefix<TKey, TKeyCodec>(ElementPath parent, TKey key) : Prefix where TKeyCodec : IScriptElement<TKey>
+        {
+            internal override void Write(ScriptStructWriter writer)
+            {
+                parent.Write(writer);
+                writer.Reserve(1)[0] = 2;
+                TKeyCodec.Write(writer, key);
+            }
+        }
+
+        private static void WriteMember(ScriptStructWriter writer, int ordinal)
+        {
+            var bytes = writer.Reserve(1 + sizeof(int));
+            bytes[0] = 1;
+            BinaryPrimitives.WriteInt32LittleEndian(bytes[1..], ordinal);
+        }
+
+        internal void Write(ScriptStructWriter writer)
+        {
+            _prefix?.Write(writer);
+            ulong members = _members;
+            int count = _memberCount + (_indexAt == 0 ? 0 : 1);
+            for (int i = 1; i <= count; i++)
+            {
+                if (i == _indexAt)
+                {
+                    writer.Reserve(1)[0] = 2;
+                    writer.WriteInt32(_index);
+                    continue;
+                }
+                WriteMember(writer, (byte)members);
+                members >>= 8;
+            }
+        }
+    }
+
+    // The native reply overwrites the request prefix.
     internal readonly ref struct ElementRequest
     {
         private const int HeaderSize = 2 * sizeof(int);
         private readonly ScriptAccess _access;
         private readonly string _name;
         private readonly CancellationToken _lifetime;
+        private readonly ScriptValueKind _kind;
         internal ScriptStructWriter Writer { get; }
 
-        internal ElementRequest(ScriptAccess access, string name, CancellationToken lifetime)
+        internal ElementRequest(ScriptAccess access, string name, CancellationToken lifetime, ElementPath path)
         {
             _access = access;
             _name = name;
             _lifetime = lifetime;
+            _kind = path.Depth == 0 ? ScriptValueKind.Element : ScriptValueKind.NestedElement;
             Writer = new ScriptStructWriter(access);
             Writer.Reserve(HeaderSize);
+            if (path.Depth != 0)
+            {
+                try
+                {
+                    Writer.Reserve(1)[0] = path.Depth;
+                    path.Write(Writer);
+                }
+                catch
+                {
+                    Writer.Release();
+                    throw;
+                }
+            }
         }
 
         private unsafe int Send(ElementOp op)
         {
-            ObjectDisposedException.ThrowIf(_lifetime.IsCancellationRequested, typeof(LiveCollection));
+            ObjectDisposedException.ThrowIf(_lifetime.IsCancellationRequested, typeof(LivePath));
             var buffer = Writer._buffer;
             BinaryPrimitives.WriteInt32LittleEndian(buffer, (int)op);
             BinaryPrimitives.WriteInt32LittleEndian(buffer.AsSpan(sizeof(int)), Writer._length - HeaderSize);
             int result;
             fixed (byte* data = buffer)
             {
-                result = _access.Transfer(_name, ScriptValueKind.Element, data, ActorBehavior.MaxPropertyElements, op >= ElementOp.Add);
+                result = _access.Transfer(_name, _kind, data, ActorBehavior.MaxPropertyElements, op >= ElementOp.Add);
+            }
+            if (result == -5 && _kind == ScriptValueKind.NestedElement)
+            {
+                throw new KeyNotFoundException($"A parent key or index in {_name} no longer exists.");
             }
             if (result == -4)
             {

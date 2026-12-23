@@ -111,6 +111,15 @@ int32 SetOperation(const FSetProperty* Property, void* Address, EOperation Op, T
     return 1;
 }
 
+bool ReadIndex(TConstArrayView<uint8>& Input, int32& Index)
+{
+    if (Input.Num() < 5 || Input[0] != 6)
+        return false;
+    FMemory::Memcpy(&Index, Input.GetData() + 1, sizeof(Index));
+    Input.RightChopInline(5);
+    return true;
+}
+
 int32 ArrayOperation(const FArrayProperty* Property, void* Address, EOperation Op, TConstArrayView<uint8> Input,
                      void* Data)
 {
@@ -122,10 +131,8 @@ int32 ArrayOperation(const FArrayProperty* Property, void* Address, EOperation O
     int32 Index = 0;
     if (Op != EOperation::Add)
     {
-        if (Input.Num() < 5 || Input[0] != 6)
+        if (!ReadIndex(Input, Index))
             return -4;
-        FMemory::Memcpy(&Index, Input.GetData() + 1, sizeof(Index));
-        Input.RightChopInline(5);
         if (Op != EOperation::Update && !Input.IsEmpty())
             return -4;
         if (!Array.IsValidIndex(Index))
@@ -150,11 +157,73 @@ int32 ArrayOperation(const FArrayProperty* Property, void* Address, EOperation O
     Item.Field->CopySingleValue(Array.GetRawPtr(Index), Item.Address);
     return 1;
 }
+
+// Kind 16 prefixes the leaf arguments with a step count, then (1, ordinal) or (2, tagged index/key).
+// Resolve against the current values on every call. Neither array storage nor reflected fields survive replacement.
+int32 ResolvePath(const FProperty*& Field, void*& Value, TConstArrayView<uint8>& Input, bool bWrite)
+{
+    if (Input.IsEmpty() || Input[0] == 0 || Input[0] > 32)
+        return -4;
+    const int32 Steps = Input[0];
+    Input.RightChopInline(1);
+    int32 Depth = 0;
+    for (int32 Step = 0; Step < Steps; ++Step)
+    {
+        if (Input.IsEmpty())
+            return -4;
+        const uint8 Tag = Input[0];
+        Input.RightChopInline(1);
+        if (Tag == 1)
+        {
+            const auto* Struct = CastField<FStructProperty>(Field);
+            if (!Struct || !Struct->Struct || ++Depth > 16 || Input.Num() < 4)
+                return -4;
+            int32 Ordinal;
+            FMemory::Memcpy(&Ordinal, Input.GetData(), sizeof(Ordinal));
+            Input.RightChopInline(4);
+            Field = MemberAt(Struct->Struct, Ordinal);
+            if (!Field)
+                return -4;
+            Value = Field->ContainerPtrToValuePtr<void>(static_cast<uint8*>(Value));
+        }
+        else if (Tag == 2)
+        {
+            if (const auto* Array = CastField<FArrayProperty>(Field))
+            {
+                int32 Index;
+                if (!Array->Inner->IsA<FStructProperty>() || !ReadIndex(Input, Index))
+                    return -4;
+                FScriptArrayHelper Items(Array, Value);
+                if (!Items.IsValidIndex(Index))
+                    return -5;
+                Field = Array->Inner;
+                Value = Items.GetRawPtr(Index);
+            }
+            else if (const auto* Map = CastField<FMapProperty>(Field))
+            {
+                if (!Map->ValueProp->IsA<FStructProperty>())
+                    return -4;
+                FOrbitPendingValue Key(Map->KeyProp);
+                if (!Decode(Key.Field, Input, Key.Address))
+                    return -4;
+                Value = FScriptMapHelper(Map, Value).FindValueFromHash(Key.Address);
+                if (!Value)
+                    return -5;
+                Field = Map->ValueProp;
+            }
+            else
+                return -4;
+        }
+        else
+            return -4;
+        if (Field->ArrayDim != 1 || (bWrite && Field->HasAnyPropertyFlags(CPF_BlueprintReadOnly)))
+            return -2;
+    }
+    return 0;
 }
 
-int32 FOrbitScriptBuffer::TransferElement(const FProperty* Property, void* Value, void* Data, int32 Count, bool bWrite)
+int32 Transfer(const FProperty* Property, void* Value, void* Data, int32 Count, bool bWrite, bool bNested)
 {
-    using namespace OrbitElements;
     if (!IsInGameThread() || !Property || Property->ArrayDim != 1 || !Value || !Data || Count != MaxBytes ||
         (bWrite && Property->HasAnyPropertyFlags(CPF_BlueprintReadOnly)))
         return -2;
@@ -165,7 +234,13 @@ int32 FOrbitScriptBuffer::TransferElement(const FProperty* Property, void* Value
         return -2;
     if (Header[1] < 0 || Header[1] > Count - HeaderSize)
         return -4;
-    const TConstArrayView<uint8> Input(static_cast<const uint8*>(Data) + HeaderSize, Header[1]);
+    TConstArrayView<uint8> Input(static_cast<const uint8*>(Data) + HeaderSize, Header[1]);
+    if (bNested)
+    {
+        const int32 Result = ResolvePath(Property, Value, Input, bWrite);
+        if (Result != 0)
+            return Result;
+    }
     if (const auto* Map = CastField<FMapProperty>(Property))
         return MapOperation(Map, Value, Op, Input, Data);
     if (const auto* Set = CastField<FSetProperty>(Property))
@@ -173,4 +248,16 @@ int32 FOrbitScriptBuffer::TransferElement(const FProperty* Property, void* Value
     if (const auto* Array = CastField<FArrayProperty>(Property))
         return ArrayOperation(Array, Value, Op, Input, Data);
     return -2;
+}
+}
+
+int32 FOrbitScriptBuffer::TransferElement(const FProperty* Property, void* Value, void* Data, int32 Count, bool bWrite)
+{
+    return OrbitElements::Transfer(Property, Value, Data, Count, bWrite, false);
+}
+
+int32 FOrbitScriptBuffer::TransferNestedElement(const FProperty* Property, void* Value, void* Data, int32 Count,
+                                                bool bWrite)
+{
+    return OrbitElements::Transfer(Property, Value, Data, Count, bWrite, true);
 }

@@ -17,10 +17,12 @@ inline bool CheckInvalidElementRequests(const FMapProperty* Map, void* Address, 
     constexpr int32 KeySize = 1 + sizeof(int32);
     TArray<uint8> Packet;
     Packet.SetNumZeroed(Capacity);
-    auto Send = [&](int32 Op, int32 Size, bool bWrite)
+    auto Send = [&](int32 Op, int32 Size, bool bWrite, bool bNested = false)
     {
         FMemory::Memcpy(Packet.GetData(), &Op, sizeof(Op));
         FMemory::Memcpy(Packet.GetData() + sizeof(Op), &Size, sizeof(Size));
+        if (bNested)
+            return FOrbitScriptBuffer::TransferNestedElement(Map, Address, Packet.GetData(), Packet.Num(), bWrite);
         return FOrbitScriptBuffer::TransferElement(Map, Address, Packet.GetData(), Packet.Num(), bWrite);
     };
     const uint8* Key = Original.GetData() + sizeof(int32);
@@ -34,10 +36,10 @@ inline bool CheckInvalidElementRequests(const FMapProperty* Map, void* Address, 
     }
     FMemory::Memmove(Body + KeySize, Packet.GetData(), Length);
     FMemory::Memcpy(Body, Key, KeySize);
-    auto Reject = [&](int32 Op, int32 Size, bool bWrite)
+    auto Reject = [&](int32 Op, int32 Size, bool bWrite, bool bNested = false)
     {
         TArray<uint8> Current;
-        if (Send(Op, Size, bWrite) >= 0 || !FOrbitScriptBuffer::EncodeContainer(Map, Address, Current) ||
+        if (Send(Op, Size, bWrite, bNested) >= 0 || !FOrbitScriptBuffer::EncodeContainer(Map, Address, Current) ||
             Current != Original)
         {
             Error = FString::Printf(TEXT("CatalogById accepted or applied invalid op=%d size=%d write=%d."), Op, Size,
@@ -54,7 +56,29 @@ inline bool CheckInvalidElementRequests(const FMapProperty* Map, void* Address, 
     if (!Reject(4, KeySize + Length - 1, true) || !Reject(7, KeySize + Length + 1, true))
         return false;
     Body[0] = 0xff;
-    return Reject(7, KeySize + Length, true);
+    if (!Reject(7, KeySize + Length, true))
+        return false;
+
+    // CatalogById.At(key).Ids.RemoveAt(0): the second field in FItemStack is Ids.
+    constexpr int32 Member = 2 + KeySize;
+    constexpr uint8 Tail[]{1, 1, 0, 0, 0, 6, 0, 0, 0, 0};
+    constexpr int32 Size = Member + sizeof(Tail);
+    Body[0] = 2;
+    Body[1] = 2;
+    FMemory::Memcpy(Body + 2, Key, KeySize);
+    FMemory::Memcpy(Body + Member, Tail, sizeof(Tail));
+    if (!Reject(6, Size, false, true) || !Reject(6, Size + 1, true, true) || !Reject(6, Size - 1, true, true) ||
+        !Reject(6, Member + 2, true, true))
+        return false;
+    Body[Member + 1] = 0xff;
+    if (!Reject(6, Size, true, true))
+        return false;
+    Body[Member + 1] = 1;
+    Body[0] = 33;
+    if (!Reject(6, Size, true, true))
+        return false;
+    Body[0] = 0;
+    return Reject(6, Size, true, true);
 }
 
 inline bool CheckInvalidMaps(AActor* Actor, FString& Error)
@@ -104,6 +128,87 @@ inline bool CheckInvalidMaps(AActor* Actor, FString& Error)
 
 inline bool ExtendSource(FString& Source)
 {
+    const TCHAR* NestedChecks = TEXT(R"CS(    private static bool RejectMissingPath(Action visit)
+    {
+        try
+        {
+            visit();
+            return false;
+        }
+        catch (KeyNotFoundException)
+        {
+            return true;
+        }
+    }
+
+    private bool CheckNestedInventory(int n)
+    {
+        var inventory = StoredInventoryLive;
+        var ids = inventory.Current.Ids;
+        var counts = inventory.Counts;
+        var flags = inventory.Flags;
+        ids.Add(n);
+        if (ids.Count != 4 || !ids.TryGet(3, out int last) || last != n || !ids.TrySet(3, -n) ||
+            StoredInventory.Current.Ids[3] != -n || !ids.RemoveAt(3) || ids.TrySet(3, 0) ||
+            !counts.TryAdd(0, n) || counts.TryAdd(0, -n) || !counts.TryGetValue(0, out int value) ||
+            value != n || !counts.TryUpdate(0, -n) || StoredInventory.Counts[0] != -n ||
+            !counts.Remove(0) || counts.ContainsKey(0) || !flags.Add(0) || flags.Add(0) ||
+            flags.TryReplace(0, -7) || !flags.Contains(0) || !flags.TryReplace(0, int.MinValue) ||
+            !StoredInventory.Flags.Contains(int.MinValue) || !flags.Remove(int.MinValue) || flags.Remove(0))
+        {
+            return false;
+        }
+        return MatchesState(StoredInventory, n, GameEntry.Revision == 1);
+    }
+
+    private bool CheckNestedPage(int n)
+    {
+        var page = CatalogPageLive;
+        var entries = page.Entries;
+        var indexed = page.Indexed;
+        var first = entries.At(0).Ids;
+        var selected = indexed.At(-7).Ids;
+        if (first[0] != 200 + n || selected[0] != 300 + n || CatalogByIdLive.At(-7).Ids[0] != 400 + n ||
+            CatalogByTierLive.At(ELootTier.Rare).Ids[0] != 500 + n || BackpackLive.At(0).Ids[0] != n)
+        {
+            return false;
+        }
+        for (int i = 0; i < 32; i++)
+        {
+            entries.Add(MakeStack(i));
+            if (!indexed.TryAdd(i, MakeStack(-i)))
+            {
+                return false;
+            }
+        }
+        first.Add(1234);
+        selected.Set(1, 5678);
+        var snapshot = CatalogPage;
+        if (snapshot.Entries.Length != 34 || snapshot.Indexed.Count != 34 ||
+            snapshot.Entries[0].Ids[3] != 1234 || snapshot.Indexed[-7].Ids[1] != 5678 ||
+            !MatchesStack(snapshot.Entries[1], -n) || !MatchesStack(snapshot.Indexed[42], -300 - n) ||
+            !entries.TrySet(0, MakeStack(n)) || first[0] != n || first.Count != 3 ||
+            !indexed.TryUpdate(-7, MakeStack(-n)) || selected[0] != -n ||
+            !RejectInvalidElement(() => indexed.Set(-7, MakeStack(n) with { Weight = float.NaN })) ||
+            !MatchesStack(indexed[-7], -n))
+        {
+            return false;
+        }
+
+        var tail = entries.At(entries.Count - 1).Ids;
+        if (!entries.RemoveAt(0) || first[0] != -n || !RejectMissingPath(() => tail.Add(1)) ||
+            !indexed.Remove(-7) || !RejectMissingPath(() => selected.Set(0, 1)) ||
+            !RejectMissingPath(() => { _ = selected.Count; }) || indexed.ContainsKey(-7) ||
+            !indexed.TryAdd(-7, MakeStack(n)) || selected[0] != n || !MatchesStack(entries[32], 31))
+        {
+            return false;
+        }
+        CatalogPage = new FLootPage { Entries = [MakeStack(101)], Indexed = new() { [-7] = MakeStack(102) } };
+        return first[0] == 101 && selected[0] == 102 && !selected.TryGet(3, out _) &&
+            selected.TrySet(0, 103) && CatalogPage.Indexed[-7].Ids[0] == 103 && first[0] == 101;
+    }
+
+)CS");
     const TCHAR* LiveChecks = TEXT(R"CS(    private static bool RejectInvalidElement(Action write)
     {
         try
@@ -208,6 +313,8 @@ inline bool ExtendSource(FString& Source)
 
     private int CheckLiveElements(int n)
     {
+        var inventory = StoredInventory;
+        var page = CatalogPage;
         var items = CatalogById;
         var scores = CatalogScores;
         var tiers = CatalogByTier;
@@ -220,6 +327,14 @@ inline bool ExtendSource(FString& Source)
         var links = CatalogLinks;
         try
         {
+            if (!CheckNestedInventory(n))
+            {
+                return -6;
+            }
+            if (!CheckNestedPage(n))
+            {
+                return -7;
+            }
             if (!CheckLiveMaps(n))
             {
                 return -2;
@@ -236,6 +351,8 @@ inline bool ExtendSource(FString& Source)
         }
         finally
         {
+            StoredInventory = inventory;
+            CatalogPage = page;
             CatalogById = items;
             CatalogScores = scores;
             CatalogByTier = tiers;
@@ -399,7 +516,7 @@ public struct FLootPage
     }
 
     private void ActivatePickup())CS");
-    const FString Methods = FString(LiveChecks) + Members;
+    const FString Methods = FString(NestedChecks) + LiveChecks + Members;
     return Source.ReplaceInline(TEXT("[UClass]"), Declaration, ESearchCase::CaseSensitive) == 1 &&
            Source.ReplaceInline(TEXT("    private void ActivatePickup()"), *Methods, ESearchCase::CaseSensitive) == 1;
 }
