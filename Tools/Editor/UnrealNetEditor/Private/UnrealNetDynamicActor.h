@@ -1,30 +1,32 @@
 #pragma once
 
-#include "OrbitManagedActor.h"
-#include "UnrealNetDynamicActor.generated.h"
+#include "CoreMinimal.h"
 
+class UBlueprint;
 struct FUnrealNetClassSpec;
 
-UCLASS(Abstract, Blueprintable, BlueprintType)
-class AUnrealNetDynamicActor : public AOrbitManagedActor
+namespace UnrealNetAssets
 {
-    GENERATED_BODY()
+FString ParentPath(const FUnrealNetClassSpec& Spec);
+FString ChildPath(const FUnrealNetClassSpec& Spec);
+FString DescriptionPath(const FUnrealNetClassSpec& Spec);
+bool Exists(const FString& Package);
+UBlueprint* OpenParent(const FUnrealNetClassSpec& Saved, FString& Error);
+UBlueprint* Create(const FString& Package, UClass* Parent, FString& Error);
+}
 
+// A failed compile or DLL promotion must not leave a newer parent asset on disk.
+class FUnrealNetAssetWrites
+{
   public:
-    void Configure(const FUnrealNetClassSpec& Spec);
-
-  protected:
-    virtual void PostInitializeComponents() override;
-    virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const override;
-    virtual int32 WriteScriptValue(int32 Slot, uint32 Bits) override;
+    ~FUnrealNetAssetWrites();
+    bool Prepare(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, FString& Error);
+    bool Save(UBlueprint* Blueprint, const FUnrealNetClassSpec* Spec, FString& Error);
+    void Commit();
 
   private:
-    UPROPERTY()
-    FString ManagedClassName;
-
-    UPROPERTY()
-    uint64 ManagedSchema = 0;
-
-    UPROPERTY()
-    TArray<FName> ManagedPropertySlots;
+    bool Snapshot(const FString& Path, FString& Error);
+    TMap<FString, TArray<uint8>> Originals;
+    TArray<FString> NewFiles;
+    TArray<TWeakObjectPtr<UPackage>> CleanPackages;
 };

@@ -37,3 +37,32 @@ class ORBITBRIDGE_API AOrbitManagedActor : public AActor
     UPROPERTY()
     TObjectPtr<UOrbitScriptComponent> ScriptBridge;
 };
+
+UCLASS(Abstract, Blueprintable, BlueprintType)
+class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
+{
+    GENERATED_BODY()
+
+  public:
+    void ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots);
+    const FString& GetManagedName() const;
+    uint64 GetManagedSchema() const;
+
+  protected:
+    virtual void PostInitializeComponents() override;
+    virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const override;
+    virtual int32 WriteScriptValue(int32 Slot, uint32 Bits) override;
+
+  private:
+    const AOrbitBlueprintActor* FindScriptDefaults() const;
+    const FProperty* FindScriptProperty(int32 Slot) const;
+
+    UPROPERTY()
+    FString ManagedClassName;
+
+    UPROPERTY()
+    uint64 ManagedSchema = 0;
+
+    UPROPERTY()
+    TArray<FName> ManagedPropertySlots;
+};

@@ -132,21 +132,33 @@ void CreateActorFile()
         FUnrealNetActions::Start(TEXT("actor"), Name->GetText().ToString().TrimStartAndEnd());
 }
 
-void PreviewActor()
+void ChooseActor(bool bPersist)
 {
     TSharedRef<SEditableTextBox> Name = SNew(SEditableTextBox).HintText(LOCTEXT("PreviewHint", "例如 AMyPickup"));
-    TSharedRef<SCustomDialog> Dialog = SNew(SCustomDialog)
-        .Title(LOCTEXT("PreviewTitle", "预览动态 C# Actor（临时实例，不保存到地图）"))
-        .Content()[SNew(SBox).WidthOverride(420)[Name]]
-        .Buttons({
-            SCustomDialog::FButton(LOCTEXT("Preview", "预览")).SetPrimary(true).SetButtonRole(SCustomDialog::EButtonRole::Confirm),
-            SCustomDialog::FButton(LOCTEXT("Cancel", "取消")).SetButtonRole(SCustomDialog::EButtonRole::Cancel)
-        });
+    TSharedRef<SCustomDialog> Dialog =
+        SNew(SCustomDialog)
+            .Title(bPersist ? LOCTEXT("PersistTitle", "输入 C# Actor 类名，在 /Game/UnrealNet 创建父蓝图和子蓝图")
+                            : LOCTEXT("PreviewTitle", "预览动态 C# Actor（临时实例，不保存到地图）"))
+            .Content()[SNew(SBox).WidthOverride(420)[Name]]
+            .Buttons(
+                {SCustomDialog::FButton(bPersist ? LOCTEXT("PersistButton", "创建蓝图") : LOCTEXT("Preview", "预览"))
+                     .SetPrimary(true)
+                     .SetButtonRole(SCustomDialog::EButtonRole::Confirm),
+                 SCustomDialog::FButton(LOCTEXT("Cancel", "取消")).SetButtonRole(SCustomDialog::EButtonRole::Cancel)});
     Dialog->SetGetWidgetToFocusOnActivate(FGetFocusWidget::CreateLambda([Name]() -> TSharedPtr<SWidget> { return Name; }));
     if (Dialog->ShowModal() == 0 && CanCompile())
     {
         FString Error;
-        if (!FUnrealNetReflection::Preview(Name->GetText().ToString().TrimStartAndEnd(), Error))
+        const FString ActorName = Name->GetText().ToString().TrimStartAndEnd();
+        if (bPersist)
+        {
+            if (!FUnrealNetReflection::Persist(ActorName, Error))
+                Finish(false, FText::FromString(Error));
+            else
+                Finish(true, FText::Format(LOCTEXT("Persisted", "已保存蓝图，请将 /Game/UnrealNet/BP_{0} 拖入关卡。"),
+                                           FText::FromString(ActorName.RightChop(1))));
+        }
+        else if (!FUnrealNetReflection::Preview(ActorName, Error))
             Finish(false, FText::FromString(Error));
     }
 }
@@ -278,9 +290,15 @@ class FUnrealNetEditorModule final : public IModuleInterface
         Section.AddMenuEntry(TEXT("UnrealNet.CreateActor"), LOCTEXT("NewActor", "创建 C# Actor…"),
             LOCTEXT("NewTip", "创建 C# 脚本并在当前编辑器注册类型。"), FSlateIcon(),
             FUIAction(FExecuteAction::CreateStatic(&CreateActorFile), FCanExecuteAction::CreateStatic(&CanCompile)));
-        Section.AddMenuEntry(TEXT("UnrealNet.Preview"), LOCTEXT("ShowPreview", "预览动态 C# Actor…"),
-            LOCTEXT("ShowPreviewTip", "在当前关卡放一个临时实例，停止播放后可更新属性。实例不会保存到地图。"), FSlateIcon(),
-            FUIAction(FExecuteAction::CreateStatic(&PreviewActor), FCanExecuteAction::CreateStatic(&CanCompile)));
+        Section.AddMenuEntry(
+            TEXT("UnrealNet.Preview"), LOCTEXT("ShowPreview", "预览动态 C# Actor…"),
+            LOCTEXT("ShowPreviewTip", "在当前关卡放一个临时实例，停止播放后可更新属性。实例不会保存到地图。"),
+            FSlateIcon(),
+            FUIAction(FExecuteAction::CreateStatic(&ChooseActor, false), FCanExecuteAction::CreateStatic(&CanCompile)));
+        Section.AddMenuEntry(
+            TEXT("UnrealNet.Persist"), LOCTEXT("Persist", "创建 C# 派生蓝图…"),
+            LOCTEXT("PersistTip", "生成可保存的 C# 父蓝图和可编辑的子蓝图。已有的子蓝图不会被覆盖。"), FSlateIcon(),
+            FUIAction(FExecuteAction::CreateStatic(&ChooseActor, true), FCanExecuteAction::CreateStatic(&CanCompile)));
         Section.AddMenuEntry(TEXT("UnrealNet.OpenProject"), LOCTEXT("Open", "打开 C# 项目"),
             LOCTEXT("OpenTip", "用默认 IDE 打开游戏的 .csproj。"), FSlateIcon(),
             FUIAction(FExecuteAction::CreateStatic(&OpenProject)));

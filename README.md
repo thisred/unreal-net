@@ -21,6 +21,7 @@
 |---|---|
 | 创建 C# Actor… | 停止播放后输入 `AMyPickup`，工具会创建 `Managed/AMyPickup.cs`，编译并注册类型 |
 | 预览动态 C# Actor… | 输入 `AMyPickup`，在当前非分区关卡的原点生成并选中一个临时实例 |
+| 创建 C# 派生蓝图… | 输入已经编译的 `AMyPickup`，生成可保存的父蓝图和一份可编辑的 `BP_MyPickup` |
 | 打开 C# 项目 | 用系统关联的 IDE 打开游戏的 `.csproj` |
 | 编译 C# | 停止播放后编译 V1，立即更新动态属性，下次播放运行新版行为 |
 | 热更新 C# | 播放中保存代码并编译 V2，在当前世界替换业务 DLL |
@@ -49,9 +50,31 @@ public partial int StackCount { get; set; }
 | 已经由原生头生成的简单 Actor | 若当前关卡没有放置该原生类实例，可以用「编译 C#」更新，`SpawnActor<T>` 在 PIE 中优先使用动态类 |
 | 带反射函数、重写原生伤害、复杂属性的 Actor，组件、枚举、类型删除或改名、绑定范围变化 | 关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`，重新生成原生声明 |
 
-临时预览对象只用于非分区关卡，不保存到地图。要持久化放置、派生蓝图或打包，先把类型生成到原生模块，再按去掉 A 前缀的名字查找。运行 `prepare` 会刷新编辑器基线，移动 SDK 或升级插件后也需要执行一次。Shipping 始终由 `build` 生成静态反射声明。
+升级插件或移动 SDK 后先关闭编辑器，重新运行一次 `prepare`。之后可以直接双击 `.uproject`。运行 `prepare` 会刷新原生声明和编辑器基线。
 
-**自动验证**　运行 [Test-Editor.ps1](Test-Editor.ps1) 会新建隔离工程。查看 `out/Editor-*/Dynamic/index.json` 可核对同一进程内的创建、属性迁移、回滚和两轮 PIE。另两份 `Create` 与 `Reload` 报告验证菜单、跨会话恢复和 C# 生成对象。脚本会检查原生模块及反射头的哈希保持不变。
+### 保存 C# Actor 并用蓝图扩展
+
+1. 停止 PIE，使用「创建 C# Actor…」创建 `AMyPickup`。已有这个类就直接编译。若关卡中仍有该类型的临时预览实例，先记下需要保留的值再移除预览。预览对象不会自动转成关卡对象。
+2. 选择 **工具 → C# · Unreal .NET → 创建 C# 派生蓝图…**，输入 `AMyPickup`。在内容浏览器中打开 `Content/UnrealNet/BP_MyPickup`，添加网格、组件或蓝图变量，设置继承的 `ActivationCount` 默认值为 17。编译并保存蓝图。
+3. 把 `BP_MyPickup` 拖进关卡，设置这个实例的 `ActivationCount` 为 37。修改 C# 父类的属性并点「编译 C#」。保存子蓝图和关卡。重新打开关卡时，子蓝图默认值仍为 17，实例仍为 37。播放后 C# 的 `BeginPlay` 会将实例值加到 38。
+
+| 文件 | 谁来修改 |
+|---|---|
+| `Managed/AMyPickup.cs` | 在 C# 中维护属性声明和行为 |
+| `Content/UnrealNet/Generated/CS_MyPickup.uasset` 和同名 `.json` | 插件生成并同步父类及属性描述。保留名称和路径，将两个文件一并纳入版本管理 |
+| `Content/UnrealNet/BP_MyPickup.uasset` | 自己编辑的子蓝图。创建操作会拒绝覆盖现有同名资产 |
+| 关卡 `.umap` | 在 UE 里保存摆放位置和实例覆盖值 |
+
+已放入地图的父子蓝图都通过运行时的 `AOrbitBlueprintActor` 调用 C#。要从 C# 动态生成带美术资源的子类，使用子类路径，并确保烘焙时包含该资产。泛型 `SpawnActor<AMyPickup>` 选择 C# 基类，不能指定某个子蓝图。
+
+```csharp
+var type = world.LoadActorClass("/Game/UnrealNet/BP_MyPickup.BP_MyPickup_C");
+var pickup = world.SpawnActor(type, new FVector(100, 0, 0));
+```
+
+当前已验证 Win64 单人 PIE 和非分区关卡。C# 属性改名或删除后，检查引用旧字段的蓝图节点并重新编译。不要在生成的父蓝图中手写逻辑。打包前会校验父蓝图、配套描述和当前 C# 声明。结构变更需要重新打包，已运行的游戏可以继续热更兼容的行为。
+
+**自动验证**　[测试脚本](Test-Editor.ps1) 会新建隔离工程。运行 `./Test-Editor.ps1` 验证菜单、临时类型、跨会话恢复、蓝图继承和同一进程的属性更新，并检查原生模块和反射头的哈希。查看 `out/Editor-*/SaveMap/index.json` 和 `ReopenMap/index.json` 可核对两个进程的结果。加 `-VerifyShipping` 还会打包并运行该地图，把父子实例的类路径、ID 和计数写入 `Shipping.json`。
 
 ### 单独验证 Win64 Shipping
 

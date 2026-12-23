@@ -19,7 +19,7 @@ $files = [ordered]@{
         'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
         'Private/UnrealNetClassSpec.h','Private/UnrealNetDynamicActor.h','Private/UnrealNetDynamicActor.cpp',
         'Private/UnrealNetDynamicClass.h','Private/UnrealNetDynamicClass.cpp','Private/UnrealNetDynamicTest.cpp',
-        'Private/UnrealNetReflection.h','Private/UnrealNetReflection.cpp'
+        'Private/UnrealNetReflection.h','Private/UnrealNetReflection.cpp','Private/UnrealNetPersistenceTest.cpp'
     )
     'Tools/UhtExport' = @('UhtExport.csproj','OrbitExport.cs')
     'Tools/BehaviorGenerator' = @('Orbit.BehaviorGenerator.csproj','BehaviorGenerator.cs','BehaviorGenerator.Calls.cs')

@@ -3,6 +3,7 @@
 #include "Components/SceneComponent.h"
 #include "OrbitActors.h"
 #include "OrbitScriptComponent.h"
+#include "UObject/UnrealType.h"
 
 AOrbitManagedActor::AOrbitManagedActor()
 {
@@ -14,7 +15,8 @@ AOrbitManagedActor::AOrbitManagedActor()
 
 void AOrbitManagedActor::SetScriptType(const TCHAR* ManagedType)
 {
-    ScriptBridge->ScriptType = ManagedType;
+    if (ScriptBridge)
+        ScriptBridge->ScriptType = ManagedType;
 }
 
 int32 AOrbitManagedActor::CallScriptFunction(int32 Index, int32 Value)
@@ -98,4 +100,110 @@ int32 CDECL OrbitNative::CallParentDamage(uint64 ActorKey, uint32 ScriptId, floa
 {
     auto* Actor = Cast<AOrbitManagedActor>(ResolveActor(ActorKey));
     return Actor && Out ? Actor->CallParentDamage(ScriptId, Amount, *Out) : -1;
+}
+
+void AOrbitBlueprintActor::ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots)
+{
+    if (GetClass()->GetSuperClass() == StaticClass())
+    {
+        ManagedClassName = Name;
+        ManagedSchema = Schema;
+        ManagedPropertySlots = Slots;
+        SetScriptType(*Name);
+    }
+    else
+    {
+        SetScriptType(*GetManagedName());
+    }
+}
+
+const AOrbitBlueprintActor* AOrbitBlueprintActor::FindScriptDefaults() const
+{
+    // Child Blueprints can still contain the old descriptor after the generated parent is recompiled.
+    const UClass* Base = StaticClass();
+    for (const UClass* Type = GetClass(); Type && Type != Base; Type = Type->GetSuperClass())
+    {
+        if (Type->GetSuperClass() != Base)
+            continue;
+        if (Type == GetClass() && HasAnyFlags(RF_ClassDefaultObject))
+            return this;
+        // Never force CDO construction while Kismet is reinstancing a class.
+        const auto* Defaults = Cast<AOrbitBlueprintActor>(Type->GetDefaultObject(false));
+        return IsValid(Defaults) ? Defaults : nullptr;
+    }
+    return nullptr;
+}
+
+const FString& AOrbitBlueprintActor::GetManagedName() const
+{
+    static const FString Empty;
+    const auto* Defaults = FindScriptDefaults();
+    return Defaults ? Defaults->ManagedClassName : Empty;
+}
+
+uint64 AOrbitBlueprintActor::GetManagedSchema() const
+{
+    const auto* Defaults = FindScriptDefaults();
+    return Defaults ? Defaults->ManagedSchema : 0;
+}
+
+void AOrbitBlueprintActor::PostInitializeComponents()
+{
+    Super::PostInitializeComponents();
+    SetScriptType(*GetManagedName());
+}
+
+const FProperty* AOrbitBlueprintActor::FindScriptProperty(int32 Slot) const
+{
+    const auto* Defaults = FindScriptDefaults();
+    if (!Defaults || !Defaults->ManagedPropertySlots.IsValidIndex(Slot))
+        return nullptr;
+    // Resolve on the declaring class every time. Reinstancing can replace the FProperty objects.
+    return FindFProperty<FProperty>(Defaults->GetClass(), Defaults->ManagedPropertySlots[Slot],
+                                    EFieldIterationFlags::None);
+}
+
+int32 AOrbitBlueprintActor::ReadScriptValue(int32 Slot, uint64& Out) const
+{
+    Out = 0;
+    if (Slot == -1)
+    {
+        Out = GetManagedSchema();
+        return Out ? 0 : -2;
+    }
+    const FProperty* Property = FindScriptProperty(Slot);
+    if (const auto* Int = CastField<FIntProperty>(Property))
+        Out = static_cast<uint32>(Int->GetPropertyValue_InContainer(this));
+    else if (const auto* Bool = CastField<FBoolProperty>(Property))
+        Out = Bool->GetPropertyValue_InContainer(this) ? 1u : 0u;
+    else if (const auto* Float = CastField<FFloatProperty>(Property))
+    {
+        const float Value = Float->GetPropertyValue_InContainer(this);
+        uint32 Bits;
+        FMemory::Memcpy(&Bits, &Value, sizeof(Bits));
+        Out = Bits;
+    }
+    else
+        return -2;
+    return 0;
+}
+
+int32 AOrbitBlueprintActor::WriteScriptValue(int32 Slot, uint32 Bits)
+{
+    const FProperty* Property = FindScriptProperty(Slot);
+    if (!Property || Property->HasAnyPropertyFlags(CPF_BlueprintReadOnly))
+        return -2;
+    if (const auto* Int = CastField<FIntProperty>(Property))
+        Int->SetPropertyValue_InContainer(this, static_cast<int32>(Bits));
+    else if (const auto* Bool = CastField<FBoolProperty>(Property))
+        Bool->SetPropertyValue_InContainer(this, Bits != 0);
+    else if (const auto* Float = CastField<FFloatProperty>(Property))
+    {
+        float Value;
+        FMemory::Memcpy(&Value, &Bits, sizeof(Value));
+        Float->SetPropertyValue_InContainer(this, Value);
+    }
+    else
+        return -2;
+    return 0;
 }

@@ -24,7 +24,17 @@ public partial int StackCount { get; set; }
 
 保存并点「编译 C#」。预览实例应保留 37，新增属性为 12。播放、热更、回退后计数依次为 38、39、40。模板用 `await World.NextFrameAsync()` 在恢复结束后写入属性。也可以用 `world.SpawnActor<AMyPickup>(new FVector(100, 0, 0))` 从 C# 创建实例。错误信息在输出日志的 `LogUnrealNetEditor` 下。
 
-动态更新支持只有 `int`、`float`、`bool` 反射属性的简单 Actor。停止 PIE 后再改变属性。UE 可能重建实例，同名同类型字段保值，改类型或新增使用新默认值，删除或改名丢弃原值。临时预览需要非分区关卡，不保存到地图。反射函数、复杂属性、类型删除、持久化放置或蓝图派生需要重建原生模块，此时关闭编辑器，双击项目内的 `out/OpenEditor.lnk`。
+动态更新支持只有 `int`、`float`、`bool` 反射属性的简单 Actor。停止 PIE 后再改变属性。UE 可能重建实例，同名同类型字段保值，改类型或新增使用新默认值，删除或改名丢弃原值。反射函数、复杂属性、类型删除需要重建原生模块，此时关闭编辑器，双击项目内的 `out/OpenEditor.lnk`。
+
+## 把 C# Actor 保存到关卡
+
+停止播放。已创建的临时预览只在非分区关卡中使用，不会保存。先记录需要的值并移除该类型的预览，也可以跳过预览直接从编译好的类创建蓝图。
+
+1. 在 **工具 → C# · Unreal .NET → 创建 C# 派生蓝图…** 输入 `AMyPickup`。
+2. 在内容浏览器中打开 `Content/UnrealNet/BP_MyPickup`。给子蓝图添加组件、蓝图变量，或覆盖继承的默认值，编译并保存。将子蓝图拖入关卡，设置实例值，保存地图。
+3. 改动 C# 属性后点「编译 C#」，再保存子蓝图和关卡。重新打开工程检查实例值。播放中可以继续热更方法体。
+
+请把 `Content/UnrealNet/Generated/CS_MyPickup.uasset` 和同名 `.json`、子蓝图、地图及 C# 源码一起提交。生成的父蓝图由工具维护，手写内容放到子蓝图中。首次安装新版插件需要重新运行一次 `prepare`。
 
 ## 单独验证 Shipping
 

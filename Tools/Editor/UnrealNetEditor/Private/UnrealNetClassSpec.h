@@ -15,4 +15,5 @@ struct FUnrealNetClassSpec
     FString NativeName;
     uint64 Schema = 0;
     TArray<FUnrealNetFieldSpec> Fields;
+    FString Description = {};
 };

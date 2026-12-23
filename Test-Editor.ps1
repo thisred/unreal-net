@@ -1,6 +1,9 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([string] $Engine = 'C:\Program Files\Epic Games\UE_5.7')
+param(
+    [string] $Engine = 'C:\Program Files\Epic Games\UE_5.7',
+    [switch] $VerifyShipping
+)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -10,6 +13,8 @@ $folder = "$PSScriptRoot/out/Editor-$([guid]::NewGuid().ToString('N').Substring(
 $game = "$folder/PlayLab"
 $name = 'ACreatedFromMenu'
 $test = 'UnrealNet.Editor.PlayReload'
+$dynamic = 'UnrealNet.Editor.DynamicActor'
+$persistent = 'UnrealNet.Editor.PersistentActor'
 
 function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestName = $test) {
     $report = "$folder/$Phase"
@@ -27,11 +32,15 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
         throw "Editor test failed. Inspect $log."
     }
     $messages = @($run[0].entries | ForEach-Object { $_.event.message })
-    if ($TestName -eq $test -and $messages -notcontains 'Found all six C# actions in the Tools menu.') {
+    if ($TestName -eq $test -and $messages -notcontains 'Found all seven C# actions in the Tools menu.') {
         throw "The Tools menu was not verified. Inspect $log."
     }
-    if ($TestName -ne $test -and !($messages -match 'PID \d+ verified new and changed C# Actor layouts')) {
+    if ($TestName -eq $dynamic -and !($messages -match 'PID \d+ verified new and changed C# Actor layouts')) {
         throw "The no-restart test did not complete. Inspect $log."
+    }
+    if ($TestName -eq $persistent) {
+        $action = if ($Phase -eq 'SaveMap') { 'saved' } else { 'verified' }
+        if (!($messages -match "PID \d+ $action persistent C# Actor fixture")) { throw "Incomplete $Phase test." }
     }
     $messages | Write-Host
 }
@@ -44,7 +53,7 @@ $files = @("$plugin/Binaries/Win64/UnrealEditor-OrbitBridge.dll","$plugin/Binari
 $native = (Get-FileHash -LiteralPath $files).Hash
 Invoke-EditorTest 'Create' "-UnrealNetCreateActor=$name"
 if (![IO.File]::Exists("$game/Managed/$name.cs")) { throw 'No Actor was created.' }
-Invoke-EditorTest 'Dynamic' '-UnrealNetDynamicFixture' 'UnrealNet.Editor.DynamicActor'
+Invoke-EditorTest 'Dynamic' '-UnrealNetDynamicFixture' $dynamic
 
 # A new schema needs an idle editor to perform the instance migration.
 $entry = "$game/Managed/GameEntry.cs"
@@ -68,5 +77,51 @@ foreach ($command in 'compile','patch') {
     if ((Get-FileHash -LiteralPath $dll).Hash -ne $hash) { throw "The $command failure modified $dll." }
 }
 Invoke-EditorTest 'Reload' @("-UnrealNetTestActor=$name",'-UnrealNetManagedSpawn')
+Invoke-EditorTest 'SaveMap' '-UnrealNetPersistence=Create' $persistent
+$assets = @("$game/Content/UnrealNet/Generated/CS_PersistentPickup.uasset",
+    "$game/Content/UnrealNet/Generated/CS_PersistentPickup.json",
+    "$game/Content/UnrealNet/BP_PersistentPickup.uasset","$game/Content/UnrealNet/Tests/PersistenceMap.umap")
+$before = (Get-FileHash -LiteralPath $assets).Hash
+Invoke-EditorTest 'ReopenMap' '-UnrealNetPersistence=Reload' $persistent
+if (Compare-Object $before (Get-FileHash -LiteralPath $assets).Hash) { throw 'Reopening modified saved assets.' }
 if (Compare-Object $native (Get-FileHash -LiteralPath $files).Hash) { throw 'Native modules or header changed.' }
-Write-Host "PASS: Dynamic classes, property migration and PIE reload without a native rebuild. Reports: $folder"
+Write-Host "PASS: Dynamic classes, saved Blueprint inheritance, property migration and PIE reload without a native rebuild. Reports: $folder"
+
+if ($VerifyShipping) {
+    # Only instrument the disposable test project. Use the saved map as the packaged startup world.
+    $ini = "$game/Config/DefaultEngine.ini"
+    $source = "$game/Managed/APersistentPickup.cs"
+    $map = '/Game/UnrealNet/Tests/PersistenceMap'
+    $settings = [IO.File]::ReadAllText($ini).Replace('GameDefaultMap=/Engine/Maps/Entry',"GameDefaultMap=$map")
+    [IO.File]::WriteAllText($ini,$settings)
+    $body = @'
+ActivationCount++;
+        var csv = Path.Combine(Path.GetDirectoryName(typeof(ActorWorld).Assembly.Location)!, "..", "Persistence.csv");
+        File.AppendAllText(csv, $"{Environment.ProcessId},{GameEntry.Revision},{Id},{GetClassPath()},{ActivationCount},{StackCount}\n");
+'@
+    [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('ActivationCount++;',$body))
+    & $cli build $game -Engine $Engine
+    & $cli verify $game
+    $trace = "$game/out/Package/Windows/PlayLab/Binaries/Win64/Persistence.csv"
+    $report = Get-Content -LiteralPath "$game/out/Verify.json" -Raw | ConvertFrom-Json
+    $processId = $report.Steps[0].ProcessId
+    $rows = @(Import-Csv -LiteralPath $trace -Header Process,Version,Actor,Class,Activations,Stack |
+        Where-Object Process -EQ $processId)
+    $expected = @{
+        '/Game/UnrealNet/Generated/CS_PersistentPickup.CS_PersistentPickup_C' = '12,13,14'
+        '/Game/UnrealNet/BP_PersistentPickup.BP_PersistentPickup_C' = '38,39,40'
+    }
+    if ($rows.Count -ne 6 -or @($rows.Actor | Sort-Object -Unique).Count -ne 2) {
+        throw "Unexpected number of callbacks or Actors. Inspect $trace."
+    }
+    foreach ($path in $expected.Keys) {
+        $events = @($rows | Where-Object Class -CEQ $path)
+        if ($events.Count -ne 3 -or @($events.Actor | Sort-Object -Unique).Count -ne 1 -or
+            ($events.Version -join ',') -ne '1,2,1' -or ($events.Stack -join ',') -ne '12,12,12' -or
+            ($events.Activations -join ',') -ne $expected[$path]) {
+            throw "Unexpected packaged behavior for $path. Inspect $trace."
+        }
+    }
+    $rows | ConvertTo-Json | Set-Content -LiteralPath "$folder/Shipping.json" -Encoding utf8NoBOM
+    Write-Host "PASS: Saved parent and derived Blueprint in Shipping, V1 -> V2 -> V1. $folder/Shipping.json"
+}

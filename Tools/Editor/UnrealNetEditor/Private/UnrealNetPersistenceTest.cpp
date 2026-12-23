@@ -1,0 +1,337 @@
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "UnrealNetActions.h"
+#include "UnrealNetReflection.h"
+
+#include "Editor.h"
+#include "EdGraphSchema_K2.h"
+#include "Engine/Blueprint.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "FileHelpers.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformProcess.h"
+#include "Kismet2/BlueprintEditorUtils.h"
+#include "Kismet2/KismetEditorUtilities.h"
+#include "Misc/App.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/PackageName.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#include "OrbitManagedActor.h"
+#include "Tests/AutomationEditorCommon.h"
+#include "UObject/SavePackage.h"
+#include "UObject/UnrealType.h"
+
+namespace UnrealNetPersistence
+{
+constexpr TCHAR ParentPath[] = TEXT("/Game/UnrealNet/Generated/CS_PersistentPickup");
+constexpr TCHAR ChildPath[] = TEXT("/Game/UnrealNet/BP_PersistentPickup");
+constexpr TCHAR MapPath[] = TEXT("/Game/UnrealNet/Tests/PersistenceMap");
+
+FString LevelFilename()
+{
+    return FPackageName::LongPackageNameToFilename(MapPath, FPackageName::GetMapPackageExtension());
+}
+
+int32 ReadInt(UObject* Object, FName Name)
+{
+    const auto* Field = FindFProperty<FIntProperty>(Object->GetClass(), Name);
+    return Field ? Field->GetPropertyValue_InContainer(Object) : MIN_int32;
+}
+
+struct FPickupPair
+{
+    UClass* Parent = nullptr;
+    UBlueprint* Child = nullptr;
+    AActor* BaseActor = nullptr;
+    AActor* DerivedActor = nullptr;
+
+    bool ResolveTypes()
+    {
+        Parent = FUnrealNetReflection::Find(TEXT("PlayLab.APersistentPickup"));
+        Child = LoadObject<UBlueprint>(nullptr, TEXT("/Game/UnrealNet/BP_PersistentPickup.BP_PersistentPickup"));
+        return IsValid(Parent) && Parent->IsChildOf(AOrbitManagedActor::StaticClass()) &&
+               Parent->GetOutermost()->GetName() == ParentPath && IsValid(Child) && Child->GeneratedClass &&
+               Child->ParentClass == Parent && Child->GeneratedClass->GetSuperClass() == Parent;
+    }
+
+    bool ResolveActors(UWorld* World)
+    {
+        if (!World || !ResolveTypes())
+            return false;
+        for (TActorIterator<AActor> It(World, Parent); It; ++It)
+        {
+            if (It->GetClass() == Parent && !BaseActor)
+                BaseActor = *It;
+            else if (It->GetClass() == Child->GeneratedClass && !DerivedActor)
+                DerivedActor = *It;
+            else
+                return false;
+        }
+        return BaseActor && DerivedActor;
+    }
+};
+
+class FCheckPersistence final : public IAutomationLatentCommand
+{
+    enum class EStage
+    {
+        Create,
+        Compile,
+        Reload,
+        BeginPlay,
+        Patch,
+        Restore,
+        End
+    };
+
+    FAutomationTestBase& Test;
+    FString Source;
+    EStage Stage;
+    TWeakObjectPtr<AActor> PlayingBase;
+    TWeakObjectPtr<AActor> PlayingChild;
+    double Deadline = FPlatformTime::Seconds() + 90.0;
+
+    bool Advance(EStage Next)
+    {
+        Stage = Next;
+        Deadline = FPlatformTime::Seconds() + 90.0;
+        return false;
+    }
+
+    bool Fail(const FString& Reason)
+    {
+        Test.AddError(FString::Printf(TEXT("Persistence stage %d: %s"), static_cast<int32>(Stage), *Reason));
+        if (GEditor->IsPlaySessionInProgress())
+            FEndPlayMapCommand().Update();
+        return true;
+    }
+
+    bool CreateAssets(UWorld* World)
+    {
+        FString Error;
+        if (!World || !FUnrealNetReflection::Persist(TEXT("APersistentPickup"), Error))
+            return Fail(Error);
+        FPickupPair Pair;
+        if (!Pair.ResolveTypes())
+            return Fail(TEXT("Expected persisted C# parent and its derived Blueprint."));
+        if (FUnrealNetReflection::Persist(TEXT("APersistentPickup"), Error) || Error.IsEmpty())
+            return Fail(TEXT("Creating the same asset twice should protect the user Blueprint."));
+        FEdGraphPinType Pin;
+        Pin.PinCategory = UEdGraphSchema_K2::PC_Int;
+        if (!FBlueprintEditorUtils::AddMemberVariable(Pair.Child, TEXT("DisplayTier"), Pin, TEXT("9")))
+            return Fail(TEXT("Cannot add a Blueprint-only variable to the child."));
+        FBlueprintEditorUtils::SetBlueprintOnlyEditableFlag(Pair.Child, TEXT("DisplayTier"), false);
+        FKismetEditorUtilities::CompileBlueprint(Pair.Child, EBlueprintCompileOptions::SkipSave);
+        if (!Pair.ResolveTypes() || Pair.Child->Status == BS_Error)
+            return Fail(TEXT("Cannot compile the child variable."));
+        auto* Count = FindFProperty<FIntProperty>(Pair.Parent, TEXT("ActivationCount"));
+        if (!Count)
+            return Fail(TEXT("Missing inherited ActivationCount."));
+        UObject* Defaults = Pair.Child->GeneratedClass->GetDefaultObject();
+        Defaults->Modify();
+        Count->SetPropertyValue_InContainer(Defaults, 17);
+        FBlueprintEditorUtils::MarkBlueprintAsModified(Pair.Child);
+        FKismetEditorUtilities::CompileBlueprint(Pair.Child, EBlueprintCompileOptions::SkipSave);
+        if (!Pair.ResolveTypes() || Pair.Child->Status == BS_Error)
+            return Fail(TEXT("Could not compile the derived Blueprint with its override."));
+        Count = FindFProperty<FIntProperty>(Pair.Parent, TEXT("ActivationCount"));
+        if (!Count)
+            return Fail(TEXT("Lost inherited ActivationCount after the child compile."));
+
+        FActorSpawnParameters Params;
+        Params.bCreateActorPackage = false;
+        Pair.BaseActor = World->SpawnActor<AActor>(Pair.Parent, FVector::ZeroVector, FRotator::ZeroRotator, Params);
+        Pair.DerivedActor =
+            World->SpawnActor<AActor>(Pair.Child->GeneratedClass, FVector(200, 0, 0), FRotator::ZeroRotator, Params);
+        if (!Pair.BaseActor || !Pair.DerivedActor || ReadInt(Pair.BaseActor, TEXT("ActivationCount")) != 0 ||
+            ReadInt(Pair.DerivedActor, TEXT("ActivationCount")) != 17)
+            return Fail(TEXT("Spawned Actors did not inherit the parent and child defaults 0/17."));
+        Count->SetPropertyValue_InContainer(Pair.BaseActor, 11);
+        Count->SetPropertyValue_InContainer(Pair.DerivedActor, 37);
+        auto* Tier = FindFProperty<FIntProperty>(Pair.DerivedActor->GetClass(), TEXT("DisplayTier"));
+        if (!Tier || Tier->GetPropertyValue_InContainer(Pair.DerivedActor) != 9)
+            return Fail(TEXT("Missing child variable or default."));
+        Tier->SetPropertyValue_InContainer(Pair.DerivedActor, 42);
+        World->MarkPackageDirty();
+
+        FString Code;
+        const TCHAR* Begin = TEXT("    public override void BeginPlay()");
+        const FString Replacement = FString(TEXT("    [UProperty(12, BlueprintReadWrite = true)]\n")) +
+                                    TEXT("    public partial int StackCount { get; set; }\n\n") + Begin;
+        if (!FFileHelper::LoadFileToString(Code, *Source) || !Code.Contains(TEXT("class APersistentPickup : AActor")) ||
+            Code.ReplaceInline(Begin, *Replacement, ESearchCase::CaseSensitive) != 1 ||
+            !FFileHelper::SaveStringToFile(Code, *Source, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+            return Fail(TEXT("Could not add StackCount to the generated C# Actor."));
+        return FUnrealNetActions::Start(TEXT("compile")) ? Advance(EStage::Compile)
+                                                         : Fail(TEXT("Could not start C# compilation."));
+    }
+
+    bool VerifyMap(UWorld* World)
+    {
+        FPickupPair Pair;
+        if (!Pair.ResolveActors(World))
+            return Fail(TEXT("Missing class, mismatched inheritance or missing/duplicate level Actors."));
+        UObject* Objects[] = {Pair.Parent->GetDefaultObject(), Pair.Child->GeneratedClass->GetDefaultObject(),
+                              Pair.BaseActor, Pair.DerivedActor};
+        const int32 Expected[] = {0, 17, 11, 37};
+        for (SIZE_T Index = 0; Index < UE_ARRAY_COUNT(Objects); ++Index)
+        {
+            UObject* Object = Objects[Index];
+            const int32 Count = ReadInt(Object, TEXT("ActivationCount"));
+            const int32 Stack = ReadInt(Object, TEXT("StackCount"));
+            if (Count != Expected[Index] || Stack != 12 || Object->HasAnyFlags(RF_Transient))
+                return Fail(FString::Printf(TEXT("%s expected %d/12, observed %d/%d transient=%d"),
+                                            *Object->GetPathName(), Expected[Index], Count, Stack,
+                                            Object->HasAnyFlags(RF_Transient)));
+        }
+        if (ReadInt(Objects[1], TEXT("DisplayTier")) != 9 || ReadInt(Objects[3], TEXT("DisplayTier")) != 42 ||
+            Pair.Parent->FindPropertyByName(TEXT("DisplayTier")))
+            return Fail(FString::Printf(TEXT("DisplayTier expected 9/42 on child only, observed %d/%d, parent=%d"),
+                                        ReadInt(Objects[1], TEXT("DisplayTier")),
+                                        ReadInt(Objects[3], TEXT("DisplayTier")),
+                                        Pair.Parent->FindPropertyByName(TEXT("DisplayTier")) != nullptr));
+        Test.AddInfo(TEXT(
+            "Persistent parent/child defaults 0/17, level instances 11/37, StackCount=12, child DisplayTier=9/42."));
+        if (Stage == EStage::Reload)
+        {
+            FStartPIECommand(false).Update();
+            return Advance(EStage::BeginPlay);
+        }
+
+        FSavePackageArgs Args;
+        Args.TopLevelFlags = RF_Public | RF_Standalone;
+        const FString File =
+            FPackageName::LongPackageNameToFilename(ChildPath, FPackageName::GetAssetPackageExtension());
+        if (!UPackage::SavePackage(Pair.Child->GetOutermost(), Pair.Child, *File, Args) ||
+            !IFileManager::Get().MakeDirectory(*FPaths::GetPath(LevelFilename()), true) ||
+            !UEditorLoadingAndSavingUtils::SaveMap(World, MapPath) || !FPackageName::DoesPackageExist(ParentPath) ||
+            !FPaths::FileExists(LevelFilename()))
+            return Fail(TEXT("Failed to save the persistence fixture."));
+        Test.AddInfo(FString::Printf(TEXT("PID %u saved persistent C# Actor fixture."),
+                                     FPlatformProcess::GetCurrentProcessId()));
+        return true;
+    }
+
+    bool CheckPlay()
+    {
+        UWorld* World = GEditor->PlayWorld;
+        if (!World || World->WorldType != EWorldType::PIE || !World->HasBegunPlay())
+            return false;
+        FPickupPair Pair;
+        if (!Pair.ResolveActors(World))
+            return Fail(TEXT("Expected both saved Actors in PIE."));
+        if (Stage == EStage::BeginPlay)
+        {
+            PlayingBase = Pair.BaseActor;
+            PlayingChild = Pair.DerivedActor;
+        }
+        if (Pair.BaseActor != PlayingBase.Get() || Pair.DerivedActor != PlayingChild.Get())
+            return Fail(TEXT("Reload replaced a saved Actor in PIE."));
+
+        const int32 Step = Stage == EStage::BeginPlay ? 1 : Stage == EStage::Patch ? 2 : 3;
+        const int32 Base = ReadInt(Pair.BaseActor, TEXT("ActivationCount"));
+        const int32 Child = ReadInt(Pair.DerivedActor, TEXT("ActivationCount"));
+        if (Step > 1 && Base == 10 + Step && Child == 36 + Step)
+            return false;
+        if (Base != 11 + Step || Child != 37 + Step || ReadInt(Pair.BaseActor, TEXT("StackCount")) != 12 ||
+            ReadInt(Pair.DerivedActor, TEXT("StackCount")) != 12 ||
+            ReadInt(Pair.DerivedActor, TEXT("DisplayTier")) != 42)
+            return Fail(FString::Printf(TEXT("PIE expected counts %d/%d, got %d/%d. StackCount must stay 12."),
+                                        11 + Step, 37 + Step, Base, Child));
+        Test.AddInfo(FString::Printf(TEXT("PIE persistent Actors %u/%u ActivationCount=%d/%d StackCount=12."),
+                                     Pair.BaseActor->GetUniqueID(), Pair.DerivedActor->GetUniqueID(), Base, Child));
+        if (Stage == EStage::BeginPlay)
+            return FUnrealNetActions::Start(TEXT("patch")) ? Advance(EStage::Patch) : Fail(TEXT("Patch failed."));
+        if (Stage == EStage::Patch)
+            return FUnrealNetActions::Start(TEXT("restore")) ? Advance(EStage::Restore) : Fail(TEXT("Restore failed."));
+        FEndPlayMapCommand().Update();
+        return Advance(EStage::End);
+    }
+
+  public:
+    FCheckPersistence(FAutomationTestBase& InTest, FString InSource, bool bCreate)
+        : Test(InTest), Source(MoveTemp(InSource)), Stage(bCreate ? EStage::Create : EStage::Reload)
+    {
+    }
+
+    bool Update() override
+    {
+        if (FPlatformTime::Seconds() >= Deadline)
+            return Fail(TEXT("Timed out."));
+        if (FUnrealNetActions::IsBusy())
+            return false;
+        if (Stage != EStage::Reload && Stage != EStage::BeginPlay && !FUnrealNetActions::Succeeded())
+            return Fail(TEXT("C# editor action failed. Check LogUnrealNetEditor."));
+        if (Stage == EStage::Create)
+            return CreateAssets(GEditor->GetEditorWorldContext().World());
+        if (Stage == EStage::Compile)
+            return VerifyMap(GEditor->GetEditorWorldContext().World());
+        if (Stage == EStage::Reload)
+        {
+            UWorld* World = UEditorLoadingAndSavingUtils::LoadMap(LevelFilename());
+            if (!World || World->GetOutermost()->GetName() != MapPath)
+                return Fail(TEXT("Could not reopen the saved map."));
+            return VerifyMap(World);
+        }
+        if (Stage == EStage::End)
+        {
+            if (GEditor->IsPlaySessionInProgress() || GEditor->PlayWorld)
+                return false;
+            Test.AddInfo(FString::Printf(TEXT("PID %u verified persistent C# Actor fixture."),
+                                         FPlatformProcess::GetCurrentProcessId()));
+            return true;
+        }
+        return CheckPlay();
+    }
+};
+} // namespace UnrealNetPersistence
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUnrealNetPersistentActorTest, "UnrealNet.Editor.PersistentActor",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FUnrealNetPersistentActorTest::RunTest(const FString&)
+{
+    using namespace UnrealNetPersistence;
+    FString Mode;
+    if (!FParse::Value(FCommandLine::Get(), TEXT("UnrealNetPersistence="), Mode))
+    {
+        AddInfo(TEXT("Skipped. Supply -UnrealNetPersistence=Create or Reload on a disposable PlayLab project."));
+        return true;
+    }
+    const bool bCreate = Mode == TEXT("Create");
+    FString Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
+    const FString Source = Folder / TEXT("Managed/APersistentPickup.cs");
+    TArray<UPackage*> Dirty;
+    FEditorFileUtils::GetDirtyWorldPackages(Dirty);
+    if ((!bCreate && Mode != TEXT("Reload")) || !Folder.Contains(TEXT("/out/")) ||
+        FCString::Strcmp(FApp::GetProjectName(), TEXT("PlayLab")) != 0 || !GEditor ||
+        GEditor->IsPlaySessionInProgress() || FUnrealNetActions::IsBusy() || !Dirty.IsEmpty())
+    {
+        AddError(TEXT("Use a clean temporary out/.../PlayLab editor and Create or Reload."));
+        return false;
+    }
+    if (bCreate)
+    {
+        if (FPaths::FileExists(Source) || FPackageName::DoesPackageExist(ParentPath) ||
+            FPackageName::DoesPackageExist(ChildPath) || FPaths::FileExists(LevelFilename()) ||
+            !FAutomationEditorCommonUtils::CreateNewMap() ||
+            GEditor->GetEditorWorldContext().World()->IsPartitionedWorld())
+        {
+            AddError(TEXT("Expected unused fixture paths and a non-partitioned map."));
+            return false;
+        }
+        if (!FUnrealNetActions::Start(TEXT("actor"), TEXT("APersistentPickup")))
+        {
+            AddError(TEXT("Failed to create APersistentPickup."));
+            return false;
+        }
+    }
+    AddCommand(new FCheckPersistence(*this, Source, bCreate));
+    return true;
+}
+
+#endif

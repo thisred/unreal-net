@@ -13,7 +13,7 @@ function New-UnrealNetActor([string] $ActorName) {
     $reflected = $ActorName.Substring(1)
     $native = @('Actor','Object','Class','World','Level','Pawn','Character','Controller','PlayerController','AIController',
         'PlayerState','GameMode','GameModeBase','GameState','GameStateBase','GameInstance','HUD','CameraActor','TargetPoint',
-        'ActorComponent','SceneComponent','OrbitManagedActor','OrbitScriptComponent','OrbitWorldSubsystem')
+        'ActorComponent','SceneComponent','OrbitManagedActor','OrbitBlueprintActor','OrbitScriptComponent','OrbitWorldSubsystem')
     $surface = "$root/Intermediate/Bindings/surface.json"
     if (Test-Path -LiteralPath $surface -PathType Leaf) {
         $native += (Get-Content -LiteralPath $surface -Raw | ConvertFrom-Json).components |

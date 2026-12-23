@@ -8,6 +8,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "OrbitBridge.h"
+#include "OrbitManagedActor.h"
 #include "Serialization/JsonSerializer.h"
 #include "UnrealNetClassSpec.h"
 #include "UnrealNetDynamicActor.h"
@@ -78,8 +79,8 @@ bool ReadLayouts(const FString& Path, FLayoutMap& Layouts, FString& Error)
             }
             Member.Name = FName(*Name);
             if (Member.Name.IsNone() || FieldNames.Contains(Member.Name) ||
-                AUnrealNetDynamicActor::StaticClass()->FindPropertyByName(Member.Name) ||
-                AUnrealNetDynamicActor::StaticClass()->FindFunctionByName(Member.Name))
+                AOrbitBlueprintActor::StaticClass()->FindPropertyByName(Member.Name) ||
+                AOrbitBlueprintActor::StaticClass()->FindFunctionByName(Member.Name))
             {
                 Error = FString::Printf(TEXT("Conflicting field %s.%s"), *Spec.ManagedName, *Name);
                 return false;
@@ -87,6 +88,9 @@ bool ReadLayouts(const FString& Path, FLayoutMap& Layouts, FString& Error)
             FieldNames.Add(Member.Name);
             Spec.Fields.Add(MoveTemp(Member));
         }
+        FString ActorJson;
+        FJsonSerializer::Serialize(Item.ToSharedRef(), TJsonWriterFactory<>::Create(&ActorJson));
+        Spec.Description = TEXT("{\"actors\":[") + ActorJson + TEXT("]}");
         const FString Key = Spec.ManagedName;
         Layouts.Add(Key, MoveTemp(Spec));
     }
@@ -130,7 +134,34 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
     return true;
 }
 
-bool ApplyLayouts(const FLayoutMap& Proposed, TSet<FString>& Created, FString& Error)
+bool LoadParents(const FLayoutMap& Proposed, FString& Error)
+{
+    for (const auto& Pair : Proposed)
+    {
+        const FString Json = UnrealNetAssets::DescriptionPath(Pair.Value);
+        if (!FPaths::FileExists(Json))
+            continue;
+        FLayoutMap Saved;
+        if (!ReadLayouts(Json, Saved, Error))
+            return false;
+        const auto* Old = Saved.Find(Pair.Key);
+        if (!Old || Saved.Num() != 1 || Old->NativeName != Pair.Value.NativeName)
+        {
+            Error = TEXT("Conflicting generated C# description: ") + Json;
+            return false;
+        }
+        UBlueprint* Asset = UnrealNetAssets::OpenParent(*Old, Error);
+        if (!Asset)
+            return false;
+        auto Dynamic = MakeUnique<FUnrealNetDynamicClass>();
+        Dynamic->Attach(Asset, *Old);
+        DynamicClasses.Add(Pair.Key, MoveTemp(Dynamic));
+        ActiveLayouts.Add(Pair.Key, *Old);
+    }
+    return true;
+}
+
+bool ApplyLayouts(const FLayoutMap& Proposed, TSet<FString>& Created, FUnrealNetAssetWrites& Writes, FString& Error)
 {
     for (const auto& Pair : Proposed)
     {
@@ -143,7 +174,11 @@ bool ApplyLayouts(const FLayoutMap& Proposed, TSet<FString>& Created, FString& E
             Created.Add(Pair.Key);
             Dynamic = MakeUnique<FUnrealNetDynamicClass>();
         }
-        if (!Dynamic->Update(Pair.Value, Error))
+        UBlueprint* Asset = Dynamic->GetBlueprint();
+        const bool bPersistent = Asset && Asset->GetOutermost() != GetTransientPackage();
+        if (bPersistent && !Writes.Prepare(Asset, Pair.Value, Error))
+            return false;
+        if (!Dynamic->Update(Pair.Value, Error) || (bPersistent && !Writes.Save(Asset, &Pair.Value, Error)))
             return false;
     }
     return true;
@@ -190,13 +225,17 @@ void FUnrealNetReflection::Initialize()
     ActiveLayouts = NativeLayouts;
     FLayoutMap Saved;
     TSet<FString> Created;
-    if (ReadLayouts(ManagedRoot() / TEXT("EditorTypes.json"), Saved, Error) &&
-        ValidateChanges(Saved, Error) && ApplyLayouts(Saved, Created, Error))
+    FUnrealNetAssetWrites Writes;
+    if (ReadLayouts(ManagedRoot() / TEXT("EditorTypes.json"), Saved, Error) && LoadParents(Saved, Error) &&
+        ValidateChanges(Saved, Error) && ApplyLayouts(Saved, Created, Writes, Error))
     {
+        Writes.Commit();
         CommitLayouts(MoveTemp(Saved));
         return;
     }
+    RestoreLayouts(Created);
     DynamicClasses.Empty();
+    ActiveLayouts = NativeLayouts;
     UE_LOG(LogTemp, Error, TEXT("C# editor layout initialization failed: %s"), *Error);
 }
 
@@ -231,7 +270,8 @@ bool FUnrealNetReflection::Publish(const FString& Candidate, FString& Error)
         return false;
     }
     TSet<FString> Created;
-    if (!ApplyLayouts(Proposed, Created, Error))
+    FUnrealNetAssetWrites Writes;
+    if (!ApplyLayouts(Proposed, Created, Writes, Error))
     {
         RestoreLayouts(Created);
         return false;
@@ -244,10 +284,72 @@ bool FUnrealNetReflection::Publish(const FString& Candidate, FString& Error)
         Error = TEXT("Could not activate the C# module. Check write access.");
         return false;
     }
+    Writes.Commit();
     CommitLayouts(MoveTemp(Proposed));
     Files.Delete(*(Stage / TEXT("Previous.json")));
     Files.DeleteDirectory(*Stage, false, false);
     return true;
+}
+
+bool FUnrealNetReflection::Persist(const FString& ActorName, FString& Error)
+{
+    check(IsInGameThread());
+    if (!GEditor || GEditor->IsPlaySessionInProgress() || GEditor->PlayWorld)
+    {
+        Error = TEXT("Stop PIE before creating a C# Blueprint.");
+        return false;
+    }
+    for (const auto& Pair : ActiveLayouts)
+    {
+        const FUnrealNetClassSpec& Spec = Pair.Value;
+        if (Spec.NativeName != ActorName)
+            continue;
+        const FString ParentPath = UnrealNetAssets::ParentPath(Spec);
+        const FString ChildPath = UnrealNetAssets::ChildPath(Spec);
+        if (UnrealNetAssets::Exists(ChildPath))
+        {
+            Error = TEXT("A Blueprint already exists. No files were replaced: ") + ChildPath;
+            return false;
+        }
+        UClass* Current = Find(Pair.Key);
+        const bool bSaved = Current && Current->GetOutermost()->GetName() == ParentPath;
+        FUnrealNetAssetWrites Writes;
+        TUniquePtr<FUnrealNetDynamicClass> Parent;
+        if (!bSaved)
+        {
+            UWorld* World = GEditor->GetEditorWorldContext().World();
+            if (Current && World && TActorIterator<AActor>(World, Current))
+            {
+                Error = TEXT("请先移除该类型的临时预览实例，再创建持久化蓝图。");
+                return false;
+            }
+            if (FPaths::FileExists(UnrealNetAssets::DescriptionPath(Spec)))
+            {
+                Error = TEXT("A generated C# description already exists for ") + ParentPath;
+                return false;
+            }
+            UBlueprint* Asset = UnrealNetAssets::Create(ParentPath, AOrbitBlueprintActor::StaticClass(), Error);
+            if (!Asset)
+                return false;
+            Parent = MakeUnique<FUnrealNetDynamicClass>();
+            Parent->Attach(Asset, {});
+            if (!Parent->Update(Spec, Error) || !Writes.Save(Asset, &Spec, Error))
+                return false;
+            Current = Parent->GetClass();
+        }
+        UBlueprint* Child = UnrealNetAssets::Create(ChildPath, Current, Error);
+        if (!Child || !Writes.Save(Child, nullptr, Error))
+            return false;
+        Writes.Commit();
+        if (Parent)
+        {
+            Parent->Commit();
+            DynamicClasses.Add(Pair.Key, MoveTemp(Parent));
+        }
+        return true;
+    }
+    Error = TEXT("请先编译只有 int、float、bool 反射属性的 C# Actor，并输入完整类名，例如 AMyPickup。");
+    return false;
 }
 
 bool FUnrealNetReflection::Preview(const FString& ActorName, FString& Error)

@@ -18,7 +18,50 @@ function Install-UnrealNetRuntime {
     Copy-Item -LiteralPath "$install/LICENSE.txt","$install/ThirdPartyNotices.txt" -Destination "$bin/DotNet" -Force
 }
 
+function Assert-UnrealNetBlueprints {
+    $folder = "$root/Content/UnrealNet/Generated"
+    if (!(Test-Path -LiteralPath $folder -PathType Container)) { return }
+    $assets = @(Get-ChildItem -LiteralPath $folder -Filter 'CS_*' -File -Force |
+        Where-Object { $_.Extension -in '.uasset','.json' } | Sort-Object -Property BaseName -Unique)
+    if (!$assets.Count) { return }
+
+    $types = Get-Content -LiteralPath "$work/EditorTypes.json" -Raw | ConvertFrom-Json
+    foreach ($asset in $assets) {
+        $base = $asset.BaseName
+        try {
+            if (![IO.File]::Exists("$folder/$base.uasset") -or ![IO.File]::Exists("$folder/$base.json")) {
+                throw 'The .uasset and .json files must be saved together.'
+            }
+            $saved = Get-Content -LiteralPath "$folder/$base.json" -Raw | ConvertFrom-Json
+            $nativeName = 'A' + $base.Substring(3)
+            $matchesByName = @($types.actors | Where-Object nativeName -CEQ $nativeName)
+            if ($matchesByName.Count -ne 1 -or $saved.actors -isnot [array] -or $saved.actors.Count -ne 1) {
+                throw "Expected one matching C# Actor $nativeName."
+            }
+            $expected = $matchesByName[0]
+            $actor = $saved.actors[0]
+            if (![object]::Equals($actor.nativeName, $expected.nativeName) -or
+                ![object]::Equals($actor.managedName, $expected.managedName) -or
+                $actor.schema -isnot [string] -or $actor.schema -notmatch '\A[0-9a-f]{16}\z' -or $actor.schema -ne $expected.schema -or
+                $actor.fields -isnot [array] -or $actor.fields.Count -ne $expected.fields.Count) {
+                throw 'The saved Actor type or schema has changed.'
+            }
+            # Field positions are binding slots. JSON object key order is irrelevant.
+            for ($i = 0; $i -lt $expected.fields.Count; $i++) {
+                foreach ($key in 'name','kind','defaultValue','live') {
+                    if (![object]::Equals($actor.fields[$i].$key, $expected.fields[$i].$key)) {
+                        throw "Property slot $i differs in $key."
+                    }
+                }
+            }
+        } catch {
+            throw "Cannot cook $base. $($_.Exception.Message) Compile C# in the editor, save the generated Blueprint again, then rebuild."
+        }
+    }
+}
+
 function Build-UnrealNetGame {
+    Assert-UnrealNetBlueprints
     $uat = "$Engine/Engine/Build/BatchFiles/RunUAT.bat"
     $options = @('BuildCookRun', "-project=$($uproject.FullName)", '-nop4','-unattended','-utf8output',
         '-platform=Win64','-clientconfig=Shipping','-build','-cook','-SkipCookingEditorContent',

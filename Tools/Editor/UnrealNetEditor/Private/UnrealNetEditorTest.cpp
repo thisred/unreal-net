@@ -33,8 +33,9 @@ bool CheckUnrealNetMenu(FAutomationTestBase& Test)
         Test.AddError(TEXT("Missing UnrealNet section in LevelEditor.MainMenu.Tools."));
         return false;
     }
-    for (const TCHAR* Name : {TEXT("UnrealNet.CreateActor"), TEXT("UnrealNet.OpenProject"), TEXT("UnrealNet.Compile"),
-                              TEXT("UnrealNet.Patch"), TEXT("UnrealNet.Restore"), TEXT("UnrealNet.Preview")})
+    for (const TCHAR* Name :
+         {TEXT("UnrealNet.CreateActor"), TEXT("UnrealNet.OpenProject"), TEXT("UnrealNet.Compile"),
+          TEXT("UnrealNet.Patch"), TEXT("UnrealNet.Restore"), TEXT("UnrealNet.Preview"), TEXT("UnrealNet.Persist")})
     {
         if (!Section->FindEntry(Name))
         {
@@ -42,7 +43,7 @@ bool CheckUnrealNetMenu(FAutomationTestBase& Test)
             return false;
         }
     }
-    Test.AddInfo(TEXT("Found all six C# actions in the Tools menu."));
+    Test.AddInfo(TEXT("Found all seven C# actions in the Tools menu."));
     return true;
 }
 
