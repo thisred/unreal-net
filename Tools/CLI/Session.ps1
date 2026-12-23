@@ -100,8 +100,22 @@ function Stop-UnrealNetGame([Diagnostics.Process] $Process) {
 function Publish-UnrealNetModule([int] $Version, [string] $Destination) {
     Build-UnrealNetModule $Version | Out-Host
     Export-UnrealNetScripts $Version "$work/Check" | Out-Host
-    if ((Get-FileHash -LiteralPath "$work/Check/$header").Hash -ne (Get-FileHash -LiteralPath "$root/$header").Hash) {
-        if ($editorMode) { throw 'UE reflection types changed. Close the editor and run prepare.' }
+    if ($editorMode) {
+        $types = "$work/Check/Intermediate/UnrealNet/EditorTypes.json"
+        if ($Candidate) {
+            $baseline = Get-Content -LiteralPath "$managed/NativeTypes.json" -Raw | ConvertFrom-Json
+            $proposed = Get-Content -LiteralPath $types -Raw | ConvertFrom-Json
+            if ($baseline.staticHash -cne $proposed.staticHash) {
+                throw 'Static UE declarations changed. Close the editor and run prepare.'
+            }
+            $Destination = "$managed/Stage/$Candidate"
+            if (Test-Path -LiteralPath $Destination) { throw 'This editor candidate already exists.' }
+            [IO.Directory]::CreateDirectory($Destination) | Out-Null
+            Copy-Item -LiteralPath $types -Destination "$Destination/EditorTypes.json"
+        } elseif ((Get-FileHash -LiteralPath $types).Hash -ne (Get-FileHash -LiteralPath "$managed/EditorTypes.json").Hash) {
+            throw 'UE reflection types changed. Stop PIE and use Compile C# in the editor.'
+        }
+    } elseif ((Get-FileHash -LiteralPath "$work/Check/$header").Hash -ne (Get-FileHash -LiteralPath "$root/$header").Hash) {
         throw 'UE reflection types changed. Stop and rebuild the game.'
     }
     [IO.Directory]::CreateDirectory($Destination) | Out-Null

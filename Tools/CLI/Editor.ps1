@@ -31,6 +31,8 @@ function Build-UnrealNetEditor {
         throw "Failed to build the $name editor modules."
     }
     Install-UnrealNetHost
+    Copy-Item -LiteralPath "$work/EditorTypes.json" -Destination "$managed/NativeTypes.json" -Force
+    Copy-Item -LiteralPath "$work/EditorTypes.json" -Destination "$managed/EditorTypes.json" -Force
     $cli = [IO.Path]::GetFullPath("$sdkRoot/unreal-net.ps1")
     $shell = (Get-Command pwsh.exe -CommandType Application | Select-Object -First 1).Source
     [IO.File]::WriteAllText("$work/EditorCli.txt",$cli)

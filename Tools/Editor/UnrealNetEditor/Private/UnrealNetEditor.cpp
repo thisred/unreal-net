@@ -1,4 +1,5 @@
 #include "UnrealNetActions.h"
+#include "UnrealNetReflection.h"
 
 #include "Containers/Ticker.h"
 #include "Dialog/SCustomDialog.h"
@@ -131,6 +132,25 @@ void CreateActorFile()
         FUnrealNetActions::Start(TEXT("actor"), Name->GetText().ToString().TrimStartAndEnd());
 }
 
+void PreviewActor()
+{
+    TSharedRef<SEditableTextBox> Name = SNew(SEditableTextBox).HintText(LOCTEXT("PreviewHint", "例如 AMyPickup"));
+    TSharedRef<SCustomDialog> Dialog = SNew(SCustomDialog)
+        .Title(LOCTEXT("PreviewTitle", "预览动态 C# Actor（临时实例，不保存到地图）"))
+        .Content()[SNew(SBox).WidthOverride(420)[Name]]
+        .Buttons({
+            SCustomDialog::FButton(LOCTEXT("Preview", "预览")).SetPrimary(true).SetButtonRole(SCustomDialog::EButtonRole::Confirm),
+            SCustomDialog::FButton(LOCTEXT("Cancel", "取消")).SetButtonRole(SCustomDialog::EButtonRole::Cancel)
+        });
+    Dialog->SetGetWidgetToFocusOnActivate(FGetFocusWidget::CreateLambda([Name]() -> TSharedPtr<SWidget> { return Name; }));
+    if (Dialog->ShowModal() == 0 && CanCompile())
+    {
+        FString Error;
+        if (!FUnrealNetReflection::Preview(Name->GetText().ToString().TrimStartAndEnd(), Error))
+            Finish(false, FText::FromString(Error));
+    }
+}
+
 void OpenProject()
 {
     const FString File = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Managed") /
@@ -181,6 +201,9 @@ bool FUnrealNetActions::Start(const FString& Command, const FString& ActorName)
     FString Args = FString::Printf(TEXT("-NoProfile -NonInteractive -File \"%s\" %s \"%s\""), *Cli, *Command, *Project);
     if (bActor)
         Args += TEXT(" -ActorName ") + ActorName;
+    const FString Candidate = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+    if (!bPatch)
+        Args += TEXT(" -Candidate ") + Candidate;
     PendingProcess = MakeUnique<FMonitoredProcess>(Shell, Args, FPaths::GetPath(Project), true);
     if (!PendingProcess->Launch())
     {
@@ -192,7 +215,7 @@ bool FUnrealNetActions::Start(const FString& Command, const FString& ActorName)
            SNotificationItem::CS_Pending);
     const TWeakObjectPtr<UWorld> OriginalWorld = GEditor->PlayWorld.Get();
     PendingTick = FTSTicker::GetCoreTicker().AddTicker(TEXT("UnrealNet.EditorBuild"), 0.05f,
-        [bActor, bPatch, OriginalWorld, ActorName](float)
+        [bActor, bPatch, OriginalWorld, ActorName, Candidate](float)
         {
             if (PendingProcess->Update())
                 return true;
@@ -209,11 +232,19 @@ bool FUnrealNetActions::Start(const FString& Command, const FString& ActorName)
                 else
                     Finish(false, LOCTEXT("PlayEnded", "游戏世界已切换或停止，已跳过本次热更。"));
             }
-            else if (bActor)
-                Finish(true, FText::Format(LOCTEXT("Created", "已创建 Managed/{0}.cs。请关闭编辑器，双击项目 out/OpenEditor.lnk 或运行 prepare 以注册新类型。"),
-                                           FText::FromString(ActorName)));
             else
-                Finish(true, LOCTEXT("Compiled", "已编译 C#，下次启动游戏时加载。"));
+            {
+                FString Error;
+                if (!CanCompile())
+                    Finish(false, LOCTEXT("PlayStarted", "游戏已开始。请停止播放后重新编译。"));
+                else if (!FUnrealNetReflection::Publish(Candidate, Error))
+                    Finish(false, FText::FromString(Error));
+                else if (bActor)
+                    Finish(true, FText::Format(LOCTEXT("Created", "已创建并注册 {0}。可在工具菜单预览该 Actor。"),
+                                               FText::FromString(ActorName)));
+                else
+                    Finish(true, LOCTEXT("Compiled", "已编译 C# 并更新反射类型。"));
+            }
             return false;
         });
     return true;
@@ -224,6 +255,7 @@ class FUnrealNetEditorModule final : public IModuleInterface
   public:
     void StartupModule() override
     {
+        FUnrealNetReflection::Initialize();
         UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FUnrealNetEditorModule::RegisterMenu));
     }
 
@@ -234,6 +266,7 @@ class FUnrealNetEditorModule final : public IModuleInterface
         if (PendingTick.IsValid())
             FTSTicker::RemoveTicker(PendingTick);
         PendingProcess.Reset();
+        FUnrealNetReflection::Shutdown();
     }
 
   private:
@@ -243,8 +276,11 @@ class FUnrealNetEditorModule final : public IModuleInterface
         UToolMenu* Menu = UToolMenus::Get()->ExtendMenu(TEXT("LevelEditor.MainMenu.Tools"));
         FToolMenuSection& Section = Menu->AddSection(TEXT("UnrealNet"), LOCTEXT("Section", "C# · Unreal .NET"));
         Section.AddMenuEntry(TEXT("UnrealNet.CreateActor"), LOCTEXT("NewActor", "创建 C# Actor…"),
-            LOCTEXT("NewTip", "创建 C# 脚本。新增反射类型需要重新编译编辑器模块。"), FSlateIcon(),
+            LOCTEXT("NewTip", "创建 C# 脚本并在当前编辑器注册类型。"), FSlateIcon(),
             FUIAction(FExecuteAction::CreateStatic(&CreateActorFile), FCanExecuteAction::CreateStatic(&CanCompile)));
+        Section.AddMenuEntry(TEXT("UnrealNet.Preview"), LOCTEXT("ShowPreview", "预览动态 C# Actor…"),
+            LOCTEXT("ShowPreviewTip", "在当前关卡放一个临时实例，停止播放后可更新属性。实例不会保存到地图。"), FSlateIcon(),
+            FUIAction(FExecuteAction::CreateStatic(&PreviewActor), FCanExecuteAction::CreateStatic(&CanCompile)));
         Section.AddMenuEntry(TEXT("UnrealNet.OpenProject"), LOCTEXT("Open", "打开 C# 项目"),
             LOCTEXT("OpenTip", "用默认 IDE 打开游戏的 .csproj。"), FSlateIcon(),
             FUIAction(FExecuteAction::CreateStatic(&OpenProject)));

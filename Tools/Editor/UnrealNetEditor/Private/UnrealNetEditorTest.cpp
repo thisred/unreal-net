@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "UnrealNetActions.h"
+#include "UnrealNetReflection.h"
 
 #include "Editor.h"
 #include "Engine/World.h"
@@ -33,7 +34,7 @@ bool CheckUnrealNetMenu(FAutomationTestBase& Test)
         return false;
     }
     for (const TCHAR* Name : {TEXT("UnrealNet.CreateActor"), TEXT("UnrealNet.OpenProject"), TEXT("UnrealNet.Compile"),
-                              TEXT("UnrealNet.Patch"), TEXT("UnrealNet.Restore")})
+                              TEXT("UnrealNet.Patch"), TEXT("UnrealNet.Restore"), TEXT("UnrealNet.Preview")})
     {
         if (!Section->FindEntry(Name))
         {
@@ -41,7 +42,7 @@ bool CheckUnrealNetMenu(FAutomationTestBase& Test)
             return false;
         }
     }
-    Test.AddInfo(TEXT("Found all five C# actions in the Tools menu."));
+    Test.AddInfo(TEXT("Found all six C# actions in the Tools menu."));
     return true;
 }
 
@@ -97,6 +98,12 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
             return Fail(TEXT("The sample entry did not spawn its Beacon."));
         }
         AActor* Current = *It;
+        if (FParse::Param(FCommandLine::Get(), TEXT("UnrealNetManagedSpawn")))
+        {
+            const auto* Energy = FindFProperty<FIntProperty>(BeaconClass, TEXT("EditorEnergy"));
+            if (!Energy || Energy->GetPropertyValue_InContainer(Current) != 13)
+                return Fail(TEXT("The spawned Beacon did not inherit EditorEnergy=13."));
+        }
         ++It;
         if (It)
         {
@@ -145,7 +152,16 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
         {
             if (Phase == EPhase::BeginPlay)
             {
-                Probe = World->SpawnActor<AActor>(ProbeClass);
+                if (FParse::Param(FCommandLine::Get(), TEXT("UnrealNetManagedSpawn")))
+                {
+                    TActorIterator<AActor> Spawned(World, ProbeClass);
+                    if (!Spawned)
+                        return Fail(TEXT("C# did not spawn the new dynamic class."));
+                    Probe = *Spawned;
+                    Test.AddInfo(TEXT("C# SpawnActor resolved the dynamic Actor created by the previous editor session."));
+                }
+                else
+                    Probe = World->SpawnActor<AActor>(ProbeClass);
             }
             const FIntProperty* Count = FindFProperty<FIntProperty>(ProbeClass, TEXT("ActivationCount"));
             const int32 Activations = Phase == EPhase::BeginPlay ? 1 : Phase == EPhase::Patch ? 2 : 3;
@@ -192,6 +208,16 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
         }
         if (Phase == EPhase::Compile)
         {
+            const FString Project(FApp::GetProjectName());
+            if (UClass* Current = FUnrealNetReflection::Find(Project + TEXT(".A") + Project + TEXT("Beacon")))
+                BeaconClass = Current;
+            if (FParse::Param(FCommandLine::Get(), TEXT("UnrealNetManagedSpawn")))
+            {
+                auto* Added = FindFProperty<FIntProperty>(BeaconClass, TEXT("EditorEnergy"));
+                if (!Added || Added->GetPropertyValue_InContainer(BeaconClass->GetDefaultObject()) != 13)
+                    return Fail(TEXT("The original native Beacon did not acquire the new reflected field."));
+                Test.AddInfo(TEXT("The native Beacon now uses an editor class with EditorEnergy=13."));
+            }
             FStartPIECommand(false).Update();
             return Advance(EPhase::BeginPlay);
         }
@@ -252,7 +278,9 @@ bool FUnrealNetPlayReloadTest::RunTest(const FString&)
     if (FParse::Value(FCommandLine::Get(), TEXT("UnrealNetTestActor="), ProbeName))
     {
         const FString ProbePath = TEXT("/Script/OrbitBridge.") + ProbeName.RightChop(1);
-        Probe = FindObject<UClass>(nullptr, *ProbePath);
+        Probe = FUnrealNetReflection::Find(FString(FApp::GetProjectName()) + TEXT(".") + ProbeName);
+        if (!Probe)
+            Probe = FindObject<UClass>(nullptr, *ProbePath);
         if (!Probe || !Probe->IsChildOf(AOrbitManagedActor::StaticClass()))
         {
             AddError(FString::Printf(TEXT("Missing generated Actor %s."), *ProbePath));

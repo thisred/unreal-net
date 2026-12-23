@@ -19,17 +19,39 @@
 
 | 菜单 | 何时使用 |
 |---|---|
-| 创建 C# Actor… | 停止播放后输入 `AMyPickup`，工具会创建 `Managed/AMyPickup.cs` |
+| 创建 C# Actor… | 停止播放后输入 `AMyPickup`，工具会创建 `Managed/AMyPickup.cs`，编译并注册类型 |
+| 预览动态 C# Actor… | 输入 `AMyPickup`，在当前非分区关卡的原点生成并选中一个临时实例 |
 | 打开 C# 项目 | 用系统关联的 IDE 打开游戏的 `.csproj` |
-| 编译 C# | 停止播放时编译 V1，下次播放生效 |
+| 编译 C# | 停止播放后编译 V1，立即更新动态属性，下次播放运行新版行为 |
 | 热更新 C# | 播放中保存代码并编译 V2，在当前世界替换业务 DLL |
 | 恢复 C# 原版 | 播放中重新加载最近编译的 V1，保留原生对象和已发生的移动 |
 
 **试一次热更**　打开 `Managed/AMyGameBeacon.cs`，播放后把第二个步长从 25 改为 37，保存并点「热更新 C#」，再点「恢复 C# 原版」。同一个 Actor 的 X 坐标应从 110 变到 147，再变到 157。每次变更都等到下一帧才写入 UE。记录在项目的 `Binaries/UnrealNet/Win64/Beacon.csv`，编译日志可在输出日志中搜 `LogUnrealNetEditor`。
 
-**新增反射类型**　创建 Actor 后关闭编辑器，双击项目里的 `out/OpenEditor.lnk` 重建并打开。也可以执行 `prepare -Open`。在 UE 中按去掉 A 前缀的类名 `MyPickup` 搜索原生类，放入关卡或派生蓝图。播放、热更、回退时，模板的 `ActivationCount` 应依次为 1、2、3。改动反射属性、函数签名或绑定范围同样需要重建。移动 SDK 或更换 PowerShell 路径后重新运行 `prepare`。
+### 不重启编辑器试一次属性变更
 
-**自动验证**　运行 [Test-Editor.ps1](Test-Editor.ps1) 会新建隔离工程，用 UE 自动化检查菜单注册、创建脚本、拦截不兼容 DLL、重建类型、在 PIE 中生成对象并热更，再停止和重开 PIE。报告位于本轮 `out/Editor-*/Create` 与 `Reload` 下的 `index.json`。
+1. 在 **工具 → C# · Unreal .NET** 创建 `AMyPickup`，等编译完成后用「预览动态 C# Actor…」输入同一个名字。在细节面板里把 `ActivationCount` 改成 37。
+2. 在 `Managed/AMyPickup.cs` 的类体里加入下面的属性，保存，点「编译 C#」。保持编辑器打开，修改反射结构前先停止 PIE。
+
+```csharp
+[UProperty(12, BlueprintReadWrite = true)]
+public partial int StackCount { get; set; }
+```
+
+3. 重新选中原实例，检查 `ActivationCount` 仍是 37，`StackCount` 为 12。播放、热更、回退时，计数依次为 38、39、40。也可以在 `StartWorld` 中调用 `world.SpawnActor<AMyPickup>(new FVector(100, 0, 0))` 创建另一个实例。
+
+编辑器通过 [动态类型模块](Tools/Editor/UnrealNetEditor/Private/UnrealNetDynamicClass.cpp) 在内存中编译 UE 蓝图类，生成真实反射属性。重建属性时 UE 可以替换实例，旧对象指针和字段偏移不能复用。按名字和类型保留原值，新增或改类型的字段使用 C# 声明的默认值。删除和改名会丢弃原字段的值。已有对象上的普通 C# 字段仍需自行迁移。
+
+| 改动 | 所需操作 |
+|---|---|
+| 方法体 | PIE 里点「热更新 C#」 |
+| 新增简单 `[UClass]` Actor，增删或改变它的 `int`、`float`、`bool` 属性 | 停止 PIE，点「编译 C#」。支持只读配置和 `BlueprintReadWrite` 读写属性 |
+| 已经由原生头生成的简单 Actor | 若当前关卡没有放置该原生类实例，可以用「编译 C#」更新，`SpawnActor<T>` 在 PIE 中优先使用动态类 |
+| 带反射函数、重写原生伤害、复杂属性的 Actor，组件、枚举、类型删除或改名、绑定范围变化 | 关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`，重新生成原生声明 |
+
+临时预览对象只用于非分区关卡，不保存到地图。要持久化放置、派生蓝图或打包，先把类型生成到原生模块，再按去掉 A 前缀的名字查找。运行 `prepare` 会刷新编辑器基线，移动 SDK 或升级插件后也需要执行一次。Shipping 始终由 `build` 生成静态反射声明。
+
+**自动验证**　运行 [Test-Editor.ps1](Test-Editor.ps1) 会新建隔离工程。查看 `out/Editor-*/Dynamic/index.json` 可核对同一进程内的创建、属性迁移、回滚和两轮 PIE。另两份 `Create` 与 `Reload` 报告验证菜单、跨会话恢复和 C# 生成对象。脚本会检查原生模块及反射头的哈希保持不变。
 
 ### 单独验证 Win64 Shipping
 
@@ -173,6 +195,8 @@ view.Scan.SetIsEnabled(!complete);
 自动测试按原始的标题、增量和进度断言。体验结束后将 `Gain` 改回 `25` 并重新执行 `./Build-Patch.ps1`，或随业务变更同步调整测试。
 
 ## 热更边界
+
+下表适用于已打包的 Orbit 游戏。用 SDK 开发时，停止 PIE 后可以在编辑器内[新增简单 Actor 和修改反射属性](#不重启编辑器试一次属性变更)。发布时仍需把新结构编译进游戏包。
 
 | 要修改的内容 | 如何让它生效 |
 |---|---|

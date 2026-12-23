@@ -7,6 +7,7 @@ param(
     [string] $Engine = 'C:\Program Files\Epic Games\UE_5.7',
     [switch] $Restore,
     [string] $ActorName,
+    [ValidatePattern('^[A-Fa-f0-9]{32}$')] [string] $Candidate,
     [switch] $Open
 )
 $ErrorActionPreference = 'Stop'
@@ -16,6 +17,7 @@ $sdkRoot = $PSScriptRoot
 if ($Restore -and $Command -ne 'hotfix') { throw '-Restore applies to hotfix only.' }
 if ($Open -and $Command -ne 'prepare') { throw '-Open applies to prepare only.' }
 if ($ActorName -and $Command -ne 'actor') { throw '-ActorName applies to actor only.' }
+if ($Candidate -and $Command -notin 'actor','compile') { throw 'Only the editor compiler can stage candidates.' }
 if ($Command -eq 'init') {
     New-UnrealNetProject $Project
     return
@@ -30,7 +32,7 @@ $work = "$root/Intermediate/UnrealNet"
 $bindings = "$root/Intermediate/Bindings/OrbitBindings.g.cs"
 $bridge = "$root/Plugins/OrbitBridge"
 $header = 'Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h'
-$editorMode = $Command -in 'prepare','compile','patch'
+$editorMode = $Command -in 'prepare','compile','patch' -or $Candidate
 if ($editorMode) {
     $bin = "$root/Binaries/UnrealNet/Win64"
     $player = "$bridge/Binaries/Win64/UnrealEditor-OrbitBridge.dll"
@@ -52,8 +54,10 @@ $lock = [IO.File]::Open("$work/Command.lock", 'OpenOrCreate', 'ReadWrite', 'None
 try {
     switch ($Command) {
         actor {
+            if ($Candidate) { Assert-UnrealNetPackage }
             . "$sdkRoot/Tools/CLI/Actor.ps1"
             New-UnrealNetActor $ActorName
+            if ($Candidate) { Publish-UnrealNetModule 1 $managed }
         }
         prepare {
             . "$sdkRoot/Tools/CLI/Build.ps1"

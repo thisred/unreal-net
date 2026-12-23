@@ -16,7 +16,10 @@ $files = [ordered]@{
     '' = @('unreal-net.ps1','Export-Uht.ps1','Test-Editor.ps1')
     'Tools/CLI' = @('Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','Actor.ps1')
     'Tools/Editor/UnrealNetEditor' = @(
-        'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp'
+        'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
+        'Private/UnrealNetClassSpec.h','Private/UnrealNetDynamicActor.h','Private/UnrealNetDynamicActor.cpp',
+        'Private/UnrealNetDynamicClass.h','Private/UnrealNetDynamicClass.cpp','Private/UnrealNetDynamicTest.cpp',
+        'Private/UnrealNetReflection.h','Private/UnrealNetReflection.cpp'
     )
     'Tools/UhtExport' = @('UhtExport.csproj','OrbitExport.cs')
     'Tools/BehaviorGenerator' = @('Orbit.BehaviorGenerator.csproj','BehaviorGenerator.cs','BehaviorGenerator.Calls.cs')
@@ -25,7 +28,7 @@ $files = [ordered]@{
         'ComponentQueryEmitter.cs','CoverageReport.cs','CoverageReport.html','DirectEmitter.cs','EnumCatalog.cs',
         'ManagedEmitter.cs','MotionEmitter.cs','NativeEmitter.cs','WorldPlanner.cs'
     )
-    'Tools/ScriptExport' = @('Orbit.ScriptExport.csproj','Program.cs','FunctionEmitter.cs')
+    'Tools/ScriptExport' = @('Orbit.ScriptExport.csproj','Program.cs','FunctionEmitter.cs','EditorSchema.cs')
     'Managed' = @('Directory.Build.props')
     'Managed/Bindings' = @(
         'Orbit.Bindings.csproj','AActor.cs','ActorBehavior.cs','ActorClass.cs','ActorWorld.cs','AssetLoading.cs',

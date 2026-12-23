@@ -21,11 +21,20 @@
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
+#include "OrbitBridge.h"
 #include "OrbitScriptComponent.h"
 #include "OrbitScriptTypes.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/StrongObjectPtr.h"
+
+#if WITH_EDITOR
+FOrbitBridge::FEditorActorResolver& FOrbitBridge::EditorActorResolver()
+{
+    static FEditorActorResolver Resolver;
+    return Resolver;
+}
+#endif
 
 namespace OrbitNative
 {
@@ -348,9 +357,22 @@ int32 CDECL LoadActorClass(uint32 Mount, const TCHAR* Path, int32 Length, uint64
     }
     if (!bGenerated && !FPackageName::DoesPackageExist(Package))
         return -4;
-    UClass* Class = bGenerated ? OrbitFindManagedActorClass(ObjectPath.Mid(UE_ARRAY_COUNT(ManagedPrefix) - 1))
-                               : StaticLoadClass(AActor::StaticClass(), nullptr, ObjectPath, {},
-                                                 LOAD_NoWarn | LOAD_Quiet | LOAD_NoRedirects);
+    UClass* Class = nullptr;
+    if (bGenerated)
+    {
+        const FString ManagedName = ObjectPath.Mid(UE_ARRAY_COUNT(ManagedPrefix) - 1);
+#if WITH_EDITOR
+        auto& Resolver = FOrbitBridge::EditorActorResolver();
+        if (Resolver.IsBound())
+            Class = Resolver.Execute(ManagedName);
+#endif
+        if (!Class)
+            Class = OrbitFindManagedActorClass(ManagedName);
+    }
+    else
+    {
+        Class = StaticLoadClass(AActor::StaticClass(), nullptr, ObjectPath, {}, LOAD_NoWarn | LOAD_Quiet | LOAD_NoRedirects);
+    }
     // Package loading can run callbacks that end the current session.
     if (Mount != ActorMount || ActorWorld.Get() != World || World->bIsTearingDown)
         return -1;

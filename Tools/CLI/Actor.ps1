@@ -80,5 +80,5 @@ public sealed partial class $ActorName : AActor
         $file.Write([Text.Encoding]::UTF8.GetBytes($source + [Environment]::NewLine))
     } finally { $file.Dispose() }
     Write-Host "Created $target"
-    Write-Host "Close Unreal Editor and run ./unreal-net.ps1 prepare '$root' to register the new UE class."
+    Write-Host 'Use Compile C# in the editor to refresh reflected types.'
 }

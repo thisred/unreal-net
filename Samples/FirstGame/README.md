@@ -13,7 +13,18 @@ $net = 'D:\UnrealNet\unreal-net.ps1'
 
 首次准备后，可以直接打开 `FirstGame.uproject`。编辑器内打开 **工具 → C# · Unreal .NET**。停止播放时可以创建 C# Actor、打开项目和编译 C#。单人 PIE 播放时，修改 `Managed/AFirstGameBeacon.cs` 并保存，点「热更新 C#」加载本次改动，点「恢复 C# 原版」回到上次编译的 V1。大纲中选择 Beacon 查看位置与 `DistanceMoved`，或检查 `Binaries/UnrealNet/Win64/Beacon.csv`。
 
-新建一个 `AMyPickup` 后，关闭编辑器，双击项目内的 `out/OpenEditor.lnk` 重建并打开。UE 中按 `MyPickup` 查找类型，放入关卡后可观察 `ActivationCount` 在播放、热更、回退时依次变为 1、2、3。恢复时反射属性暂不可写，模板通过 `await World.NextFrameAsync()` 在下一帧写入。编译错误请在输出日志中搜 `LogUnrealNetEditor`。
+## 不重启编辑器添加属性
+
+停止播放，在「创建 C# Actor…」中输入 `AMyPickup`，等编译完成后用「预览动态 C# Actor…」输入同名类。选中临时实例，把 `ActivationCount` 改为 37。在 `Managed/AMyPickup.cs` 的类体里加入下面的属性。
+
+```csharp
+[UProperty(12, BlueprintReadWrite = true)]
+public partial int StackCount { get; set; }
+```
+
+保存并点「编译 C#」。预览实例应保留 37，新增属性为 12。播放、热更、回退后计数依次为 38、39、40。模板用 `await World.NextFrameAsync()` 在恢复结束后写入属性。也可以用 `world.SpawnActor<AMyPickup>(new FVector(100, 0, 0))` 从 C# 创建实例。错误信息在输出日志的 `LogUnrealNetEditor` 下。
+
+动态更新支持只有 `int`、`float`、`bool` 反射属性的简单 Actor。停止 PIE 后再改变属性。UE 可能重建实例，同名同类型字段保值，改类型或新增使用新默认值，删除或改名丢弃原值。临时预览需要非分区关卡，不保存到地图。反射函数、复杂属性、类型删除、持久化放置或蓝图派生需要重建原生模块，此时关闭编辑器，双击项目内的 `out/OpenEditor.lnk`。
 
 ## 单独验证 Shipping
 
@@ -46,5 +57,5 @@ Get-Content .\out\Package\Windows\FirstGame\Binaries\Win64\Beacon.csv -Tail 3
 
 - 保留一个实现 `IGameEntry` 的公开具体类，提供公开无参构造函数。`StartWorld` 在新世界中运行一次。替换 DLL 时，已挂载的脚本收到 `OnReload`，之后入口收到可选的 `OnWorldReload`。
 - 常改 `Managed/` 下的业务代码。保持程序集名 `Orbit.Game` 和模板的 V1、V2 版本约定。补丁构建定义 `GAME_PATCH`，可以反复提交新版 V2。回退会重新加载包内 V1，场景状态继续保留。
-- 改 UE 可见类型、属性、函数签名或绑定范围后，编辑器运行 `prepare`，Shipping 运行 `build`。生成目录 `Plugins/OrbitBridge/`、`Binaries/`、`Intermediate/`、`out/` 由工具维护。项目自定义 API 列表放在 `Managed/Api.json`，可从 SDK 的 `Tools/Generator/Api.json` 起步。
+- 静态类型或绑定范围变化后，编辑器运行 `prepare`，Shipping 运行 `build`。生成目录 `Plugins/OrbitBridge/`、`Binaries/`、`Intermediate/`、`out/` 由工具维护。项目自定义 API 列表放在 `Managed/Api.json`，可从 SDK 的 `Tools/Generator/Api.json` 起步。
 - 当前命令只验证 Win64 本地开发。游戏目录需可写。`run` 和 `verify` 为子进程启用本地 DLL 加载，只使用可信代码。直接启动包默认关闭这个通道。
