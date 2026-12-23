@@ -43,7 +43,77 @@ internal static partial class SurfaceTests
         Reject("Missing or invalid", typeof(AWrongDirection));
         Reject("Invalid Blueprint signature", typeof(AOversizedDelegate));
         Reject("Invalid Blueprint signature", typeof(AOversizedFunction));
+        VerifyObjectFrames();
         Console.WriteLine("PASS  framed calls, atomic ref/out writeback, enum discovery, typed events and multicast delegates.");
+    }
+
+    private static void VerifyObjectFrames()
+    {
+        string output = Program.Generate([typeof(AObjectFrameProbe)]);
+        if (!output.Contains("DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOrbitObjectFrameProbe_Changed, UObject*, Asset, AActor*, Target);") ||
+            !output.Contains("UObject* SelectAsset(UObject* Source, UPARAM(ref) UObject*& Asset, UObject*& Previous);") ||
+            !output.Contains("virtual UObject* SelectAsset_Implementation(UObject* Source, UObject*& Asset, UObject*& Previous)") ||
+            !output.Contains("UObject* Lookup();") || !output.Contains("UObject* EchoAsset(UObject* Value)") ||
+            !output.Contains("UObject* orbitArg0 = {};") || !output.Contains("UObject* orbitResult = {};") ||
+            !output.Contains("UObject* orbitOut2 = {};"))
+        {
+            throw new InvalidDataException("Expected nullable UObject frames distinct from AActor references.");
+        }
+        Reject("Expected string", typeof(ARequiredObject));
+        Reject("Expected string", typeof(ARequiredObjectResult));
+    }
+}
+
+[UClass]
+public sealed class AObjectFrameProbe : AActor
+{
+    [GeneratedBinding, UDelegate]
+    public void Changed(UObject? asset, AActor? target)
+    {
+    }
+
+    [UFunction]
+    public UObject? EchoAsset(UObject? value)
+    {
+        return value;
+    }
+
+    [GeneratedBinding, UFunction(BlueprintImplementableEvent = true)]
+    public UObject? Lookup()
+    {
+        return null;
+    }
+
+    [GeneratedBinding, UFunction(BlueprintNativeEvent = true)]
+    public UObject? SelectAsset(UObject? source, ref UObject? asset, out UObject? previous)
+    {
+        return SelectAsset_Implementation(source, ref asset, out previous);
+    }
+
+    private UObject? SelectAsset_Implementation(UObject? source, ref UObject? asset, out UObject? previous)
+    {
+        previous = asset;
+        asset = source;
+        return previous;
+    }
+}
+
+[UClass]
+public sealed class ARequiredObject : AActor
+{
+    [UFunction]
+    public void Inspect(UObject value)
+    {
+    }
+}
+
+[UClass]
+public sealed class ARequiredObjectResult : AActor
+{
+    [UFunction]
+    public UObject Lookup()
+    {
+        throw new NotSupportedException();
     }
 }
 

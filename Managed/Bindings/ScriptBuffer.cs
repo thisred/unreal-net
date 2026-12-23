@@ -10,7 +10,8 @@ internal enum ScriptValueKind
     Enum = 5,
     Int32 = 6,
     Single = 7,
-    Boolean = 8
+    Boolean = 8,
+    Object = 9
 }
 
 internal sealed unsafe partial class ScriptAccess
@@ -29,6 +30,16 @@ internal sealed unsafe partial class ScriptAccess
     internal AActor? ResolveActor(ulong key)
     {
         return key == 0 ? null : world.FindActor(new ActorId(key));
+    }
+
+    internal UObject? ResolveObject(ulong key)
+    {
+        return world.GetObjectProxy<UObject>(key);
+    }
+
+    internal ulong GetObjectKey(UObject? value)
+    {
+        return value?.GetNativeKey(world) ?? 0;
     }
 }
 

@@ -32,7 +32,9 @@ function Assert-UnrealNetSlots([string] $Kind, $Saved, $Expected) {
         }
         foreach ($member in $expectedSlot.PSObject.Properties) {
             $key = $member.Name
-            if ($key -ceq 'parameters') {
+            if ($key -ceq 'entries') {
+                Assert-UnrealNetSlots "$Kind slot $i entry" $actual.$key $member.Value
+            } elseif ($key -ceq 'parameters') {
                 Assert-UnrealNetSlots "$Kind slot $i parameter" $actual.$key $member.Value
             } elseif (![object]::Equals($actual.$key, $member.Value)) {
                 throw "$Kind slot $i differs in $key."
@@ -69,6 +71,17 @@ function Assert-UnrealNetBlueprints {
                 throw 'The saved Actor type or schema has changed.'
             }
             Assert-UnrealNetSlots Property $actor.fields $expected.fields
+            if ($actor.PSObject.Properties['enums'] -or $expected.PSObject.Properties['enums']) {
+                if (!$actor.PSObject.Properties['enums'] -or !$expected.PSObject.Properties['enums']) {
+                    throw 'Enum declarations have changed.'
+                }
+                Assert-UnrealNetSlots Enum $actor.enums $expected.enums
+                foreach ($enum in $expected.enums) {
+                    if (![IO.File]::Exists("$folder/Enums/UE_$($enum.name).uasset")) {
+                        throw "Missing generated Blueprint enum $($enum.name)."
+                    }
+                }
+            }
             $savedFunctions = @()
             $expectedFunctions = @()
             if ($actor.PSObject.Properties['functions']) { $savedFunctions = $actor.functions }

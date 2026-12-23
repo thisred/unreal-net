@@ -15,23 +15,10 @@ internal sealed class EditorSchema
     internal void IncludeActor(Type type, ScriptSurface surface)
     {
         if (surface.IsActor && !surface.OverridesDamage &&
-            surface.Properties.All(p => p.NativeType is "int32" or "float" or "bool") &&
-            surface.Functions.All(SupportsFunction))
+            surface.Properties.All(p => p.NativeType is "int32" or "float" or "bool"))
         {
             _actors.Add(type, surface);
         }
-    }
-
-    private static bool SupportsFunction(MethodInfo method)
-    {
-        return ScriptSurface.KindOf(method) != FunctionKind.Delegate &&
-            (method.ReturnType == typeof(void) || SupportsValue(method.ReturnType)) &&
-            method.GetParameters().All(parameter => SupportsValue(parameter.ParameterType));
-    }
-
-    private static bool SupportsValue(Type type)
-    {
-        return ScriptSurface.NativeType(type) is "int32" or "float" or "bool" or "FString" or "FVector";
     }
 
     private static object DescribeFunction(MethodInfo method)
@@ -39,7 +26,7 @@ internal sealed class EditorSchema
         string name = method.Name;
         string kind = ScriptSurface.KindOf(method).ToString();
         var parameters = method.GetParameters();
-        if (!ScriptSurface.UsesFrame(method))
+        if (ScriptSurface.KindOf(method) != FunctionKind.Delegate && !ScriptSurface.UsesFrame(method))
         {
             return new
             {
@@ -66,14 +53,20 @@ internal sealed class EditorSchema
 
     internal string Serialize(IEnumerable<Type> scripts)
     {
-        // Hash the same header UHT would see with the editor-managed classes omitted.
-        string header = Program.Generate(scripts.Where(type => !_actors.ContainsKey(type)), report: false);
+        // Native scripts pull in the enums they use. A new editor-only enum must not invalidate the native header.
+        string header = Program.Generate(scripts.Where(type => !type.IsEnum && !_actors.ContainsKey(type)), report: false);
         string staticHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header)));
         var actors = _actors.OrderBy(pair => pair.Key.FullName, StringComparer.Ordinal).Select(pair => new
         {
             managedName = pair.Key.FullName,
             nativeName = pair.Key.Name,
             schema = pair.Value.Schema.ToString("X16"),
+            enums = pair.Value.Enumerations.Count == 0 ? null :
+                pair.Value.Enumerations.Values.OrderBy(e => e.Type.Name, StringComparer.Ordinal).Select(e => new
+                {
+                    name = e.Type.Name,
+                    entries = e.Entries.Select(item => new { name = item.Name, value = item.Value })
+                }),
             // ScriptBinder uses these sequences as ABI slots, including read-only properties and events.
             fields = pair.Value.Properties.Select(property => new
             {

@@ -32,6 +32,7 @@ internal sealed partial class ScriptSurface
         if (type == typeof(int[])) return "TArray<int32>";
         if (type == typeof(FVector)) return "FVector";
         if (type == typeof(AActor)) return "AActor*";
+        if (type == typeof(UObject)) return "UObject*";
         throw new InvalidDataException($"Unsupported Blueprint argument or return type {type}.");
     }
 
@@ -97,9 +98,9 @@ internal sealed partial class ScriptSurface
         else if (type.IsClass)
         {
             bool nullable = nullability.Create(p).ReadState == NullabilityState.Nullable;
-            if (nullable != (type == typeof(AActor)))
+            if (nullable != (type == typeof(AActor) || type == typeof(UObject)))
             {
-                throw new InvalidDataException($"Expected string, int[] or AActor? on {p.Member.Name}.");
+                throw new InvalidDataException($"Expected string, int[], AActor? or UObject? on {p.Member.Name}.");
             }
         }
     }

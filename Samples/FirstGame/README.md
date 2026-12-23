@@ -63,7 +63,7 @@ public partial void OnReward(int amount);
 
 在子蓝图中重写 `AdjustReward`，将父调用的结果加 5 再返回。在事件图中添加 `Event On Reward`，将 `Amount` 传给 `Set Activation Count`。从 `Event BeginPlay` 调用 `Grant(7)`，预期返回 19，计数也会变成 19。保存蓝图和地图。
 
-动态函数和两种蓝图事件都支持 0 到 16 个参数。可以混用 `int`、`float`、`bool`、`string`、`FVector`，可以返回其中一种或 `void`。以下方法可以直接加入同一个 Actor。
+动态函数和两种蓝图事件都支持 0 到 16 个参数。可以混用 `int`、`float`、`bool`、`string`、`FVector`、`AActor?`、`UObject?`、`int[]` 和标有 `[UEnum]` 的字节枚举，可以返回其中一种或 `void`。以下方法可以直接加入同一个 Actor。
 
 ```csharp
 [UFunction]
@@ -80,7 +80,40 @@ public string Collect(string label, float scale, bool enabled, FVector origin, r
 
 停止 PIE，点「编译 C#」，在子蓝图里调用 `Collect`。将 `Count` 引用输入连接到蓝图整数变量，`Target` 和 `Return Value` 从输出引脚读取。以 `Count = 2`、`Enabled = true`、`Label = 宝箱`、`Scale = 1.5` 和零向量为例，原版会把变量改成 3，返回 `宝箱#3`，目标为 `(1.5, 0, 0)`。
 
-可新增函数，已有函数的种类、参数顺序、引脚名称、方向和类型都要保持稳定。方法体可以在播放中热更。数组、枚举、对象参数和委托需要原生生成流程，已保存的动态蓝图需要单独迁移。
+可新增函数，已有函数的种类、参数顺序、引脚名称、方向和类型都要保持稳定。方法体可以在播放中热更。
+
+### 让子蓝图接收 C# 的掉落通知
+
+在 Actor 类外声明一个枚举。每个成员都要有唯一的字节值，包含 0，保留 255 给 UE。
+
+```csharp
+[UEnum]
+public enum ELootTier : byte
+{
+    Common = 0,
+    Rare = 7,
+    Epic = 42
+}
+```
+
+在同一个 `partial` Actor 类里加入这两个成员。
+
+```csharp
+[UDelegate]
+public partial void LootSignal(AActor? source, UObject? asset, ELootTier tier, int[] items);
+
+[UFunction]
+public void AnnounceLoot()
+{
+    LootSignal(this, GetLevel(), ELootTier.Epic, [GameEntry.Revision, 7, 42]);
+}
+```
+
+1. 停止播放，点「编译 C#」。在子蓝图的 `Event BeginPlay` 后连接 `Bind Event to Loot Signal`，从红色事件引脚创建自定义事件。
+2. 在绑定节点后调用 `Announce Loot`。自定义事件会收到当前 Actor、关卡对象、`Epic` 和含三个整数的数组。可以用 `Switch on UE_ELootTier` 分支，或读取数组第一个元素确认当前版本。
+3. 只在开始播放时绑定一次。C# 组件的 `BeginPlay` 早于子蓝图的绑定，直接在 C# 启动时广播需要等到下一帧。保存子蓝图和地图，并把 `Content/UnrealNet/Generated/Enums/UE_ELootTier.uasset` 与生成的父蓝图、JSON 一起加入版本管理。
+
+`[UDelegate]` 声明的是动态多播委托，最多 8 个普通输入，无返回值，也没有 `ref/out`。普通函数中的 `int[]` 使用 UE 的 `TArray<int32>`，按值传递，需回写到调用方时请用 `ref` 或 `out`。对象代理只借用 UE 对象，跨帧使用前检查 `IsValid()`。
 
 ## 单独验证 Shipping
 

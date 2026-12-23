@@ -9,6 +9,7 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "OrbitManagedActor.h"
 #include "UnrealNetClassSpec.h"
+#include "UnrealNetDelegateGraphs.h"
 #include "UnrealNetFrameGraphs.h"
 
 namespace UnrealNetFunctions
@@ -43,8 +44,11 @@ FGuid GraphId(const FUnrealNetClassSpec& Owner, const FUnrealNetFunctionSpec& Fn
 UEdGraph* OwnedGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const FUnrealNetFunctionSpec& Fn)
 {
     UEdGraph* Graph = FindObjectFast<UEdGraph>(Blueprint, Fn.Name);
-    return Graph && Blueprint->FunctionGraphs.Contains(Graph) && Graph->GraphGuid == GraphId(Owner, Fn) ? Graph
-                                                                                                        : nullptr;
+    if (!Graph || Graph->GraphGuid != GraphId(Owner, Fn))
+        return nullptr;
+    const bool bRegistered = Fn.Kind == TEXT("Delegate") ? Blueprint->DelegateSignatureGraphs.Contains(Graph)
+                                                         : Blueprint->FunctionGraphs.Contains(Graph);
+    return bRegistered ? Graph : nullptr;
 }
 
 bool Connect(UEdGraphNode* From, FName Output, UEdGraphNode* To, FName Input)
@@ -126,7 +130,11 @@ bool AddGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const FUn
         return false;
     Graph->GraphGuid = GraphId(Owner, Fn);
     // Register first so rollback can identify even an incomplete graph. AddFunctionGraph would compile immediately.
-    Blueprint->FunctionGraphs.Add(Graph);
+    const bool bDelegate = Fn.Kind == TEXT("Delegate");
+    if (bDelegate)
+        Blueprint->DelegateSignatureGraphs.Add(Graph);
+    else
+        Blueprint->FunctionGraphs.Add(Graph);
     FBlueprintEditorUtils::CreateFunctionGraph<UClass>(Blueprint, Graph, true, nullptr);
     TArray<UK2Node_FunctionEntry*> Entries;
     Graph->GetNodesOfClass(Entries);
@@ -136,8 +144,11 @@ bool AddGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const FUn
     Entry->MetaData.Category = FText::FromString(TEXT("C#"));
     if (Fn.Kind == TEXT("Callable"))
         Entry->AddExtraFlags(FUNC_Final);
-    const bool bBuilt =
-        Fn.Result.IsEmpty() ? AddScalarBody(Graph, Entry, Fn) : UnrealNetFrames::Build(*Graph, Entry, Fn);
+    bool bBuilt;
+    if (bDelegate)
+        bBuilt = UnrealNetDelegates::Build(*Blueprint, Entry, Fn);
+    else
+        bBuilt = Fn.Result.IsEmpty() ? AddScalarBody(Graph, Entry, Fn) : UnrealNetFrames::Build(*Graph, Entry, Fn);
     if (!bBuilt)
         return false;
     Graph->bEditable = false;
@@ -150,19 +161,26 @@ bool AddGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const FUn
 bool Sync(UBlueprint* Blueprint, const FUnrealNetClassSpec& Previous, const FUnrealNetClassSpec& Next, FString& Error)
 {
     check(IsInGameThread());
+    if (!UnrealNetDelegates::ValidateNames(Blueprint, Previous, Next, Error))
+        return false;
     for (const FUnrealNetFunctionSpec& Fn : Previous.Functions)
     {
         if (!HasFunction(Next, Fn.Name))
         {
             if (UEdGraph* Graph = OwnedGraph(Blueprint, Previous, Fn))
+            {
+                if (Fn.Kind == TEXT("Delegate"))
+                    UnrealNetDelegates::RemoveVariable(*Blueprint, *Graph);
                 FBlueprintEditorUtils::RemoveGraph(Blueprint, Graph, EGraphRemoveFlags::MarkTransient);
+            }
         }
     }
     for (const FUnrealNetFunctionSpec& Fn : Next.Functions)
     {
         if (HasFunction(Previous, Fn.Name))
         {
-            if (!OwnedGraph(Blueprint, Next, Fn))
+            const UEdGraph* Graph = OwnedGraph(Blueprint, Next, Fn);
+            if (!Graph || (Fn.Kind == TEXT("Delegate") && !UnrealNetDelegates::OwnsVariable(*Blueprint, *Graph)))
             {
                 Error = FString::Printf(TEXT("Missing or replaced managed function graph %s.%s"), *Next.ManagedName,
                                         *Fn.Name.ToString());
@@ -172,7 +190,9 @@ bool Sync(UBlueprint* Blueprint, const FUnrealNetClassSpec& Previous, const FUnr
         }
         // CreateNewGraph would silently rename an existing user graph with the requested name.
         if (FindObjectFast<UObject>(Blueprint, Fn.Name) ||
-            (Blueprint->GeneratedClass && Blueprint->GeneratedClass->FindFunctionByName(Fn.Name)))
+            FBlueprintEditorUtils::FindNewVariableIndex(Blueprint, Fn.Name) != INDEX_NONE ||
+            (Blueprint->GeneratedClass && (Blueprint->GeneratedClass->FindFunctionByName(Fn.Name) ||
+                                           Blueprint->GeneratedClass->FindPropertyByName(Fn.Name))))
         {
             Error = FString::Printf(TEXT("Cannot overwrite existing Blueprint member %s.%s"), *Blueprint->GetPathName(),
                                     *Fn.Name.ToString());

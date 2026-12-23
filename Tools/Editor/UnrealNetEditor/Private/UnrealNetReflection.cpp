@@ -13,6 +13,7 @@
 #include "UnrealNetClassSpec.h"
 #include "UnrealNetDynamicActor.h"
 #include "UnrealNetDynamicClass.h"
+#include "UnrealNetEnums.h"
 
 namespace
 {
@@ -26,13 +27,47 @@ FString ManagedRoot()
     return FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Binaries/UnrealNet/Win64/Managed"));
 }
 
-bool IsFrameType(const FString& Type)
+bool ReadEnums(const FJsonObject& Actor, FUnrealNetClassSpec& Spec)
 {
-    return Type == TEXT("int32") || Type == TEXT("float") || Type == TEXT("bool") || Type == TEXT("FString") ||
-           Type == TEXT("FVector");
+    if (!Actor.HasField(TEXT("enums")))
+        return true;
+    const TArray<TSharedPtr<FJsonValue>>* Enums = nullptr;
+    if (!Actor.TryGetArrayField(TEXT("enums"), Enums))
+        return false;
+    TSet<FName> Names;
+    for (const auto& Item : *Enums)
+    {
+        const TSharedPtr<FJsonObject>* Object = nullptr;
+        const TArray<TSharedPtr<FJsonValue>>* Entries = nullptr;
+        auto& Enum = Spec.Enums.AddDefaulted_GetRef();
+        if (!Item->TryGetObject(Object) || !(*Object)->TryGetStringField(TEXT("name"), Enum.Name) ||
+            Enum.Name.Len() >= NAME_SIZE - 128 || Names.Contains(FName(*Enum.Name)) ||
+            !(*Object)->TryGetArrayField(TEXT("entries"), Entries) || Entries->IsEmpty() || Entries->Num() > MAX_uint8)
+            return false;
+        Names.Add(FName(*Enum.Name));
+        for (const auto& Entry : *Entries)
+        {
+            FString Name;
+            int32 Value;
+            if (!Entry->TryGetObject(Object) || !(*Object)->TryGetStringField(TEXT("name"), Name) ||
+                Enum.Name.Len() + Name.Len() >= NAME_SIZE - 128 ||
+                !(*Object)->TryGetNumberField(TEXT("value"), Value) || Value < 0 || Value >= MAX_uint8)
+                return false;
+            Enum.Entries.Emplace(Name, static_cast<uint8>(Value));
+        }
+    }
+    return true;
 }
 
-bool ReadSignature(const FJsonObject& Method, FUnrealNetFunctionSpec& Entry)
+bool IsFrameType(const FString& Type, const FUnrealNetClassSpec& Spec)
+{
+    return Type == TEXT("int32") || Type == TEXT("float") || Type == TEXT("bool") || Type == TEXT("FString") ||
+           Type == TEXT("FVector") || Type == TEXT("TArray<int32>") || Type == TEXT("AActor*") ||
+           Type == TEXT("UObject*") ||
+           Spec.Enums.ContainsByPredicate([&Type](const auto& Enum) { return Enum.Name == Type; });
+}
+
+bool ReadSignature(const FJsonObject& Method, FUnrealNetFunctionSpec& Entry, const FUnrealNetClassSpec& Spec)
 {
     TSet<FName> Reserved = {NAME_None,    TEXT("ReturnValue"), TEXT("Self"),
                             TEXT("Then"), TEXT("Execute"),     TEXT("OutputDelegate")};
@@ -43,13 +78,16 @@ bool ReadSignature(const FJsonObject& Method, FUnrealNetFunctionSpec& Entry)
             !Method.TryGetBoolField(TEXT("returnsInt"), Entry.bReturnsInt))
             return false;
         Entry.Argument = FName(*Argument);
-        return Argument.IsEmpty() || !Reserved.Contains(Entry.Argument);
+        return Entry.Kind != TEXT("Delegate") && (Argument.IsEmpty() || !Reserved.Contains(Entry.Argument));
     }
     const TArray<TSharedPtr<FJsonValue>>* Parameters = nullptr;
     if (Method.HasField(TEXT("argument")) || Method.HasField(TEXT("returnsInt")) ||
         !Method.TryGetStringField(TEXT("result"), Entry.Result) ||
-        (Entry.Result != TEXT("void") && !IsFrameType(Entry.Result)) ||
+        (Entry.Result != TEXT("void") && !IsFrameType(Entry.Result, Spec)) ||
         !Method.TryGetArrayField(TEXT("parameters"), Parameters) || Parameters->Num() > 16)
+        return false;
+    const bool bDelegate = Entry.Kind == TEXT("Delegate");
+    if (bDelegate && (Entry.Result != TEXT("void") || Parameters->Num() > 8))
         return false;
     for (const auto& Value : *Parameters)
     {
@@ -57,9 +95,10 @@ bool ReadSignature(const FJsonObject& Method, FUnrealNetFunctionSpec& Entry)
         FString Name;
         auto& Pin = Entry.Parameters.AddDefaulted_GetRef();
         if (!Value->TryGetObject(Param) || !(*Param)->TryGetStringField(TEXT("name"), Name) ||
-            Name.Len() >= NAME_SIZE || !(*Param)->TryGetStringField(TEXT("type"), Pin.Type) || !IsFrameType(Pin.Type) ||
-            !(*Param)->TryGetStringField(TEXT("direction"), Pin.Direction) ||
-            (Pin.Direction != TEXT("in") && Pin.Direction != TEXT("ref") && Pin.Direction != TEXT("out")))
+            Name.Len() >= NAME_SIZE || !(*Param)->TryGetStringField(TEXT("type"), Pin.Type) ||
+            !IsFrameType(Pin.Type, Spec) || !(*Param)->TryGetStringField(TEXT("direction"), Pin.Direction) ||
+            (Pin.Direction != TEXT("in") &&
+             (bDelegate || (Pin.Direction != TEXT("ref") && Pin.Direction != TEXT("out")))))
             return false;
         Pin.Name = FName(*Name);
         if (Reserved.Contains(Pin.Name))
@@ -85,9 +124,9 @@ bool ReadFunctions(const FJsonObject& Actor, FUnrealNetClassSpec& Spec, TSet<FNa
         FUnrealNetFunctionSpec Entry;
         FString Name;
         if (!Method.IsValid() || !Method->TryGetStringField(TEXT("name"), Name) || Name.Len() >= NAME_SIZE ||
-            !Method->TryGetStringField(TEXT("kind"), Entry.Kind) || !ReadSignature(*Method, Entry) ||
-            (Entry.Kind != TEXT("Callable") && Entry.Kind != TEXT("BlueprintNativeEvent") &&
-             Entry.Kind != TEXT("BlueprintImplementableEvent")))
+            !Method->TryGetStringField(TEXT("kind"), Entry.Kind) || !ReadSignature(*Method, Entry, Spec) ||
+            (Entry.Kind != TEXT("Callable") && Entry.Kind != TEXT("Delegate") &&
+             Entry.Kind != TEXT("BlueprintNativeEvent") && Entry.Kind != TEXT("BlueprintImplementableEvent")))
         {
             Error = TEXT("Unsupported C# function or pin on ") + Spec.ManagedName + TEXT(".") + Name;
             return false;
@@ -142,6 +181,11 @@ bool ReadLayouts(const FString& Path, FLayoutMap& Layouts, FString& Error)
         }
         Names.Add(FName(*Spec.NativeName));
         Spec.Schema = FCString::Strtoui64(*Hash, nullptr, 16);
+        if (!ReadEnums(*Item, Spec))
+        {
+            Error = TEXT("Invalid C# enum list on ") + Spec.ManagedName;
+            return false;
+        }
         TSet<FName> FieldNames;
         for (const auto& Value : *Fields)
         {
@@ -189,6 +233,14 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
             return false;
         }
         const auto& Next = Proposed.FindChecked(Pair.Key);
+        for (const auto& Enum : Pair.Value.Enums)
+        {
+            if (!Next.Enums.Contains(Enum))
+            {
+                Error = TEXT("Cannot change a published C# enum. Introduce a new name: ") + Enum.Name;
+                return false;
+            }
+        }
         for (const auto& Old : Pair.Value.Functions)
         {
             const auto* Method = Next.Functions.FindByPredicate([&Old](const FUnrealNetFunctionSpec& Entry)
@@ -264,7 +316,11 @@ bool ApplyLayouts(const FLayoutMap& Proposed, TSet<FString>& Created, FUnrealNet
     {
         const FUnrealNetClassSpec* Previous = ActiveLayouts.Find(Pair.Key);
         if (Previous && Previous->Schema == Pair.Value.Schema)
+        {
+            if (DynamicClasses.Contains(Pair.Key) && !UnrealNetEnums::Ensure(Pair.Value, false, Writes, Error))
+                return false;
             continue;
+        }
         auto& Dynamic = DynamicClasses.FindOrAdd(Pair.Key);
         if (!Dynamic)
         {
@@ -275,7 +331,8 @@ bool ApplyLayouts(const FLayoutMap& Proposed, TSet<FString>& Created, FUnrealNet
         const bool bPersistent = Asset && Asset->GetOutermost() != GetTransientPackage();
         if (bPersistent && !Writes.Prepare(Asset, Pair.Value, Error))
             return false;
-        if (!Dynamic->Update(Pair.Value, Error) || (bPersistent && !Writes.Save(Asset, &Pair.Value, Error)))
+        if (!UnrealNetEnums::Ensure(Pair.Value, bPersistent, Writes, Error) || !Dynamic->Update(Pair.Value, Error) ||
+            (bPersistent && !Writes.Save(Asset, &Pair.Value, Error)))
             return false;
     }
     return true;
@@ -340,6 +397,7 @@ void FUnrealNetReflection::Shutdown()
 {
     FOrbitBridge::EditorActorResolver().Unbind();
     DynamicClasses.Empty();
+    UnrealNetEnums::Reset();
     ActiveLayouts.Empty();
     NativeLayouts.Empty();
 }
@@ -425,6 +483,8 @@ bool FUnrealNetReflection::Persist(const FString& ActorName, FString& Error)
                 Error = TEXT("A generated C# description already exists for ") + ParentPath;
                 return false;
             }
+            if (!UnrealNetEnums::Ensure(Spec, true, Writes, Error))
+                return false;
             UBlueprint* Asset = UnrealNetAssets::Create(ParentPath, AOrbitBlueprintActor::StaticClass(), Error);
             if (!Asset)
                 return false;

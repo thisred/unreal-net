@@ -48,8 +48,9 @@ public partial int StackCount { get; set; }
 | 方法体 | PIE 里点「热更新 C#」 |
 | 新增简单 `[UClass]` Actor，增删或改变它的 `int`、`float`、`bool` 属性 | 停止 PIE，点「编译 C#」。支持只读配置和 `BlueprintReadWrite` 读写属性 |
 | 已经由原生头生成的简单 Actor | 若当前关卡没有放置该原生类实例，可以用「编译 C#」更新，`SpawnActor<T>` 在 PIE 中优先使用动态类 |
-| 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor 上可以使用 0 到 16 个参数，支持 `int`、`float`、`bool`、`string`、`FVector` 和 `ref/out`。停止 PIE 后点「编译 C#」 |
-| 数组、枚举或 Actor 引用参数及返回值、委托、重写原生伤害、复杂属性、组件、类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
+| 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor 上可使用 0 到 16 个参数，包括对象引用、字节枚举和整数数组，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
+| 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
+| 重写原生伤害、复杂属性、组件、类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
 升级插件或移动 SDK 后先关闭编辑器，重新运行一次 `prepare`。之后可以直接双击 `.uproject`。运行 `prepare` 会刷新原生声明和编辑器基线。
 
@@ -136,11 +137,51 @@ public string Collect(string label, float scale, bool enabled, FVector origin, r
 | 普通参数 | 按类型生成输入引脚。`string` 对应 UE 的 String，`float` 对应单精度，`FVector` 对应 Vector |
 | `ref T` | 引用输入，需要连接可写变量。调用结束后直接读这个变量 |
 | `out T` | 独立输出，可以与输入、引用参数交错声明 |
-| 返回值 | 支持同样的五种类型，`void` 没有返回引脚。返回值不占用 16 个参数的名额 |
+| 返回值 | 可以返回任一受支持的参数类型，`void` 没有返回引脚。返回值不占用 16 个参数的名额 |
 
 两种蓝图事件使用同样的签名。带 `ref`、`out` 或返回值时，在子蓝图的「重写」列表中实现函数。纯输入且无返回值时也可以添加事件节点。C# 调用 `BlueprintNativeEvent` 时会先进入子蓝图，子蓝图可以用「调用父函数」执行 C# 的 `_Implementation`。显式 `in` 修饰符和同名重载不受支持。动态属性仍限于 `int`、`float`、`bool`。
 
 [多参数函数图](Tools/Editor/UnrealNetEditor/Private/UnrealNetFrameGraphs.cpp) 会自动打包输入并读取结果。[运行时](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitBlueprintCalls.cpp) 通过名字匹配 K2 属性，再按 C# 声明的原始位置传参。这样即使 UE 将输出引脚排到最后，也能正确写回。已有简单整数函数沿用旧图和描述格式。
+
+#### 对象、枚举、数组和动态多播委托
+
+蓝图的事件分发器可以接收 C# 广播。下面的写法可以加在前面的拾取示例中。先在类外声明枚举，给每个成员唯一的 `byte` 值，包含 0，保留 255。
+
+```csharp
+[UEnum]
+public enum ELootTier : byte
+{
+    Common = 0,
+    Rare = 7,
+    Epic = 42
+}
+```
+
+在 Actor 里声明分发器和一个可以由蓝图触发的函数。
+
+```csharp
+[UDelegate]
+public partial void LootSignal(AActor? source, UObject? asset, ELootTier tier, int[] items);
+
+[UFunction]
+public void AnnounceLoot()
+{
+    LootSignal(this, GetLevel(), ELootTier.Epic, [GameEntry.Revision, 7, 42]);
+}
+```
+
+1. 停止 PIE，点「编译 C#」。在子蓝图的 `Event BeginPlay` 后添加 `Bind Event to Loot Signal`，从红色事件引脚创建自定义事件。
+2. 绑定成功后调用 `Announce Loot`。自定义事件能拿到当前 Actor、关卡对象、`Epic` 和整数数组。使用 `Switch on UE_ELootTier` 处理品质。C# 组件的 `BeginPlay` 先于蓝图事件，若要从 C# 启动时主动广播，可等待 `World.NextFrameAsync()`。热更时保留现有绑定。
+3. 保存子蓝图和地图。把 `Content/UnrealNet/Generated/Enums/UE_ELootTier.uasset` 与父蓝图、JSON 一起纳入版本管理。
+
+| C# 类型 | 蓝图引脚和约束 |
+|---|---|
+| `AActor?` | Actor 引用，可传空。非空值必须是当前世界中已登记的 Actor |
+| `UObject?` | Object 引用，可传空。沿用 UE 弱引用和世界校验，已知类型保留具体代理，其他对象可使用 `GetName()`、`IsValid()`。跨帧使用前检查有效性 |
+| `[UEnum]` 字节枚举 | [编辑器](Tools/Editor/UnrealNetEditor/Private/UnrealNetEnums.cpp) 生成独立的蓝图枚举。UE 重载时使用连续序号，绑定把蓝图的 0、1、2 映射回 C# 的 0、7、42。蓝图应按枚举成员分支，避免直接把序号当成业务数值 |
+| `int[]` | UE 的 `TArray<int32>`，允许空数组，最多 65,536 项，不能传 null。普通参数按值复制，`ref/out` 显式写回 |
+
+普通函数、原生事件和蓝图实现事件都能使用这些类型。动态多播委托用 `public partial void`，不支持 `ref/out`。动态属性的范围仍为 `int`、`float` 和 `bool`。已发布的枚举定义和委托签名受保护，需要调整时请新增类型或入口并迁移连线。
 
 #### 自动验证
 
@@ -151,6 +192,8 @@ public string Collect(string label, float scale, bool enabled, FVector origin, r
 | `Mix` | PIE 中通过 UE 反射调用十参数 C# 方法，检查中英文和表情、双精度坐标、字符串返回、两个 `ref` 和三个 `out` |
 | `ScaleScore` 和 `OnLabel` | 子蓝图把父函数的结果加 0.5，并把字符串、向量和布尔值传回 C#。子类 `ScoreTimesTwo` 应为 11 → 21 → 11 |
 | `GetOffset`、`Exchange` 和 `Decorate` | C# 调蓝图，校验无参向量返回、交错的引用和输出、仅有引用参数的子蓝图父调用。全部值正确时记录 7 → 14 → 7 |
+| `EchoObject`、`ExchangeLoot` 和 `GetItems` | PIE 里额外检查通用对象代理和空引用。在 PIE 与 Shipping 核对关卡和 Actor 引用、稀疏枚举、空数组、整数边界和引用参数。父子 `ShelfResult` 都应为 43 → 44 → 43 |
+| `LootSignal` → `CaptureSignal` | [子蓝图](Tools/Editor/UnrealNetEditor/Private/UnrealNetSignalTest.cpp) 在 BeginPlay 绑定一次，累计收到 1 → 2 → 3 次回调，`SignalValue` 为 1042 → 2042 → 1042，未绑定的父实例始终为 0 |
 
 ### 单独验证 Win64 Shipping
 
@@ -414,7 +457,7 @@ string display = ResolveLoot("宝箱📦", new FVector(2.25, 3.5, 5.125), source
 | C# → 蓝图 | `DecorateLoot` 是 `BlueprintImplementableEvent`。装甲蓝图拼接总数，未覆盖时 C# 使用原标签 |
 | C# → UE 监听者 | `LootResolved` 广播最终字符串、数量和整数数组。实包用动态委托接收并逐项对照 |
 
-新签名沿用实时属性支持的八类值，包括 `int`、`float`、`bool`、`string`、`FVector`、`int[]`、`AActor?` 和标记了 `[UEnum]` 的字节枚举。函数可用其中一种作为返回值或返回 `void`。字符串和数组须非空引用。使用公开的 `partial` 类，普通函数保留方法体，事件和委托写成 `public partial` 声明。暂不支持重载、可选参数、泛型函数和 `in`。
+函数签名支持 `int`、`float`、`bool`、`string`、`FVector`、`int[]`、`AActor?`、`UObject?` 和标记了 `[UEnum]` 的字节枚举。函数可用其中一种作为返回值或返回 `void`。字符串和数组须非空引用。使用公开的 `partial` 类，普通函数保留方法体，事件和委托写成 `public partial` 声明。暂不支持重载、可选参数、泛型函数和 `in`。
 
 原有零参数或单个 `int` 且返回 `int` 或 `void` 的签名继续直接调用。复杂签名由 [Roslyn 生成器](Tools/BehaviorGenerator/BehaviorGenerator.Calls.cs) 和 [UE 导出器](Tools/ScriptExport/FunctionEmitter.cs) 生成两端代码。每次同步调用都有自己的参数存储，输入按值复制，所有输出转换成功后才一起写回。这个保证仅限本次调用的返回值和引用参数，已经触发的事件或世界状态变化不会自动撤回。改变参数名、类型、方向或返回类型都需要重新生成并打包。
 

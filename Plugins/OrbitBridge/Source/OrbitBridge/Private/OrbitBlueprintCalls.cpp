@@ -14,14 +14,33 @@ const FName BoolType(TEXT("bool"));
 const FName StringType(TEXT("FString"));
 const FName VectorType(TEXT("FVector"));
 const FName VoidType(TEXT("void"));
+const FName ActorType(TEXT("AActor*"));
+const FName ObjectType(TEXT("UObject*"));
+const FName ArrayType(TEXT("TArray<int32>"));
+const FName EnumType(TEXT("Enum"));
 const FName In(TEXT("in"));
 const FName Out(TEXT("out"));
 const FName Ref(TEXT("ref"));
 
-bool HasType(const FProperty* Property, FName Type)
+bool HasType(const FProperty* Property, FName Type, const FOrbitBlueprintEnum& Enum)
 {
     if (!Property || !Property->HasAnyPropertyFlags(CPF_Parm) || Property->ArrayDim != 1)
         return false;
+    if (Enum.Type)
+    {
+        const auto* Byte = CastField<FByteProperty>(Property);
+        return Byte && Byte->Enum == Enum.Type;
+    }
+    if (Type == ArrayType)
+    {
+        const auto* Array = CastField<FArrayProperty>(Property);
+        return Array && Array->Inner->IsA<FIntProperty>();
+    }
+    if (Type == ActorType || Type == ObjectType)
+    {
+        const auto* Object = CastField<FObjectProperty>(Property);
+        return Object && Object->PropertyClass == (Type == ActorType ? AActor::StaticClass() : UObject::StaticClass());
+    }
     if (Type == VectorType)
     {
         const auto* Struct = CastField<FStructProperty>(Property);
@@ -38,15 +57,37 @@ bool HasDirection(const FProperty* Property, FName Direction)
     const EPropertyFlags Flags =
         Property->PropertyFlags & (CPF_ReferenceParm | CPF_OutParm | CPF_ReturnParm | CPF_ConstParm);
     if (Direction == In)
-        return Flags == CPF_None || Flags == CPF_ConstParm || Flags == (CPF_ConstParm | CPF_ReferenceParm);
+        return Flags == CPF_None || Flags == CPF_ConstParm || Flags == (CPF_ConstParm | CPF_ReferenceParm) ||
+               (Property->IsA<FArrayProperty>() && Flags == (CPF_ConstParm | CPF_ReferenceParm | CPF_OutParm));
     if (Direction == Ref)
         return Flags == (CPF_ReferenceParm | CPF_OutParm);
     return Direction == Out && Flags == CPF_OutParm;
 }
 
 // Only called after MatchesFrame has checked the reflected type, including the exact vector struct.
-bool WriteInput(const FOrbitCallFrame& Frame, int32 Index, const FProperty* Property, uint8* Data)
+bool WriteInput(const FOrbitCallFrame& Frame, int32 Index, const FProperty* Property, uint8* Data,
+                const FOrbitBlueprintEnum& Enum)
 {
+    if (Enum.Type)
+    {
+        uint8 Ordinal;
+        if (!Enum.Get(Frame, Index, Ordinal))
+            return false;
+        CastFieldChecked<FByteProperty>(Property)->SetPropertyValue_InContainer(Data, Ordinal);
+        return true;
+    }
+    if (Property->IsA<FArrayProperty>())
+        return Frame.Get(Index, *Property->ContainerPtrToValuePtr<TArray<int32>>(Data));
+    if (const auto* Object = CastField<FObjectProperty>(Property))
+    {
+        AActor* Actor = nullptr;
+        UObject* Value = nullptr;
+        const bool bActor = Object->PropertyClass == AActor::StaticClass();
+        if (!(bActor ? Frame.Get(Index, Actor) : Frame.Get(Index, Value)))
+            return false;
+        Object->SetObjectPropertyValue_InContainer(Data, bActor ? Actor : Value);
+        return true;
+    }
     if (const auto* Flag = CastField<FBoolProperty>(Property))
     {
         bool Value;
@@ -64,8 +105,19 @@ bool WriteInput(const FOrbitCallFrame& Frame, int32 Index, const FProperty* Prop
     return Frame.Get(Index, *Property->ContainerPtrToValuePtr<FVector>(Data));
 }
 
-bool ReadOutput(FOrbitCallFrame& Frame, int32 Index, const FProperty* Property, const uint8* Data)
+bool ReadOutput(FOrbitCallFrame& Frame, int32 Index, const FProperty* Property, const uint8* Data,
+                const FOrbitBlueprintEnum& Enum)
 {
+    if (Enum.Type)
+        return Enum.Put(Frame, Index, CastFieldChecked<FByteProperty>(Property)->GetPropertyValue_InContainer(Data));
+    if (Property->IsA<FArrayProperty>())
+        return Frame.Put(Index, *Property->ContainerPtrToValuePtr<TArray<int32>>(Data));
+    if (const auto* Object = CastField<FObjectProperty>(Property))
+    {
+        UObject* Value = Object->GetObjectPropertyValue_InContainer(Data);
+        return Object->PropertyClass == AActor::StaticClass() ? Frame.Put(Index, Cast<AActor>(Value))
+                                                              : Frame.Put(Index, Value);
+    }
     if (const auto* Flag = CastField<FBoolProperty>(Property))
         return Frame.Put(Index, Flag->GetPropertyValue_InContainer(Data));
     if (Property->IsA<FIntProperty>())
@@ -78,22 +130,68 @@ bool ReadOutput(FOrbitCallFrame& Frame, int32 Index, const FProperty* Property, 
 }
 }
 
+bool FOrbitBlueprintEnum::Put(FOrbitCallFrame& Frame, int32 Index, uint8 Ordinal) const
+{
+    return Type && Values.IsValidIndex(Ordinal) && Frame.PutMappedEnum(Index, Values[Ordinal]);
+}
+
+bool FOrbitBlueprintEnum::Get(const FOrbitCallFrame& Frame, int32 Index, uint8& Ordinal) const
+{
+    uint8 Value;
+    if (!Type || !Frame.GetMappedEnum(Index, Value))
+        return false;
+    const int32 Position = Values.IndexOfByKey(Value);
+    if (Position == INDEX_NONE || Position >= MAX_uint8)
+        return false;
+    Ordinal = static_cast<uint8>(Position);
+    return true;
+}
+
+bool FOrbitBlueprintFunction::MatchesDelegate(const FMulticastDelegateProperty* Property) const
+{
+    return bDelegate && Property && Property->GetFName() == Name &&
+           Property->HasAllPropertyFlags(CPF_BlueprintAssignable | CPF_BlueprintCallable) &&
+           MatchesFrame(Property->SignatureFunction);
+}
+
 bool FOrbitBlueprintFunction::MatchesFrame(const UFunction* Function) const
 {
     using namespace OrbitBlueprint;
     const bool bHasReturn = Result != VoidType;
-    if (!Function || Function->GetFName() != Name || Parameters.Num() > ReturnIndex ||
+    if (!Function || (!bDelegate && Function->GetFName() != Name) || Parameters.Num() > ReturnIndex ||
         Function->NumParms != Parameters.Num() + int32(bHasReturn) ||
-        !Function->HasAnyFunctionFlags(FUNC_BlueprintCallable))
+        !Function->HasAnyFunctionFlags(bDelegate ? FUNC_Delegate : FUNC_BlueprintCallable))
         return false;
     for (const FOrbitBlueprintParameter& Param : Parameters)
     {
         const auto* Property = FindFProperty<FProperty>(Function, Param.Name);
-        if (!HasType(Property, Param.Type) || !HasDirection(Property, Param.Direction))
+        if (!HasType(Property, Param.Type, Param.Enum) || !HasDirection(Property, Param.Direction))
             return false;
     }
     const auto* Return = Function->GetReturnProperty();
-    return bHasReturn ? HasType(Return, Result) : !Return;
+    return bHasReturn ? HasType(Return, Result, ResultEnum) : !Return;
+}
+
+int32 AOrbitBlueprintActor::Broadcast(const FOrbitBlueprintFunction& Entry, const FOrbitCallFrame& Frame)
+{
+    const auto* Property = FindFProperty<FMulticastDelegateProperty>(GetClass(), Entry.Name);
+    if (!Entry.MatchesDelegate(Property))
+        return -2;
+    const auto* List = Property->GetMulticastDelegate(Property->ContainerPtrToValuePtr<void>(this));
+    if (!List || !List->IsBound())
+        return 0;
+    UFunction* Signature = Property->SignatureFunction;
+    FStructOnScope Arguments(Signature);
+    uint8* Data = Arguments.GetStructMemory();
+    for (int32 Index = 0; Index < Entry.Parameters.Num(); ++Index)
+    {
+        const auto& Param = Entry.Parameters[Index];
+        if (!OrbitBlueprint::WriteInput(Frame, Index, FindFProperty<FProperty>(Signature, Param.Name), Data,
+                                        Param.Enum))
+            return -2;
+    }
+    List->ProcessMulticastDelegate<UObject>(Data);
+    return 0;
 }
 
 int32 AOrbitBlueprintActor::InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame)
@@ -105,6 +203,8 @@ int32 AOrbitBlueprintActor::InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame
     if (!Defaults || !Defaults->ManagedFunctionSlots.IsValidIndex(Slot))
         return -2;
     const auto& Entry = Defaults->ManagedFunctionSlots[Slot];
+    if (Entry.bDelegate)
+        return Broadcast(Entry, Frame);
     UFunction* Target = FindFunction(Entry.Name);
     if (!Entry.bEvent || Entry.Result.IsNone() || !Entry.MatchesFrame(Target))
         return -2;
@@ -115,17 +215,20 @@ int32 AOrbitBlueprintActor::InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame
     for (int32 Index = 0; Index < Entry.Parameters.Num(); ++Index)
     {
         const auto& Param = Entry.Parameters[Index];
-        if (Param.Direction != Out && !WriteInput(Frame, Index, FindFProperty<FProperty>(Target, Param.Name), Data))
+        if (Param.Direction != Out &&
+            !WriteInput(Frame, Index, FindFProperty<FProperty>(Target, Param.Name), Data, Param.Enum))
             return -2;
     }
     ProcessEvent(Target, Data);
     for (int32 Index = 0; Index < Entry.Parameters.Num(); ++Index)
     {
         const auto& Param = Entry.Parameters[Index];
-        if (Param.Direction != In && !ReadOutput(Frame, Index, FindFProperty<FProperty>(Target, Param.Name), Data))
+        if (Param.Direction != In &&
+            !ReadOutput(Frame, Index, FindFProperty<FProperty>(Target, Param.Name), Data, Param.Enum))
             return -2;
     }
-    if (Entry.Result != VoidType && !ReadOutput(Frame, ReturnIndex, Target->GetReturnProperty(), Data))
+    if (Entry.Result != VoidType &&
+        !ReadOutput(Frame, ReturnIndex, Target->GetReturnProperty(), Data, Entry.ResultEnum))
         return -2;
     return 0;
 }
@@ -166,7 +269,7 @@ bool AOrbitBlueprintActor::TryDispatchFrame(FName Method, const TArray<FOrbitBlu
         const auto& Param = Entry.Parameters[Index];
         if (Param.Direction == Out)
             continue;
-        if (!Inputs.IsValidIndex(Input) || Inputs[Input].Kind != Param.Type || !Inputs[Input].Put(Frame, Index))
+        if (!Inputs.IsValidIndex(Input) || !Inputs[Input].Put(Frame, Index, Param))
             return false;
         ++Input;
     }
@@ -177,16 +280,26 @@ bool AOrbitBlueprintActor::TryDispatchFrame(FName Method, const TArray<FOrbitBlu
     for (int32 Index = 0; Index < Entry.Parameters.Num(); ++Index)
     {
         const auto& Param = Entry.Parameters[Index];
-        if (Param.Direction != In && !Packet.Values[Index].Get(Frame, Index, Param.Type))
+        if (Param.Direction != In && !Packet.Values[Index].Get(Frame, Index, Param.Type, Param.Enum))
             return false;
     }
-    if (Entry.Result != VoidType && !Packet.Values[ReturnIndex].Get(Frame, ReturnIndex, Entry.Result))
+    if (Entry.Result != VoidType && !Packet.Values[ReturnIndex].Get(Frame, ReturnIndex, Entry.Result, Entry.ResultEnum))
         return false;
     return true;
 }
 
-bool FOrbitBlueprintValue::Put(FOrbitCallFrame& Frame, int32 Index) const
+bool FOrbitBlueprintValue::Put(FOrbitCallFrame& Frame, int32 Index, const FOrbitBlueprintParameter& Param) const
 {
+    if (Param.Enum.Type)
+        return Kind == OrbitBlueprint::EnumType && Param.Enum.Put(Frame, Index, Byte);
+    if (Kind != Param.Type)
+        return false;
+    if (Kind == OrbitBlueprint::ObjectType)
+        return Frame.Put(Index, Object.Get());
+    if (Kind == OrbitBlueprint::ActorType)
+        return Frame.Put(Index, Actor.Get());
+    if (Kind == OrbitBlueprint::ArrayType)
+        return Frame.Put(Index, Array);
     if (Kind == OrbitBlueprint::IntType)
         return Frame.Put(Index, Integer);
     if (Kind == OrbitBlueprint::FloatType)
@@ -200,9 +313,32 @@ bool FOrbitBlueprintValue::Put(FOrbitCallFrame& Frame, int32 Index) const
     return false;
 }
 
-bool FOrbitBlueprintValue::Get(const FOrbitCallFrame& Frame, int32 Index, FName Type)
+bool FOrbitBlueprintValue::Get(const FOrbitCallFrame& Frame, int32 Index, FName Type, const FOrbitBlueprintEnum& Enum)
 {
     Kind = Type;
+    if (Enum.Type)
+    {
+        Kind = OrbitBlueprint::EnumType;
+        return Enum.Get(Frame, Index, Byte);
+    }
+    if (Kind == OrbitBlueprint::ObjectType)
+    {
+        UObject* Value = nullptr;
+        if (!Frame.Get(Index, Value))
+            return false;
+        Object = Value;
+        return true;
+    }
+    if (Kind == OrbitBlueprint::ActorType)
+    {
+        AActor* Value = nullptr;
+        if (!Frame.Get(Index, Value))
+            return false;
+        Actor = Value;
+        return true;
+    }
+    if (Kind == OrbitBlueprint::ArrayType)
+        return Frame.Get(Index, Array);
     if (Kind == OrbitBlueprint::IntType)
         return Frame.Get(Index, Integer);
     if (Kind == OrbitBlueprint::FloatType)
@@ -319,4 +455,84 @@ void UOrbitBlueprintCalls::AssignVector(FVector& Target, const FOrbitBlueprintPa
 {
     if (const auto* Value = Packet.Find(Index, OrbitBlueprint::VectorType))
         Target = Value->Vector;
+}
+
+FOrbitBlueprintValue UOrbitBlueprintCalls::PackActor(AActor* Value)
+{
+    FOrbitBlueprintValue Input;
+    Input.Kind = OrbitBlueprint::ActorType;
+    Input.Actor = Value;
+    return Input;
+}
+
+AActor* UOrbitBlueprintCalls::ReadActor(const FOrbitBlueprintPacket& Packet, int32 Index)
+{
+    const auto* Value = Packet.Find(Index, OrbitBlueprint::ActorType);
+    return Value ? Value->Actor.Get() : nullptr;
+}
+
+void UOrbitBlueprintCalls::AssignActor(AActor*& Target, const FOrbitBlueprintPacket& Packet, int32 Index)
+{
+    if (const auto* Value = Packet.Find(Index, OrbitBlueprint::ActorType))
+        Target = Value->Actor;
+}
+
+FOrbitBlueprintValue UOrbitBlueprintCalls::PackObject(UObject* Value)
+{
+    FOrbitBlueprintValue Input;
+    Input.Kind = OrbitBlueprint::ObjectType;
+    Input.Object = Value;
+    return Input;
+}
+
+UObject* UOrbitBlueprintCalls::ReadObject(const FOrbitBlueprintPacket& Packet, int32 Index)
+{
+    const auto* Value = Packet.Find(Index, OrbitBlueprint::ObjectType);
+    return Value ? Value->Object.Get() : nullptr;
+}
+
+void UOrbitBlueprintCalls::AssignObject(UObject*& Target, const FOrbitBlueprintPacket& Packet, int32 Index)
+{
+    if (const auto* Value = Packet.Find(Index, OrbitBlueprint::ObjectType))
+        Target = Value->Object;
+}
+
+FOrbitBlueprintValue UOrbitBlueprintCalls::PackArray(const TArray<int32>& Value)
+{
+    FOrbitBlueprintValue Input;
+    Input.Kind = OrbitBlueprint::ArrayType;
+    Input.Array = Value;
+    return Input;
+}
+
+TArray<int32> UOrbitBlueprintCalls::ReadArray(const FOrbitBlueprintPacket& Packet, int32 Index)
+{
+    const auto* Value = Packet.Find(Index, OrbitBlueprint::ArrayType);
+    return Value ? Value->Array : TArray<int32>();
+}
+
+void UOrbitBlueprintCalls::AssignArray(TArray<int32>& Target, const FOrbitBlueprintPacket& Packet, int32 Index)
+{
+    if (const auto* Value = Packet.Find(Index, OrbitBlueprint::ArrayType))
+        Target = Value->Array;
+}
+
+FOrbitBlueprintValue UOrbitBlueprintCalls::PackEnum(uint8 Value)
+{
+    FOrbitBlueprintValue Input;
+    Input.Kind = OrbitBlueprint::EnumType;
+    Input.Byte = Value;
+    return Input;
+}
+
+uint8 UOrbitBlueprintCalls::ReadEnum(const FOrbitBlueprintPacket& Packet, int32 Index)
+{
+    const auto* Value = Packet.Find(Index, OrbitBlueprint::EnumType);
+    return Value ? Value->Byte : 0;
+}
+
+void UOrbitBlueprintCalls::AssignEnum(uint8& Target, const FOrbitBlueprintPacket& Packet, int32 Index)
+{
+    if (const auto* Value = Packet.Find(Index, OrbitBlueprint::EnumType))
+        Target = Value->Byte;
 }

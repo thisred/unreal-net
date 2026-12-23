@@ -58,7 +58,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         string suffix;
         if (member is IPropertySymbol property)
         {
-            string? accessor = Accessor(property.Type);
+            string? accessor = Accessor(property.Type, property: true);
             if (!Flag(attribute, "BlueprintReadWrite") || accessor == null ||
                 property.GetMethod?.DeclaredAccessibility != Accessibility.Public ||
                 property.SetMethod is not { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false })
@@ -100,12 +100,16 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             """);
     }
 
-    private static string? Accessor(ITypeSymbol type)
+    private static string? Accessor(ITypeSymbol type, bool property = false)
     {
         if (type.NullableAnnotation == NullableAnnotation.Annotated)
         {
-            return type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString() == "Orbit.Bindings.AActor"
-                ? "ActorReference" : null;
+            return type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString() switch
+            {
+                "Orbit.Bindings.AActor" => "ActorReference",
+                "Orbit.Bindings.UObject" when !property => "ObjectReference",
+                _ => null
+            };
         }
         if (type is IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_Int32 })
         {

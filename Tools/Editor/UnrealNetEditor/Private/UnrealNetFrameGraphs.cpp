@@ -10,6 +10,7 @@
 #include "OrbitBlueprintCalls.h"
 #include "OrbitManagedActor.h"
 #include "UnrealNetClassSpec.h"
+#include "UnrealNetEnums.h"
 
 namespace UnrealNetFrames
 {
@@ -24,13 +25,21 @@ struct FFrameType
     const TCHAR* Suffix;
     FName Category;
 
-    FEdGraphPinType PinType(bool bRef = false) const
+    FEdGraphPinType PinType(const FString& TypeName, bool bRef = false) const
     {
         FEdGraphPinType Pin;
         Pin.PinCategory = Category;
         Pin.bIsReference = bRef;
         if (Category == K2::PC_Real)
             Pin.PinSubCategory = K2::PC_Float;
+        else if (Category == K2::PC_Object)
+            Pin.PinSubCategoryObject = TypeName == TEXT("AActor*") ? AActor::StaticClass() : UObject::StaticClass();
+        else if (Category == K2::PC_Byte)
+            Pin.PinSubCategoryObject = UnrealNetEnums::Find(TypeName);
+        else if (TypeName == TEXT("TArray<int32>"))
+        {
+            Pin.ContainerType = EPinContainerType::Array;
+        }
         else if (Category == K2::PC_Struct)
             Pin.PinSubCategoryObject = TBaseStructure<FVector>::Get();
         return Pin;
@@ -39,15 +48,16 @@ struct FFrameType
 
 const FFrameType* FindType(const FString& Name)
 {
-    static const FFrameType Types[] = {{TEXT("int32"), TEXT("Int"), K2::PC_Int},
-                                       {TEXT("float"), TEXT("Float"), K2::PC_Real},
-                                       {TEXT("bool"), TEXT("Bool"), K2::PC_Boolean},
-                                       {TEXT("FString"), TEXT("String"), K2::PC_String},
-                                       {TEXT("FVector"), TEXT("Vector"), K2::PC_Struct}};
+    static const FFrameType Types[] = {
+        {TEXT("int32"), TEXT("Int"), K2::PC_Int},           {TEXT("float"), TEXT("Float"), K2::PC_Real},
+        {TEXT("bool"), TEXT("Bool"), K2::PC_Boolean},       {TEXT("FString"), TEXT("String"), K2::PC_String},
+        {TEXT("AActor*"), TEXT("Actor"), K2::PC_Object},    {TEXT("UObject*"), TEXT("Object"), K2::PC_Object},
+        {TEXT("TArray<int32>"), TEXT("Array"), K2::PC_Int}, {TEXT("FVector"), TEXT("Vector"), K2::PC_Struct}};
     for (const FFrameType& Type : Types)
         if (Name == Type.Name)
             return &Type;
-    return nullptr;
+    static const FFrameType EnumType{TEXT(""), TEXT("Enum"), K2::PC_Byte};
+    return UnrealNetEnums::Find(Name) ? &EnumType : nullptr;
 }
 
 UK2Node_CallFunction* Call(UEdGraph& Graph, UClass* Owner, FName Name, int32 X, int32 Y)
@@ -124,7 +134,7 @@ bool AddOutput(UEdGraph& Graph, UK2Node_CallFunction* Dispatch, UK2Node_Function
     const FFrameType* Type = FindType(TypeName);
     if (!Type)
         return false;
-    UEdGraphPin* Pin = Result->CreateUserDefinedPin(Name, Type->PinType(), EGPD_Input);
+    UEdGraphPin* Pin = Result->CreateUserDefinedPin(Name, Type->PinType(TypeName), EGPD_Input);
     if (!Pin || Pin->PinName != Name)
         return false;
     if (!Dispatch)
@@ -136,6 +146,15 @@ bool AddOutput(UEdGraph& Graph, UK2Node_CallFunction* Dispatch, UK2Node_Function
     return Read && Connect(Read, K2::PN_ReturnValue, Result, Name);
 }
 } // namespace
+
+bool PinType(const FString& Name, bool bRef, FEdGraphPinType& Out)
+{
+    const FFrameType* Type = FindType(Name);
+    if (!Type)
+        return false;
+    Out = Type->PinType(Name, bRef);
+    return true;
+}
 
 bool Build(UEdGraph& Graph, UK2Node_FunctionEntry* Entry, const FUnrealNetFunctionSpec& Fn)
 {
@@ -156,7 +175,12 @@ bool Build(UEdGraph& Graph, UK2Node_FunctionEntry* Entry, const FUnrealNetFuncti
         // UE event stubs copy reference pins. Function overrides keep the caller's writable references.
         if (Param.Direction == TEXT("ref") && Fn.Kind != TEXT("Callable"))
             Entry->MetaData.SetMetaData(FBlueprintMetadata::MD_ForceAsFunction, FString(TEXT("true")));
-        const FEdGraphPinType PinType = Type->PinType(Param.Direction == TEXT("ref"));
+        FEdGraphPinType PinType = Type->PinType(Param.Type, Param.Direction == TEXT("ref"));
+        if (PinType.IsArray() && Param.Direction == TEXT("in"))
+        {
+            PinType.bIsReference = true;
+            PinType.bIsConst = true;
+        }
         UEdGraphPin* Pin = Entry->CreateUserDefinedPin(Param.Name, PinType, EGPD_Output);
         if (!Pin || Pin->PinName != Param.Name)
             return false;

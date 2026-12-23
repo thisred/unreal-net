@@ -21,7 +21,7 @@ class FUnrealNetAssetWrites
   public:
     ~FUnrealNetAssetWrites();
     bool Prepare(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, FString& Error);
-    bool Save(UBlueprint* Blueprint, const FUnrealNetClassSpec* Spec, FString& Error);
+    bool Save(UObject* Asset, const FUnrealNetClassSpec* Spec, FString& Error);
     void Commit();
 
   private:

@@ -137,7 +137,8 @@ enum class EOrbitObjectKind : uint8
     StaticMesh = 5,
     Texture = 6,
     Texture2D = 7,
-    Material = 8
+    Material = 8,
+    Object = 9
 };
 
 EOrbitObjectKind GetTrackedObjectKind(const UObject* Object)
@@ -158,7 +159,7 @@ EOrbitObjectKind GetTrackedObjectKind(const UObject* Object)
         return EOrbitObjectKind::Texture2D;
     if (Object->IsA<UTexture>())
         return EOrbitObjectKind::Texture;
-    return EOrbitObjectKind::Invalid;
+    return EOrbitObjectKind::Object;
 }
 
 UClass* ResolveAssetClass(EOrbitObjectKind Kind)
@@ -535,8 +536,6 @@ int32 TrackObject(UObject* Object, uint64* Out)
         return 0;
     if (!CanUseObject(Object))
         return -1;
-    if (GetTrackedObjectKind(Object) == EOrbitObjectKind::Invalid)
-        return -3;
     const FObjectKey Ref(Object);
     if (const uint64* Existing = ObjectKeys.Find(Ref))
     {

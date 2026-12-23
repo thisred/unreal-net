@@ -14,6 +14,9 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     bool Put(int32 Index, const FVector& Value);
     bool Put(int32 Index, const TArray<int32>& Value);
     bool Put(int32 Index, AActor* Value);
+    bool Put(int32 Index, UObject* Value);
+    bool PutMappedEnum(int32 Index, uint8 Byte);
+    bool GetMappedEnum(int32 Index, uint8& Byte) const;
     bool Put(int32 Index, int32 Value);
     bool Put(int32 Index, float Value);
     bool Put(int32 Index, bool Value);
@@ -27,6 +30,7 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     }
 
     bool Get(int32 Index, AActor*& Out) const;
+    bool Get(int32 Index, UObject*& Out) const;
 
     template <typename T> bool Get(int32 Index, T& Out) const
     {
@@ -64,10 +68,17 @@ struct ORBITBRIDGE_API FOrbitCallFrame
         const UEnum* Type;
         uint8 Byte;
     };
+    bool PutEnum(int32 Index, const UEnum* Type, uint8 Byte);
+    bool GetEnum(int32 Index, const UEnum* Type, uint8& Out) const;
 
-    // Variant indices are the managed argument kinds. Actor slots hold only the current world's opaque key.
-    using FValue =
-        TVariant<FEmptyVariantState, FString, FVector, TArray<int32>, uint64, FEnumValue, int32, float, bool>;
+    struct FObjectValue
+    {
+        uint64 Key;
+    };
+
+    // Variant indices are the managed argument kinds. Actor and object keys use separate registries.
+    using FValue = TVariant<FEmptyVariantState, FString, FVector, TArray<int32>, uint64, FEnumValue, int32, float, bool,
+                            FObjectValue>;
     FValue Slots[17];
     int32 Error = 0;
 
@@ -87,6 +98,4 @@ struct ORBITBRIDGE_API FOrbitCallFrame
         return true;
     }
 
-    bool PutEnum(int32 Index, const UEnum* Type, uint8 Byte);
-    bool GetEnum(int32 Index, const UEnum* Type, uint8& Out) const;
 };

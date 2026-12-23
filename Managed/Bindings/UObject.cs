@@ -10,12 +10,15 @@ internal enum NativeObjectKind : byte
     StaticMesh = 5,
     Texture = 6,
     Texture2D = 7,
-    Material = 8
+    Material = 8,
+    Object = 9
 }
 
 /// <summary>A borrowed UE object. Keeping this proxy alive does not prevent native garbage collection.</summary>
 public abstract unsafe partial class UObject
 {
+    private sealed class ObjectProxy(ActorWorld world, ulong key) : UObject(world, key);
+
     private protected readonly ActorWorld _world;
     private protected readonly ulong _key;
 
@@ -37,6 +40,7 @@ public abstract unsafe partial class UObject
             NativeObjectKind.Texture => new UTexture(world, key),
             NativeObjectKind.Texture2D => new UTexture2D(world, key),
             NativeObjectKind.Material => new UMaterial(world, key),
+            NativeObjectKind.Object => new ObjectProxy(world, key),
             NativeObjectKind.Invalid => throw new ObjectDisposedException(nameof(UObject)),
             _ => throw new NotSupportedException("UE returned an unsupported object type.")
         };

@@ -54,6 +54,12 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
             $typed[1] -ne 'Typed V2 ScoreTimesTwo=20/21 Label=2009 Exchange=14/14.' -or $typed[2] -ne $typed[0]) {
             throw 'Missing typed Blueprint calls, event overrides or ref/out results.'
         }
+        $signals = @($messages -match '^Signal V[12] ')
+        if ($signals.Count -ne 3 -or $signals[0] -ne 'Signal V1 Count=0/1 Value=0/1042 Shelf=43/43.' -or
+            $signals[1] -ne 'Signal V2 Count=0/2 Value=0/2042 Shelf=44/44.' -or
+            $signals[2] -ne 'Signal V1 Count=0/3 Value=0/1042 Shelf=43/43.') {
+            throw 'The saved dispatcher, object references, sparse enums or arrays failed to round-trip.'
+        }
     }
     $messages | Write-Host
 }
@@ -93,6 +99,7 @@ Invoke-EditorTest 'Reload' @("-UnrealNetTestActor=$name",'-UnrealNetManagedSpawn
 Invoke-EditorTest 'SaveMap' '-UnrealNetPersistence=Create' $persistent
 $assets = @("$game/Content/UnrealNet/Generated/CS_PersistentPickup.uasset",
     "$game/Content/UnrealNet/Generated/CS_PersistentPickup.json",
+    "$game/Content/UnrealNet/Generated/Enums/UE_ELootTier.uasset",
     "$game/Content/UnrealNet/BP_PersistentPickup.uasset","$game/Content/UnrealNet/Tests/PersistenceMap.umap")
 $before = (Get-FileHash -LiteralPath $assets).Hash
 Invoke-EditorTest 'ReopenMap' '-UnrealNetPersistence=Reload' $persistent
@@ -110,7 +117,7 @@ if ($VerifyShipping) {
     $body = @'
 Granted = Grant();
         var csv = Path.Combine(Path.GetDirectoryName(typeof(ActorWorld).Assembly.Location)!, "..", "Persistence.csv");
-        File.AppendAllText(csv, $"{Environment.ProcessId},{GameEntry.Revision},{Id},{GetClassPath()},{ActivationCount},{StackCount},{Granted},{LastReward},{ScoreTimesTwo},{LabelObserved},{ExchangeResult}\n");
+        File.AppendAllText(csv, $"{Environment.ProcessId},{GameEntry.Revision},{Id},{GetClassPath()},{ActivationCount},{StackCount},{Granted},{LastReward},{ScoreTimesTwo},{LabelObserved},{ExchangeResult},{SignalCount},{SignalValue},{ShelfResult}\n");
 '@
     [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('Granted = Grant();',$body))
     & $cli build $game -Engine $Engine
@@ -118,7 +125,7 @@ Granted = Grant();
     $trace = "$game/out/Package/Windows/PlayLab/Binaries/Win64/Persistence.csv"
     $report = Get-Content -LiteralPath "$game/out/Verify.json" -Raw | ConvertFrom-Json
     $processId = $report.Steps[0].ProcessId
-    $rows = @(Import-Csv -LiteralPath $trace -Header Process,Version,Actor,Class,Activations,Stack,Granted,Recorded,ScoreTimesTwo,Label,Exchange |
+    $rows = @(Import-Csv -LiteralPath $trace -Header Process,Version,Actor,Class,Activations,Stack,Granted,Recorded,ScoreTimesTwo,Label,Exchange,SignalCount,SignalValue,ShelfResult |
         Where-Object Process -EQ $processId)
     $expected = @{
         '/Game/UnrealNet/Generated/CS_PersistentPickup.CS_PersistentPickup_C' = '12,13,14'
@@ -134,10 +141,13 @@ Granted = Grant();
         $recordings = if ($child) { '112,219,112' } else { '0,0,0' }
         $scores = if ($child) { '11,21,11' } else { '10,20,10' }
         $labels = if ($child) { '1009,2009,1009' } else { '0,0,0' }
+        $signalCounts = if ($child) { '1,2,3' } else { '0,0,0' }
+        $signalValues = if ($child) { '1042,2042,1042' } else { '0,0,0' }
         if ($events.Count -ne 3 -or @($events.Actor | Sort-Object -Unique).Count -ne 1 -or
             ($events.Granted -join ',') -ne $grants -or ($events.Recorded -join ',') -ne $recordings -or
             ($events.ScoreTimesTwo -join ',') -ne $scores -or ($events.Label -join ',') -ne $labels -or
-            ($events.Exchange -join ',') -ne '7,14,7' -or
+            ($events.Exchange -join ',') -ne '7,14,7' -or ($events.ShelfResult -join ',') -ne '43,44,43' -or
+            ($events.SignalCount -join ',') -ne $signalCounts -or ($events.SignalValue -join ',') -ne $signalValues -or
             ($events.Version -join ',') -ne '1,2,1' -or ($events.Stack -join ',') -ne '12,12,12' -or
             ($events.Activations -join ',') -ne $expected[$path]) {
             throw "Unexpected packaged behavior for $path. Inspect $trace."

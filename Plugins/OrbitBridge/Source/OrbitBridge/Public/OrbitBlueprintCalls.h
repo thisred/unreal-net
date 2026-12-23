@@ -4,6 +4,24 @@
 #include "Kismet/BlueprintFunctionLibrary.h"
 #include "OrbitBlueprintCalls.generated.h"
 
+struct FOrbitCallFrame;
+
+USTRUCT()
+struct ORBITBRIDGE_API FOrbitBlueprintEnum
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    TObjectPtr<UEnum> Type;
+
+    // A UUserDefinedEnum is renumbered on load. The managed byte values may be sparse.
+    UPROPERTY()
+    TArray<uint8> Values;
+
+    bool Put(FOrbitCallFrame& Frame, int32 Index, uint8 Ordinal) const;
+    bool Get(const FOrbitCallFrame& Frame, int32 Index, uint8& Ordinal) const;
+};
+
 USTRUCT()
 struct ORBITBRIDGE_API FOrbitBlueprintParameter
 {
@@ -17,6 +35,9 @@ struct ORBITBRIDGE_API FOrbitBlueprintParameter
 
     UPROPERTY()
     FName Direction;
+
+    UPROPERTY()
+    FOrbitBlueprintEnum Enum;
 };
 
 USTRUCT(BlueprintType)
@@ -42,8 +63,20 @@ struct ORBITBRIDGE_API FOrbitBlueprintValue
     UPROPERTY()
     FVector Vector = FVector::ZeroVector;
 
-    bool Put(struct FOrbitCallFrame& Frame, int32 Index) const;
-    bool Get(const struct FOrbitCallFrame& Frame, int32 Index, FName Type);
+    UPROPERTY()
+    TObjectPtr<AActor> Actor;
+
+    UPROPERTY()
+    TObjectPtr<UObject> Object;
+
+    UPROPERTY()
+    TArray<int32> Array;
+
+    UPROPERTY()
+    uint8 Byte = 0;
+
+    bool Put(FOrbitCallFrame& Frame, int32 Index, const FOrbitBlueprintParameter& Param) const;
+    bool Get(const FOrbitCallFrame& Frame, int32 Index, FName Type, const FOrbitBlueprintEnum& Enum);
 };
 
 USTRUCT(BlueprintType)
@@ -107,4 +140,40 @@ class ORBITBRIDGE_API UOrbitBlueprintCalls : public UBlueprintFunctionLibrary
 
     UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
     static void AssignVector(UPARAM(ref) FVector& Target, const FOrbitBlueprintPacket& Packet, int32 Index);
+
+    UFUNCTION(BlueprintPure, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static FOrbitBlueprintValue PackActor(AActor* Value);
+
+    UFUNCTION(BlueprintPure, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static AActor* ReadActor(const FOrbitBlueprintPacket& Packet, int32 Index);
+
+    UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static void AssignActor(UPARAM(ref) AActor*& Target, const FOrbitBlueprintPacket& Packet, int32 Index);
+
+    UFUNCTION(BlueprintPure, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static FOrbitBlueprintValue PackObject(UObject* Value);
+
+    UFUNCTION(BlueprintPure, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static UObject* ReadObject(const FOrbitBlueprintPacket& Packet, int32 Index);
+
+    UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static void AssignObject(UPARAM(ref) UObject*& Target, const FOrbitBlueprintPacket& Packet, int32 Index);
+
+    UFUNCTION(BlueprintPure, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static FOrbitBlueprintValue PackArray(const TArray<int32>& Value);
+
+    UFUNCTION(BlueprintPure, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static TArray<int32> ReadArray(const FOrbitBlueprintPacket& Packet, int32 Index);
+
+    UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static void AssignArray(UPARAM(ref) TArray<int32>& Target, const FOrbitBlueprintPacket& Packet, int32 Index);
+
+    UFUNCTION(BlueprintPure, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static FOrbitBlueprintValue PackEnum(uint8 Value);
+
+    UFUNCTION(BlueprintPure, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static uint8 ReadEnum(const FOrbitBlueprintPacket& Packet, int32 Index);
+
+    UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static void AssignEnum(UPARAM(ref) uint8& Target, const FOrbitBlueprintPacket& Packet, int32 Index);
 };

@@ -1,5 +1,6 @@
 #include "UnrealNetDynamicClass.h"
 #include "UnrealNetFunctionGraphs.h"
+#include "UnrealNetEnums.h"
 
 #include "EdGraphSchema_K2.h"
 #include "Engine/BlueprintGeneratedClass.h"
@@ -123,9 +124,11 @@ bool ValidateDerivedNames(const TArray<UClass*>& Types, const FUnrealNetClassSpe
         for (const FUnrealNetFunctionSpec& Method : Spec.Functions)
         {
             // Existing overrides are expected. A newly introduced member must not hide a child declaration.
-            if (Types[0]->FindFunctionByName(Method.Name))
+            const bool bDelegate = Method.Kind == TEXT("Delegate");
+            if (Types[0]->FindFunctionByName(Method.Name) || (bDelegate && Types[0]->FindPropertyByName(Method.Name)))
                 continue;
-            if (Type->FindPropertyByName(Method.Name) || Type->FindFunctionByName(Method.Name))
+            if (Type->FindPropertyByName(Method.Name) || Type->FindFunctionByName(Method.Name) ||
+                (bDelegate && Type->FindFunctionByName(FName(*(Method.Name.ToString() + TEXT("__DelegateSignature"))))))
             {
                 Error = TEXT("New C# function conflicts with derived Blueprint member ") + Child->GetPathName() +
                         TEXT(".") + Method.Name.ToString();
@@ -153,6 +156,11 @@ bool ValidateGeneratedVariables(const UBlueprint& Asset, const FUnrealNetClassSp
 {
     for (const FBPVariableDescription& Variable : Asset.NewVariables)
     {
+        if (Variable.VarType.PinCategory == UEdGraphSchema_K2::PC_MCDelegate &&
+            Previous.Functions.ContainsByPredicate(
+                [&Variable](const FUnrealNetFunctionSpec& Fn)
+                { return Fn.Kind == TEXT("Delegate") && Fn.Name == Variable.VarName; }))
+            continue;
         if (!Previous.Fields.ContainsByPredicate([&Variable](const FUnrealNetFieldSpec& Field)
                                                  { return Field.Name == Variable.VarName; }))
         {
@@ -209,6 +217,18 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
     TArray<FName> Slots;
     for (const FUnrealNetFieldSpec& Field : Spec.Fields)
         Slots.Add(Field.Name);
+    auto ResolveEnum = [&Spec](const FString& Type, FOrbitBlueprintEnum& Out)
+    {
+        for (const auto& Enum : Spec.Enums)
+        {
+            if (Enum.Name != Type)
+                continue;
+            Out.Type = UnrealNetEnums::Find(Type);
+            for (const auto& Item : Enum.Entries)
+                Out.Values.Add(Item.Value);
+            break;
+        }
+    };
     TArray<FOrbitBlueprintFunction> Functions;
     for (const FUnrealNetFunctionSpec& Method : Spec.Functions)
     {
@@ -217,16 +237,23 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
         Entry.Argument = Method.Argument;
         Entry.bReturnsInt = Method.bReturnsInt;
         Entry.bEvent = Method.Kind != TEXT("Callable");
-        Entry.bDispatch = Method.Kind != TEXT("BlueprintImplementableEvent");
+        Entry.bDelegate = Method.Kind == TEXT("Delegate");
+        Entry.bDispatch = !Entry.bDelegate && Method.Kind != TEXT("BlueprintImplementableEvent");
         Entry.Result = FName(*Method.Result);
+        ResolveEnum(Method.Result, Entry.ResultEnum);
         for (const auto& Param : Method.Parameters)
         {
             auto& Pin = Entry.Parameters.AddDefaulted_GetRef();
             Pin.Name = Param.Name;
             Pin.Type = FName(*Param.Type);
             Pin.Direction = FName(*Param.Direction);
+            ResolveEnum(Param.Type, Pin.Enum);
         }
-        if (!Entry.Matches(Class->FindFunctionByName(Entry.Name, EIncludeSuperFlag::ExcludeSuper)))
+        const bool bMatches =
+            Entry.bDelegate ? Entry.MatchesDelegate(FindFProperty<FMulticastDelegateProperty>(
+                                  Class, Entry.Name, EFieldIterationFlags::None))
+                            : Entry.Matches(Class->FindFunctionByName(Entry.Name, EIncludeSuperFlag::ExcludeSuper));
+        if (!bMatches)
         {
             Error = TEXT("Compiled Blueprint did not emit the expected C# signature for ") + Entry.Name.ToString();
             return false;
@@ -304,6 +331,10 @@ bool ApplyLayout(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, const T
             [&Field](const FBPVariableDescription& Item) { return Item.VarName == Field.Name; });
         Variables.Add(DescribeVariable(Field, Previous));
     }
+
+    for (const auto& Variable : Blueprint->NewVariables)
+        if (Variable.VarType.PinCategory == UEdGraphSchema_K2::PC_MCDelegate)
+            Variables.Add(Variable);
 
     // A direct type change would make UE convert the old CDO and instance values before we can restore them.
     const int32 Retyped = Blueprint->NewVariables.RemoveAll([&Variables](const FBPVariableDescription& Old) {

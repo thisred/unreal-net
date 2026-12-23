@@ -1,10 +1,13 @@
 #pragma once
+#include "CoreMinimal.h"
 
+struct FEdGraphPinType;
 class UEdGraph;
 class UK2Node_FunctionEntry;
 struct FUnrealNetFunctionSpec;
 
 namespace UnrealNetFrames
 {
+bool PinType(const FString& Name, bool bRef, FEdGraphPinType& Out);
 bool Build(UEdGraph& Graph, UK2Node_FunctionEntry* Entry, const FUnrealNetFunctionSpec& Fn);
 }

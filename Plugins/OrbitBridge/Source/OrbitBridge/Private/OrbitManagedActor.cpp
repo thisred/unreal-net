@@ -200,6 +200,13 @@ int32 AOrbitBlueprintActor::InvokeScriptEvent(int32 Slot, int32 Argument, int32&
     if (!Defaults || !Defaults->ManagedFunctionSlots.IsValidIndex(Slot) || !IsInGameThread())
         return -2;
     const auto& Entry = Defaults->ManagedFunctionSlots[Slot];
+    if (Entry.bDelegate)
+    {
+        FOrbitCallFrame Frame;
+        if (Entry.Parameters.Num() > 1 || (!Entry.Parameters.IsEmpty() && !Frame.Put(0, Argument)))
+            return -2;
+        return Broadcast(Entry, Frame);
+    }
     UFunction* Target = FindFunction(Entry.Name);
     if (!Entry.bEvent || !Entry.Result.IsNone() || !Entry.Matches(Target))
         return -2;

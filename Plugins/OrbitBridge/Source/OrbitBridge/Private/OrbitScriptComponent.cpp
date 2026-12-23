@@ -424,6 +424,24 @@ bool FOrbitCallFrame::Get(int32 Index, AActor*& Out) const
     return true;
 }
 
+bool FOrbitCallFrame::Put(int32 Index, UObject* Value)
+{
+    uint64 Key;
+    return OrbitNative::TrackObject(Value, &Key) == 0 && Store(Index, FObjectValue{Key});
+}
+
+bool FOrbitCallFrame::Get(int32 Index, UObject*& Out) const
+{
+    const auto* Value = Find<FObjectValue>(Index);
+    if (!Value)
+        return false;
+    UObject* Object = Value->Key ? OrbitNative::ResolveTrackedObject(Value->Key) : nullptr;
+    if (Value->Key && !Object)
+        return false;
+    Out = Object;
+    return true;
+}
+
 bool FOrbitCallFrame::Put(int32 Index, int32 Value)
 {
     return Store(Index, Value);
@@ -437,6 +455,21 @@ bool FOrbitCallFrame::Put(int32 Index, float Value)
 bool FOrbitCallFrame::Put(int32 Index, bool Value)
 {
     return Store(Index, Value);
+}
+
+bool FOrbitCallFrame::PutMappedEnum(int32 Index, uint8 Byte)
+{
+    const auto* Previous = Find<FEnumValue>(Index);
+    return Byte != MAX_uint8 && (!Previous || !Previous->Type) && Store(Index, FEnumValue{nullptr, Byte});
+}
+
+bool FOrbitCallFrame::GetMappedEnum(int32 Index, uint8& Byte) const
+{
+    const auto* Value = Find<FEnumValue>(Index);
+    if (!Value || Value->Type)
+        return false;
+    Byte = Value->Byte;
+    return true;
 }
 
 bool FOrbitCallFrame::PutEnum(int32 Index, const UEnum* Type, uint8 Byte)
@@ -460,7 +493,7 @@ int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count
 {
     if (Error)
         return Error;
-    if (static_cast<uint32>(Index) >= UE_ARRAY_COUNT(Slots) || !ValidBuffer(Data, Count) || Kind < 1 || Kind > 8)
+    if (static_cast<uint32>(Index) >= UE_ARRAY_COUNT(Slots) || !ValidBuffer(Data, Count) || Kind < 1 || Kind > 9)
         return -2;
     FValue& Slot = Slots[Index];
     const bool bEmpty = Slot.IsType<FEmptyVariantState>();
@@ -484,6 +517,20 @@ int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count
 
     if (bWrite && Count != 1)
         return -2;
+    if (Kind == 9)
+    {
+        uint64 Key;
+        if (bWrite)
+            FMemory::Memcpy(&Key, Data, sizeof(Key));
+        else
+            Key = Slot.Get<FObjectValue>().Key;
+        if (Key && !OrbitNative::ResolveTrackedObject(Key))
+            return -1;
+        if (!bWrite)
+            return CopyElements(&Key, 1, Data, Count);
+        Slot.Set<FObjectValue>(FObjectValue{Key});
+        return 0;
+    }
     if (Kind == 4)
     {
         uint64 Key;

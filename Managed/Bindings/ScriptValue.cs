@@ -153,6 +153,19 @@ public readonly unsafe struct ScriptValue
         WriteBuffer(ScriptValueKind.Actor, &key, 1);
     }
 
+    public UObject? ReadObjectReference()
+    {
+        ulong key;
+        ReadExact(ScriptValueKind.Object, &key, 1);
+        return _access.ResolveObject(key);
+    }
+
+    public void WriteObjectReference(UObject? value)
+    {
+        ulong key = _access.GetObjectKey(value);
+        WriteBuffer(ScriptValueKind.Object, &key, 1);
+    }
+
     public byte ReadEnumByte()
     {
         byte value;

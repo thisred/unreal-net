@@ -64,10 +64,17 @@ struct ORBITBRIDGE_API FOrbitBlueprintFunction
     FName Result;
 
     UPROPERTY()
+    FOrbitBlueprintEnum ResultEnum;
+
+    UPROPERTY()
+    bool bDelegate = false;
+
+    UPROPERTY()
     TArray<FOrbitBlueprintParameter> Parameters;
 
     bool Matches(const UFunction* Function) const;
     bool MatchesFrame(const UFunction* Function) const;
+    bool MatchesDelegate(const FMulticastDelegateProperty* Property) const;
 };
 
 UCLASS(Abstract, Blueprintable, BlueprintType)
@@ -98,6 +105,7 @@ class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
   private:
     const AOrbitBlueprintActor* FindScriptDefaults() const;
     bool TryDispatchFrame(FName Method, const TArray<FOrbitBlueprintValue>& Inputs, FOrbitBlueprintPacket& Packet);
+    int32 Broadcast(const FOrbitBlueprintFunction& Entry, const FOrbitCallFrame& Frame);
     const FProperty* FindScriptProperty(int32 Slot) const;
 
     UPROPERTY()

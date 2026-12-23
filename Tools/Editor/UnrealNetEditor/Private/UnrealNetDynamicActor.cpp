@@ -44,8 +44,11 @@ UBlueprint* OpenParent(const FUnrealNetClassSpec& Saved, FString& Error)
         Asset->GeneratedClass->GetSuperClass() == Asset->ParentClass)
     {
         const auto* Defaults = Asset->GeneratedClass->GetDefaultObject<AOrbitBlueprintActor>();
+        int32 NumVariables = Saved.Fields.Num();
+        for (const auto& Method : Saved.Functions)
+            NumVariables += Method.Kind == TEXT("Delegate");
         if (Defaults && Defaults->GetManagedName() == Saved.ManagedName &&
-            Defaults->GetManagedSchema() == Saved.Schema && Asset->NewVariables.Num() == Saved.Fields.Num())
+            Defaults->GetManagedSchema() == Saved.Schema && Asset->NewVariables.Num() == NumVariables)
             return Asset;
     }
     Error = TEXT("Generated Blueprint does not match its C# description. Restore both files: ") + Path;
@@ -128,15 +131,15 @@ bool FUnrealNetAssetWrites::Snapshot(const FString& Path, FString& Error)
     return true;
 }
 
-bool FUnrealNetAssetWrites::Save(UBlueprint* Blueprint, const FUnrealNetClassSpec* Spec, FString& Error)
+bool FUnrealNetAssetWrites::Save(UObject* Asset, const FUnrealNetClassSpec* Spec, FString& Error)
 {
-    UPackage* Package = Blueprint->GetOutermost();
+    UPackage* Package = Asset->GetOutermost();
     const FString File =
         FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
     const bool bNew = !FPaths::FileExists(File);
     if (!Spec && !bNew)
     {
-        Error = TEXT("Cannot overwrite a user Blueprint: ") + File;
+        Error = TEXT("Cannot overwrite a user asset: ") + File;
         return false;
     }
     const FString Json = Spec ? UnrealNetAssets::DescriptionPath(*Spec) : FString();
@@ -146,16 +149,16 @@ bool FUnrealNetAssetWrites::Save(UBlueprint* Blueprint, const FUnrealNetClassSpe
     FSavePackageArgs Args;
     Args.TopLevelFlags = RF_Public | RF_Standalone;
     Package->FullyLoad();
-    Blueprint->MarkPackageDirty();
-    if (!UPackage::SavePackage(Package, Blueprint, *File, Args) ||
+    Asset->MarkPackageDirty();
+    if (!UPackage::SavePackage(Package, Asset, *File, Args) ||
         (Spec &&
          !FFileHelper::SaveStringToFile(Spec->Description, *Json, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)))
     {
-        Error = TEXT("Could not save Blueprint or C# description for ") + File;
+        Error = TEXT("Could not save asset or C# description for ") + File;
         return false;
     }
     if (bNew)
-        FAssetRegistryModule::AssetCreated(Blueprint);
+        FAssetRegistryModule::AssetCreated(Asset);
     return true;
 }
 

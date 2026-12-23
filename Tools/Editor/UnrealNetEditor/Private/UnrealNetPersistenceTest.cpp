@@ -4,6 +4,7 @@
 #include "UnrealNetFrameTest.h"
 #include "UnrealNetFunctionTest.h"
 #include "UnrealNetReflection.h"
+#include "UnrealNetSignalTest.h"
 
 #include "Editor.h"
 #include "EdGraphSchema_K2.h"
@@ -162,7 +163,9 @@ class FCheckPersistence final : public IAutomationLatentCommand
         World->MarkPackageDirty();
 
         FString Code;
-        const TCHAR* Begin = TEXT("    public override void BeginPlay()");
+        const TCHAR* Begin = TEXT("    public override void BeginPlay()\n    {\n        ActivationCount++;");
+        const TCHAR* TierDeclaration = TEXT(
+            "[UEnum]\npublic enum ELootTier : byte\n{\n    Common = 0,\n    Rare = 7,\n    Epic = 42\n}\n\n[UClass]");
         const FString Replacement = FString(TEXT(R"CS(    [UProperty(12, BlueprintReadWrite = true)]
     public partial int StackCount { get; set; }
 
@@ -180,6 +183,92 @@ class FCheckPersistence final : public IAutomationLatentCommand
 
     [UProperty(0, BlueprintReadWrite = true)]
     public partial int ExchangeResult { get; set; }
+
+    [UProperty(0, BlueprintReadWrite = true)]
+    public partial int SignalCount { get; set; }
+
+    [UProperty(0, BlueprintReadWrite = true)]
+    public partial int SignalValue { get; set; }
+
+    [UProperty(0, BlueprintReadWrite = true)]
+    public partial int ShelfResult { get; set; }
+
+    [UDelegate]
+    public partial void LootSignal(AActor? source, UObject? asset, ELootTier tier, int[] items);
+
+    [UFunction]
+    public void CaptureSignal(AActor? source, UObject? asset, ELootTier tier, int[] items)
+    {
+        SignalCount++;
+        SignalValue = MatchesPickup(source, asset) && tier == ELootTier.Epic &&
+            items is [var revision, 7, 42] && revision == GameEntry.Revision ? 42 + 1000 * GameEntry.Revision : -1;
+    }
+
+    private bool MatchesPickup(AActor? source, UObject? asset)
+    {
+        return source != null && source.IsValid() && source.Id == Id && asset != null && asset.IsValid() &&
+            asset.GetName() == GetLevel()?.GetName();
+    }
+
+    [UFunction]
+    public UObject? EchoObject(UObject? item)
+    {
+        return item;
+    }
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial int[] GetItems();
+
+    private int[] GetItems_Implementation()
+    {
+        return [GameEntry.Revision, -7, int.MaxValue];
+    }
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial ELootTier ExchangeLoot(AActor? source, UObject? asset, ELootTier tier, int[] items,
+        ref ELootTier nextTier, ref int[] inventory, out UObject? echo, out AActor? actorEcho, out int[] rewards);
+
+    private ELootTier ExchangeLoot_Implementation(AActor? source, UObject? asset, ELootTier tier, int[] items,
+        ref ELootTier nextTier, ref int[] inventory, out UObject? echo, out AActor? actorEcho, out int[] rewards)
+    {
+        echo = asset;
+        actorEcho = source;
+        rewards = [.. items];
+        if (MatchesPickup(source, asset) && tier == ELootTier.Epic && nextTier == ELootTier.Rare &&
+            inventory is [int.MinValue, 11] && items is [var revision, -7, int.MaxValue] && revision == GameEntry.Revision)
+        {
+            inventory = [.. inventory, (int)nextTier];
+            nextTier = ELootTier.Common;
+            return ELootTier.Epic;
+        }
+        if (source == null && asset == null && tier == ELootTier.Common && nextTier == ELootTier.Epic &&
+            items.Length == 0 && inventory.Length == 0)
+        {
+            inventory = [-42];
+            nextTier = ELootTier.Rare;
+            return ELootTier.Rare;
+        }
+        return ELootTier.Common;
+    }
+
+    private int CheckShelf()
+    {
+        ELootTier next = ELootTier.Rare;
+        int[] inventory = [int.MinValue, 11];
+        ELootTier tier = ExchangeLoot(this, GetLevel(), ELootTier.Epic, GetItems(), ref next, ref inventory,
+            out UObject? echo, out AActor? actorEcho, out int[] rewards);
+        if (tier != ELootTier.Epic || next != ELootTier.Common || !MatchesPickup(actorEcho, echo) ||
+            inventory is not [int.MinValue, 11, 7] || rewards is not [var revision, -7, int.MaxValue] ||
+            revision != GameEntry.Revision)
+        {
+            return -1;
+        }
+        next = ELootTier.Epic;
+        inventory = [];
+        tier = ExchangeLoot(null, null, ELootTier.Common, [], ref next, ref inventory, out echo, out actorEcho, out rewards);
+        return tier == ELootTier.Rare && next == ELootTier.Rare && actorEcho == null && echo == null &&
+            inventory is [-42] && rewards.Length == 0 ? 42 + GameEntry.Revision : -1;
+    }
 
     [UFunction]
     public string Mix(int points, float scale, bool enabled, string label, FVector position,
@@ -287,16 +376,24 @@ class FCheckPersistence final : public IAutomationLatentCommand
         ScoreTimesTwo = (int)(2 * ScaleScore(2.5f, true));
         OnLabel("拾取✓", new FVector(11, 22, 33), true);
         ExchangeResult = CheckExchange();
+        ShelfResult = CheckShelf();
+        LootSignal(this, GetLevel(), ELootTier.Epic, [GameEntry.Revision, 7, 42]);
         Granted = Grant();
     }
 
-)CS")) + Begin;
-        if (!FFileHelper::LoadFileToString(Code, *Source) || !Code.Contains(TEXT("class APersistentPickup : AActor")) ||
-            Code.ReplaceInline(TEXT("ActivationCount++;"), TEXT("ActivatePickup();"), ESearchCase::CaseSensitive) !=
-                2 ||
+    public override void BeginPlay()
+    {
+        _ = CountReloadAsync();)CS"));
+        if (!FFileHelper::LoadFileToString(Code, *Source) || !Code.Contains(TEXT("class APersistentPickup : AActor")))
+            return Fail(TEXT("Could not load the generated C# Actor."));
+        Code.ReplaceInline(TEXT("\r\n"), TEXT("\n"), ESearchCase::CaseSensitive);
+        // The component starts before Blueprint BeginPlay binds LootSignal. Defer the initial broadcast too.
+        if (Code.ReplaceInline(TEXT("[UClass]"), TierDeclaration, ESearchCase::CaseSensitive) != 1 ||
+            Code.ReplaceInline(TEXT("            ActivationCount++;"), TEXT("            ActivatePickup();"),
+                               ESearchCase::CaseSensitive) != 1 ||
             Code.ReplaceInline(Begin, *Replacement, ESearchCase::CaseSensitive) != 1 ||
             !FFileHelper::SaveStringToFile(Code, *Source, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
-            return Fail(TEXT("Could not add StackCount to the generated C# Actor."));
+            return Fail(TEXT("Could not extend the generated C# Actor."));
         return FUnrealNetActions::Start(TEXT("compile")) ? Advance(EStage::Compile)
                                                          : Fail(TEXT("Could not start C# compilation."));
     }
@@ -306,7 +403,8 @@ class FCheckPersistence final : public IAutomationLatentCommand
         FPickupPair Pair;
         FString Error;
         if (!Pair.ResolveTypes() || !UnrealNetFunctionTest::AddOverrides(Pair.Parent, Pair.Child, Error) ||
-            !UnrealNetFrameTest::AddOverrides(Pair.Parent, Pair.Child, Error))
+            !UnrealNetFrameTest::AddOverrides(Pair.Parent, Pair.Child, Error) ||
+            !UnrealNetSignalTest::AddBindings(Pair.Parent, Pair.Child, Error))
             return Fail(TEXT("Could not add Blueprint overrides: ") + Error);
         FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Pair.Child);
         FKismetEditorUtilities::CompileBlueprint(Pair.Child, EBlueprintCompileOptions::SkipSave);
@@ -392,7 +490,7 @@ class FCheckPersistence final : public IAutomationLatentCommand
         const int32 Step = Stage == EStage::BeginPlay ? 1 : Stage == EStage::Patch ? 2 : 3;
         const int32 Base = ReadInt(Pair.BaseActor, TEXT("ActivationCount"));
         const int32 Child = ReadInt(Pair.DerivedActor, TEXT("ActivationCount"));
-        if (Step > 1 && Base == 10 + Step && Child == 36 + Step)
+        if (Base == 10 + Step && Child == 36 + Step)
             return false;
         if (Base != 11 + Step || Child != 37 + Step || ReadInt(Pair.BaseActor, TEXT("StackCount")) != 12 ||
             ReadInt(Pair.DerivedActor, TEXT("StackCount")) != 12 ||
@@ -425,6 +523,21 @@ class FCheckPersistence final : public IAutomationLatentCommand
             ChildExchange != ParentExchange)
             return Fail(Summary);
         Test.AddInfo(Summary);
+        const int32 BaseCount = ReadInt(Pair.BaseActor, TEXT("SignalCount"));
+        const int32 ChildCount = ReadInt(Pair.DerivedActor, TEXT("SignalCount"));
+        const int32 BaseSignal = ReadInt(Pair.BaseActor, TEXT("SignalValue"));
+        const int32 ChildSignal = ReadInt(Pair.DerivedActor, TEXT("SignalValue"));
+        const int32 BaseShelf = ReadInt(Pair.BaseActor, TEXT("ShelfResult"));
+        const int32 ChildShelf = ReadInt(Pair.DerivedActor, TEXT("ShelfResult"));
+        const FString SignalSummary =
+            FString::Printf(TEXT("Signal V%d Count=%d/%d Value=%d/%d Shelf=%d/%d."), Revision, BaseCount, ChildCount,
+                            BaseSignal, ChildSignal, BaseShelf, ChildShelf);
+        if (BaseCount != 0 || ChildCount != Step || BaseSignal != 0 || ChildSignal != 42 + 1000 * Revision ||
+            BaseShelf != 42 + Revision || ChildShelf != BaseShelf)
+            return Fail(SignalSummary);
+        if (!UnrealNetSignalTest::Verify(Pair.BaseActor, Pair.DerivedActor, Revision, Error))
+            return Fail(Error);
+        Test.AddInfo(SignalSummary);
         Test.AddInfo(FString::Printf(TEXT("UFunction V%d Grant=%d/%d LastReward=%d. Event and parent call passed."),
                                      Revision, BaseGrant, ChildGrant, Recorded));
         if (Stage == EStage::BeginPlay)

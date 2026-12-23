@@ -60,20 +60,28 @@ internal static partial class SurfaceTests
 
     private static void VerifyEditorFunctions()
     {
-        Type[] native = [typeof(AEditorWithDelegate), typeof(AEditorWithArray), typeof(AEditorWithEnum),
-            typeof(AEditorWithObject), typeof(Game.AMonster)];
-        Type[] scripts = [.. native, typeof(AEditorCalls), typeof(AEditorFields), typeof(AEditorWithFrame)];
+        Type[] native = [typeof(Game.AMonster)];
+        Type[] scripts = [.. native, typeof(AEditorCalls), typeof(AEditorFields), typeof(AEditorWithFrame),
+            typeof(AEditorWithDelegate), typeof(AEditorWithArray), typeof(AEditorWithEnum), typeof(EProbeMode),
+            typeof(AEditorWithObject)];
         var editor = new EditorSchema();
         Program.Generate(scripts, editor, report: false);
         string header = Program.Generate(native, report: false);
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header)));
         using var document = JsonDocument.Parse(editor.Serialize(scripts));
         var actors = document.RootElement.GetProperty("actors");
-        if (document.RootElement.GetProperty("staticHash").GetString() != hash || actors.GetArrayLength() != 3 ||
+        if (document.RootElement.GetProperty("staticHash").GetString() != hash || actors.GetArrayLength() != 7 ||
             actors[0].GetProperty("nativeName").GetString() != nameof(AEditorCalls) ||
-            actors[2].GetProperty("nativeName").GetString() != nameof(AEditorWithFrame))
+            actors[2].GetProperty("functions")[0].GetProperty("result").GetString() != "TArray<int32>" ||
+            actors[3].GetProperty("functions")[0].GetProperty("kind").GetString() != "Delegate" ||
+            actors[3].GetProperty("functions")[0].GetProperty("parameters")[0].GetProperty("type").GetString() != "int32" ||
+            actors[4].GetProperty("enums")[0].GetProperty("entries")[1].GetProperty("value").GetInt32() != 7 ||
+            actors[4].GetProperty("functions")[0].GetProperty("parameters")[0].GetProperty("type").GetString() != "EProbeMode" ||
+            actors[5].GetProperty("nativeName").GetString() != nameof(AEditorWithFrame) ||
+            actors[6].GetProperty("functions")[0].GetProperty("parameters")[0].GetProperty("type").GetString() != "AActor*" ||
+            actors[6].GetProperty("functions")[1].GetProperty("result").GetString() != "UObject*")
         {
-            throw new InvalidDataException("Expected array, enum and object calls, delegates and overrides to remain native.");
+            throw new InvalidDataException("Invalid dynamic object, enum, array or delegate description or native hash.");
         }
 
         const string scalar = """[{"name":"Apply","kind":"Callable","argument":"Points","returnsInt":true},""" +
@@ -91,7 +99,7 @@ internal static partial class SurfaceTests
         {
             throw new InvalidDataException("Property-only Actors must retain their previous editor manifest bytes.");
         }
-        VerifyEditorFrames(actors[2].GetProperty("functions"));
+        VerifyEditorFrames(actors[5].GetProperty("functions"));
         Console.WriteLine("PASS  mixed editor function slots, native exclusions and previous manifest compatibility.");
     }
 
@@ -337,6 +345,12 @@ public sealed class AEditorWithObject : AActor
     [UFunction]
     public void AttachTarget(AActor? target)
     {
+    }
+
+    [UFunction]
+    public UObject? EchoObject(UObject? item)
+    {
+        return item;
     }
 }
 
