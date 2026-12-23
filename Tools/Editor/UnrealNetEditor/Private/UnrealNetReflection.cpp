@@ -11,6 +11,7 @@
 #include "OrbitManagedActor.h"
 #include "Serialization/JsonSerializer.h"
 #include "UnrealNetClassSpec.h"
+#include "UnrealNetContainers.h"
 #include "UnrealNetDynamicActor.h"
 #include "UnrealNetDynamicClass.h"
 #include "UnrealNetEnums.h"
@@ -91,11 +92,15 @@ bool ReadStructs(const FJsonObject& Actor, FUnrealNetClassSpec& Spec)
     return true;
 }
 
-bool IsManagedStruct(const FString& Type, const FUnrealNetClassSpec& Spec)
+bool IsManagedType(const FString& Type, const FUnrealNetClassSpec& Spec, bool bFunction)
 {
-    const FString Name = UnrealNetStructs::ElementName(Type);
-    return Spec.Structs.ContainsByPredicate([&Name](const auto& Struct)
-                                            { return Struct.Name.Equals(Name, ESearchCase::CaseSensitive); });
+    UnrealNetContainers::FType Container;
+    if (Container.Parse(Type))
+        return Container.IsSupported(Spec, bFunction);
+    return Spec.Structs.ContainsByPredicate([&Type](const auto& Struct)
+                                            { return Struct.Name.Equals(Type, ESearchCase::CaseSensitive); }) ||
+           Spec.Enums.ContainsByPredicate([&Type](const auto& Enum)
+                                          { return Enum.Name.Equals(Type, ESearchCase::CaseSensitive); });
 }
 
 bool IsPropertyType(const FUnrealNetFieldSpec& Field, const FUnrealNetClassSpec& Spec)
@@ -104,19 +109,14 @@ bool IsPropertyType(const FUnrealNetFieldSpec& Field, const FUnrealNetClassSpec&
     if (Type == TEXT("int32") || Type == TEXT("bool") || Type == TEXT("float"))
         return true;
     return Field.bLive && (Type == TEXT("TObjectPtr<AActor>") || Type == TEXT("TObjectPtr<UObject>") ||
-                           Type == TEXT("FString") || Type == TEXT("FVector") || Type == TEXT("TArray<int32>") ||
-                           Type == TEXT("TMap<int32,int32>") || Type == TEXT("TSet<int32>") ||
-                           Spec.Enums.ContainsByPredicate([&Type](const auto& Enum) { return Enum.Name == Type; }) ||
-                           IsManagedStruct(Type, Spec));
+                           Type == TEXT("FString") || Type == TEXT("FVector") || IsManagedType(Type, Spec, false));
 }
 
 bool IsFrameType(const FString& Type, const FUnrealNetClassSpec& Spec)
 {
     return Type == TEXT("int32") || Type == TEXT("float") || Type == TEXT("bool") || Type == TEXT("FString") ||
-           Type == TEXT("FVector") || Type == TEXT("TArray<int32>") || Type == TEXT("AActor*") ||
-           Type == TEXT("TMap<int32,int32>") || Type == TEXT("TSet<int32>") || Type == TEXT("UObject*") ||
-           IsManagedStruct(Type, Spec) ||
-           Spec.Enums.ContainsByPredicate([&Type](const auto& Enum) { return Enum.Name == Type; });
+           Type == TEXT("FVector") || Type == TEXT("AActor*") || Type == TEXT("UObject*") ||
+           IsManagedType(Type, Spec, true);
 }
 
 bool ReadSignature(const FJsonObject& Method, FUnrealNetFunctionSpec& Entry, const FUnrealNetClassSpec& Spec)

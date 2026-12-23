@@ -43,26 +43,36 @@ public ref partial struct ScriptStructReader
 
     internal static T[] DecodeArray<T, TCodec>(ReadOnlySpan<byte> bytes, ScriptAccess access) where T : struct where TCodec : IScriptStructCodec<T>
     {
-        int count = ReadRawInt32(ref bytes);
+        var reader = new ScriptStructReader(bytes, access);
+        var result = reader.ReadArrayBody<T, TCodec>();
+        reader.EnsureComplete();
+        return result;
+    }
+
+    public T[] ReadStructArray<T, TCodec>() where T : struct where TCodec : IScriptStructCodec<T>
+    {
+        Take(ScriptValueKind.StructArray, 0);
+        return ReadArrayBody<T, TCodec>();
+    }
+
+    private T[] ReadArrayBody<T, TCodec>() where T : struct where TCodec : IScriptStructCodec<T>
+    {
+        int count = ReadRawInt32(ref _remaining);
         // Each non-empty element needs a length header and at least one tagged boolean.
-        if ((uint)count > bytes.Length / (sizeof(int) + 2))
+        if ((uint)count > _remaining.Length / (sizeof(int) + 2))
         {
             throw new InvalidDataException("Invalid UE struct array count.");
         }
         var values = new T[count];
         for (int i = 0; i < count; i++)
         {
-            int length = ReadRawInt32(ref bytes);
-            if ((uint)length > bytes.Length)
+            int length = ReadRawInt32(ref _remaining);
+            if ((uint)length > _remaining.Length)
             {
                 throw new InvalidDataException("Invalid UE struct element length.");
             }
-            values[i] = Decode<T, TCodec>(bytes[..length], access);
-            bytes = bytes[length..];
-        }
-        if (!bytes.IsEmpty)
-        {
-            throw new InvalidDataException("Unexpected trailing UE struct array data.");
+            values[i] = Decode<T, TCodec>(_remaining[..length], _access);
+            _remaining = _remaining[length..];
         }
         return values;
     }
@@ -199,6 +209,12 @@ public sealed partial class ScriptStructWriter
     internal ReadOnlySpan<byte> Bytes
     {
         get { return _buffer.AsSpan(0, _length); }
+    }
+
+    public void WriteStructArray<T, TCodec>(T[]? values) where T : struct where TCodec : IScriptStructCodec<T>
+    {
+        Append(ScriptValueKind.StructArray, 0);
+        WriteArray<T, TCodec>(values ?? []);
     }
 
     internal void WriteArray<T, TCodec>(T[] values) where T : struct where TCodec : IScriptStructCodec<T>

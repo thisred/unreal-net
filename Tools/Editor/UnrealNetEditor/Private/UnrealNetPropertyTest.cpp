@@ -12,6 +12,7 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "StructUtils/UserDefinedStruct.h"
 #include "UnrealNetInventoryTest.h"
+#include "UnrealNetLootPageTest.h"
 #include "UnrealNetStructArrayTest.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
@@ -211,7 +212,7 @@ public struct FItemStack
     return Source.ReplaceInline(TEXT("[UClass]"), Declaration, ESearchCase::CaseSensitive) == 1 &&
            Source.ReplaceInline(TEXT("    private void ActivatePickup()"), Properties, ESearchCase::CaseSensitive) ==
                1 &&
-           UnrealNetInventoryTest::ExtendSource(Source);
+           UnrealNetInventoryTest::ExtendSource(Source) && UnrealNetLootPageTest::ExtendSource(Source);
 }
 
 namespace
@@ -284,6 +285,15 @@ struct FCollections
 
 struct FProperties
 {
+    const FStructProperty* Page;
+    const FArrayProperty* Entries;
+    const FMapProperty* Indexed;
+    const FMapProperty* ById;
+    const FMapProperty* Scores;
+    const FMapProperty* ByTier;
+    const FArrayProperty* Assets;
+    const FSetProperty* Sources;
+    const FMapProperty* Links;
     const FStructProperty* Inventory;
     const FStructProperty* Current;
     const FByteProperty* TierField;
@@ -311,6 +321,38 @@ struct FProperties
     {
         const auto* Element = Property ? CastField<FStructProperty>(Property->Inner) : nullptr;
         return Element && Element->Struct == Reward->Struct;
+    }
+
+    bool ResolvePage(UClass* Parent)
+    {
+        Page = FindFProperty<FStructProperty>(Parent, TEXT("CatalogPage"));
+        if (!Editable(Page) || !Page->Struct || !Page->Struct->IsA<UUserDefinedStruct>() ||
+            Page->Struct->GetPathName() != TEXT("/Game/UnrealNet/Generated/Structs/UE_FLootPage.UE_FLootPage"))
+            return false;
+        Entries = Member<FArrayProperty>(Page->Struct, TEXT("Entries"));
+        Indexed = Member<FMapProperty>(Page->Struct, TEXT("Indexed"));
+        ById = FindFProperty<FMapProperty>(Parent, TEXT("CatalogById"));
+        Scores = FindFProperty<FMapProperty>(Parent, TEXT("CatalogScores"));
+        ByTier = FindFProperty<FMapProperty>(Parent, TEXT("CatalogByTier"));
+        Assets = FindFProperty<FArrayProperty>(Parent, TEXT("CatalogAssets"));
+        Sources = FindFProperty<FSetProperty>(Parent, TEXT("CatalogSources"));
+        Links = FindFProperty<FMapProperty>(Parent, TEXT("CatalogLinks"));
+        for (const FMapProperty* Map : {Indexed, ById, ByTier})
+        {
+            const auto* Value = Map ? CastField<FStructProperty>(Map->ValueProp) : nullptr;
+            if (!Editable(Map) || !Value || Value->Struct != Reward->Struct)
+                return false;
+        }
+        const auto* Key = CastField<FByteProperty>(ByTier->KeyProp);
+        const auto* AssetType = Assets ? CastField<FObjectProperty>(Assets->Inner) : nullptr;
+        const auto* ActorType = Sources ? CastField<FObjectProperty>(Sources->ElementProp) : nullptr;
+        const auto* LinkType = Links ? CastField<FObjectProperty>(Links->ValueProp) : nullptr;
+        return Editable(Entries) && StackArray(Entries) && Indexed->KeyProp->IsA<FIntProperty>() &&
+               ById->KeyProp->IsA<FIntProperty>() && Key && Key->Enum == PickupTier->Enum && Editable(Scores) &&
+               Scores->KeyProp->IsA<FStrProperty>() && Scores->ValueProp->IsA<FIntProperty>() && Editable(Assets) &&
+               AssetType && AssetType->PropertyClass == UObject::StaticClass() && Editable(Sources) && ActorType &&
+               ActorType->PropertyClass == AActor::StaticClass() && Editable(Links) &&
+               Links->KeyProp->IsA<FStrProperty>() && LinkType && LinkType->PropertyClass == UObject::StaticClass();
     }
 
     bool Resolve(UClass* Parent, FString& Error)
@@ -378,6 +420,11 @@ struct FProperties
             Error = TEXT("Missing, mistyped or non-editable pickup property or FItemStack member.");
             return false;
         }
+        if (!ResolvePage(Parent))
+        {
+            Error = TEXT("Expected saved FLootPage with editable entries, keyed maps and object collections.");
+            return false;
+        }
         return true;
     }
 
@@ -401,6 +448,71 @@ struct FProperties
                *Ids->ContainerPtrToValuePtr<TArray<int32>>(Stack) == TArray<int32>{Expected, -7, MAX_int32};
     }
 
+    void SetPage(AActor* Actor, int32 Seed) const
+    {
+        uint8* Data = Page->ContainerPtrToValuePtr<uint8>(Actor);
+        FScriptArrayHelper Items(Entries, Entries->ContainerPtrToValuePtr<void>(Data));
+        Items.Resize(2);
+        SetStack(Items.GetRawPtr(0), 200 + Seed);
+        SetStack(Items.GetRawPtr(1), -Seed);
+        auto SetIndex = [&](const FMapProperty* Map, void* Address, auto A, auto B, int32 First, int32 Second)
+        {
+            FScriptMapHelper Values(Map, Address);
+            Values.EmptyValues();
+            SetStack(static_cast<uint8*>(Values.FindOrAdd(&A)), First);
+            SetStack(static_cast<uint8*>(Values.FindOrAdd(&B)), Second);
+        };
+        SetIndex(Indexed, Indexed->ContainerPtrToValuePtr<void>(Data), -7, 42, 300 + Seed, -300 - Seed);
+        SetIndex(ById, ById->ContainerPtrToValuePtr<void>(Actor), -7, 42, 400 + Seed, -400 - Seed);
+        SetIndex(ByTier, ByTier->ContainerPtrToValuePtr<void>(Actor), uint8(1), uint8(2), 500 + Seed, -Seed);
+        FScriptMapHelper Values(Scores, Scores->ContainerPtrToValuePtr<void>(Actor));
+        Values.EmptyValues();
+        const FString Gold(TEXT("金币✓")), Chest(TEXT("宝箱📦"));
+        const int32 Negative = -Seed;
+        Values.AddPair(&Gold, &Seed);
+        Values.AddPair(&Chest, &Negative);
+    }
+
+    bool CheckPage(AActor* Actor, int32 N, bool bLinked) const
+    {
+        const uint8* Data = Page->ContainerPtrToValuePtr<uint8>(Actor);
+        FScriptArrayHelper Items(Entries, Entries->ContainerPtrToValuePtr<void>(Data));
+        auto MatchesIndex = [&](const FMapProperty* Map, const void* Address, auto A, auto B, int32 First, int32 Second)
+        {
+            FScriptMapHelper Values(Map, Address);
+            const uint8* X = Values.FindValueFromHash(&A);
+            const uint8* Y = Values.FindValueFromHash(&B);
+            return Values.Num() == 2 && X && Y && MatchesStack(X, First) && MatchesStack(Y, Second);
+        };
+        FScriptMapHelper Values(Scores, Scores->ContainerPtrToValuePtr<void>(Actor));
+        const FString Gold(TEXT("金币✓")), Chest(TEXT("宝箱📦"));
+        const auto* A = Values.FindValueFromHash(&Gold);
+        const auto* B = Values.FindValueFromHash(&Chest);
+        const auto* Value = CastFieldChecked<FIntProperty>(Scores->ValueProp);
+        if (Items.Num() != 2 || !MatchesStack(Items.GetRawPtr(0), 200 + N) || !MatchesStack(Items.GetRawPtr(1), -N) ||
+            !MatchesIndex(Indexed, Indexed->ContainerPtrToValuePtr<void>(Data), -7, 42, 300 + N, -300 - N) ||
+            !MatchesIndex(ById, ById->ContainerPtrToValuePtr<void>(Actor), -7, 42, 400 + N, -400 - N) ||
+            !MatchesIndex(ByTier, ByTier->ContainerPtrToValuePtr<void>(Actor), uint8(1), uint8(2), 500 + N, -N) ||
+            Values.Num() != 2 || !A || !B || Value->GetPropertyValue(A) != N || Value->GetPropertyValue(B) != -N)
+            return false;
+        FScriptArrayHelper Objects(Assets, Assets->ContainerPtrToValuePtr<void>(Actor));
+        FScriptSetHelper Actors(Sources, Sources->ContainerPtrToValuePtr<void>(Actor));
+        FScriptMapHelper Named(Links, Links->ContainerPtrToValuePtr<void>(Actor));
+        if (!bLinked)
+            return Objects.Num() == 0 && Actors.Num() == 0 && Named.Num() == 0;
+        const auto* Object = CastFieldChecked<FObjectProperty>(Assets->Inner);
+        const auto* Link = CastFieldChecked<FObjectProperty>(Links->ValueProp);
+        const FString WorldKey(TEXT("关卡")), NullKey(TEXT("空值"));
+        const uint8* World = Named.FindValueFromHash(&WorldKey);
+        const uint8* Empty = Named.FindValueFromHash(&NullKey);
+        const TObjectPtr<AActor> Self = Actor, Null = nullptr;
+        return Objects.Num() == 2 && Object->GetObjectPropertyValue(Objects.GetRawPtr(0)) == Actor->GetLevel() &&
+               !Object->GetObjectPropertyValue(Objects.GetRawPtr(1)) && Actors.Num() == 2 &&
+               Actors.FindElementIndex(&Self) != INDEX_NONE && Actors.FindElementIndex(&Null) != INDEX_NONE &&
+               Named.Num() == 2 && World && Empty && Link->GetObjectPropertyValue(World) == Actor->GetLevel() &&
+               !Link->GetObjectPropertyValue(Empty);
+    }
+
     void Set(AActor* Actor, int32 Seed) const
     {
         Actor->Modify();
@@ -414,6 +526,7 @@ struct FProperties
         TierField->SetPropertyValue_InContainer(State, 2);
         Nested.Set(State, Seed);
         Independent.Set(Actor, Seed + 10);
+        SetPage(Actor, Seed);
         PickupLabel->SetPropertyValue_InContainer(Actor, FString::Printf(TEXT("背包📦%d"), Seed));
         *PickupOffset->ContainerPtrToValuePtr<FVector>(Actor) = FVector(16777217.125, Seed, -2.5);
         *PickupIds->ContainerPtrToValuePtr<TArray<int32>>(Actor) = {-Seed, 0, 42};
@@ -424,6 +537,12 @@ struct FProperties
     {
         const uint8* Stack = Reward->ContainerPtrToValuePtr<uint8>(Actor);
         const bool bLinked = Step == 1 || Step == 3;
+        if (!CheckPage(Actor, Expected, bLinked))
+        {
+            Error =
+                FString::Printf(TEXT("%s lost loot page or object collections at step %d."), *Actor->GetName(), Step);
+            return false;
+        }
         const uint8 Tier = PickupTier->GetPropertyValue_InContainer(Actor);
         const uint8* State = Inventory->ContainerPtrToValuePtr<uint8>(Actor);
         if (!MatchesStack(Current->ContainerPtrToValuePtr<uint8>(State), 100 + Expected) ||
@@ -556,7 +675,9 @@ bool AddStackEvent(UClass* Parent, UBlueprint* Child, FString& Error)
     return ForwardEvent(Parent, Child, TEXT("OnStacks"), TEXT("CaptureStacks"), 2544, {TEXT("Sample"), TEXT("Batch")},
                         Error) &&
            ForwardEvent(Parent, Child, TEXT("OnInventory"), TEXT("CaptureInventory"), 2944,
-                        {TEXT("Payload"), TEXT("Totals"), TEXT("Codes")}, Error);
+                        {TEXT("Payload"), TEXT("Totals"), TEXT("Codes")}, Error) &&
+           ForwardEvent(Parent, Child, TEXT("OnLootPage"), TEXT("CaptureLootPage"), 3392,
+                        {TEXT("Page"), TEXT("Tiers"), TEXT("Scores"), TEXT("Actors")}, Error);
 }
 
 bool SetOverrides(UBlueprint* Child, AActor* BaseActor, AActor* ChildActor, FString& Error)
@@ -568,7 +689,8 @@ bool SetOverrides(UBlueprint* Child, AActor* BaseActor, AActor* ChildActor, FStr
     FBlueprintEditorUtils::MarkBlueprintAsModified(Child);
     Fields.Set(BaseActor, 11);
     Fields.Set(ChildActor, 37);
-    return UnrealNetStructArrayTest::Check(BaseActor, Error) && Verify(BaseActor, ChildActor, 0, Error);
+    return UnrealNetStructArrayTest::Check(BaseActor, Error) &&
+           UnrealNetLootPageTest::CheckInvalidMaps(BaseActor, Error) && Verify(BaseActor, ChildActor, 0, Error);
 }
 
 bool Verify(AActor* BaseActor, AActor* ChildActor, int32 Step, FString& Error)

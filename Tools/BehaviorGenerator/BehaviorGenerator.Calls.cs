@@ -28,9 +28,9 @@ public sealed partial class BehaviorGenerator
         bool native = Flag(attribute, "BlueprintNativeEvent");
         bool blueprint = Flag(attribute, "BlueprintImplementableEvent");
         bool entry = native || blueprint || multicast;
-        if (multicast && method.Parameters.Any(p => Accessor(p.Type) == "IntMap"))
+        if (multicast && method.Parameters.Any(p => Accessor(p.Type) == "IntMap" || ContainerAccessor(p.Type) != null))
         {
-            Error(context, method, "Wrap maps in a [UStruct] for Blueprint delegates.");
+            Error(context, method, "Wrap typed containers in a [UStruct] for Blueprint delegates.");
             return false;
         }
         if (native && blueprint || multicast && (native || blueprint || !method.ReturnsVoid) ||

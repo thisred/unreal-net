@@ -28,6 +28,14 @@ const FName Ref(TEXT("ref"));
 const FName StructKind(TEXT("Struct"));
 const FName StructArrayKind(TEXT("StructArray"));
 
+bool UsesContainer(FName Type)
+{
+    if (Type == ArrayType || Type == MapType || Type == SetType)
+        return false;
+    const FString Name = Type.ToString();
+    return Name.StartsWith(TEXT("TMap<")) || Name.StartsWith(TEXT("TSet<")) || Name.StartsWith(TEXT("TArray<"));
+}
+
 bool IsStructArray(FName Type)
 {
     return Type.ToString().StartsWith(TEXT("TArray<"));
@@ -52,6 +60,8 @@ bool HasType(const FProperty* Property, FName Type, const FOrbitBlueprintEnum& E
         const auto* Byte = CastField<FByteProperty>(Property);
         return Byte && Byte->Enum == Enum.Type;
     }
+    if (UsesContainer(Type))
+        return FOrbitScriptBuffer::ContainerType(Property) == Type;
     if (Type == MapType)
     {
         const auto* Map = CastField<FMapProperty>(Property);
@@ -111,6 +121,8 @@ bool WriteInput(const FOrbitCallFrame& Frame, int32 Index, const FProperty* Prop
     if (auto* Type = StructType(Property))
         return Frame.GetStruct(Index, Type, Property->IsA<FArrayProperty>(),
                                Property->ContainerPtrToValuePtr<void>(Data));
+    if (!FOrbitScriptBuffer::ContainerType(Property).IsNone())
+        return Frame.GetContainer(Index, Property, Property->ContainerPtrToValuePtr<void>(Data));
     if (Property->IsA<FArrayProperty>())
         return Frame.Get(Index, *Property->ContainerPtrToValuePtr<TArray<int32>>(Data));
     if (Property->IsA<FMapProperty>())
@@ -152,6 +164,8 @@ bool ReadOutput(FOrbitCallFrame& Frame, int32 Index, const FProperty* Property, 
     if (auto* Type = StructType(Property))
         return Frame.PutStruct(Index, Type, Property->IsA<FArrayProperty>(),
                                Property->ContainerPtrToValuePtr<void>(Data));
+    if (!FOrbitScriptBuffer::ContainerType(Property).IsNone())
+        return Frame.PutContainer(Index, Property, Property->ContainerPtrToValuePtr<void>(Data));
     if (Property->IsA<FArrayProperty>())
         return Frame.Put(Index, *Property->ContainerPtrToValuePtr<TArray<int32>>(Data));
     if (Property->IsA<FMapProperty>())
@@ -323,14 +337,27 @@ bool AOrbitBlueprintActor::TryDispatchFrame(FName Method, const TArray<FOrbitBlu
         return false;
 
     Packet.Values.SetNum(Entry.Result == VoidType ? Entry.Parameters.Num() : ReturnIndex + 1);
+    auto ReadSlot = [&](int32 Index, FName Type, const FOrbitBlueprintEnum& Enum, UScriptStruct* Structure)
+    {
+        auto& Value = Packet.Values[Index];
+        if (Structure || !UsesContainer(Type))
+            return Value.Get(Frame, Index, Type, Enum, Structure);
+        UFunction* Target = FindFunction(Entry.Name);
+        if (!Target)
+            return false;
+        const auto* Property = Index == ReturnIndex ? Target->GetReturnProperty()
+                                                    : FindFProperty<FProperty>(Target, Entry.Parameters[Index].Name);
+        Value.Kind = Type;
+        return FOrbitScriptBuffer::ContainerType(Property) == Type &&
+               Frame.GetContainerPayload(Index, Property, Value.Payload);
+    };
     for (int32 Index = 0; Index < Entry.Parameters.Num(); ++Index)
     {
         const auto& Param = Entry.Parameters[Index];
-        if (Param.Direction != In && !Packet.Values[Index].Get(Frame, Index, Param.Type, Param.Enum, Param.Structure))
+        if (Param.Direction != In && !ReadSlot(Index, Param.Type, Param.Enum, Param.Structure))
             return false;
     }
-    if (Entry.Result != VoidType &&
-        !Packet.Values[ReturnIndex].Get(Frame, ReturnIndex, Entry.Result, Entry.ResultEnum, Entry.ResultStructure))
+    if (Entry.Result != VoidType && !ReadSlot(ReturnIndex, Entry.Result, Entry.ResultEnum, Entry.ResultStructure))
         return false;
     return true;
 }
@@ -348,6 +375,8 @@ bool FOrbitBlueprintValue::Put(FOrbitCallFrame& Frame, int32 Index, const FOrbit
         return Kind == OrbitBlueprint::EnumType && Param.Enum.Put(Frame, Index, Byte);
     if (Kind != Param.Type)
         return false;
+    if (OrbitBlueprint::UsesContainer(Kind))
+        return Frame.PutContainerPayload(Index, Kind, Payload);
     if (Kind == OrbitBlueprint::ObjectType)
         return Frame.Put(Index, Object.Get());
     if (Kind == OrbitBlueprint::ActorType)
@@ -432,6 +461,7 @@ namespace OrbitBlueprint
 // K2 specializes the wildcard pins. Read the actual property left by the VM, never the int32 placeholder.
 struct FStructPin
 {
+    const FProperty* Property;
     UScriptStruct* Type;
     void* Address;
     bool bArray;
@@ -443,7 +473,8 @@ struct FStructPin
         Stack.MostRecentPropertyContainer = nullptr;
         Stack.StepCompiledIn<FProperty>(nullptr);
         Address = Stack.MostRecentPropertyAddress;
-        Type = StructType(Stack.MostRecentProperty);
+        Property = Stack.MostRecentProperty;
+        Type = StructType(Property);
         bArray = Stack.MostRecentProperty && Stack.MostRecentProperty->IsA<FArrayProperty>();
     }
 
@@ -455,11 +486,20 @@ struct FStructPin
             Input.Kind = bArray ? StructArrayKind : StructKind;
             Input.Structure = Type;
         }
+        else if (!Type && FOrbitScriptBuffer::EncodeContainer(Property, Address, Input.Payload))
+            Input.Kind = FOrbitScriptBuffer::ContainerType(Property);
         return Input;
     }
 
     void Apply(const FOrbitBlueprintPacket& Packet, int32 Index) const
     {
+        if (!Type)
+        {
+            const FName Kind = FOrbitScriptBuffer::ContainerType(Property);
+            if (const auto* Input = Packet.Find(Index, Kind); Input && Address && !Kind.IsNone())
+                FOrbitScriptBuffer::DecodeContainer(Property, Input->Payload, Address);
+            return;
+        }
         const auto* Value = Packet.Find(Index, bArray ? StructArrayKind : StructKind);
         if (Value && Address && Type && Value->Structure == Type)
             FOrbitScriptBuffer::DecodeStruct(Type, bArray, Value->Payload, Address);

@@ -15,7 +15,8 @@ internal enum ScriptValueKind
     Struct = 10,
     StructArray = 11,
     IntMap = 12,
-    IntSet = 13
+    IntSet = 13,
+    Container = 14
 }
 
 internal sealed unsafe partial class ScriptAccess

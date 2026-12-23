@@ -555,14 +555,64 @@ bool FOrbitCallFrame::GetStruct(int32 Index, UScriptStruct* Type, bool bArray, v
     return Value && Target && FOrbitScriptBuffer::DecodeStruct(Type, bArray, Value->Bytes, Target);
 }
 
+const FOrbitCallFrame::FContainerValue* FOrbitCallFrame::FindContainer(int32 Index, FName Type) const
+{
+    const auto* Value = Find<FContainerValue>(Index);
+    return Value && !Type.IsNone() && (Value->Type.IsNone() || Value->Type == Type) ? Value : nullptr;
+}
+
+bool FOrbitCallFrame::PutContainerPayload(int32 Index, FName Type, const TArray<uint8>& Bytes)
+{
+    if (Type.IsNone() || Bytes.IsEmpty() || Bytes.Num() > MaxScriptElements ||
+        (Find<FContainerValue>(Index) && !FindContainer(Index, Type)))
+        return false;
+    return Store(Index, FContainerValue{Type, Bytes});
+}
+
+bool FOrbitCallFrame::GetContainerPayload(int32 Index, const FProperty* Property, TArray<uint8>& Bytes) const
+{
+    const auto* Value = FindContainer(Index, FOrbitScriptBuffer::ContainerType(Property));
+    if (!Value || !FOrbitScriptBuffer::DecodeContainer(Property, Value->Bytes, nullptr))
+        return false;
+    Bytes = Value->Bytes;
+    return true;
+}
+
+bool FOrbitCallFrame::PutContainer(int32 Index, const FProperty* Property, const void* Source)
+{
+    TArray<uint8> Bytes;
+    return FOrbitScriptBuffer::EncodeContainer(Property, Source, Bytes) &&
+           PutContainerPayload(Index, FOrbitScriptBuffer::ContainerType(Property), Bytes);
+}
+
+bool FOrbitCallFrame::GetContainer(int32 Index, const FProperty* Property, void* Target) const
+{
+    const auto* Value = FindContainer(Index, FOrbitScriptBuffer::ContainerType(Property));
+    return Value && Target && FOrbitScriptBuffer::DecodeContainer(Property, Value->Bytes, Target);
+}
+
 int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count, bool bWrite)
 {
     if (Error)
         return Error;
-    if (static_cast<uint32>(Index) >= UE_ARRAY_COUNT(Slots) || !ValidBuffer(Data, Count) || Kind < 1 || Kind > 13)
+    if (static_cast<uint32>(Index) >= UE_ARRAY_COUNT(Slots) || !ValidBuffer(Data, Count) || Kind < 1 || Kind > 14)
         return -2;
     FValue& Slot = Slots[Index];
     const bool bEmpty = Slot.IsType<FEmptyVariantState>();
+    if (Kind == 14)
+    {
+        const auto* Previous = Slot.TryGet<FContainerValue>();
+        if (!bEmpty && !Previous)
+            return -2;
+        if (!bWrite)
+            return Previous ? CopyElements(Previous->Bytes.GetData(), Previous->Bytes.Num(), Data, Count) : -2;
+        if (Count < int32(sizeof(int32)))
+            return -4;
+        FContainerValue Value{Previous ? Previous->Type : NAME_None, {}};
+        Value.Bytes.Append(static_cast<const uint8*>(Data), Count);
+        Slot.Set<FContainerValue>(MoveTemp(Value));
+        return 0;
+    }
     if (Kind == 10 || Kind == 11)
     {
         const bool bArray = Kind == 11;

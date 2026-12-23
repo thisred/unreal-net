@@ -46,9 +46,9 @@ public partial int StackCount { get; set; }
 | 改动 | 所需操作 |
 |---|---|
 | 方法体 | PIE 里点「热更新 C#」 |
-| 新增简单 `[UClass]` Actor，增删或改变反射属性 | 停止 PIE，点「编译 C#」。数值、布尔支持只读配置和实时读写。字符串、向量、整数数组、对象引用、字节枚举、结构体及其数组、整数字典与整数集合支持实时读写 |
+| 新增简单 `[UClass]` Actor，增删或改变反射属性 | 停止 PIE，点「编译 C#」。数值、布尔支持只读配置和实时读写。字符串、向量、对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)支持实时读写 |
 | 已经由原生头生成的简单 Actor | 若当前关卡没有放置该原生类实例，可以用「编译 C#」更新，`SpawnActor<T>` 在 PIE 中优先使用动态类 |
-| 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor 上可使用 0 到 16 个参数，包括对象引用、字节枚举和整数数组，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
+| 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor 上可使用 0 到 16 个参数，包括对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
 | 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
 | 重写原生伤害、组件、Actor 类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
@@ -178,9 +178,57 @@ public int CollectItem(int itemId)
 }
 ```
 
-`Dictionary<int, int>` 对应 `TMap<int32, int32>`，`HashSet<int>` 对应 `TSet<int32>`。两者可以单独做实时属性、函数和蓝图事件的输入、返回值、`ref/out`。只支持这两种整数组合。清空集合赋 `[]`，传给多播委托的字典需要用结构体包装。
+### 按 ID、名称或品质查道具
 
-结构体可以直接包含另一结构体，根算第一层，最多 16 层。支持标记 `[UEnum]` 的字节枚举、`AActor?` 和 `UObject?`，对象代理沿用当前世界的有效性检查。每个独立集合或整个结构体编码后最多 65,536 字节。独立字典最多 8,191 对，独立集合最多 16,383 项。不要依赖迭代顺序。将依赖的结构体和枚举资产一起纳入版本管理。
+在 Actor 类外定义一页背包。数组保留显示顺序，字典按 ID 查找。两份数据独立存储。
+
+```csharp
+[UStruct]
+public struct FLootPage
+{
+    public FLootPage() { }
+
+    [UProperty] public FItemStack[] Entries { get; set; } = [];
+    [UProperty] public Dictionary<int, FItemStack> Indexed { get; set; } = [];
+}
+```
+
+把以下成员放进 Actor。在蓝图调用 `IndexLoot`，再展开 `CatalogPage`，可以分别查看数组与字典。读出的集合是副本，修改后将整个属性赋回。
+
+```csharp
+[UProperty(BlueprintReadWrite = true)]
+public partial FLootPage CatalogPage { get; set; }
+
+[UProperty(BlueprintReadWrite = true)]
+public partial Dictionary<string, UObject?> CatalogLinks { get; set; }
+
+[UProperty(BlueprintReadWrite = true)]
+public partial HashSet<AActor?> CatalogSources { get; set; }
+
+[UFunction]
+public Dictionary<EItemGrade, FItemStack> IndexLoot(int itemId, FItemStack item, EItemGrade grade)
+{
+    var page = CatalogPage;
+    page.Entries = [.. page.Entries, item];
+    page.Indexed[itemId] = item;
+    CatalogPage = page;
+    CatalogLinks = new() { ["关卡"] = GetLevel(), ["空值"] = null };
+    CatalogSources = [this, null];
+    return new() { [grade] = item };
+}
+```
+
+| C# 声明 | 可用组合 |
+|---|---|
+| `Dictionary<TKey, TValue>` | 键选 `int`、`string` 或标有 `[UEnum]` 的字节枚举。值选 `int`、自定义 `[UStruct]`、`UObject?` 或 `AActor?` |
+| `HashSet<T>` | `int`、`string`、上述枚举、`UObject?` 或 `AActor?` |
+| `T[]` | `int`、自定义 `[UStruct]`、`UObject?` 或 `AActor?` |
+
+这些组合可以用作结构体成员、实时属性、函数和蓝图事件的输入、返回值及 `ref/out`。蓝图使用对应的 Map、Set 和 Array 引脚。集合本身用非空类型声明，清空时赋 `[]`。直接嵌套容器、结构体键和对象键尚未支持。多播委托需要传递字典、集合或对象数组时，用带 `[UStruct]` 的类型包装。
+
+- 字符串键和集合成员按 UE 的 `FString` 规则比较。ASCII 字母忽略大小写，`"Potion"` 与 `"potion"` 不能同时写入。`"é"` 和 `"É"` 可以共存。不要依赖 Map 和 Set 的迭代顺序。
+- 对象元素可以为空，代理按当前世界检查有效性。数组保留重复引用，集合按对象身份去重。跨版本保留相同的反射声明，热更业务方法即可。
+- 结构体根算第一层，最多 16 层。每个独立 Map、Set、对象数组、结构体或结构体数组编码后最多 65,536 字节，嵌套内容计入总量。原生侧另限制单个结构体数组的元素裸大小总和、单个通用 Map 的键值裸大小总和各不超过 512 KiB。独立的 `Dictionary<int, int>` 和 `HashSet<int>` 分别最多 8,191 对和 16,383 项。请将依赖的结构体和枚举资产一起纳入版本管理。
 
 编辑器用 [UUserDefinedStruct](Tools/Editor/UnrealNetEditor/Private/UnrealNetStructs.cpp) 提供可展开的蓝图属性。`prepare` 为原生类生成 `USTRUCT(BlueprintType)`。两种路径共用[按成员传输的读写协议](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitStructBuffer.cpp)，UE 完整校验后才替换实例值。C# 构造函数里的初始化值不会成为蓝图默认值。
 
@@ -290,6 +338,7 @@ public void AnnounceLoot()
 | `int[]` | UE 的 `TArray<int32>`，允许空数组，最多 65,536 项，不能传 null。普通参数按值复制，`ref/out` 显式写回 |
 | `FItemStack`、`FItemStack[]` | 蓝图结构体引脚及对应的数组引脚。使用[生成的结构体类型](#在编辑器里新增自定义-ustruct-属性)校验各个参数和返回值，结构体数组以整组为单位写回 |
 | `Dictionary<int, int>`、`HashSet<int>` | 蓝图原生 Map、Set 引脚，支持负数键。调用时按键升序编码，读取时拒绝重复键或次序错误的数据 |
+| [其他字典、集合和对象数组](#按-id名称或品质查道具) | 蓝图引脚保留键类型、值类型和对象类型。支持空容器，输入和输出分别校验 |
 
 普通函数、原生事件和蓝图实现事件都能使用这些类型。动态多播委托用 `public partial void`，不支持 `ref/out`。已发布的枚举定义和委托签名受保护，需要调整时请新增类型或入口并迁移连线。
 
@@ -556,6 +605,9 @@ public partial void LootChanged(int total);
 | 自定义结构体数组，如 `FItemStack[]` | `TArray<FItemStack>` | 支持空数组。每个元素独立复制，整个数组通过校验后写回 |
 | `Dictionary<int, int>` | `TMap<int32, int32>` | 独立属性最多 8,191 对，按值读写 |
 | `HashSet<int>` | `TSet<int32>` | 独立属性最多 16,383 项，按值读写 |
+| `Dictionary<int, FItemStack>`、`Dictionary<string, UObject?>`、`Dictionary<EItemGrade, int>` 等 | `TMap` | [键和值的组合](#按-id名称或品质查道具)可在结构体成员中使用 |
+| `HashSet<string>`、`HashSet<EItemGrade>`、`HashSet<AActor?>` 等 | `TSet` | 字符串、枚举或可空对象引用 |
+| `UObject?[]`、`AActor?[]` | `TArray` | 保留元素顺序，支持 `null` 元素 |
 
 以上属性使用无参的 `[UProperty(BlueprintReadWrite = true)]`。独立的字符串属性最多 65,536 个 UTF-16 代码单元，整数数组最多 65,536 项。枚举成员名和数值、结构体成员名和类型都参与接口校验。修改反射结构或委托签名后要重新打包。具体材质等子类可通过 `UObject?` 属性传递，暂不支持在属性上声明具体代理子类。
 
@@ -578,7 +630,7 @@ string display = ResolveLoot("宝箱📦", new FVector(2.25, 3.5, 5.125), source
 | C# → 蓝图 | `DecorateLoot` 是 `BlueprintImplementableEvent`。装甲蓝图拼接总数，未覆盖时 C# 使用原标签 |
 | C# → UE 监听者 | `LootResolved` 广播最终字符串、数量和整数数组。实包用动态委托接收并逐项对照 |
 
-函数签名支持 `int`、`float`、`bool`、`string`、`FVector`、`int[]`、`AActor?`、`UObject?`、标记了 `[UEnum]` 的字节枚举、标记了 `[UStruct]` 的结构体及其数组，以及[整数字典和整数集合](#背包中的嵌套结构体和集合)。函数可用其中一种作为返回值或返回 `void`。字符串、数组和集合须非空引用。使用公开的 `partial` 类，普通函数保留方法体，事件和委托写成 `public partial` 声明。暂不支持重载、可选参数、泛型函数和 `in`。
+函数签名支持 `int`、`float`、`bool`、`string`、`FVector`、`int[]`、`AActor?`、`UObject?`、标记了 `[UEnum]` 的字节枚举、标记了 `[UStruct]` 的结构体及其数组，以及[字典、集合和对象数组](#按-id名称或品质查道具)。函数可用其中一种作为返回值或返回 `void`。字符串、数组和集合须非空引用。使用公开的 `partial` 类，普通函数保留方法体，事件和委托写成 `public partial` 声明。暂不支持重载、可选参数、泛型函数和 `in`。
 
 UHT 不允许参数名与继承的反射属性重名。C# 参数 `tags` 会导出成 `Tags`，与 `AActor.Tags` 冲突，可以改用 `seenCodes`。
 

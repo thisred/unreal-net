@@ -108,7 +108,7 @@ internal static partial class SurfaceTests
         {
             throw new InvalidDataException("Missing dynamic struct dependencies or collection declarations.");
         }
-        Reject("Unsupported [UStruct]", typeof(FNestedArray));
+        VerifyTypedContainers();
         Reject("non-null collection", typeof(ANullableMap));
         Reject("Wrap maps", typeof(AMapDelegate));
         Reject("Unsupported Blueprint argument", typeof(ABadSet));

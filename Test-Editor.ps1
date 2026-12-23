@@ -78,6 +78,12 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
             $inventory[2] -ne 'Inventory V1 Current=115/141 Observed=1141.') {
             throw 'The nested inventory, map or set did not survive a round trip.'
         }
+        $pages = @($messages -match '^LootPage V[12] ')
+        if ($pages.Count -ne 3 -or $pages[0] -ne 'LootPage V1 First=212/238 Observed=1238.' -or
+            $pages[1] -ne 'LootPage V2 First=214/240 Observed=2240.' -or
+            $pages[2] -ne 'LootPage V1 First=215/241 Observed=1241.') {
+            throw 'The loot page, typed maps or object collections did not survive a round trip.'
+        }
     }
     $messages | Write-Host
 }
@@ -120,6 +126,7 @@ $assets = @("$game/Content/UnrealNet/Generated/CS_PersistentPickup.uasset",
     "$game/Content/UnrealNet/Generated/Enums/UE_ELootTier.uasset",
     "$game/Content/UnrealNet/Generated/Structs/UE_FItemStack.uasset",
     "$game/Content/UnrealNet/Generated/Structs/UE_FInventoryState.uasset",
+    "$game/Content/UnrealNet/Generated/Structs/UE_FLootPage.uasset",
     "$game/Content/UnrealNet/BP_PersistentPickup.uasset","$game/Content/UnrealNet/Tests/PersistenceMap.umap")
 $before = (Get-FileHash -LiteralPath $assets).Hash
 Invoke-EditorTest 'ReopenMap' '-UnrealNetPersistence=Reload' $persistent
@@ -140,7 +147,8 @@ Granted = Grant();
         File.AppendAllText(csv, $"{Environment.ProcessId},{GameEntry.Revision},{Id},{GetClassPath()},{ActivationCount},{StackCount}," +
             $"{Granted},{LastReward},{ScoreTimesTwo},{LabelObserved},{ExchangeResult},{SignalCount},{SignalValue},{ShelfResult}," +
             $"{PropertyResult},{Reward.Count},{(byte)PickupTier},{Backpack.Length},{StackResult},{StackObserved}," +
-            $"{InventoryResult},{StoredInventory.Current.Count},{InventoryObserved}\n");
+            $"{InventoryResult},{StoredInventory.Current.Count},{InventoryObserved}," +
+            $"{PageResult},{PageObserved},{CatalogAssets.Length},{CatalogSources.Count},{CatalogLinks.Count}\n");
 '@
     [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('Granted = Grant();',$body))
     & $cli build $game -Engine $Engine
@@ -150,7 +158,8 @@ Granted = Grant();
     $processId = $report.Steps[0].ProcessId
     $columns = @('Process','Version','Actor','Class','Activations','Stack','Granted','Recorded','ScoreTimesTwo',
         'Label','Exchange','SignalCount','SignalValue','ShelfResult','PropertyResult','RewardCount','PickupTier',
-        'BackpackLength','StackResult','StackObserved','InventoryResult','InventoryCount','InventoryObserved')
+        'BackpackLength','StackResult','StackObserved','InventoryResult','InventoryCount','InventoryObserved',
+        'PageResult','PageObserved','CatalogAssets','CatalogSources','CatalogLinks')
     $rows = @(Import-Csv -LiteralPath $trace -Header $columns |
         Where-Object Process -EQ $processId)
     $expected = @{
@@ -174,6 +183,8 @@ Granted = Grant();
         $stackEvents = if ($child) { '138,240,141' } else { '0,0,0' }
         $state = if ($child) { '138,140,141' } else { '112,114,115' }
         $inventoryEvents = if ($child) { '1138,2140,1141' } else { '0,0,0' }
+        $first = if ($child) { '238,240,241' } else { '212,214,215' }
+        $pageEvents = if ($child) { '1238,2240,1241' } else { '0,0,0' }
         if ($events.Count -ne 3 -or @($events.Actor | Sort-Object -Unique).Count -ne 1 -or
             ($events.Granted -join ',') -ne $grants -or ($events.Recorded -join ',') -ne $recordings -or
             ($events.ScoreTimesTwo -join ',') -ne $scores -or ($events.Label -join ',') -ne $labels -or
@@ -184,6 +195,9 @@ Granted = Grant();
             ($events.StackResult -join ',') -ne $stackResults -or ($events.StackObserved -join ',') -ne $stackEvents -or
             ($events.InventoryResult -join ',') -ne $state -or ($events.InventoryCount -join ',') -ne $state -or
             ($events.InventoryObserved -join ',') -ne $inventoryEvents -or
+            ($events.PageResult -join ',') -ne $first -or ($events.PageObserved -join ',') -ne $pageEvents -or
+            ($events.CatalogAssets -join ',') -ne '2,0,2' -or ($events.CatalogSources -join ',') -ne '2,0,2' -or
+            ($events.CatalogLinks -join ',') -ne '2,0,2' -or
             ($events.Version -join ',') -ne '1,2,1' -or ($events.Stack -join ',') -ne '12,12,12' -or
             ($events.Activations -join ',') -ne $expected[$path]) {
             throw "Unexpected packaged behavior for $path. Inspect $trace."

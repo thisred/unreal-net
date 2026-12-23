@@ -262,6 +262,16 @@ internal sealed partial class ScriptSurface
             {
                 return new(p, p.Name, "TArray<int32>", "") { Buffered = true };
             }
+            if (UsesContainer(type))
+            {
+                var container = DescribeContainer(type, true, new NullabilityInfoContext().Create(p));
+                return new(p, p.Name, container.NativeType, "")
+                {
+                    Buffered = true,
+                    Enumeration = container.Enumeration == null ? null : DescribeEnum(container.Enumeration),
+                    Structure = container.Structure == null ? null : DescribeStruct(container.Structure)
+                };
+            }
             if (type == typeof(Dictionary<int, int>) || type == typeof(HashSet<int>))
             {
                 if (new NullabilityInfoContext().Create(p).ReadState == NullabilityState.Nullable)

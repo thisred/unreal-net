@@ -123,8 +123,11 @@ internal sealed partial class ScriptSurface
             }
             CheckName(names, member.Name);
             var value = member.PropertyType;
-            bool reference = value == typeof(UObject) || value == typeof(AActor);
-            bool supported = reference || value.IsEnum || value.IsDefined(typeof(UStructAttribute), false) ||
+            bool reference = IsReference(value);
+            var container = UsesContainer(value) ? DescribeContainer(value, true, nullability.Create(member)) : null;
+            var structure = container?.Structure ?? StructElement(value);
+            var enumeration = container?.Enumeration ?? (value.IsEnum ? value : null);
+            bool supported = reference || value.IsEnum || structure != null || container != null ||
                 value == typeof(int) || value == typeof(float) || value == typeof(bool) ||
                 value == typeof(string) || value == typeof(FVector) || value == typeof(int[]) ||
                 value == typeof(Dictionary<int, int>) || value == typeof(HashSet<int>);
@@ -133,13 +136,14 @@ internal sealed partial class ScriptSurface
                 throw new InvalidDataException($"Unsupported [UStruct] member type on {type.Name}.{member.Name}.");
             }
             ScriptStruct? nested = null;
-            if (value.IsDefined(typeof(UStructAttribute), false))
+            if (structure != null)
             {
-                nested = DescribeStruct(value, ancestors, cache);
+                nested = DescribeStruct(structure, ancestors, cache);
                 depth = Math.Max(depth, nested.Depth + 1);
             }
-            fields[i] = new ScriptStructField(member.Name, reference ? $"TObjectPtr<{value.Name}>" : NativeType(value),
-                nested, value.IsEnum ? DescribeEnum(value) : null);
+            string nativeType = reference ? $"TObjectPtr<{value.Name}>" : container?.NativeType ?? NativeType(value);
+            fields[i] = new ScriptStructField(member.Name, nativeType, nested,
+                enumeration == null ? null : DescribeEnum(enumeration));
         }
         ancestors.Remove(type);
         var result = new ScriptStruct(type, fields, depth);

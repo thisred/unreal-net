@@ -137,9 +137,57 @@ public int CollectItem(int itemId)
 }
 ```
 
-`Dictionary<int, int>` 对应 `TMap<int32, int32>`，`HashSet<int>` 对应 `TSet<int32>`。两者可以单独做实时属性、函数和蓝图事件的输入、返回值、`ref/out`。只支持这两种整数组合。清空集合赋 `[]`，传给多播委托的字典需要用结构体包装。
+### 按 ID、名称或品质查道具
 
-结构体可以直接包含另一结构体，根算第一层，最多 16 层。支持标记 `[UEnum]` 的字节枚举、`AActor?` 和 `UObject?`，对象代理沿用当前世界的有效性检查。每个独立集合或整个结构体编码后最多 65,536 字节。独立字典最多 8,191 对，独立集合最多 16,383 项。不要依赖迭代顺序。将依赖的结构体和枚举资产一起纳入版本管理。
+在 Actor 类外定义一页背包。数组保留显示顺序，字典按 ID 查找。两份数据独立存储。
+
+```csharp
+[UStruct]
+public struct FLootPage
+{
+    public FLootPage() { }
+
+    [UProperty] public FItemStack[] Entries { get; set; } = [];
+    [UProperty] public Dictionary<int, FItemStack> Indexed { get; set; } = [];
+}
+```
+
+把以下成员放进 Actor。在蓝图调用 `IndexLoot`，再展开 `CatalogPage`，可以分别查看数组与字典。读出的集合是副本，修改后将整个属性赋回。
+
+```csharp
+[UProperty(BlueprintReadWrite = true)]
+public partial FLootPage CatalogPage { get; set; }
+
+[UProperty(BlueprintReadWrite = true)]
+public partial Dictionary<string, UObject?> CatalogLinks { get; set; }
+
+[UProperty(BlueprintReadWrite = true)]
+public partial HashSet<AActor?> CatalogSources { get; set; }
+
+[UFunction]
+public Dictionary<EItemGrade, FItemStack> IndexLoot(int itemId, FItemStack item, EItemGrade grade)
+{
+    var page = CatalogPage;
+    page.Entries = [.. page.Entries, item];
+    page.Indexed[itemId] = item;
+    CatalogPage = page;
+    CatalogLinks = new() { ["关卡"] = GetLevel(), ["空值"] = null };
+    CatalogSources = [this, null];
+    return new() { [grade] = item };
+}
+```
+
+| C# 声明 | 可用组合 |
+|---|---|
+| `Dictionary<TKey, TValue>` | 键选 `int`、`string` 或标有 `[UEnum]` 的字节枚举。值选 `int`、自定义 `[UStruct]`、`UObject?` 或 `AActor?` |
+| `HashSet<T>` | `int`、`string`、上述枚举、`UObject?` 或 `AActor?` |
+| `T[]` | `int`、自定义 `[UStruct]`、`UObject?` 或 `AActor?` |
+
+这些组合可以用作结构体成员、实时属性、函数和蓝图事件的输入、返回值及 `ref/out`。蓝图使用对应的 Map、Set 和 Array 引脚。集合本身用非空类型声明，清空时赋 `[]`。直接嵌套容器、结构体键和对象键尚未支持。多播委托需要传递字典、集合或对象数组时，用带 `[UStruct]` 的类型包装。
+
+- 字符串键和集合成员按 UE 的 `FString` 规则比较。ASCII 字母忽略大小写，`"Potion"` 与 `"potion"` 不能同时写入。`"é"` 和 `"É"` 可以共存。不要依赖 Map 和 Set 的迭代顺序。
+- 对象元素可以为空，代理按当前世界检查有效性。数组保留重复引用，集合按对象身份去重。跨版本保留相同的反射声明，热更业务方法即可。
+- 结构体根算第一层，最多 16 层。每个独立 Map、Set、对象数组、结构体或结构体数组编码后最多 65,536 字节，嵌套内容计入总量。原生侧另限制单个结构体数组的元素裸大小总和、单个通用 Map 的键值裸大小总和各不超过 512 KiB。独立的 `Dictionary<int, int>` 和 `HashSet<int>` 分别最多 8,191 对和 16,383 项。请将依赖的结构体和枚举资产一起纳入版本管理。
 
 ## 新增蓝图函数和事件
 
@@ -168,7 +216,7 @@ public partial void OnReward(int amount);
 
 在子蓝图中重写 `AdjustReward`，将父调用的结果加 5 再返回。在事件图中添加 `Event On Reward`，将 `Amount` 传给 `Set Activation Count`。从 `Event BeginPlay` 调用 `Grant(7)`，预期返回 19，计数也会变成 19。保存蓝图和地图。
 
-动态函数和两种蓝图事件都支持 0 到 16 个参数。可以混用 `int`、`float`、`bool`、`string`、`FVector`、`AActor?`、`UObject?`、`int[]`、标有 `[UEnum]` 的字节枚举、标有 `[UStruct]` 的结构体及其数组，可以返回其中一种或 `void`。以下方法可以直接加入同一个 Actor。
+动态函数和两种蓝图事件都支持 0 到 16 个参数。可以混用 `int`、`float`、`bool`、`string`、`FVector`、`AActor?`、`UObject?`、`int[]`、标有 `[UEnum]` 的字节枚举、标有 `[UStruct]` 的结构体及其数组，以及[字典、集合和对象数组](#按-id名称或品质查道具)，可以返回其中一种或 `void`。以下方法可以直接加入同一个 Actor。
 
 ```csharp
 [UFunction]

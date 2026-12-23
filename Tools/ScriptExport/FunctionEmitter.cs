@@ -33,7 +33,7 @@ internal static class FunctionEmitter
             return reflected && !parameter.IsOut ? $"UPARAM(ref) {type}&" : $"{type}&";
         }
         return type is "FString" or "TArray<int32>" or "TMap<int32,int32>" or "TSet<int32>" ||
-            ScriptSurface.StructElement(parameter.ParameterType) != null
+            ScriptSurface.StructElement(parameter.ParameterType) != null || ScriptSurface.UsesContainer(parameter.ParameterType)
             ? $"const {type}&" : type;
     }
 
@@ -63,7 +63,7 @@ internal static class FunctionEmitter
         code.AppendLine("    {");
         if (ScriptSurface.UsesFrame(method))
         {
-            EmitManagedCall(code, parameters, result, slot);
+            EmitManagedCall(code, method, parameters, result, slot);
         }
         else
         {
@@ -79,13 +79,42 @@ internal static class FunctionEmitter
         return type == "FVector" ? "FVector::ZeroVector" : "{}";
     }
 
-    private static void EmitManagedCall(StringBuilder code, ParameterInfo[] parameters, string result, int slot)
+    internal static bool UsesContainers(MethodInfo method)
+    {
+        return ScriptSurface.UsesContainer(method.ReturnType) ||
+            method.GetParameters().Any(parameter => ScriptSurface.UsesContainer(parameter.ParameterType));
+    }
+
+    private static void EmitContainerLookup(StringBuilder code, MethodInfo method, string indent, string fail)
+    {
+        if (UsesContainers(method))
+        {
+            // A derived Blueprint may have overridden this function with a different UFunction owner.
+            code.AppendLine($"{indent}UFunction* const orbitFunction = StaticClass()->FindFunctionByName(TEXT(\"{method.Name}\"), EIncludeSuperFlag::ExcludeSuper);");
+            code.AppendLine($"{indent}if (!orbitFunction) {fail}");
+        }
+    }
+
+    private static string Transfer(string operation, ParameterInfo parameter, string value)
+    {
+        int index = parameter.Position < 0 ? ReturnSlot : parameter.Position;
+        if (!ScriptSurface.UsesContainer(parameter.ParameterType))
+        {
+            return $"{operation}({index}, {value})";
+        }
+        string field = index == ReturnSlot ? "orbitFunction->GetReturnProperty()" :
+            $"FindFProperty<FProperty>(orbitFunction, TEXT(\"{ScriptSurface.ParameterName(parameter)}\"))";
+        return $"{operation}Container({index}, {field}, &{value})";
+    }
+
+    private static void EmitManagedCall(StringBuilder code, MethodInfo method, ParameterInfo[] parameters, string result, int slot)
     {
         string fail = result == "void" ? "return;" : $"return {DefaultValue(result)};";
+        EmitContainerLookup(code, method, "        ", fail);
         code.AppendLine("        FOrbitCallFrame orbitFrame;");
         foreach (var p in parameters.Where(p => !p.IsOut))
         {
-            code.AppendLine($"        if (!orbitFrame.Put({p.Position}, {ScriptSurface.ParameterName(p)})) {fail}");
+            code.AppendLine($"        if (!orbitFrame.{Transfer("Put", p, ScriptSurface.ParameterName(p))}) {fail}");
         }
         code.AppendLine($"        if (CallScriptFrame({slot}, orbitFrame) != 0) {fail}");
         // Publish ref/out only after every conversion, including the return value, succeeds.
@@ -94,12 +123,12 @@ internal static class FunctionEmitter
         {
             string type = ScriptSurface.NativeType(p.ParameterType);
             code.AppendLine($"        {type} orbitOut{p.Position} = {DefaultValue(type)};");
-            code.AppendLine($"        if (!orbitFrame.Get({p.Position}, orbitOut{p.Position})) {fail}");
+            code.AppendLine($"        if (!orbitFrame.{Transfer("Get", p, $"orbitOut{p.Position}")}) {fail}");
         }
         if (result != "void")
         {
             code.AppendLine($"        {result} orbitResult = {DefaultValue(result)};");
-            code.AppendLine($"        if (!orbitFrame.Get({ReturnSlot}, orbitResult)) {fail}");
+            code.AppendLine($"        if (!orbitFrame.{Transfer("Get", method.ReturnParameter, "orbitResult")}) {fail}");
         }
         foreach (var p in outputs)
         {
@@ -129,13 +158,14 @@ internal static class FunctionEmitter
             var parameters = method.GetParameters();
             code.AppendLine($"        case {index}:");
             code.AppendLine("        {");
+            EmitContainerLookup(code, method, "            ", "return -2;");
             foreach (var p in parameters)
             {
                 string type = ScriptSurface.NativeType(p.ParameterType);
                 code.AppendLine($"            {type} orbitArg{p.Position} = {DefaultValue(type)};");
                 if (!p.IsOut)
                 {
-                    code.AppendLine($"            if (!Frame.Get({p.Position}, orbitArg{p.Position})) return -2;");
+                    code.AppendLine($"            if (!Frame.{Transfer("Get", p, $"orbitArg{p.Position}")}) return -2;");
                 }
             }
             bool returns = method.ReturnType != typeof(void);
@@ -145,11 +175,11 @@ internal static class FunctionEmitter
             code.AppendLine($"            {prefix}this->{method.Name}{suffix}({arguments});");
             foreach (var p in parameters.Where(p => p.ParameterType.IsByRef))
             {
-                code.AppendLine($"            if (!Frame.Put({p.Position}, orbitArg{p.Position})) return -2;");
+                code.AppendLine($"            if (!Frame.{Transfer("Put", p, $"orbitArg{p.Position}")}) return -2;");
             }
             if (returns)
             {
-                code.AppendLine($"            if (!Frame.Put({ReturnSlot}, orbitResult)) return -2;");
+                code.AppendLine($"            if (!Frame.{Transfer("Put", method.ReturnParameter, "orbitResult")}) return -2;");
             }
             code.AppendLine("            return 0;");
             code.AppendLine("        }");

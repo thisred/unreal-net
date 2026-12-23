@@ -27,6 +27,10 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     bool GetStruct(int32 Index, UScriptStruct* Type, bool bArray, void* Target) const;
     bool PutPayload(int32 Index, UScriptStruct* Type, bool bArray, const TArray<uint8>& Bytes);
     bool GetPayload(int32 Index, UScriptStruct* Type, bool bArray, TArray<uint8>& Bytes) const;
+    bool PutContainer(int32 Index, const FProperty* Property, const void* Source);
+    bool GetContainer(int32 Index, const FProperty* Property, void* Target) const;
+    bool PutContainerPayload(int32 Index, FName Type, const TArray<uint8>& Bytes);
+    bool GetContainerPayload(int32 Index, const FProperty* Property, TArray<uint8>& Bytes) const;
 
     template <typename T>
         requires requires { T::StaticStruct(); }
@@ -118,9 +122,16 @@ struct ORBITBRIDGE_API FOrbitCallFrame
 
     const FStructValue* FindStruct(int32 Index, UScriptStruct* Type, bool bArray) const;
 
+    struct FContainerValue
+    {
+        FName Type;
+        TArray<uint8> Bytes;
+    };
+    const FContainerValue* FindContainer(int32 Index, FName Type) const;
+
     // Kinds 10 and 11 share the struct variant. Later kinds map to variant index (kind - 1).
     using FValue = TVariant<FEmptyVariantState, FString, FVector, TArray<int32>, uint64, FEnumValue, int32, float, bool,
-                            FObjectValue, FStructValue, TMap<int32, int32>, TSet<int32>>;
+                            FObjectValue, FStructValue, TMap<int32, int32>, TSet<int32>, FContainerValue>;
     FValue Slots[17];
     int32 Error = 0;
 

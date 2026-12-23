@@ -25,6 +25,7 @@ $files = [ordered]@{
         'Private/UnrealNetDelegateGraphs.h','Private/UnrealNetDelegateGraphs.cpp',
         'Private/UnrealNetEnums.h','Private/UnrealNetEnums.cpp',
         'Private/UnrealNetStructs.h','Private/UnrealNetStructs.cpp',
+        'Private/UnrealNetContainers.h','Private/UnrealNetContainers.cpp','Private/UnrealNetLootPageTest.h',
         'Private/UnrealNetPropertyTest.h','Private/UnrealNetPropertyTest.cpp','Private/UnrealNetStructArrayTest.h',
         'Private/UnrealNetInventoryTest.h',
         'Private/UnrealNetSignalTest.h','Private/UnrealNetSignalTest.cpp',
@@ -32,7 +33,7 @@ $files = [ordered]@{
         'Private/UnrealNetFrameTest.h','Private/UnrealNetFrameTest.cpp'
     )
     'Tools/UhtExport' = @('UhtExport.csproj','OrbitExport.cs')
-    'Tools/BehaviorGenerator' = @('Orbit.BehaviorGenerator.csproj','BehaviorGenerator.cs','BehaviorGenerator.Calls.cs','BehaviorGenerator.Structs.cs')
+    'Tools/BehaviorGenerator' = @('Orbit.BehaviorGenerator.csproj','BehaviorGenerator.cs','BehaviorGenerator.Calls.cs','BehaviorGenerator.Structs.cs','BehaviorGenerator.Containers.cs')
     'Tools/Generator' = @(
         'Orbit.Generator.csproj','Program.cs','Api.json','ActorEmitter.cs','ArrayEmitter.cs','ComponentCatalog.cs',
         'ComponentQueryEmitter.cs','CoverageReport.cs','CoverageReport.html','DirectEmitter.cs','EnumCatalog.cs',
@@ -43,10 +44,12 @@ $files = [ordered]@{
     'Managed/Bindings' = @(
         'Orbit.Bindings.csproj','AActor.cs','ActorBehavior.cs','ActorClass.cs','ActorWorld.cs','AssetLoading.cs',
         'ComponentLifetime.cs','ComponentQuery.cs','FRotator.cs','FTransform.cs','FVector.cs','MaterialValues.cs',
+        'ScriptContainers.cs',
         'ScriptAccess.cs','ScriptBuffer.cs','ScriptCollections.cs','ScriptFrame.cs','ScriptStruct.cs','ScriptValue.cs','StatefulActor.cs','UActorComponent.cs',
         'UObject.cs','UPrimitiveComponent.cs','USceneComponent.cs','WidgetHandle.cs','WorldArrays.cs','WorldTime.cs'
     )
     'Managed/Contracts' = @(
+        'ScriptSurface.Containers.cs',
         'Orbit.Contracts.csproj','ActorScript.cs','IGameEntry.cs','ScriptAttributes.cs','ScriptSurface.cs','ScriptSurface.Functions.cs','ScriptSurface.Structs.cs'
     )
     'Managed/Host' = @(

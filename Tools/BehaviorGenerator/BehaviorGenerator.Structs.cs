@@ -54,7 +54,7 @@ public sealed partial class BehaviorGenerator
                 member.GetMethod?.DeclaredAccessibility != Accessibility.Public ||
                 member.SetMethod is not { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false } ||
                 attributes.Length != 1 || attributes[0].ConstructorArguments.Length != 0 ||
-                accessor == null || accessor.StartsWith("StructArray<", StringComparison.Ordinal))
+                accessor == null)
             {
                 Error(context, member, $"Expected [UProperty] public get/set on {type.Name}.{member.Name} with a supported UE member type.");
                 return;

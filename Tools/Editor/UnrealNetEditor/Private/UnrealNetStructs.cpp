@@ -8,6 +8,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UnrealType.h"
 #include "UnrealNetClassSpec.h"
+#include "UnrealNetContainers.h"
 #include "UnrealNetDynamicActor.h"
 #include "UnrealNetEnums.h"
 #include "UnrealNetFrameGraphs.h"
@@ -79,14 +80,26 @@ bool BuildOrder(const FUnrealNetClassSpec& Spec, TArray<int32>& Order, FString& 
         {
             const FString& Type = Member.Value;
             if (Type == TEXT("int32") || Type == TEXT("float") || Type == TEXT("bool") || Type == TEXT("FVector") ||
-                Type == TEXT("FString") || Type == TEXT("TArray<int32>") || Type == TEXT("TMap<int32,int32>") ||
-                Type == TEXT("TSet<int32>") || Type == TEXT("TObjectPtr<AActor>") ||
-                Type == TEXT("TObjectPtr<UObject>") ||
+                Type == TEXT("FString") || Type == TEXT("TObjectPtr<AActor>") || Type == TEXT("TObjectPtr<UObject>") ||
                 Spec.Enums.ContainsByPredicate([&Type](const auto& Enum)
                                                { return Enum.Name.Equals(Type, ESearchCase::CaseSensitive); }))
                 continue;
-            const int32 Inner = Spec.Structs.IndexOfByPredicate(
-                [&Type](const auto& Other) { return Other.Name.Equals(Type, ESearchCase::CaseSensitive); });
+            int32 Inner = INDEX_NONE;
+            UnrealNetContainers::FType Container;
+            if (Container.Parse(Type))
+            {
+                if (!Container.IsSupported(Spec, false, &Inner))
+                {
+                    Error =
+                        FString::Printf(TEXT("Unsupported collection %s in %s.%s"), *Type, *Struct.Name, *Member.Key);
+                    return false;
+                }
+                if (Inner == INDEX_NONE)
+                    continue;
+            }
+            else
+                Inner = Spec.Structs.IndexOfByPredicate(
+                    [&Type](const auto& Other) { return Other.Name.Equals(Type, ESearchCase::CaseSensitive); });
             if (Inner == INDEX_NONE)
             {
                 Error = FString::Printf(TEXT("Unsupported type %s in %s.%s"), *Type, *Struct.Name, *Member.Key);
@@ -300,19 +313,9 @@ bool MatchesProperty(const FProperty* Property, const FString& Type)
                Struct->Struct == (Type == TEXT("FVector") ? TBaseStructure<FVector>::Get() : Find(Type));
     if (const auto* Byte = CastField<FByteProperty>(Property))
         return Byte->Enum && Byte->Enum == UnrealNetEnums::Find(Type);
-    if (const auto* Array = CastField<FArrayProperty>(Property))
-    {
-        if (Type == TEXT("TArray<int32>"))
-            return Array->Inner && Array->Inner->IsA<FIntProperty>();
-        const auto* Item = CastField<FStructProperty>(Array->Inner);
-        const FString Element = ElementName(Type);
-        return Item && Item->Struct && Element != Type && Item->Struct == Find(Element);
-    }
-    if (const auto* Map = CastField<FMapProperty>(Property))
-        return Type == TEXT("TMap<int32,int32>") && Map->KeyProp && Map->KeyProp->IsA<FIntProperty>() &&
-               Map->ValueProp && Map->ValueProp->IsA<FIntProperty>();
-    if (const auto* Set = CastField<FSetProperty>(Property))
-        return Type == TEXT("TSet<int32>") && Set->ElementProp && Set->ElementProp->IsA<FIntProperty>();
+    UnrealNetContainers::FType Container;
+    if (Container.Parse(Type))
+        return Container.Matches(Property);
     if (const auto* Object = CastField<FObjectProperty>(Property))
         return (Type == TEXT("TObjectPtr<AActor>") && Object->PropertyClass == AActor::StaticClass()) ||
                (Type == TEXT("TObjectPtr<UObject>") && Object->PropertyClass == UObject::StaticClass());

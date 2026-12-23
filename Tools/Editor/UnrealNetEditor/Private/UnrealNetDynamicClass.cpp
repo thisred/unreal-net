@@ -3,8 +3,11 @@
 #include "UnrealNetEnums.h"
 #include "UnrealNetFrameGraphs.h"
 #include "UnrealNetStructs.h"
-#include "Misc/TVariant.h"
-#include "StructUtils/InstancedStruct.h"
+#include "Serialization/MemoryReader.h"
+#include "Serialization/MemoryWriter.h"
+#include "Serialization/ObjectAndNameAsStringProxyArchive.h"
+#include "Serialization/SerializedPropertyScope.h"
+#include "Serialization/StructuredArchiveAdapters.h"
 
 #include "EdGraphSchema_K2.h"
 #include "Engine/BlueprintGeneratedClass.h"
@@ -41,126 +44,63 @@ FBPVariableDescription DescribeVariable(const FUnrealNetFieldSpec& Field, const 
     return Variable;
 }
 
-struct FStoredStruct
+// Only the same reflected type may read a snapshot. UE rebuilds array storage and rehashes object sets after
+// resolving their references, including when a Blueprint actor has been replaced at the same level path.
+struct FSnapshotArchive final : FObjectAndNameAsStringProxyArchive
 {
-    FInstancedStruct Data;
-    TArray<FSoftObjectPath> References;
-
-    FStoredStruct(const UScriptStruct* Type, const uint8* Source)
+    explicit FSnapshotArchive(FArchive& Inner) : FObjectAndNameAsStringProxyArchive(Inner, false)
     {
-        Data.InitializeAs(Type, Source);
-        // A copied struct may reference actors that Kismet is about to replace, including through nested members.
-        for (TPropertyValueIterator<FObjectProperty> It(Type, Data.GetMutableMemory()); It; ++It)
-        {
-            References.Emplace(It.Key()->GetObjectPropertyValue(It.Value()));
-            It.Key()->SetObjectPropertyValue(const_cast<void*>(It.Value()), nullptr);
-        }
+        SetWantBinaryPropertySerialization(true);
+        ArNoDelta = true;
+        ArNoIntraPropertyDelta = true;
     }
 
-    bool Restore(const UScriptStruct* Type, void* Target) const
+    using FObjectAndNameAsStringProxyArchive::operator<<;
+
+    FArchive& operator<<(UObject*& Object) override
     {
-        if (Data.GetScriptStruct() != Type)
-            return false;
-        Type->CopyScriptStruct(Target, Data.GetMemory());
-        int32 Index = 0;
-        for (TPropertyValueIterator<FObjectProperty> It(Type, Target); It; ++It)
+        FString Path = IsSaving() && Object ? Object->GetPathName() : FString();
+        InnerArchive << Path;
+        if (IsLoading())
         {
-            if (!References.IsValidIndex(Index))
-                return false;
-            const auto& Path = References[Index++];
-            UObject* Object = Path.ResolveObject();
-            if (!Path.IsNull() && (!IsValid(Object) || !Object->IsA(It.Key()->PropertyClass)))
-                return false;
-            It.Key()->SetObjectPropertyValue(const_cast<void*>(It.Value()), Object);
+            Object = Path.IsEmpty() ? nullptr : FSoftObjectPath(Path).ResolveObject();
+            const auto* Ref = CastField<FObjectProperty>(InnerArchive.GetSerializedProperty());
+            if (!Path.IsEmpty() && (!IsValid(Object) || (Ref && !Object->IsA(Ref->PropertyClass))))
+                bReferencesValid = false;
         }
-        return Index == References.Num();
+        return *this;
     }
+
+    bool bReferencesValid = true;
 };
 
-// UE may convert numeric values on a type change. Only carry exactly compatible fields across the reinstance.
 struct FStoredField
 {
     FName Kind;
-    TVariant<uint32, FString, TArray<int32>, TMap<int32, int32>, TSet<int32>, FSoftObjectPath, FStoredStruct,
-             TArray<FStoredStruct>>
-        Value;
+    FEdGraphPinType Pin;
+    TArray<uint8> Data;
 
-    void Capture(const FProperty* Field, UObject* Object)
+    static bool Transfer(FArchive& Stream, FProperty* Field, UObject* Object)
     {
-        if (const auto* Struct = CastField<FStructProperty>(Field))
-            Value.Emplace<FStoredStruct>(Struct->Struct.Get(), Field->ContainerPtrToValuePtr<uint8>(Object));
-        else if (Field->IsA<FMapProperty>())
-            Value.Set<TMap<int32, int32>>(*Field->ContainerPtrToValuePtr<TMap<int32, int32>>(Object));
-        else if (Field->IsA<FSetProperty>())
-            Value.Set<TSet<int32>>(*Field->ContainerPtrToValuePtr<TSet<int32>>(Object));
-        else if (const auto* Reference = CastField<FObjectProperty>(Field))
-            Value.Set<FSoftObjectPath>(FSoftObjectPath(Reference->GetObjectPropertyValue_InContainer(Object)));
-        else if (const auto* Array = CastField<FArrayProperty>(Field))
-        {
-            if (const auto* Item = CastField<FStructProperty>(Array->Inner))
-            {
-                // Reinstancing destroys the old FArrayProperty. Own each element, including nested strings and arrays.
-                FScriptArrayHelper Source(Array, Array->ContainerPtrToValuePtr<void>(Object));
-                TArray<FStoredStruct> Copies;
-                Copies.Reserve(Source.Num());
-                for (int32 Index = 0; Index < Source.Num(); ++Index)
-                    Copies.Emplace(Item->Struct.Get(), Source.GetRawPtr(Index));
-                Value.Set<TArray<FStoredStruct>>(MoveTemp(Copies));
-            }
-            else
-                Value.Set<TArray<int32>>(*Field->ContainerPtrToValuePtr<TArray<int32>>(Object));
-        }
-        else if (Field->IsA<FStrProperty>())
-            Value.Set<FString>(*Field->ContainerPtrToValuePtr<FString>(Object));
-        else if (const auto* Bool = CastField<FBoolProperty>(Field))
-            Value.Set<uint32>(Bool->GetPropertyValue_InContainer(Object) ? 1u : 0u);
-        else if (const auto* Byte = CastField<FByteProperty>(Field))
-            Value.Set<uint32>(Byte->GetPropertyValue_InContainer(Object));
-        else
-            Field->GetSingleValue_InContainer(Object, &Value.Get<uint32>(), 0);
+        FSnapshotArchive Archive(Stream);
+        FSerializedPropertyScope Scope(Archive, Field);
+        Field->SerializeItem(FStructuredArchiveFromArchive(Archive).GetSlot(),
+                             Field->ContainerPtrToValuePtr<void>(Object));
+        return Archive.bReferencesValid && !Archive.IsError() && !Stream.IsError();
     }
 
-    bool Restore(const FProperty* Field, UObject* Object) const
+    bool Capture(FProperty* Field, UObject* Object)
     {
-        if (const auto* Struct = CastField<FStructProperty>(Field))
-            return Value.Get<FStoredStruct>().Restore(Struct->Struct.Get(),
-                                                      Field->ContainerPtrToValuePtr<void>(Object));
-        else if (Field->IsA<FMapProperty>())
-            *Field->ContainerPtrToValuePtr<TMap<int32, int32>>(Object) = Value.Get<TMap<int32, int32>>();
-        else if (Field->IsA<FSetProperty>())
-            *Field->ContainerPtrToValuePtr<TSet<int32>>(Object) = Value.Get<TSet<int32>>();
-        else if (const auto* Reference = CastField<FObjectProperty>(Field))
-        {
-            // A referenced level Actor may itself have been replaced by Kismet.
-            const auto& Path = Value.Get<FSoftObjectPath>();
-            UObject* Target = Path.ResolveObject();
-            if (!Path.IsNull() && (!IsValid(Target) || !Target->IsA(Reference->PropertyClass)))
-                return false;
-            Reference->SetObjectPropertyValue_InContainer(Object, Target);
-        }
-        else if (const auto* Array = CastField<FArrayProperty>(Field))
-        {
-            if (const auto* Item = CastField<FStructProperty>(Array->Inner))
-            {
-                const auto& Copies = Value.Get<TArray<FStoredStruct>>();
-                FScriptArrayHelper Target(Array, Array->ContainerPtrToValuePtr<void>(Object));
-                Target.Resize(Copies.Num());
-                for (int32 Index = 0; Index < Copies.Num(); ++Index)
-                    if (!Copies[Index].Restore(Item->Struct.Get(), Target.GetRawPtr(Index)))
-                        return false;
-            }
-            else
-                *Field->ContainerPtrToValuePtr<TArray<int32>>(Object) = Value.Get<TArray<int32>>();
-        }
-        else if (Field->IsA<FStrProperty>())
-            *Field->ContainerPtrToValuePtr<FString>(Object) = Value.Get<FString>();
-        else if (const auto* Bool = CastField<FBoolProperty>(Field))
-            Bool->SetPropertyValue_InContainer(Object, Value.Get<uint32>() != 0);
-        else if (const auto* Byte = CastField<FByteProperty>(Field))
-            Byte->SetPropertyValue_InContainer(Object, static_cast<uint8>(Value.Get<uint32>()));
-        else
-            Field->SetSingleValue_InContainer(Object, &Value.Get<uint32>(), 0);
-        return true;
+        FMemoryWriter Writer(Data);
+        return GetDefault<UEdGraphSchema_K2>()->ConvertPropertyToPinType(Field, Pin) && Transfer(Writer, Field, Object);
+    }
+
+    bool Restore(FProperty* Field, UObject* Object) const
+    {
+        FEdGraphPinType Current;
+        FMemoryReader Reader(Data);
+        return GetDefault<UEdGraphSchema_K2>()->ConvertPropertyToPinType(Field, Current) && Pin == Current &&
+               Transfer(Reader, Field, Object) && Reader.Tell() == Data.Num();
     }
 };
 using FValues = TMap<FName, FStoredField>;
@@ -295,9 +235,9 @@ TArray<UObject*> InstancesAndDefaults(UClass* Type)
     return Objects;
 }
 
-FPreviewState CaptureInstances(const TArray<UClass*>& Types, const FUnrealNetClassSpec& Spec)
+bool CaptureInstances(const TArray<UClass*>& Types, const FUnrealNetClassSpec& Spec, FPreviewState& State,
+                      FString& Error)
 {
-    FPreviewState State;
     for (UClass* Type : Types)
     {
         for (UObject* Object : InstancesAndDefaults(Type))
@@ -312,17 +252,26 @@ FPreviewState CaptureInstances(const TArray<UClass*>& Types, const FUnrealNetCla
             FValues& Saved = Instance.Managed;
             for (const FUnrealNetFieldSpec& Field : Spec.Fields)
             {
-                const FProperty* Property = Types[0]->FindPropertyByName(Field.Name);
-                if (!UnrealNetStructs::MatchesProperty(Property, Field.Kind) ||
-                    (bDefaults && Property->Identical_InContainer(Object, Type->GetSuperClass()->GetDefaultObject())))
+                FProperty* Property = Types[0]->FindPropertyByName(Field.Name);
+                if (!UnrealNetStructs::MatchesProperty(Property, Field.Kind))
+                {
+                    Error = TEXT("Cannot snapshot mismatched C# property ") + Spec.NativeName + TEXT(".") +
+                            Field.Name.ToString();
+                    return false;
+                }
+                if (bDefaults && Property->Identical_InContainer(Object, Type->GetSuperClass()->GetDefaultObject()))
                     continue;
                 auto& Entry = Saved.Add(Field.Name);
                 Entry.Kind = FName(*Field.Kind);
-                Entry.Capture(Property, Object);
+                if (!Entry.Capture(Property, Object))
+                {
+                    Error = TEXT("Cannot snapshot C# property ") + Spec.NativeName + TEXT(".") + Field.Name.ToString();
+                    return false;
+                }
             }
         }
     }
-    return State;
+    return true;
 }
 
 bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FPreviewState& State, FString& Error)
@@ -401,7 +350,7 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
             const FValues* Saved = Instance ? &Instance->Managed : nullptr;
             for (const FUnrealNetFieldSpec& Field : Spec.Fields)
             {
-                const FProperty* Property = Class->FindPropertyByName(Field.Name);
+                FProperty* Property = Class->FindPropertyByName(Field.Name);
                 const auto* Entry = Saved ? Saved->Find(Field.Name) : nullptr;
                 const bool bRestore = Entry && Entry->Kind == FName(*Field.Kind);
                 if (!UnrealNetStructs::MatchesProperty(Property, Field.Kind) ||
@@ -540,7 +489,11 @@ bool FUnrealNetDynamicClass::Update(const FUnrealNetClassSpec& Spec, FString& Er
     Pending = MakeUnique<FUnrealNetDynamicUpdate>();
     Pending->Candidate = Spec;
     Pending->OriginalVariables = Blueprint->NewVariables;
-    Pending->OriginalInstances = CaptureInstances(Types, Active);
+    if (!CaptureInstances(Types, Active, Pending->OriginalInstances, Error))
+    {
+        Pending.Reset();
+        return false;
+    }
     return UnrealNetFunctions::Sync(Blueprint.Get(), Active, Spec, Error) &&
            ApplyLayout(Blueprint.Get(), Spec, Pending->OriginalVariables, Pending->OriginalInstances, Error);
 }

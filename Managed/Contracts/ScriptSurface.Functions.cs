@@ -35,6 +35,7 @@ internal sealed partial class ScriptSurface
         if (type == typeof(FVector)) return "FVector";
         if (type == typeof(AActor)) return "AActor*";
         if (type == typeof(UObject)) return "UObject*";
+        if (UsesContainer(type)) return DescribeContainer(type, false).NativeType;
         if (StructElement(type) is { } element)
         {
             return type.IsArray ? $"TArray<{element.Name}>" : element.Name;
@@ -60,6 +61,10 @@ internal sealed partial class ScriptSurface
             if (multicast && p.ParameterType == typeof(Dictionary<int, int>))
             {
                 throw new InvalidDataException($"Wrap maps in a [UStruct] for Blueprint delegate {method.Name}.");
+            }
+            if (multicast && UsesContainer(p.ParameterType))
+            {
+                throw new InvalidDataException($"Wrap typed containers in a [UStruct] for Blueprint delegate {method.Name}.");
             }
             if (!IsEnumIdentifier(name) || !names.Add(name) || !multicast &&
                 Properties.Any(field => field.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
@@ -104,6 +109,20 @@ internal sealed partial class ScriptSurface
                 Enumerations.Add(type, enumeration);
             }
             AppendEnum(shape, enumeration);
+        }
+        else if (UsesContainer(type))
+        {
+            var container = DescribeContainer(type, false, nullability.Create(p));
+            if (container.Enumeration is { } key)
+            {
+                var enumeration = DescribeEnum(key);
+                Enumerations.TryAdd(key, enumeration);
+                AppendEnum(shape, enumeration);
+            }
+            if (container.Structure is { } value)
+            {
+                AppendStruct(shape, Structures.TryGetValue(value, out var structure) ? structure : DescribeStruct(value));
+            }
         }
         else if (StructElement(type) is { } element)
         {

@@ -10,6 +10,7 @@
 #include "OrbitBlueprintCalls.h"
 #include "OrbitManagedActor.h"
 #include "UnrealNetClassSpec.h"
+#include "UnrealNetContainers.h"
 #include "UnrealNetEnums.h"
 #include "UnrealNetStructs.h"
 
@@ -25,37 +26,29 @@ struct FFrameType
     const TCHAR* Name;
     const TCHAR* Suffix;
     FName Category;
-    bool bUserStruct = false;
+    bool bWildcard = false;
 
     FEdGraphPinType PinType(const FString& TypeName, bool bRef = false) const
     {
         FEdGraphPinType Pin;
+        UnrealNetContainers::FType Container;
+        if (Container.Parse(TypeName))
+        {
+            if (!Container.MakePin(Pin))
+                return {};
+            Pin.bIsReference = bRef;
+            return Pin;
+        }
         Pin.PinCategory = Category;
         Pin.bIsReference = bRef;
-        if (bUserStruct)
-        {
-            const FString Element = UnrealNetStructs::ElementName(TypeName);
-            Pin.PinSubCategoryObject = UnrealNetStructs::Find(Element);
-            if (Element != TypeName)
-                Pin.ContainerType = EPinContainerType::Array;
-        }
+        if (bWildcard)
+            Pin.PinSubCategoryObject = UnrealNetStructs::Find(TypeName);
         else if (Category == K2::PC_Real)
             Pin.PinSubCategory = K2::PC_Float;
         else if (Category == K2::PC_Object)
             Pin.PinSubCategoryObject = TypeName == TEXT("AActor*") ? AActor::StaticClass() : UObject::StaticClass();
         else if (Category == K2::PC_Byte)
             Pin.PinSubCategoryObject = UnrealNetEnums::Find(TypeName);
-        else if (TypeName == TEXT("TArray<int32>"))
-        {
-            Pin.ContainerType = EPinContainerType::Array;
-        }
-        else if (TypeName == TEXT("TMap<int32,int32>"))
-        {
-            Pin.ContainerType = EPinContainerType::Map;
-            Pin.PinValueType.TerminalCategory = K2::PC_Int;
-        }
-        else if (TypeName == TEXT("TSet<int32>"))
-            Pin.ContainerType = EPinContainerType::Set;
         else if (Category == K2::PC_Struct)
             Pin.PinSubCategoryObject = TBaseStructure<FVector>::Get();
         return Pin;
@@ -77,9 +70,10 @@ const FFrameType* FindType(const FString& Name)
     for (const FFrameType& Type : Types)
         if (Name == Type.Name)
             return &Type;
-    static const FFrameType StructType{TEXT(""), TEXT("Struct"), K2::PC_Struct, true};
-    if (UnrealNetStructs::Find(UnrealNetStructs::ElementName(Name)))
-        return &StructType;
+    static const FFrameType WildcardType{TEXT(""), TEXT("Struct"), K2::PC_Struct, true};
+    UnrealNetContainers::FType Container;
+    if (Container.Parse(Name) || UnrealNetStructs::Find(Name))
+        return &WildcardType;
     static const FFrameType EnumType{TEXT(""), TEXT("Enum"), K2::PC_Byte};
     return UnrealNetEnums::Find(Name) ? &EnumType : nullptr;
 }
@@ -158,7 +152,10 @@ bool AddOutput(UEdGraph& Graph, UK2Node_CallFunction* Dispatch, UK2Node_Function
     const FFrameType* Type = FindType(TypeName);
     if (!Type)
         return false;
-    UEdGraphPin* Pin = Result->CreateUserDefinedPin(Name, Type->PinType(TypeName), EGPD_Input);
+    const FEdGraphPinType OutputType = Type->PinType(TypeName);
+    if (OutputType.PinCategory.IsNone())
+        return false;
+    UEdGraphPin* Pin = Result->CreateUserDefinedPin(Name, OutputType, EGPD_Input);
     if (!Pin || Pin->PinName != Name)
         return false;
     if (!Dispatch)
@@ -168,7 +165,7 @@ bool AddOutput(UEdGraph& Graph, UK2Node_CallFunction* Dispatch, UK2Node_Function
     }
     auto* Read = AccessPacket(Graph, Dispatch, *Type, Index, false, Result->NodePosX - 368, 224 + 176 * Row);
     // A custom thunk exposes its wildcard result as an out pin, resolved from this typed return node.
-    return Read && Connect(Read, Type->bUserStruct ? FName(TEXT("Value")) : K2::PN_ReturnValue, Result, Name);
+    return Read && Connect(Read, Type->bWildcard ? FName(TEXT("Value")) : K2::PN_ReturnValue, Result, Name);
 }
 } // namespace
 
@@ -182,7 +179,7 @@ bool PinType(const FString& Name, bool bRef, FEdGraphPinType& Out)
     if (!Type)
         return false;
     Out = Type->PinType(Name, bRef);
-    return true;
+    return !Out.PinCategory.IsNone();
 }
 
 bool Build(UEdGraph& Graph, UK2Node_FunctionEntry* Entry, const FUnrealNetFunctionSpec& Fn)
@@ -205,6 +202,8 @@ bool Build(UEdGraph& Graph, UK2Node_FunctionEntry* Entry, const FUnrealNetFuncti
         if (Param.Direction == TEXT("ref") && Fn.Kind != TEXT("Callable"))
             Entry->MetaData.SetMetaData(FBlueprintMetadata::MD_ForceAsFunction, FString(TEXT("true")));
         FEdGraphPinType PinType = Type->PinType(Param.Type, Param.Direction == TEXT("ref"));
+        if (PinType.PinCategory.IsNone())
+            return false;
         if (PinType.IsContainer() && Param.Direction == TEXT("in"))
         {
             PinType.bIsReference = true;

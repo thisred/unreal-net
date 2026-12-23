@@ -74,7 +74,7 @@ public ref partial struct ScriptStructReader
         return ReadSetBody();
     }
 
-    private int ReadCount(int stride)
+    internal int ReadCount(int stride)
     {
         int count = ReadRawInt32(ref _remaining);
         return (uint)count <= _remaining.Length / stride ? count :

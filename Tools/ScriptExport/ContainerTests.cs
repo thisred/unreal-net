@@ -1,0 +1,151 @@
+#if !ORBIT_STANDALONE
+using System.Text.Json;
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+namespace Orbit.ScriptExport;
+
+internal static partial class SurfaceTests
+{
+    private static void VerifyTypedContainers()
+    {
+        Type[] scripts = [typeof(ACollectionProbe)];
+        var editor = new EditorSchema();
+        string header = Program.Generate(scripts, editor, report: false);
+        string[] expected =
+        [
+            "TArray<FItemStack> Rewards;",
+            "TMap<EProbeMode,FNestedArray> Bundles;",
+            "TArray<TObjectPtr<UObject>> Assets;",
+            "TSet<TObjectPtr<AActor>> Targets;",
+            "TMap<FString,TObjectPtr<UObject>> Textures;",
+            "FOrbitScriptBuffer::TransferContainer(FindFProperty<FProperty>(StaticClass(), TEXT(\"Bundles\")), &this->Bundles",
+            "TSet<UObject*> Exchange(const TMap<int32,UObject*>& Values, UPARAM(ref) TMap<EProbeMode,AActor*>& Owners, TSet<FString>& Names);",
+            "TArray<AActor*> Lookup(const TMap<FString,FItemStack>& Entries);",
+            "StaticClass()->FindFunctionByName(TEXT(\"Exchange\"), EIncludeSuperFlag::ExcludeSuper)",
+            "orbitFrame.PutContainer(0, FindFProperty<FProperty>(orbitFunction, TEXT(\"Values\")), &Values)",
+            "orbitFrame.GetContainer(16, orbitFunction->GetReturnProperty(), &orbitResult)",
+            "Frame.GetContainer(1, FindFProperty<FProperty>(orbitFunction, TEXT(\"Owners\")), &orbitArg1)",
+            "Frame.PutContainer(2, FindFProperty<FProperty>(orbitFunction, TEXT(\"Names\")), &orbitArg2)",
+            "Frame.PutContainer(16, orbitFunction->GetReturnProperty(), &orbitResult)"
+        ];
+        foreach (string fragment in expected)
+        {
+            if (!header.Contains(fragment, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException($"Missing generated UE container binding: {fragment}.");
+            }
+        }
+
+        using var document = JsonDocument.Parse(editor.Serialize(scripts));
+        var actor = document.RootElement.GetProperty("actors")[0];
+        var fields = actor.GetProperty("fields").EnumerateArray().Select(p => p.GetProperty("kind").GetString());
+        var structs = actor.GetProperty("structs").EnumerateArray().Select(p => p.GetProperty("name").GetString());
+        if (!fields.SequenceEqual(["TArray<TObjectPtr<UObject>>", "TMap<EProbeMode,FNestedArray>", "TSet<TObjectPtr<AActor>>",
+                "TMap<FString,TObjectPtr<UObject>>"]) || !structs.SequenceEqual(["FItemStack", "FNestedArray"]) ||
+            actor.GetProperty("enums")[0].GetProperty("name").GetString() != "EProbeMode" ||
+            actor.GetProperty("functions")[0].GetProperty("result").GetString() != "TSet<UObject*>" ||
+            actor.GetProperty("functions")[1].GetProperty("result").GetString() != "TArray<AActor*>")
+        {
+            throw new InvalidDataException("Invalid typed UE container dependencies or native names.");
+        }
+        Reject("acyclic", typeof(FRecursiveArray));
+        Reject("acyclic", typeof(FRecursiveMap));
+        Reject("nullable object elements", typeof(ARequiredObjectList));
+        Reject("Unsupported Blueprint argument", typeof(ANestedContainers));
+        Reject("Wrap typed containers", typeof(ACollectionDelegate));
+        VerifyFStringKeys();
+        Console.WriteLine("PASS  typed UE container properties, frames, object pointers and recursive dependency checks.");
+    }
+
+    private static void VerifyFStringKeys()
+    {
+        ScriptContainers.Set<string, ScriptContainers.Text>.Write(new ScriptStructWriter(), ["é", "É", "a"]);
+        var prices = new Dictionary<string, int> { ["éItem"] = 1, ["ÉItem"] = 2 };
+        ScriptContainers.Map<string, int, ScriptContainers.Text, ScriptContainers.Integer>.Write(new ScriptStructWriter(), prices);
+        prices.Add("éITEM", 3);
+        try
+        {
+            ScriptContainers.Map<string, int, ScriptContainers.Text, ScriptContainers.Integer>.Write(new ScriptStructWriter(), prices);
+        }
+        catch (ArgumentException error) when (error.ParamName == "value")
+        {
+            return;
+        }
+        throw new InvalidDataException("Expected FString map keys differing only by ASCII case to collide.");
+    }
+}
+
+[UClass]
+public sealed class ACollectionProbe : AActor
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)]
+    public UObject?[] Assets { get; set; } = [];
+
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)]
+    public Dictionary<EProbeMode, FNestedArray> Bundles { get; set; } = [];
+
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)]
+    public HashSet<AActor?> Targets { get; set; } = [];
+
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)]
+    public Dictionary<string, UObject?> Textures { get; set; } = [];
+
+    [GeneratedBinding, UFunction(BlueprintNativeEvent = true)]
+    public HashSet<UObject?> Exchange(Dictionary<int, UObject?> values, ref Dictionary<EProbeMode, AActor?> owners, out HashSet<string> names)
+    {
+        return Exchange_Implementation(values, ref owners, out names);
+    }
+
+    private HashSet<UObject?> Exchange_Implementation(Dictionary<int, UObject?> values, ref Dictionary<EProbeMode, AActor?> owners, out HashSet<string> names)
+    {
+        names = [];
+        return [.. values.Values];
+    }
+
+    [GeneratedBinding, UFunction(BlueprintImplementableEvent = true)]
+    public AActor?[] Lookup(Dictionary<string, FItemStack> entries)
+    {
+        return [];
+    }
+}
+
+[UStruct]
+public struct FRecursiveArray
+{
+    [UProperty] public FRecursiveArray[] Children { get; set; }
+}
+
+[UStruct]
+public struct FRecursiveMap
+{
+    [UProperty] public Dictionary<int, FRecursiveMap> Children { get; set; }
+}
+
+[UClass]
+public sealed class ARequiredObjectList : AActor
+{
+    [UFunction]
+    public void Assign(UObject[] items)
+    {
+    }
+}
+
+[UClass]
+public sealed class ANestedContainers : AActor
+{
+    [UFunction]
+    public void Assign(Dictionary<int, HashSet<int>> items)
+    {
+    }
+}
+
+[UClass]
+public sealed class ACollectionDelegate : AActor
+{
+    [UDelegate, GeneratedBinding]
+    public void Changed(HashSet<string> items)
+    {
+    }
+}
+#endif

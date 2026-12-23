@@ -142,6 +142,11 @@ internal static class Program
             }
             entries.Add((type, name, surface));
         }
+        if (entries.Any(entry => entry.Surface.Functions.Any(FunctionEmitter.UsesContainers) ||
+            entry.Surface.Properties.Any(p => ScriptSurface.UsesContainer(p.Property.PropertyType))))
+        {
+            code.AppendLine("#include \"UObject/UnrealType.h\"");
+        }
         if (entries.Count != 0 || enums.Count != 0 || structs.Count != 0)
         {
             code.AppendLine("#include \"OrbitScriptTypes.generated.h\"");
@@ -230,7 +235,7 @@ internal static class Program
                 "bool" => " = false",
                 "FVector" => " = FVector::ZeroVector",
                 "TObjectPtr<UObject>" or "TObjectPtr<AActor>" => " = nullptr",
-                _ when field.Enumeration is { } e => $" = {e.Type.Name}::{e.Entries[0].Name}",
+                _ when field.Enumeration is { } e && e.Type.Name == field.Type => $" = {e.Type.Name}::{e.Entries[0].Name}",
                 _ => ""
             };
             code.AppendLine();
@@ -355,7 +360,12 @@ internal static class Program
                 var field = surface.Properties[index];
                 string method = "Transfer";
                 string argument = $"this->{field.Name}";
-                if (field.Structure is { } structure)
+                if (ScriptSurface.UsesContainer(field.Property.PropertyType))
+                {
+                    method = "TransferContainer";
+                    argument = $"FindFProperty<FProperty>(StaticClass(), TEXT(\"{field.Name}\")), &{argument}";
+                }
+                else if (field.Structure is { } structure)
                 {
                     method = field.Property.PropertyType.IsArray ? "TransferStructArray" : "TransferStruct";
                     argument = $"{structure.Type.Name}::StaticStruct(), &{argument}";
