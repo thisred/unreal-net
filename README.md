@@ -388,6 +388,15 @@ public void RecordReward(int amount)
 
 [函数图生成器](Tools/Editor/UnrealNetEditor/Private/UnrealNetFunctionGraphs.cpp) 在父蓝图里生成真正的 K2 函数图。普通方法是可调用的最终函数，两种事件允许子蓝图重写。新增方法会保留已有图的标识，调用时按方法名查找当前 C# 槽位。为保护现有连线，动态更新拒绝删除、重命名或改变函数种类、参数名和签名。需要调整接口时先加一个新名字，迁移子蓝图调用方，保留原入口。方法体仍可在 PIE 中热更。已发布的游戏要新增函数或修改连线需要重新打包。
 
+#### 测量 Actor 属性和蓝图函数
+
+运行 `./Test-Editor.ps1 -MeasureActors`。脚本在独立项目构建 Win64 Shipping 包，热更到 V2 后测量[父蓝图和子蓝图](Tools/Benchmarks/ActorBenchmark.cs)，恢复属性再切回 V1。更新本节涉及的原生插件和绑定库时，先关闭对应工程的编辑器，执行 `prepare`，发布包需重新构建。
+
+- 属性测试覆盖整数读写、自增、连续读四个不同字段、`FVector` 和字符串读写。打包后，生成的父蓝图按槽位复用字段，每次访问仍检查世界、Actor 和组件。编辑器保留重编后失效的字段缓存。
+- 函数测试从 C# 调用生成的事件方法，经 UE 的 `ProcessEvent` 执行。子蓝图覆写 `AdjustReward` 和 `ScaleScore` 并调用父实现，还把 `OnReward` 转发给 `RecordReward`。父蓝图的 `OnReward` 为空。直接在 C# 中调用普通方法不会经过这些蓝图节点。
+- `GetOffset` 测向量返回，`Exchange` 测字符串、多个参数和 `ref/out`。蓝图输出只保存返回值和需要写回的参数。同一个脚本同步重入时复用当前调度和生命周期上下文，跨脚本或热更换代时仍切换上下文。
+- 预热一轮后轮换顺序测九轮。每轮每项属性测 4,096 次，函数测 512 次。`out/Editor-*/Actors.csv` 保存每轮均值，`Actors.json` 汇总中位数。单位为纳秒和调用线程托管字节。`IntIncrement` 一次包含一读一写，`FourReads` 一次包含四次读取。结果包含循环和委托开销，不含校验、写报告或 UE 原生分配量。
+
 #### 传递多个参数和写回变量
 
 在 `AMyPickup` 中加入这个方法。模板已经导入 `Orbit.Bindings`，其中定义了双精度的 `FVector`。

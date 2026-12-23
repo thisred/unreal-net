@@ -119,6 +119,11 @@ public sealed partial class ActorWorld
         {
             _world = world;
             _previous = world._invocation.Value;
+            // A Blueprint override can synchronously call back into the same script during its UE event.
+            if (script != null && _previous?.Schedule == world._schedule && _previous.Lifetime == script.LifetimeToken)
+            {
+                return;
+            }
             world._invocation.Value = script == null ? world._schedule.Root :
                 new Invocation(world._schedule, script.LifetimeToken);
         }

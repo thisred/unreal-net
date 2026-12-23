@@ -76,7 +76,7 @@ struct ORBITBRIDGE_API FOrbitBlueprintFunction
     TArray<FOrbitBlueprintParameter> Parameters;
 
     bool Matches(const UFunction* Function) const;
-    bool MatchesFrame(const UFunction* Function) const;
+    bool MatchesFrame(const UFunction* Function, TArrayView<const FProperty*> Fields = {}) const;
     bool MatchesDelegate(const FMulticastDelegateProperty* Property) const;
 };
 
@@ -121,6 +121,11 @@ class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
 
     UPROPERTY()
     TArray<FName> ManagedPropertySlots;
+
+#if !WITH_EDITORONLY_DATA
+    // Only the generated parent CDO populates this table. Cooked classes cannot be recompiled by Kismet.
+    mutable TArray<const FProperty*> CookedProperties;
+#endif
 
     UPROPERTY()
     TMap<FName, FOrbitBlueprintEnum> ManagedPropertyEnums;

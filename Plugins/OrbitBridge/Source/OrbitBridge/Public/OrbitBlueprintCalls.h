@@ -100,6 +100,10 @@ struct ORBITBRIDGE_API FOrbitBlueprintPacket
 {
     GENERATED_BODY()
 
+    // K2 reads by signature index (16 for the return). Values stores only populated outputs in index order.
+    UPROPERTY()
+    uint32 OutputMask = 0;
+
     UPROPERTY()
     TArray<FOrbitBlueprintValue> Values;
 

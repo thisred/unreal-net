@@ -30,7 +30,8 @@ const FName StructArrayKind(TEXT("StructArray"));
 
 bool UsesContainer(FName Type)
 {
-    if (Type == ArrayType || Type == MapType || Type == SetType)
+    if (Type == IntType || Type == FloatType || Type == BoolType || Type == StringType || Type == VectorType ||
+        Type == ActorType || Type == ObjectType || Type == ArrayType || Type == MapType || Type == SetType)
         return false;
     const FString Name = Type.ToString();
     return Name.StartsWith(TEXT("TMap<")) || Name.StartsWith(TEXT("TSet<")) || Name.StartsWith(TEXT("TArray<"));
@@ -214,19 +215,23 @@ bool FOrbitBlueprintFunction::MatchesDelegate(const FMulticastDelegateProperty* 
            MatchesFrame(Property->SignatureFunction);
 }
 
-bool FOrbitBlueprintFunction::MatchesFrame(const UFunction* Function) const
+bool FOrbitBlueprintFunction::MatchesFrame(const UFunction* Function, TArrayView<const FProperty*> Fields) const
 {
     using namespace OrbitBlueprint;
     const bool bHasReturn = Result != VoidType;
     if (!Function || (!bDelegate && Function->GetFName() != Name) || Parameters.Num() > ReturnIndex ||
+        (!Fields.IsEmpty() && Fields.Num() < Parameters.Num()) ||
         Function->NumParms != Parameters.Num() + int32(bHasReturn) ||
         !Function->HasAnyFunctionFlags(bDelegate ? FUNC_Delegate : FUNC_BlueprintCallable))
         return false;
-    for (const FOrbitBlueprintParameter& Param : Parameters)
+    for (int32 Index = 0; Index < Parameters.Num(); ++Index)
     {
+        const auto& Param = Parameters[Index];
         const auto* Property = FindFProperty<FProperty>(Function, Param.Name);
         if (!HasType(Property, Param.Type, Param.Enum, Param.Structure) || !HasDirection(Property, Param.Direction))
             return false;
+        if (!Fields.IsEmpty())
+            Fields[Index] = Property;
     }
     const auto* Return = Function->GetReturnProperty();
     return bHasReturn ? HasType(Return, Result, ResultEnum, ResultStructure) : !Return;
@@ -266,25 +271,24 @@ int32 AOrbitBlueprintActor::InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame
     if (Entry.bDelegate)
         return Broadcast(Entry, Frame);
     UFunction* Target = FindFunction(Entry.Name);
-    if (!Entry.bEvent || Entry.Result.IsNone() || !Entry.MatchesFrame(Target))
+    // K2 reorders outputs. Keep this override's validated fields only for this synchronous call.
+    const FProperty* Fields[ReturnIndex];
+    if (!Entry.bEvent || Entry.Result.IsNone() || !Entry.MatchesFrame(Target, Fields))
         return -2;
 
-    // K2 groups outputs after inputs. Resolve by name on the current override after reinstancing.
     FStructOnScope Arguments(Target);
     uint8* Data = Arguments.GetStructMemory();
     for (int32 Index = 0; Index < Entry.Parameters.Num(); ++Index)
     {
         const auto& Param = Entry.Parameters[Index];
-        if (Param.Direction != Out &&
-            !WriteInput(Frame, Index, FindFProperty<FProperty>(Target, Param.Name), Data, Param.Enum))
+        if (Param.Direction != Out && !WriteInput(Frame, Index, Fields[Index], Data, Param.Enum))
             return -2;
     }
     ProcessEvent(Target, Data);
     for (int32 Index = 0; Index < Entry.Parameters.Num(); ++Index)
     {
         const auto& Param = Entry.Parameters[Index];
-        if (Param.Direction != In &&
-            !ReadOutput(Frame, Index, FindFProperty<FProperty>(Target, Param.Name), Data, Param.Enum))
+        if (Param.Direction != In && !ReadOutput(Frame, Index, Fields[Index], Data, Param.Enum))
             return -2;
     }
     if (Entry.Result != VoidType &&
@@ -336,10 +340,14 @@ bool AOrbitBlueprintActor::TryDispatchFrame(FName Method, const TArray<FOrbitBlu
     if (Input != Inputs.Num() || CallScriptFrame(Slot, Frame) != 0)
         return false;
 
-    Packet.Values.SetNum(Entry.Result == VoidType ? Entry.Parameters.Num() : ReturnIndex + 1);
+    Packet.OutputMask = Entry.Result == VoidType ? 0u : (1u << ReturnIndex);
+    for (int32 Index = 0; Index < Entry.Parameters.Num(); ++Index)
+        if (Entry.Parameters[Index].Direction != In)
+            Packet.OutputMask |= 1u << Index;
+    Packet.Values.Reserve(FMath::CountBits(Packet.OutputMask));
     auto ReadSlot = [&](int32 Index, FName Type, const FOrbitBlueprintEnum& Enum, UScriptStruct* Structure)
     {
-        auto& Value = Packet.Values[Index];
+        auto& Value = Packet.Values.AddDefaulted_GetRef();
         if (Structure || !UsesContainer(Type))
             return Value.Get(Frame, Index, Type, Enum, Structure);
         UFunction* Target = FindFunction(Entry.Name);
@@ -453,7 +461,13 @@ bool FOrbitBlueprintValue::Get(const FOrbitCallFrame& Frame, int32 Index, FName 
 
 const FOrbitBlueprintValue* FOrbitBlueprintPacket::Find(int32 Index, FName Kind) const
 {
-    return Values.IsValidIndex(Index) && Values[Index].Kind == Kind ? &Values[Index] : nullptr;
+    if (static_cast<uint32>(Index) > OrbitBlueprint::ReturnIndex)
+        return nullptr;
+    const uint32 Bit = 1u << Index;
+    if (!(OutputMask & Bit))
+        return nullptr;
+    const int32 Offset = FMath::CountBits(OutputMask & (Bit - 1));
+    return Values.IsValidIndex(Offset) && Values[Offset].Kind == Kind ? &Values[Offset] : nullptr;
 }
 
 namespace OrbitBlueprint

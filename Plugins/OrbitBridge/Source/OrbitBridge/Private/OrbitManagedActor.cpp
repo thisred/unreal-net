@@ -138,6 +138,9 @@ void AOrbitBlueprintActor::ConfigureScript(const FString& Name, uint64 Schema, c
         ManagedClassName = Name;
         ManagedSchema = Schema;
         ManagedPropertySlots = Slots;
+#if !WITH_EDITORONLY_DATA
+        CookedProperties.Reset();
+#endif
         ManagedPropertyEnums = Enums;
         ManagedFunctionSlots = Functions;
         SetScriptType(*Name);
@@ -228,6 +231,19 @@ const FProperty* AOrbitBlueprintActor::FindScriptProperty(int32 Slot) const
     const auto* Defaults = FindScriptDefaults();
     if (!Defaults || !Defaults->ManagedPropertySlots.IsValidIndex(Slot))
         return nullptr;
+#if !WITH_EDITORONLY_DATA
+    if (IsInGameThread())
+    {
+        auto& Properties = Defaults->CookedProperties;
+        if (Properties.IsEmpty())
+            Properties.SetNumZeroed(Defaults->ManagedPropertySlots.Num());
+        auto& Field = Properties[Slot];
+        if (!Field)
+            Field = FindFProperty<FProperty>(Defaults->GetClass(), Defaults->ManagedPropertySlots[Slot],
+                                             EFieldIterationFlags::None);
+        return Field;
+    }
+#endif
     return FOrbitScriptBuffer::FindDeclaredProperty(Defaults->GetClass(), Defaults->ManagedPropertySlots[Slot]);
 }
 

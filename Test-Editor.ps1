@@ -3,6 +3,7 @@
 param(
     [string] $Engine = 'C:\Program Files\Epic Games\UE_5.7',
     [switch] $VerifyShipping,
+    [switch] $MeasureActors,
     [switch] $MeasureContainers,
     [switch] $MeasureElements,
     [switch] $MeasureNested
@@ -10,7 +11,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($MeasureContainers -or $MeasureElements -or $MeasureNested) { $VerifyShipping = $true }
+if ($MeasureActors -or $MeasureContainers -or $MeasureElements -or $MeasureNested) { $VerifyShipping = $true }
 $operationSuites = @{}
 if ($MeasureElements) { $operationSuites.Elements = @('Map','Array','Set') }
 if ($MeasureNested) { $operationSuites.Nested = @('Map','Array','Set','Current','Deep','Item') }
@@ -159,6 +160,16 @@ Granted = Grant();
 '@
     [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('Granted = Grant();',$body))
     & $cli build $game -Engine $Engine
+    if ($MeasureActors) {
+        Copy-Item -LiteralPath "$PSScriptRoot/Tools/Benchmarks/ActorBenchmark.cs" -Destination "$game/Managed"
+        $hook = @'
+Granted = Grant();
+#if GAME_PATCH
+        MeasureActors();
+#endif
+'@
+        [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('Granted = Grant();',$hook))
+    }
     if ($MeasureContainers) {
         Copy-Item -LiteralPath "$PSScriptRoot/Tools/Benchmarks/ContainerBenchmark.cs" -Destination "$game/Managed/ContainerBenchmark.cs"
         $hook = @'
@@ -235,6 +246,37 @@ Granted = Grant();
         }
     }
     $rows | ConvertTo-Json | Set-Content -LiteralPath "$folder/Shipping.json" -Encoding utf8NoBOM
+    if ($MeasureActors) {
+        $metrics = "$game/out/Package/Windows/PlayLab/Binaries/Win64/Actors-$processId.csv"
+        $samples = @(Import-Csv -LiteralPath $metrics)
+        $properties = @('IntRead','IntWrite','IntIncrement','FourReads','VectorRead','VectorWrite','StringRead','StringWrite')
+        $functions = @('AdjustReward','ScaleScore','GetOffset','Exchange','OnReward')
+        if ($samples.Count -ne (2 * ($properties.Count + $functions.Count) * 9) -or
+            @($samples | Where-Object Process -ne $processId).Count) {
+            throw "Unexpected Actor samples in $metrics."
+        }
+        $summary = foreach ($actor in 'Parent','Child') {
+            foreach ($case in ($properties + $functions)) {
+                $iterations = if ($case -in $properties) { 4096 } else { 512 }
+                $group = @($samples | Where-Object {
+                    $_.Actor -eq $actor -and $_.Scenario -eq $case -and [int]$_.Operations -eq $iterations -and
+                    [double]$_.NanosecondsPerOp -gt 0 -and [double]$_.ManagedBytesPerOp -ge 0
+                })
+                if (($group.Round | Sort-Object) -join ',' -ne '1,2,3,4,5,6,7,8,9') {
+                    throw "Missing or invalid Actor samples for $actor $case."
+                }
+                [pscustomobject]@{
+                    Actor = $actor
+                    Scenario = $case
+                    MedianNs = @($group | ForEach-Object { [double]$_.NanosecondsPerOp } | Sort-Object)[4]
+                    ManagedBytes = @($group | ForEach-Object { [double]$_.ManagedBytesPerOp } | Sort-Object)[4]
+                }
+            }
+        }
+        Copy-Item -LiteralPath $metrics -Destination "$folder/Actors.csv"
+        $summary | ConvertTo-Json | Set-Content -LiteralPath "$folder/Actors.json" -Encoding utf8NoBOM
+        $summary | Format-Table -AutoSize | Out-Host
+    }
     foreach ($suite in $operationSuites.Keys) {
         $metrics = "$game/out/Package/Windows/PlayLab/Binaries/Win64/$suite-$processId.csv"
         $samples = @(Import-Csv -LiteralPath $metrics)
