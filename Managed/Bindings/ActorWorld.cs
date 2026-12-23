@@ -15,7 +15,7 @@ public sealed unsafe partial class ActorWorld
     private readonly uint _mount;
     private readonly int _thread = Environment.CurrentManagedThreadId;
     private readonly ProxyCache<ActorId, AActor> _actors = new(static (world, id) => new AActor(world, id));
-    private readonly ProxyCache<ulong, USceneComponent> _components = new(static (world, key) => new USceneComponent(world, key));
+    private readonly ProxyCache<ulong, USceneComponent> _components = new(USceneComponent.CreateProxy);
     private readonly Dictionary<ulong, ActorClass> _classes = [];
     private nint[] _functions;
 

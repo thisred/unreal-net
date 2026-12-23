@@ -1,5 +1,6 @@
 #include "OrbitActors.h"
 
+#include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/TargetPoint.h"
@@ -345,6 +346,54 @@ USceneComponent* ResolveSceneComponent(uint64 Key)
     return Component;
 }
 
+UPrimitiveComponent* ResolvePrimitiveComponent(uint64 Key)
+{
+    return Cast<UPrimitiveComponent>(ResolveSceneComponent(Key));
+}
+
+static int32 FindOrTrackSceneComponent(uint64 ActorKey, USceneComponent* Component, uint64* Out)
+{
+    // Construction scripts can replace components without destroying their actor.
+    auto& Keys = Actors.FindChecked(ActorKey).Components;
+    for (int32 Index = Keys.Num() - 1; Index >= 0; --Index)
+    {
+        const uint64 Key = Keys[Index];
+        USceneComponent* Existing = ResolveSceneComponent(Key);
+        if (Existing == Component)
+            *Out = Key;
+        else if (!Existing)
+        {
+            SceneComponents.Remove(Key);
+            Keys.RemoveAtSwap(Index);
+        }
+    }
+    if (*Out)
+        return 0;
+    const uint64 Key = IssueWorldKey();
+    if (!Key)
+        return -2;
+    SceneComponents.Add(Key, FTrackedComponent{Component, ActorKey});
+    Keys.Add(Key);
+    *Out = Key;
+    return 0;
+}
+
+int32 TrackSceneComponent(USceneComponent* Component, uint64* Out)
+{
+    if (!IsInGameThread() || !Out)
+        return -2;
+    *Out = 0;
+    if (!Component)
+        return 0;
+    if (!IsValid(Component) || Component->IsBeingDestroyed())
+        return -1;
+    AActor* Owner = Component->GetOwner();
+    if (!IsValid(Owner) || Owner->IsActorBeingDestroyed())
+        return -1;
+    const uint64 ActorKey = FindActorKey(Owner);
+    return ActorKey ? FindOrTrackSceneComponent(ActorKey, Component, Out) : -3;
+}
+
 int32 CDECL FindSceneComponent(uint64 ActorKey, const TCHAR* Name, int32 Length, uint64* Out)
 {
     if (!IsInGameThread() || !Out || Length < 0 || Length >= NAME_SIZE || (Length && !Name))
@@ -374,30 +423,7 @@ int32 CDECL FindSceneComponent(uint64 ActorKey, const TCHAR* Name, int32 Length,
     }
     if (!IsValid(Component) || Component->IsBeingDestroyed() || Component->GetOwner() != Actor)
         return 0;
-
-    // Construction scripts can replace components without destroying their actor.
-    auto& Keys = Actors.FindChecked(ActorKey).Components;
-    for (int32 Index = Keys.Num() - 1; Index >= 0; --Index)
-    {
-        const uint64 Key = Keys[Index];
-        USceneComponent* Existing = ResolveSceneComponent(Key);
-        if (Existing == Component)
-            *Out = Key;
-        else if (!Existing)
-        {
-            SceneComponents.Remove(Key);
-            Keys.RemoveAtSwap(Index);
-        }
-    }
-    if (*Out)
-        return 0;
-    const uint64 Key = IssueWorldKey();
-    if (!Key)
-        return -2;
-    SceneComponents.Add(Key, FTrackedComponent{Component, ActorKey});
-    Keys.Add(Key);
-    *Out = Key;
-    return 0;
+    return FindOrTrackSceneComponent(ActorKey, Component, Out);
 }
 
 int32 CDECL ComponentIsValid(uint64 Key, uint8* Out)
@@ -405,6 +431,17 @@ int32 CDECL ComponentIsValid(uint64 Key, uint8* Out)
     if (!IsInGameThread() || !Out)
         return -2;
     *Out = ResolveSceneComponent(Key) ? 1 : 0;
+    return 0;
+}
+
+int32 CDECL ComponentIsPrimitive(uint64 Key, uint8* Out)
+{
+    if (!IsInGameThread() || !Out)
+        return -2;
+    USceneComponent* Component = ResolveSceneComponent(Key);
+    if (!Component)
+        return -1;
+    *Out = Component->IsA<UPrimitiveComponent>() ? 1 : 0;
     return 0;
 }
 } // namespace OrbitNative

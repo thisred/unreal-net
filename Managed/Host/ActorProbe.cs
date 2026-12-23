@@ -13,6 +13,7 @@ internal static class ActorProbe
 
         var point = new FVector(1048576.03125, -42.75, 8.5);
         var test = world.SpawnTargetPoint(point);
+        AutomaticBindingProbe.VerifyActor(evidence, test);
         var scale = new FVector(1.25, 2, 0.125);
         test.SetActorScale3D(scale);
         test.SetActorEnableCollision(false);
@@ -98,6 +99,7 @@ internal static class ActorProbe
             throw new InvalidOperationException("A destroyed actor is still reachable.");
         }
         Expect<ObjectDisposedException>(() => expired.GetActorLocation());
+        Expect<ObjectDisposedException>(() => expired.GetTransform());
         Expect<ObjectDisposedException>(() => expired.GetClassPath());
         Expect<ObjectDisposedException>(() => expired.SetActorLocation(default));
         Expect<ObjectDisposedException>(() => live.GetDistanceTo(expired));

@@ -405,6 +405,10 @@ try {
     $rows | Export-Csv -LiteralPath "$evidence\frames.csv"
 }
 
+$automatic = @(Get-Content -LiteralPath "$evidence\automatic.txt")
+if (($automatic -join ',') -cne 'transform,viewpoint,hierarchy,primitive') {
+    throw "Missing checks for automatically generated methods: $automatic"
+}
 $actorChecks = @(Get-Content -LiteralPath "$evidence\actors.txt")
 $lifetime = 'bindings,expired,reused,reused,reused,reused,native-expired,reused,expired,reused'
 if (($actorChecks -join ',') -cne $lifetime) {

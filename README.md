@@ -203,7 +203,7 @@ if (view.World is { } world)
 - [ActorWorld](Managed/Bindings/ActorWorld.cs) 随世界会话启动和释放，关闭面板后仍可用。仅在 UE 游戏线程调用。UIKit 验证程序没有 UE 世界，`view.World` 为 `null`。
 - 使用完整的 `/Game/目录/资产名.资产名_C` 生成类路径。支持可实例化的 Actor 蓝图，保留原有 `SpawnTargetPoint`。类同步加载，在世界会话期间由 UE 强引用。找不到类或类不可实例化会抛出 `TypeLoadException`。蓝图的默认碰撞策略等设置可能阻止生成。
 - [原生注册表](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitActors.cpp) 用弱引用跟踪创建的 Actor 和组件，通过挂载代数和不复用的序号识别对象。UE 从其他路径销毁 Actor 时，销毁回调会撤销登记。卸载时清理其余目标，释放类缓存。
-- `GetClassPath()` 查询实际类路径。`GetRootComponent()` 返回根组件，`FindSceneComponent(name)` 按运行时名称区分大小写查找，缺失返回 `null`。支持 `USceneComponent` 及派生类共有的位置、旋转、缩放、方向、子组件数量、插槽查询和可见性操作。设置位置采用相对坐标，缩放可选相对值或世界值，查询返回世界值。父 Actor 销毁后，组件的 `IsValid()` 返回 `false`，读写抛出 `ObjectDisposedException`。
+- `GetClassPath()` 查询实际类路径。`GetRootComponent()` 返回根组件，`FindSceneComponent(name)` 按运行时名称区分大小写查找，缺失返回 `null`。支持 `USceneComponent` 及派生类共有的位置、旋转、缩放、方向、子组件数量、插槽查询和可见性操作。`GetRelativeTransform()` 查询相对变换，`GetComponentToWorld()` 查询世界变换。父 Actor 销毁后，组件的 `IsValid()` 返回 `false`，读写抛出 `ObjectDisposedException`。
 - 同一 Actor 的 C# 代理仍被引用时，`FindActor` 和 `GetOwner` 复用该实例。销毁后 `FindActor` 返回 `null`，旧引用的读写、重复销毁或作为另一个调用的参数都会抛出 `ObjectDisposedException`。未登记的外部 Owner 不归此注册表管理，查询会报告不支持。
 - `FVector` 以三个 double 传递，位置单位为厘米。`SetActorLocation` 返回移动结果，可选 `teleport`。目前固定关闭 Sweep，没有暴露碰撞命中结果。`FRotator` 以度表示俯仰、偏航和翻滚。接口还支持缩放、方向、速度、碰撞、隐藏、Owner、标签、距离、点积、Tick 间隔和寿命。
 
@@ -273,9 +273,39 @@ public sealed class CounterScript : ActorScript<int>
 
 1. [OrbitPanel.h](Source/Orbit/OrbitPanel.h) 用 `UPROPERTY(meta=(OrbitBind))` 选择要导出的控件。[OrbitLayout.cpp](Source/Orbit/OrbitLayout.cpp) 以同名 FName 创建实际 UMG 实例。新增已支持类型的控件时，两处名字、类型要匹配。
 2. [UHT 扩展](Tools/UhtExport/OrbitExport.cs) 运行于 UE 自带的 .NET 8 构建工具。它从 UHT 读取项目字段、UMG 公开方法、属性访问器和无参事件，写入 `Intermediate/Bindings/surface.json`。例如进度条 GetPercent 从属性访问器获得。
-3. [Api.json](Tools/Generator/Api.json) 决定导出哪些方法。UMG 有 13 个方法、5 种按钮事件和 13 个控件。[ActorEmitter](Tools/Generator/ActorEmitter.cs) 为 29 个 AActor 方法和 13 个 USceneComponent 方法生成双端包装。另有 18 个固定入口负责类加载、实例化、查询、脚本属性读写、事件、父实现调用和生命周期。试着在 USceneComponent 清单加入 `GetComponentVelocity` 后执行 `./Generate.ps1`。未知签名或重复选择会在生成时被拒绝。
+3. [Api.json](Tools/Generator/Api.json) 指定 13 个 UMG 方法和 42 个必选的 Actor、组件方法。`$auto` 按 UE 声明类启用自动选择。只有公开的原生实例方法进入候选集，自动绑定还需满足蓝图可调用、原生函数可见、可转换且没有名称冲突等条件。[WorldPlanner](Tools/Generator/WorldPlanner.cs) 先按清单顺序分配必选方法，再按类名和方法名排序自动项。必选项缺失、歧义或无法适配会使生成失败。自动项遇到这些限制会写入跳过原因。
 4. [生成器](Tools/Generator/Program.cs) 输出 [C# 代理](Managed/Bindings/OrbitBindings.g.cs) 和 [C++ 函数表](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitGenerated.inl)。两端校验同一份接口指纹。生成物随项目保留，不要手改。
 5. [OrbitBridge](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitBridge.cpp) 按名字查找控件并保存弱引用。C# 仅拿到带挂载代数的句柄，读写通过 [WidgetHandle](Managed/Bindings/WidgetHandle.cs) 的 Cdecl 函数指针进入原生访问器。按钮走常驻 UObject，再由当前面板分发 C# 事件。
+
+### 查看哪些引擎方法可以直接调用
+
+运行 `./Generate.ps1` 后打开[可搜索的绑定报告](out/Bindings/index.html)，或读取 [coverage.json](out/Bindings/coverage.json)。搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 19 个入口用于对象登记、创建、脚本交互等固定操作。
+
+| UE 5.7.4 声明类 | 扫描 | 必选 | 自动 | 跳过 |
+|---|---:|---:|---:|---:|
+| `AActor` | 124 | 29 | 52 | 43 |
+| `UActorComponent` | 23 | 0 | 18 | 5 |
+| `USceneComponent` | 55 | 13 | 32 | 10 |
+| `UPrimitiveComponent` | 157 | 0 | 113 | 44 |
+| 合计 | 359 | 42 | 215 | 102 |
+
+统计只覆盖上述四类被 UHT 导出的候选方法。跳过的 102 项中，78 项缺少类型转换，16 项未向蓝图公开调用，5 项已弃用，另有 3 项由注册表或手写代理处理。例如 `GetAllSocketNames` 需要 `TArray<FName>`，`GetMaterial` 需要材质对象代理。UMG 的 13 个控件、13 个方法和 5 种事件单独计数。
+
+`UActorComponent` 的这 18 个方法目前通过 `USceneComponent` 及其子类调用。普通的非场景组件还没有独立代理。查询到网格时可以直接用 C# 类型匹配，从父节点或按名字查到的同一组件会复用仍存活的代理。
+
+```csharp
+if (target.FindSceneComponent("SignalMesh") is UPrimitiveComponent mesh)
+{
+    var pose = mesh.GetRelativeTransform();
+    mesh.SetRelativeTransform(pose with { Scale3D = new FVector(1.5, 1.5, 1.5) });
+    string profile = mesh.GetCollisionProfileName();
+    int materials = mesh.GetNumMaterials();
+}
+```
+
+[FTransform](Managed/Bindings/FTransform.cs) 按位置、XYZW 四元数、缩放传递 10 个 double。无旋转用 `FQuat.Identity`，默认的全零四元数会被拒绝。带命中参数的移动方法固定关闭 Sweep，省略 `FHitResult`。调用 `GetActorBounds` 等方法时可直接使用 `out`。
+
+[扫描业务](Managed/Game/ScanScreen.cs) 在两个版本中都调用自动生成的 `SetRelativeTransform`。[实包检查](Managed/Host/AutomaticBindingProbe.cs) 抽测 22 个自动方法，覆盖大坐标、视点、包围盒、网格层级、材质数量和碰撞配置。完整的 257 个方法通过编译、链接和双端槽位检查。生成器重排 UHT 输入后，双端代码、UIKit 表和报告须保持逐字节一致。
 
 ## 热更边界
 
@@ -296,7 +326,7 @@ public sealed class CounterScript : ActorScript<int>
 | `./Verify-Monster.ps1` | 验证无 UI 换版、复杂函数调用、实时属性、掉落多播、蓝图覆盖、父调用、重建 UI 和单独销毁 |
 | `./Verify-Monster.ps1 -TestCallFailure` | 验证嵌套回调失败时的参数保护，报告目录见 `out/CallFailureRun.path` |
 | `dotnet build UnrealBindings.slnx -c Release` | 编译 C# 解决方案，默认使用已生成的绑定 |
-| `./Test-Generator.ps1` | 检查 Roslyn 错误诊断、类型和委托导出、生成一致性、添加方法、UIKit 表隔离和错误签名 |
+| `./Test-Generator.ps1` | 检查 Roslyn 诊断、脚本导出、自动选择、双端槽位、报告完整性、重排一致性、UIKit 表隔离和错误签名 |
 | `./Build.ps1 -SkipUE` | 仅用于托管层改动。对比原生绑定、生成的脚本组件头文件和已打包 EXE 的哈希，再更新托管端并复验 |
 | `./Verify.ps1` | 隔离一份现有包重新验证，默认不更新演示目录 |
 | `./Verify.ps1 -TestSchemaMismatch` | 第 28 步仅移除 QueryHeight 的导出标记，验证拒绝不兼容 DLL、旧版状态延续和回收。报告目录见 `out/SchemaRun.path` |

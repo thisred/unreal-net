@@ -6,4 +6,7 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="CoverageReport.html" LogicalName="Orbit.CoverageReport.html" />
+  </ItemGroup>
 </Project>

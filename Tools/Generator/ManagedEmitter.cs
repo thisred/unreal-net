@@ -4,7 +4,7 @@ namespace Orbit.Generator;
 
 internal static class ManagedEmitter
 {
-    internal static string Generate(Surface model, Method[] world, string schema)
+    internal static string Generate(Surface model, WorldBinding[] world, string schema)
     {
         var code = new StringBuilder("#nullable enable\nnamespace Orbit.Bindings;\n\npublic sealed class OrbitPanel\n{\n");
         code.AppendLine($"    public const ulong Schema = 0x{schema}UL;");

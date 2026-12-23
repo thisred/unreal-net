@@ -1,5 +1,7 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using EpicGames.Core;
 using EpicGames.UHT.Tables;
 using EpicGames.UHT.Types;
@@ -10,11 +12,14 @@ namespace Orbit.Tools;
 [UnrealHeaderTool]
 public static class OrbitExport
 {
-    private sealed record Method(string Owner, string Name, string Result, string[] Args);
+    private sealed record Method(string Owner, string Name, string Result, string[] Args,
+        string[]? ParameterNames = null, bool? BlueprintCallable = null, bool? InternalOnly = null,
+        bool? Deprecated = null, bool? Networked = null, bool? Exposed = null);
     private sealed record Event(string Owner, string Name);
     private sealed record Widget(string Name, string Type);
 
     private static readonly string[] WidgetClasses = ["UButton", "UProgressBar", "UTextBlock"];
+    private static readonly string[] WorldClasses = ["AActor", "UActorComponent", "USceneComponent", "UPrimitiveComponent"];
 
     [UhtExporter(Name = "OrbitSurface", ModuleName = "Orbit", Description = "Export Orbit's UMG, actor and component bindings")]
     public static void Export(IUhtExportFactory factory)
@@ -37,8 +42,10 @@ public static class OrbitExport
             }
         }
 
-        methods.AddRange(ReadFunctions(FindClass(session, "Engine", "AActor"), FunctionType));
-        methods.AddRange(ReadFunctions(FindClass(session, "Engine", "USceneComponent"), FunctionType));
+        foreach (string owner in WorldClasses)
+        {
+            methods.AddRange(ReadFunctions(FindClass(session, "Engine", owner), world: true));
+        }
         var widgets = ReadWidgets(FindClass(session, "Orbit", "UOrbitPanel")).ToArray();
         if (widgets.Length == 0)
         {
@@ -51,7 +58,12 @@ public static class OrbitExport
             events = events.OrderBy(e => e.Owner, StringComparer.Ordinal).ThenBy(e => e.Name, StringComparer.Ordinal),
             widgets
         };
-        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true };
+        var options = new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+            WriteIndented = true
+        };
         string root = session.ProjectDirectory ?? throw new InvalidOperationException("UHT requires Orbit.uproject.");
         string run = Environment.GetEnvironmentVariable("ORBIT_UHT_RUN") ?? throw new InvalidOperationException("Use Export-Uht.ps1.");
         string output = Path.Combine(root, "Intermediate", "Bindings", $"surface.{Guid.ParseExact(run, "N"):N}.json");
@@ -66,10 +78,12 @@ public static class OrbitExport
             ?? throw new InvalidOperationException($"UHT did not find {module}.{name}.");
     }
 
-    private static IEnumerable<Method> ReadFunctions(UhtClass owner, Func<UhtProperty, string> typeName)
+    private static IEnumerable<Method> ReadFunctions(UhtClass owner, bool world)
     {
         const EFunctionFlags required = EFunctionFlags.Public | EFunctionFlags.Native;
         const EFunctionFlags excluded = EFunctionFlags.Static | EFunctionFlags.EditorOnly | EFunctionFlags.Delegate;
+        var inline = world ? InlineDefinitions(owner) : null;
+        Func<UhtProperty, string> typeName = world ? FunctionType : TypeName;
         foreach (UhtFunction method in owner.Children.OfType<UhtFunction>())
         {
             if (method.DefineScope != UhtDefineScope.None || !method.FunctionFlags.HasFlag(required) ||
@@ -78,10 +92,57 @@ public static class OrbitExport
                 continue;
             }
 
-            string[] args = method.ParameterProperties.ToArray().Cast<UhtProperty>().Select(typeName).ToArray();
+            var parameters = method.ParameterProperties.ToArray();
+            string[] args = parameters.Cast<UhtProperty>().Select(typeName).ToArray();
             string result = method.ReturnProperty is { } value ? typeName(value) : "void";
-            yield return new Method(owner.SourceName, method.SourceName, result, args);
+            if (!world)
+            {
+                yield return new Method(owner.SourceName, method.SourceName, result, args);
+                continue;
+            }
+
+            var flags = method.FunctionFlags;
+            bool exposed = owner.ClassFlags.HasFlag(EClassFlags.RequiredAPI) || flags.HasFlag(EFunctionFlags.RequiredAPI) ||
+                inline!.Contains(method) || args.Length == 0 && HasInlineGetter(owner, method);
+            yield return new Method(owner.SourceName, method.SourceName, result, args,
+                parameters.Select(p => p.SourceName).ToArray(), flags.HasFlag(EFunctionFlags.BlueprintCallable),
+                IsMarked(method, "BlueprintInternalUseOnly") || IsMarked(method, "BlueprintProtected") ||
+                    method.MetaData.GetValueOrDefault("Category").Equals("Editor", StringComparison.OrdinalIgnoreCase),
+                IsMarked(method, "DeprecatedFunction") ||
+                    method.MetaData.GetValueOrDefault("DisplayName").Contains("(Deprecated)", StringComparison.OrdinalIgnoreCase),
+                flags.HasFlag(EFunctionFlags.Net), exposed);
         }
+    }
+
+    private static bool IsMarked(UhtFunction method, string key)
+    {
+        return method.MetaData.TryGetValue(key, out string? value) &&
+            (string.IsNullOrEmpty(value) || method.MetaData.GetBoolean(key));
+    }
+
+    private static HashSet<UhtFunction> InlineDefinitions(UhtClass owner)
+    {
+        var functions = new HashSet<UhtFunction>();
+        foreach (var declaration in owner.Declarations ?? [])
+        {
+            // UE 5.7 records the declaration including a terminal ';' but skips the body of in-class definitions.
+            if (declaration.Function is { } method && declaration.Tokens.Length > 0 &&
+                owner.HeaderFile.Data.Span[declaration.Tokens[^1].InputEndPos..].TrimStart().StartsWith("{"))
+            {
+                functions.Add(method);
+            }
+        }
+        return functions;
+    }
+
+    // UHT does not mark out-of-class inline definitions as RequiredAPI. Match only the exact nullary getter.
+    private static bool HasInlineGetter(UhtClass owner, UhtFunction method)
+    {
+        // Legacy enum returns use TEnumAsByte in the thunk and the enum name in the C++ signature.
+        string nativeResult = method.ReturnProperty?.AppendText(new StringBuilder(), UhtPropertyTextType.ClassFunctionArgOrRetVal).ToString() ?? "void";
+        string signature = Regex.Escape($"{nativeResult} {owner.SourceName}::{method.SourceName}");
+        string pattern = $@"(?m)^[\t ]*(?:inline|FORCEINLINE)[\t ]+{signature}\(\)\s*(?:const\s*)?\{{";
+        return Regex.IsMatch(owner.HeaderFile.Data.Span, pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     }
 
     private static string FunctionType(UhtProperty property)
@@ -104,7 +165,7 @@ public static class OrbitExport
     private static IEnumerable<Method> ReadMethods(UhtClass widget)
     {
         var emitted = new HashSet<string>(StringComparer.Ordinal);
-        foreach (Method method in ReadFunctions(widget, TypeName))
+        foreach (Method method in ReadFunctions(widget, world: false))
         {
             emitted.Add(method.Name);
             yield return method;

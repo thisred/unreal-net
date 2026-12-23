@@ -4,7 +4,19 @@ using System.Text.Json;
 
 namespace Orbit.Generator;
 
-internal sealed record Method(string Owner, string Name, string Result, string[] Args);
+internal sealed record Method(string Owner, string Name, string Result, string[] Args)
+{
+    internal string Key
+    {
+        get { return Owner + "." + Name; }
+    }
+    public string[]? ParameterNames { get; init; }
+    public bool BlueprintCallable { get; init; }
+    public bool InternalOnly { get; init; }
+    public bool Deprecated { get; init; }
+    public bool Networked { get; init; }
+    public bool Exposed { get; init; }
+}
 internal sealed record Signal(string Owner, string Name);
 internal sealed record Widget(string Name, string Type);
 internal sealed record Surface(Method[] Methods, Signal[] Events, Widget[] Widgets);
@@ -32,6 +44,7 @@ internal static class Program
             File.ReadAllText(Path.Combine(root, "Intermediate/Bindings/surface.json")), options)!;
         var api = JsonSerializer.Deserialize<Dictionary<string, string[]>>(
             File.ReadAllText(Path.Combine(root, "Tools/Generator/Api.json")))!;
+        api.Remove("$auto", out var auto);
         var selected = new List<Method>();
         foreach (var (owner, names) in api)
         {
@@ -46,9 +59,10 @@ internal static class Program
             }
         }
 
-        Method[] world = selected.Where(m => m.Owner is "AActor" or "USceneComponent").ToArray();
-        var model = all with { Methods = selected.Except(world).ToArray() };
-        int actors = world.Count(m => m.Owner == "AActor");
+        var plan = WorldPlanner.Create(all.Methods, selected.Where(WorldPlanner.IsWorld), auto ?? []);
+        var world = plan.Bindings;
+        var model = all with { Methods = selected.Where(m => !WorldPlanner.IsWorld(m)).ToArray() };
+        int actors = world.Count(m => m.Method.Owner == "AActor");
         int components = world.Length - actors;
         if (actors == 0 || components == 0)
         {
@@ -63,17 +77,30 @@ internal static class Program
         }
 
         // Bump the protocol when a transport convention changes without changing the UHT signature.
-        string specification = JsonSerializer.Serialize(new { model, world, ActorEmitter.Adapters });
-        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes("orbit-v5/" + specification));
+        string specification = JsonSerializer.Serialize(new
+        {
+            ui = model.Methods.Select(Signature),
+            model.Events,
+            model.Widgets,
+            world = world.Select(b => new { signature = Signature(b.Method), b.Code.Parameters }),
+            ActorEmitter.Adapters
+        });
+        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes("orbit-v6/" + specification));
         string schema = Convert.ToHexString(digest.AsSpan(0, 8));
         string native = NativeEmitter.Generate(model, world, schema);
         string managed = ManagedEmitter.Generate(model, world, schema);
         Save(root, "Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitGenerated.inl", native);
         Save(root, "Managed/Bindings/OrbitBindings.g.cs", managed);
         Save(root, "iOS/Probe/OrbitTable.inc", NativeEmitter.GenerateProbeTable(model, schema));
+        CoverageReport.Write(root, schema, plan.Coverage);
         Console.WriteLine($"Orbit {schema} | {model.Methods.Length} UMG calls | {actors} actor calls | " +
             $"{components} component calls | {ActorEmitter.Adapters.Length} world adapters | " +
             $"{model.Events.Length} events | {model.Widgets.Length} widgets");
+    }
+
+    private static object Signature(Method method)
+    {
+        return new { method.Owner, method.Name, method.Result, method.Args };
     }
 
     private static void Save(string root, string path, string value)

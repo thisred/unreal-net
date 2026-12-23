@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>World API 绑定报告 · Orbit</title>
+<style>
+* { box-sizing: border-box }
+:root { --ink: #172e43; --muted: #596f80; --line: #dae3e9; --paper: #f3f6f8; --accent: #155e75 }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 14px/1.55 system-ui, "Microsoft YaHei", sans-serif }
+main, header > div { width: min(1400px, 94%); margin: auto }
+header { background: #102d42; color: white; padding: 26px 0 42px }
+header > div { display: flex; align-items: center; gap: 12px 24px; flex-wrap: wrap }
+h1 { font-size: 24px; margin: 2px 0 0; font-weight: 650 }
+.brand { font: 700 12px/1.5 system-ui; letter-spacing: .16em; color: #80e2d0 }
+.schema { margin-left: auto; color: #b6ccd9; font-size: 13px }
+a { color: white; padding: 6px 12px; border: 1px solid #688395; border-radius: 7px; text-decoration: none }
+a:hover { background: #234a63 }
+code { font: 13px/1.6 Consolas, monospace; overflow-wrap: anywhere }
+button, select, input { font: inherit; color: inherit }
+button, select { cursor: pointer }
+:focus-visible { outline: 3px solid #298acf; outline-offset: 2px }
+main { margin-top: -20px; padding-bottom: 40px }
+nav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px }
+.required { --tone: #325dad; --wash: #edf3ff }
+.automatic { --tone: #08715f; --wash: #e1f6ef }
+.skipped { --tone: #955414; --wash: #fff3de }
+nav button { background: white; padding: 14px 20px; border: 1px solid var(--line); border-radius: 10px; display: flex;
+  align-items: center; justify-content: space-between; gap: 4px; color: var(--tone, var(--ink)); font-weight: 600 }
+nav button:hover, nav button[aria-pressed=true] { border-color: currentColor; background: var(--wash, white) }
+nav button[aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor }
+strong { font: 650 26px/1.3 system-ui; font-variant-numeric: tabular-nums }
+.filters { display: grid; gap: 10px; grid-template-columns: 2fr 1fr 1.35fr auto; align-items: end; padding: 20px 0 12px }
+label { font-size: 13px; font-weight: 600; color: var(--muted); min-width: 0 }
+input, select, #clear { padding: 8px 10px; margin-top: 5px; border: 1px solid #c4d2dc; background: white;
+  border-radius: 7px; width: 100%; color: var(--ink); font-size: 14px; font-weight: 400; height: 40px }
+#clear { color: var(--accent); font-weight: 600 }
+#clear:hover { background: #e6eff4 }
+#matches { color: var(--muted); font-size: 13px; margin: 0 0 10px }
+table { width: 100%; background: white; border: 1px solid var(--line); border-spacing: 0; border-radius: 10px; table-layout: fixed }
+th, td { text-align: left; padding: 12px 16px; overflow-wrap: anywhere; vertical-align: top }
+th { position: sticky; top: 0; background: #e7eef3; color: #3f596d; font-size: 13px }
+th:first-child { border-radius: 9px 0 0; width: 90px }
+th:last-child { border-radius: 0 9px 0 0; width: 80px }
+th:last-child, td:last-child { text-align: right }
+td { border-top: 1px solid var(--line) }
+tr[hidden] { display: none }
+tr:hover td { background: #f7fbfd }
+.tag { padding: 3px 8px; border-radius: 6px; display: inline-block; color: var(--tone); background: var(--wash); font-size: 13px; font-weight: 600 }
+td code { display: block }
+small { color: var(--muted); display: block; font-size: 12px }
+.reason { color: #925111 }
+#empty { text-align: center; padding: 32px; color: var(--muted) }
+@media (max-width: 850px) {
+  nav { grid-template-columns: 1fr 1fr; gap: 8px }
+  nav button { padding: 10px 16px }
+  .filters { grid-template-columns: 1fr 1fr }
+}
+@media (max-width: 680px) {
+  header > div > div { width: 100% }
+  .schema { margin: 0 auto 0 0 }
+  header { padding-top: 14px }
+  h1 { font-size: 21px }
+  nav button { padding: 8px 12px }
+  strong { font-size: 21px }
+  .filters { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding-top: 12px }
+  .filters label:first-child, .filters label:nth-child(2) { grid-column: 1 / -1 }
+  table, tbody { display: block }
+  thead { display: none }
+  tr { display: grid; grid-template-columns: 1fr auto; padding: 12px; gap: 8px; border-top: 1px solid var(--line) }
+  tr:first-child { border: none }
+  td { border: none; padding: 0; min-width: 0; grid-column: 1 / -1 }
+  td:first-child { grid-column: 1 }
+  td:last-child { grid-area: 1 / 2; color: var(--muted) }
+  td:last-child::before { content: "槽位 " }
+  td:last-child code { display: inline }
+  td:nth-child(2) small::before { content: "UE · " }
+  td:nth-child(3) small:first-child::before { content: "C# · " }
+}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div><div class="brand">ORBIT / UNREAL ENGINE</div><h1>World API 绑定报告</h1></div>
+    <span class="schema">Schema <code id="schema"></code></span>
+    <a href="coverage.json">原始 JSON ↗</a>
+  </div>
+</header>
+<main>
+  <nav aria-label="按绑定状态筛选">
+    <button data-status="" aria-pressed="true">扫描总数<strong></strong></button>
+    <button data-status="required" class="required" aria-pressed="false">必选<strong></strong></button>
+    <button data-status="automatic" class="automatic" aria-pressed="false">自动<strong></strong></button>
+    <button data-status="skipped" class="skipped" aria-pressed="false">跳过<strong></strong></button>
+  </nav>
+  <div class="filters">
+    <label>全文检索<input id="search" type="search" placeholder="搜索方法、类型、签名、原因或槽位"></label>
+    <label>UE 声明类<select id="owner"><option value="">全部类</option></select></label>
+    <label>跳过原因<select id="reason"><option value="">全部原因</option></select></label>
+    <button id="clear">重置筛选</button>
+  </div>
+  <p id="matches" role="status"></p>
+  <table aria-label="UE 方法与 C# 绑定">
+    <thead><tr><th>状态</th><th>UE 声明类与签名</th><th>C# 代理与签名 / 跳过原因</th><th>槽位</th></tr></thead>
+    <tbody id="methods"></tbody>
+  </table>
+  <p id="empty" hidden>没有匹配的方法，请更换关键词或重置筛选。</p>
+</main>
+<script id="coverage" type="application/json"><!--ORBIT_COVERAGE--></script>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const { schema, methods } = JSON.parse(byId("coverage").textContent);
+const search = byId("search"), owner = byId("owner"), reason = byId("reason");
+const buttons = document.querySelectorAll("nav button");
+const labels = { required: "必选", automatic: "自动", skipped: "跳过" };
+const reasonGroup = method => method.status === "skipped" ? method.reason.split(" · ")[0] : "";
+let selected = "";
+
+function populate(select, values) {
+  const counts = new Map();
+  for (const value of values) {
+    if (value) counts.set(value, (counts.get(value) || 0) + 1);
+  }
+  for (const [key, count] of [...counts].sort((a, b) => b[1] - a[1])) {
+    select.add(new Option(key + " (" + count + ")", key));
+  }
+}
+
+function append(parent, tag, text, style) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  if (style) node.className = style;
+  parent.append(node);
+  return node;
+}
+
+function createRow(method) {
+  const row = append(byId("methods"), "tr");
+  append(append(row, "td"), "span", labels[method.status], "tag " + method.status);
+  const native = append(row, "td");
+  append(native, "small", method.owner);
+  append(native, "code", method.signature);
+  const managed = append(row, "td");
+  if (method.status === "skipped") {
+    append(managed, "span", method.reason, "reason");
+  } else {
+    append(managed, "small", method.proxy);
+    append(managed, "code", method.declaration);
+    if (method.reason) append(managed, "small", method.reason);
+  }
+  append(append(row, "td"), "code", method.slot ?? "—");
+  const text = [...Object.values(method), labels[method.status]].join(" ").toLowerCase();
+  return { method, row, text };
+}
+
+byId("schema").textContent = schema;
+populate(owner, methods.map(m => m.owner));
+populate(reason, methods.map(reasonGroup));
+const entries = methods.map(createRow);
+
+function filter() {
+  const words = search.value.trim().toLowerCase().split(/\s+/);
+  let visible = 0;
+  for (const { method, row, text } of entries) {
+    row.hidden = Boolean((selected && method.status !== selected)
+      || (owner.value && method.owner !== owner.value)
+      || (reason.value && reasonGroup(method) !== reason.value)
+      || !words.every(word => text.includes(word)));
+    if (!row.hidden) visible++;
+  }
+  byId("matches").textContent = "显示 " + visible + " / " + methods.length + " 个方法";
+  byId("empty").hidden = visible > 0;
+  for (const button of buttons) button.setAttribute("aria-pressed", button.dataset.status === selected);
+}
+
+for (const button of buttons) {
+  const status = button.dataset.status;
+  button.querySelector("strong").textContent = methods.filter(m => !status || m.status === status).length;
+  button.onclick = () => {
+    selected = status;
+    if (selected !== "skipped") reason.value = "";
+    filter();
+  };
+}
+search.oninput = owner.onchange = filter;
+reason.onchange = () => {
+  if (reason.value) selected = "skipped";
+  filter();
+};
+byId("clear").onclick = () => {
+  selected = search.value = owner.value = reason.value = "";
+  filter();
+  search.focus();
+};
+filter();
+</script>
+</body>
+</html>

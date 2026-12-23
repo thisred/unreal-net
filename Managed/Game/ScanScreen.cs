@@ -131,9 +131,9 @@ public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
                 ?? throw new InvalidOperationException("The scan Blueprint needs a SignalMesh component.");
             state.SignalMesh = mesh;
         }
-        mesh.SetRelativeLocation(new FVector(0, 0, ScanRules.MeshHeight));
         double scale = ScanRules.MeshScale;
-        mesh.SetRelativeScale3D(new FVector(scale, scale, scale));
+        mesh.SetRelativeTransform(new FTransform(new FVector(0, 0, ScanRules.MeshHeight), FQuat.Identity,
+            new FVector(scale, scale, scale)));
         mesh.SetVisibility(state.Samples != 0);
     }
 

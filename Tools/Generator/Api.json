@@ -1,4 +1,5 @@
 {
+  "$auto": ["AActor", "UActorComponent", "USceneComponent", "UPrimitiveComponent"],
   "UWidget": ["GetIsEnabled", "SetIsEnabled", "GetRenderOpacity", "SetRenderOpacity"],
   "UButton": ["SetBackgroundColor", "SetColorAndOpacity"],
   "UTextBlock": ["GetText", "SetText", "SetColorAndOpacity", "SetAutoWrapText"],

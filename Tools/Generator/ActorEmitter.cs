@@ -9,19 +9,25 @@ internal static class ActorEmitter
         "SpawnTargetPoint", "ActorIsValid", "DestroyActor",
         "LoadActorClass", "SpawnActor", "FindSceneComponent", "ComponentIsValid", "GetActorClassPath", "SetScriptSink",
         "ReadScriptValue", "WriteScriptValue", "InvokeScriptEvent", "CallParentDamage", "TransferScriptValue",
-        "NewScriptFrame", "DeleteScriptFrame", "TransferScriptArgument", "InvokeScriptFrame"
+        "NewScriptFrame", "DeleteScriptFrame", "TransferScriptArgument", "InvokeScriptFrame", "ComponentIsPrimitive"
     ];
 
-    private sealed record Conversion(string Parameters, string Native, string Declaration, string Body);
+    internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body);
 
-    internal static void EmitNative(StringBuilder code, Method[] methods)
+    internal static void EmitNative(StringBuilder code, WorldBinding[] methods)
     {
-        for (int i = 0; i < methods.Length; i++)
+        foreach (var binding in methods)
         {
-            Method method = methods[i];
-            var conversion = ConvertMethod(method, Adapters.Length + i);
-            string resolve = method.Owner == "AActor" ? "ResolveActor" : "ResolveSceneComponent";
-            code.AppendLine($"static int32 CDECL {method.Owner}_{method.Name}(uint64 Key, {conversion.Parameters})");
+            Method method = binding.Method;
+            var conversion = binding.Code;
+            string resolve = method.Owner switch
+            {
+                "AActor" => "ResolveActor",
+                "UPrimitiveComponent" => "ResolvePrimitiveComponent",
+                _ => "ResolveSceneComponent"
+            };
+            string arguments = conversion.Parameters.Length == 0 ? "" : ", " + conversion.Parameters;
+            code.AppendLine($"static int32 CDECL {method.Owner}_{method.Name}(uint64 Key{arguments})");
             code.AppendLine("{");
             code.AppendLine($"    {method.Owner}* Target = {resolve}(Key);");
             code.AppendLine("    if (!Target) return -1;");
@@ -31,7 +37,7 @@ internal static class ActorEmitter
         }
     }
 
-    internal static void EmitManaged(StringBuilder code, Method[] methods)
+    internal static void EmitManaged(StringBuilder code, WorldBinding[] methods)
     {
         code.AppendLine("\npublic sealed partial class ActorWorld\n{");
         code.AppendLine($"    internal const int FunctionCount = {Adapters.Length + methods.Length};");
@@ -40,24 +46,20 @@ internal static class ActorEmitter
             code.AppendLine($"    internal const int {Adapters[i]}Slot = {i};");
         }
         code.AppendLine("}");
-        foreach (string owner in methods.Select(m => m.Owner).Distinct())
+        foreach (var group in methods.GroupBy(m => m.Proxy))
         {
-            string modifier = owner == "AActor" ? "" : "sealed ";
-            code.AppendLine($"\npublic {modifier}partial class {owner}\n{{");
-            for (int i = 0; i < methods.Length; i++)
+            string modifier = group.Key == "UPrimitiveComponent" ? "sealed " : "";
+            code.AppendLine($"\npublic {modifier}unsafe partial class {group.Key}\n{{");
+            foreach (var binding in group)
             {
-                if (methods[i].Owner != owner)
-                {
-                    continue;
-                }
-                var conversion = ConvertMethod(methods[i], Adapters.Length + i);
+                var conversion = binding.Code;
                 code.AppendLine($"    public {conversion.Declaration}\n    {{\n        {conversion.Body}\n    }}");
             }
             code.AppendLine("}");
         }
     }
 
-    private static Conversion ConvertMethod(Method method, int slot)
+    internal static Conversion? TryConvert(Method method, int slot)
     {
         var (owner, name, result, args) = method;
         string managed = name.StartsWith("K2_", StringComparison.Ordinal) ? name[3..] : name;
@@ -72,7 +74,8 @@ internal static class ActorEmitter
                     "*Out = Target->K2_SetActorRotation(FRotator(Rotation[0], Rotation[1], Rotation[2]), Teleport != 0) ? 1 : 0;",
                     "bool SetActorRotation(FRotator rotation, bool teleportPhysics = false)",
                     $"return Rotate({slot}, rotation, teleportPhysics);"),
-            ("bool", ["FName"]) => new("const TCHAR* Text, int32 Length, uint8* Out",
+            ("bool", ["FName"]) when name is "ActorHasTag" or "ComponentHasTag" or "DoesSocketExist" =>
+                new("const TCHAR* Text, int32 Length, uint8* Out",
                 "if (!Text || Length <= 0 || Length >= NAME_SIZE) return -2;\n" +
                 "    const FName Name(Length, Text, FNAME_Find);\n" +
                 $"    *Out = !Name.IsNone() && Target->{name}(Name) ? 1 : 0;",
@@ -114,7 +117,7 @@ internal static class ActorEmitter
                 "AActor* Other = ResolveActor(Value);\n    if (!Other) return -1;\n" +
                 $"    *Out = Target->{name}(Other);", $"float {managed}(AActor other)",
                 $"return ReadFloat({slot}, other);"),
-            _ => throw new InvalidDataException($"No converter for {result} {owner}.{name}({string.Join(", ", args)}).")
+            _ => MotionEmitter.TryConvert(method, slot) ?? DirectEmitter.TryConvert(method, slot)
         };
     }
 

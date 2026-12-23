@@ -30,6 +30,7 @@ internal static class ComponentProbe
         {
             throw new InvalidOperationException("Unexpected Blueprint defaults after opening the panel.");
         }
+        AutomaticBindingProbe.VerifyMesh(evidence, actor, root, mesh);
         mesh.SetVisibility(true);
         mesh.SetRelativeLocation(new FVector(2, -5, 0.25), teleport: true);
         var scale = new FVector(2, 0.5, 1.25);
@@ -59,7 +60,9 @@ internal static class ComponentProbe
         }
         if (switched)
         {
-            if (!ReferenceEquals(previous, current))
+            if (!ReferenceEquals(previous, current) || current is not UPrimitiveComponent primitive ||
+                !ReferenceEquals(current.GetOwner(), actor) || !ReferenceEquals(current.GetAttachParent(), actor.GetRootComponent()) ||
+                primitive.GetNumMaterials() < 1)
             {
                 throw new InvalidOperationException("Hot reload replaced the mesh component.");
             }
@@ -79,6 +82,7 @@ internal static class ComponentProbe
             throw new InvalidOperationException("A destroyed actor's component is still reachable.");
         }
         Expect<ObjectDisposedException>(() => component.GetComponentLocation());
+        Expect<ObjectDisposedException>(() => ((UPrimitiveComponent)component).GetNumMaterials());
         Expect<ObjectDisposedException>(() => component.SetVisibility(false));
     }
 }

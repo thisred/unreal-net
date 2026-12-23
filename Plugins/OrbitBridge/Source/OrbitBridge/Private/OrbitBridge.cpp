@@ -1,6 +1,7 @@
 #include "OrbitBridge.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
+#include "Components/PrimitiveComponent.h"
 #include "Components/ProgressBar.h"
 #include "Components/SceneComponent.h"
 #include "Components/TextBlock.h"
