@@ -46,7 +46,12 @@ internal static class Program
             }
         }
 
-        var model = all with { Methods = selected.ToArray() };
+        var model = all with { Methods = selected.Where(m => m.Owner != "AActor").ToArray() };
+        Method[] actors = selected.Where(m => m.Owner == "AActor").ToArray();
+        if (actors.Length == 0)
+        {
+            throw new InvalidDataException("No AActor API selected.");
+        }
         if (model.Widgets.Length == 0 || model.Widgets.Any(w => !api.ContainsKey(w.Type))
             || model.Widgets.DistinctBy(w => w.Name).Count() != model.Widgets.Length
             || !model.Events.Contains(new Signal("UButton", "OnClicked"))
@@ -56,14 +61,16 @@ internal static class Program
         }
 
         // Bump the protocol when a transport convention changes without changing the UHT signature.
-        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes("orbit-v1/" + JsonSerializer.Serialize(model)));
+        string specification = JsonSerializer.Serialize(new { model, actors, ActorEmitter.Adapters });
+        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes("orbit-v2/" + specification));
         string schema = Convert.ToHexString(digest.AsSpan(0, 8));
-        string native = NativeEmitter.Generate(model, schema);
-        string managed = ManagedEmitter.Generate(model, schema);
+        string native = NativeEmitter.Generate(model, actors, schema);
+        string managed = ManagedEmitter.Generate(model, actors, schema);
         Save(root, "Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitGenerated.inl", native);
         Save(root, "Managed/Bindings/OrbitBindings.g.cs", managed);
         Save(root, "iOS/Probe/OrbitTable.inc", NativeEmitter.GenerateProbeTable(model, schema));
-        Console.WriteLine($"Orbit {schema} | {selected.Count} calls | {model.Events.Length} events | {model.Widgets.Length} widgets");
+        Console.WriteLine($"Orbit {schema} | {model.Methods.Length} UMG calls | {actors.Length} actor calls | " +
+            $"{ActorEmitter.Adapters.Length} lifetime calls | {model.Events.Length} events | {model.Widgets.Length} widgets");
     }
 
     private static void Save(string root, string path, string value)

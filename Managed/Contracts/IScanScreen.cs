@@ -1,3 +1,5 @@
+using Orbit.Bindings;
+
 namespace Orbit.Contracts;
 
 public interface IScanScreen : IDisposable
@@ -12,4 +14,5 @@ public sealed class ScanState
 {
     public int Samples { get; set; }
     public int Percent { get; set; }
+    public AActor? Target { get; set; }
 }

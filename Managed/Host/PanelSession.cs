@@ -20,12 +20,19 @@ internal sealed class PanelSession(uint mount, string? evidence) : IDisposable
         {
             ReadbackProbe.WriteRuntime(evidence);
             ReadbackProbe.VerifyPanel(_view!);
+            if (_view!.World is { } world)
+            {
+                ActorProbe.VerifyBindings(evidence, world, _state.Target!);
+            }
         }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal void Dispatch(int slot, int signal)
     {
+        var previousTarget = _state.Target;
+        bool alreadyExpired = evidence != null && previousTarget != null && !previousTarget.IsValid();
+        var previousModule = _module;
         _view!.Dispatch(slot, signal);
         if (_switchRequested)
         {
@@ -35,6 +42,11 @@ internal sealed class PanelSession(uint mount, string? evidence) : IDisposable
         if (evidence != null)
         {
             ReadbackProbe.VerifyPanel(_view!);
+            if (_view!.World is { } world)
+            {
+                ActorProbe.VerifyTransition(evidence, world, previousTarget!, _state.Target!,
+                    !ReferenceEquals(previousModule, _module), alreadyExpired);
+            }
         }
     }
 
@@ -58,7 +70,7 @@ internal sealed class PanelSession(uint mount, string? evidence) : IDisposable
     {
         var previous = _module;
         var nextView = new OrbitPanel(mount);
-        var nextState = new ScanState { Percent = _state.Percent, Samples = _state.Samples };
+        var nextState = new ScanState { Percent = _state.Percent, Samples = _state.Samples, Target = _state.Target };
         GameModule? candidate = null;
         try
         {

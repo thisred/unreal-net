@@ -4,8 +4,9 @@ namespace Orbit.Bindings;
 
 public sealed class OrbitPanel
 {
-    public const ulong Schema = 0x5D5939249F8F66C9UL;
+    public const ulong Schema = 0x9178033E1A2E50D3UL;
     internal const int FunctionCount = 13;
+    public ActorWorld? World { get; }
     public UButton Scan { get; }
     public UButton Reset { get; }
     public UTextBlock ScanLabel { get; }
@@ -22,6 +23,7 @@ public sealed class OrbitPanel
 
     internal OrbitPanel(uint mount)
     {
+        World = WidgetHandle.World;
         Scan = new UButton(((ulong)mount << 32) | 0u);
         Reset = new UButton(((ulong)mount << 32) | 1u);
         ScanLabel = new UTextBlock(((ulong)mount << 32) | 2u);
@@ -148,5 +150,61 @@ public sealed class UProgressBar : UWidget
     public void SetFillColorAndOpacity(uint rgb)
     {
         WriteColor(12, rgb);
+    }
+}
+
+public sealed partial class ActorWorld
+{
+    internal const int FunctionCount = 14;
+    internal const int SpawnTargetPointSlot = 0;
+    internal const int ActorIsValidSlot = 1;
+    internal const int DestroyActorSlot = 2;
+}
+
+public sealed partial class AActor
+{
+    public FVector GetActorLocation()
+    {
+        return ReadVector(3);
+    }
+    public bool SetActorLocation(FVector position, bool teleport = false)
+    {
+        return Move(4, position, teleport);
+    }
+    public FVector GetActorScale3D()
+    {
+        return ReadVector(5);
+    }
+    public void SetActorScale3D(FVector value)
+    {
+        WriteVector(6, value);
+    }
+    public FVector GetActorForwardVector()
+    {
+        return ReadVector(7);
+    }
+    public void SetActorEnableCollision(bool value)
+    {
+        WriteBool(8, value);
+    }
+    public bool GetActorEnableCollision()
+    {
+        return ReadBool(9);
+    }
+    public void SetActorHiddenInGame(bool value)
+    {
+        WriteBool(10, value);
+    }
+    public AActor? GetOwner()
+    {
+        return ReadActor(11);
+    }
+    public void SetOwner(AActor? owner)
+    {
+        WriteActor(12, owner);
+    }
+    public float GetDistanceTo(AActor other)
+    {
+        return ReadFloat(13, other);
     }
 }

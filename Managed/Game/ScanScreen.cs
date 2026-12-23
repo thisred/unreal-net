@@ -25,6 +25,11 @@ public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
 
     private void Reset()
     {
+        if (state.Target is { } target && target.IsValid())
+        {
+            target.Destroy();
+        }
+        state.Target = null;
         state.Samples = 0;
         state.Percent = 0;
         Refresh();
@@ -33,6 +38,10 @@ public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
     public void Refresh()
     {
         int percent = state.Percent;
+        if (view.World is { } world)
+        {
+            UpdateTarget(world);
+        }
         bool complete = percent == 100;
         uint color = complete ? Amber : ScanRules.Color;
 
@@ -52,6 +61,19 @@ public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
 
         view.Status.SetText(complete ? "Target located. Reset to scan again." :
             state.Samples == 0 ? "Ready to scan" : $"Tracking signal   /   {percent}%");
+    }
+
+    private void UpdateTarget(ActorWorld world)
+    {
+        var position = new FVector(state.Percent * 10.0 + 0.125, state.Samples * -2.5, 123.75);
+        if (state.Target is not { } target || !target.IsValid())
+        {
+            state.Target = world.SpawnTargetPoint(position);
+        }
+        else if (!target.SetActorLocation(position))
+        {
+            throw new InvalidOperationException("The scan target could not move.");
+        }
     }
 
     public void Dispose()

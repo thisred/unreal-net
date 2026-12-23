@@ -32,11 +32,32 @@ view.Scan.SetIsEnabled(!complete);
 
 脚本只向已打包游戏的 Managed/Patch 发布一份 DLL。游戏里点 **Load V2 patch** 载入新版本。如果已经处于 V2，先点 **Restore V1**。要投到其他解压目录，给脚本传入 `-Destination 'D:\Demo\Orbit\Binaries\Win64\Managed'`。测试固定断言原始的标题、增量和进度，改业务后需要同步调整预期或还原示例值。
 
+## 用 C# 控制 UE 场景中的 Actor
+
+在 [ScanScreen.UpdateTarget](Managed/Game/ScanScreen.cs) 中，C# 使用 `view.World` 控制一个真实的 `ATargetPoint`。它有可移动根组件，在 Shipping 中没有可见网格。打开交互报告可以查看 UE 独立读回的位置、对象索引和弱引用序号。扫描会移动目标，换版保留目标，重置销毁旧目标并重新创建。
+
+```csharp
+if (view.World is { } world)
+{
+    var target = world.SpawnTargetPoint(new FVector(0, 0, 120));
+    target.SetActorLocation(new FVector(240.125, -5, 123.75));
+    FVector position = target.GetActorLocation();
+    AActor? same = world.FindActor(target.Id);
+    target.Destroy();
+    bool alive = target.IsValid(); // false
+}
+```
+
+- [ActorWorld](Managed/Bindings/ActorWorld.cs) 的生命周期和当前面板一致。仅在 UE 游戏线程调用。UIKit 验证程序没有 UE 世界，`view.World` 为 `null`。
+- [原生注册表](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitActors.cpp) 只管理本次挂载创建的目标点。它用弱引用跟踪 Actor，通过挂载代数和不复用的序号识别对象。UE 从其他路径销毁目标时，销毁回调会撤销登记。卸载时清理其余目标。
+- 同一 Actor 的 C# 代理仍被引用时，`FindActor` 和 `GetOwner` 复用该实例。销毁后 `FindActor` 返回 `null`，旧引用的读写、重复销毁或作为另一个调用的参数都会抛出 `ObjectDisposedException`。未登记的外部 Owner 不归此注册表管理，查询会报告不支持。
+- `FVector` 以三个 double 传递，位置单位为厘米。`SetActorLocation` 返回移动结果，可选 `teleport`。目前固定关闭 Sweep，没有暴露碰撞命中结果。接口还支持缩放、前向向量、碰撞开关、隐藏、Owner 设置和距离查询。
+
 ## 如何自动生成
 
 1. [OrbitPanel.h](Source/Orbit/OrbitPanel.h) 用 `UPROPERTY(meta=(OrbitBind))` 选择要导出的控件。[OrbitLayout.cpp](Source/Orbit/OrbitLayout.cpp) 以同名 FName 创建实际 UMG 实例。新增已支持类型的控件时，两处名字、类型要匹配。
 2. [UHT 扩展](Tools/UhtExport/OrbitExport.cs) 运行于 UE 自带的 .NET 8 构建工具。它从 UHT 读取项目字段、UMG 公开方法、属性访问器和无参事件，写入 `Intermediate/Bindings/surface.json`。例如进度条 GetPercent 从属性访问器获得。
-3. [Api.json](Tools/Generator/Api.json) 决定导出哪些方法。首版为 13 个方法、5 种按钮事件和 13 个控件。给 UWidget 清单加入 `IsHovered` 可生成另一个 bool 查询。未知签名在生成时拒绝，新增类型转换需要同时扩展两端。
+3. [Api.json](Tools/Generator/Api.json) 决定导出哪些方法。UMG 有 13 个方法、5 种按钮事件和 13 个控件。另从 AActor 选择 11 个方法，通过 [ActorEmitter](Tools/Generator/ActorEmitter.cs) 生成双端包装。创建、有效性查询和销毁使用 3 个固定原生入口。试着在 AActor 清单加入 `GetActorRightVector` 后执行 `./Generate.ps1`。未知签名或重复选择会在生成时被拒绝。
 4. [生成器](Tools/Generator/Program.cs) 输出 [C# 代理](Managed/Bindings/OrbitBindings.g.cs) 和 [C++ 函数表](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitGenerated.inl)。两端校验同一份接口指纹。生成物随项目保留，不要手改。
 5. [OrbitBridge](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitBridge.cpp) 按名字查找控件并保存弱引用。C# 仅拿到带挂载代数的句柄，读写通过 [WidgetHandle](Managed/Bindings/WidgetHandle.cs) 的 Cdecl 函数指针进入原生访问器。按钮走常驻 UObject，再由当前面板分发 C# 事件。
 
@@ -45,6 +66,8 @@ view.Scan.SetIsEnabled(!complete);
 [PanelSession](Managed/Host/PanelSession.cs) 持有共享状态并在事件返回后切换模块。[GameModule](Managed/Host/GameModule.cs) 从字节流加载新 DLL，每个版本单独使用可回收的 AssemblyLoadContext。新版本接入前检查程序集名称、版本和绑定指纹，使用状态副本和新的托管包装。成功后解绑旧回调并请求卸载。坏 DLL 被拒绝时旧版继续响应。UE 面板及原生按钮始终复用。
 
 当前只支持单个活动面板、游戏线程、无参按钮事件和一组选定的签名。示例将 FText 转为普通字符串，未保留本地化键。控件布局、原生函数表、宿主和共享契约变化需重新构建。当前没有通用批量提交、方法差分或性能验证。仅运行可信本地 DLL，接口指纹不验证发布者。任意补丁的外部副作用和执行期间的故障没有通用回滚保证。
+
+状态副本中保留了同一个 Actor 引用。补丁在 `Open()` 中对原生对象产生的副作用不会随状态副本一起回滚。建议把破坏性操作放在明确的游戏事件中，避免在换版初始化时销毁共享对象。
 
 ## 构建和复验
 
@@ -55,9 +78,11 @@ view.Scan.SetIsEnabled(!complete);
 | `./Build.ps1` | 重新导出、生成、构建、打包、自动验证，然后把验证通过的 V2 附到演示目录 |
 | `./Generate.ps1` | 单独扫描 UHT、生成双端代码 |
 | `dotnet build UnrealBindings.slnx -c Release` | 编译 C# 解决方案，默认使用已生成的绑定 |
-| `./Test-Generator.ps1` | 生成后复测输出一致性、加方法、缺少成员和未知类型 |
+| `./Test-Generator.ps1` | 复测生成一致性、添加方法、UIKit 表隔离、重复成员、未知类型和 out 参数变化 |
 | `./Build.ps1 -SkipUE` | 仅用于托管层改动。对比原生绑定和已打包 EXE 的哈希，再更新托管端并复验 |
 | `./Verify.ps1` | 隔离一份现有包重新验证，默认不更新演示目录 |
 | `./Report.ps1` | 重新生成最近一次通过的交互式报告 |
 
-[最近一次运行路径](out/LastRun.path) 指向 `out/Test-*/Evidence`。打开其中的 `report.html` 可逐步查看 24 张实际截图、进度和按钮状态。验证脚本在隔离包中先排除 Patch，经过真实的 Slate 命中测试、按下与抬起，先试损坏的 DLL，再在游戏运行中编译并投放 V2。对照进程号、7 个 UE 对象 ID、程序和资源哈希及每次切换后的弱引用。测试专用的主动 GC 只在设置 ORBIT_PROBE 的验证进程启用。
+[最近一次运行路径](out/LastRun.path) 指向 `out/Test-*/Evidence`。打开 `report.html` 可逐步查看 24 张截图、进度、按钮状态和 Actor 坐标。验证脚本在隔离包中先排除 Patch，经过真实的 Slate 命中测试、按下与抬起，先试损坏的 DLL，再在游戏运行中编译并投放 V2。对照进程号、7 个 UI 对象 ID、程序和资源哈希及每次切换后的弱引用。测试专用的主动 GC 只在设置 ORBIT_PROBE 的验证进程启用。
+
+UE 通过世界遍历单独核对场景，`actors.txt` 记录托管代理校验。第 10 步由 C# 销毁，第 23 步先由 UE 主动销毁，再点击重置。两次都检查旧句柄失效。退出前主动卸载面板，确认没有残留的受管目标点。

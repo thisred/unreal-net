@@ -6,6 +6,7 @@ public abstract unsafe class WidgetHandle
     private static uint _mount;
     private static int _gameThread;
     private readonly ulong _key;
+    internal static ActorWorld? World { get; private set; }
 
     internal WidgetHandle(ulong key)
     {
@@ -14,7 +15,9 @@ public abstract unsafe class WidgetHandle
 
     internal static void Connect(uint mount, ulong schema, nint* functions, int count)
     {
-        if (mount == 0 || schema != OrbitPanel.Schema || count != OrbitPanel.FunctionCount || functions == null)
+        int widgetCount = OrbitPanel.FunctionCount;
+        if (_mount != 0 || mount == 0 || schema != OrbitPanel.Schema || functions == null ||
+            (count != widgetCount && count != widgetCount + ActorWorld.FunctionCount))
         {
             throw new InvalidOperationException("Native API mismatch. Rebuild the player and bindings together.");
         }
@@ -23,13 +26,16 @@ public abstract unsafe class WidgetHandle
         {
             throw new InvalidOperationException("Native function missing.");
         }
-        _table = table.ToArray();
+        _table = table[..widgetCount].ToArray();
+        World = count == widgetCount ? null : new ActorWorld(mount, table[widgetCount..]);
         _gameThread = Environment.CurrentManagedThreadId;
         _mount = mount;
     }
 
     internal static void Disconnect()
     {
+        World?.Disconnect();
+        World = null;
         _mount = 0;
         _table = [];
     }

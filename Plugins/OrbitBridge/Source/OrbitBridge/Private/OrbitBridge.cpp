@@ -3,7 +3,11 @@
 #include "Components/Button.h"
 #include "Components/ProgressBar.h"
 #include "Components/TextBlock.h"
+#include "Engine/HitResult.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
 #include "Modules/ModuleManager.h"
+#include "OrbitActors.h"
 #include "OrbitClick.h"
 #include "OrbitHost.h"
 #include "UObject/StrongObjectPtr.h"
@@ -130,9 +134,13 @@ uint32 FOrbitBridge::Mount(UWidgetTree* Tree, FString& Error)
         Controls.Reset();
         return 0;
     }
-    if (++Generation == 0)
-        ++Generation;
-    Active = Generation;
+    if (Generation == MAX_uint32 || !MountActors(Tree->GetWorld(), Generation + 1))
+    {
+        Controls.Reset();
+        Error = TEXT("Orbit requires a live game world and a fresh mount id.");
+        return 0;
+    }
+    Active = ++Generation;
     LastCode = 0;
     Failure.Reset();
     Dispatch(0, -1);
@@ -154,6 +162,7 @@ void FOrbitBridge::Unmount(uint32 Id)
     WireButtons(false);
     Routes.Reset();
     Dispatch(1, -1);
+    UnmountActors();
     Controls.Reset();
     Active = 0;
 }

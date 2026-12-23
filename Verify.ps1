@@ -84,9 +84,30 @@ function Get-OrbitRuntime {
     return $modules
 }
 
+function Assert-OrbitActor($Row, [int] $Percent, [int] $Count, [Collections.Generic.List[string]] $Identities) {
+    if ($Row.ActorCount -ne '1' -or [int]$Row.ActorId -le 0 -or [int]$Row.ActorSerial -le 0) {
+        throw "Step $($Row.Step) expected one live managed target point. Found $($Row.ActorCount), ID $($Row.ActorId), serial $($Row.ActorSerial)."
+    }
+    $key = "$($Row.ActorId)/$($Row.ActorSerial)"
+    if ($Row.Action -in 'Boot', 'Reset') {
+        if ($Identities.Contains($key)) { throw "Step $($Row.Step) expected a new actor, found $key again." }
+        $Identities.Add($key)
+    } elseif ($key -ne $Identities[-1]) {
+        throw "Step $($Row.Step) replaced actor $($Identities[-1]) with $key during $($Row.Action)."
+    }
+
+    $expected = @{ ActorX = $Percent * 10.0 + 0.125; ActorY = $Count * -2.5; ActorZ = 123.75 }
+    foreach ($axis in $expected.Keys) {
+        $actual = [double]::Parse($Row.$axis, [Globalization.CultureInfo]::InvariantCulture)
+        if (![double]::IsFinite($actual) -or [Math]::Abs($actual - $expected[$axis]) -gt 0.000001) {
+            throw "Step $($Row.Step) expected $axis $($expected[$axis]), found $actual on actor $key."
+        }
+    }
+}
+
 $columns = 'Pid', 'PanelId', 'ScanId', 'ResetId', 'SwapId', 'SignalId', 'PercentId', 'CountId', 'Result', 'Signal',
     'ScanEnabled', 'PercentLabel', 'CountLabel', 'Headline', 'Status', 'Sector', 'ScanLabel', 'ResetLabel',
-    'ModuleLabel', 'SwapLabel'
+    'ModuleLabel', 'SwapLabel', 'ActorCount', 'ActorId', 'ActorSerial', 'ActorX', 'ActorY', 'ActorZ'
 # Each entry specifies the action and the expected module, scan count and percent after it.
 $cases = @(
     @('Boot',   1, 0,   0),
@@ -115,6 +136,7 @@ $cases = @(
     @('Reset',  1, 0,   0)
 )
 $rows = [Collections.Generic.List[object]]::new()
+$actorIdentities = [Collections.Generic.List[string]]::new()
 $oldProbe = $env:ORBIT_PROBE
 try {
     $env:ORBIT_PROBE = $evidence
@@ -161,6 +183,7 @@ try {
         if ([int]$row.Pid -ne $process.Id -or $ids -ne $identity -or $row.Result -ne '0') {
             throw "Step $step failed. PID $($row.Pid), widgets $ids, result $($row.Result). $($row.Status)"
         }
+        Assert-OrbitActor -Row $row -Percent $percent -Count $count -Identities $actorIdentities
 
         $headline, $swapLabel, $gain = if ($version -eq 1) {
             'Deep space scan', 'Load V2 patch', 12
@@ -192,6 +215,13 @@ try {
     $rows | Export-Csv -LiteralPath "$evidence\frames.csv"
 }
 
+$actorChecks = @(Get-Content -LiteralPath "$evidence\actors.txt")
+if (($actorChecks -join ',') -cne 'bindings,expired,reused,reused,reused,reused,native-expired') {
+    throw "Missing actor lifetime checks or unexpected actor replacement: $actorChecks"
+}
+if ((Get-Content -LiteralPath "$evidence\unmounted.txt" -Raw) -cne 'empty') {
+    throw 'The actor was not cleared on unmount.'
+}
 $unloads = @(Import-Csv -LiteralPath "$evidence\unloads.csv" -Header 'Switches', 'Collected')
 if ($unloads.Count -ne 4) { throw "Expected four unload probes, found $($unloads.Count)." }
 for ($i = 0; $i -lt $unloads.Count; $i++) {
@@ -224,10 +254,13 @@ if ($PublishPatch) {
     V1 = $v1
     V2 = $v2
     PublishedPatch = [bool]$PublishPatch
+    ActorChecks = $actorChecks
+    ActorCleanup = 'empty'
+    ActorIdentities = $actorIdentities
     Unloads = $unloads
     Runtime = $modules
     Frames = $rows
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$evidence\results.json"
 & "$PSScriptRoot\Report.ps1" -Evidence $evidence
 $evidence | Set-Content -LiteralPath "$PSScriptRoot\out\LastRun.path"
-Write-Host "PASS  $($rows.Count) frames, 23 Slate clicks, 4 swaps, 4 contexts collected, $($before.Count) files stable. $evidence"
+Write-Host "PASS  $($rows.Count) frames, 23 Slate clicks, 4 swaps, 4 contexts collected, $($actorIdentities.Count) actor lifetimes, $($before.Count) files stable. $evidence"

@@ -1,0 +1,100 @@
+namespace Orbit.Bindings;
+
+public sealed unsafe partial class AActor
+{
+    private readonly ActorWorld _world;
+    public ActorId Id { get; }
+
+    internal AActor(ActorWorld world, ActorId id)
+    {
+        _world = world;
+        Id = id;
+    }
+
+    public bool IsValid()
+    {
+        return _world.IsValid(Id);
+    }
+
+    public void Destroy()
+    {
+        _world.Destroy(Id);
+    }
+
+    internal static void Check(int result)
+    {
+        if (result == -1)
+        {
+            throw new ObjectDisposedException(nameof(AActor), "The actor or an actor argument is no longer valid.");
+        }
+        if (result == -3)
+        {
+            throw new NotSupportedException("The returned actor is outside the current binding scope.");
+        }
+        if (result != 0)
+        {
+            throw new InvalidOperationException($"UE rejected the actor operation ({result}).");
+        }
+    }
+
+    private FVector ReadVector(int slot)
+    {
+        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, int>)_world.Function(slot);
+        FVector value;
+        Check(call(Id.Key, &value));
+        return value;
+    }
+
+    private void WriteVector(int slot, FVector value)
+    {
+        value.Validate();
+        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, int>)_world.Function(slot);
+        Check(call(Id.Key, &value));
+    }
+
+    private bool Move(int slot, FVector position, bool teleport)
+    {
+        position.Validate();
+        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, byte*, int>)_world.Function(slot);
+        byte moved;
+        Check(call(Id.Key, &position, teleport ? (byte)1 : (byte)0, &moved));
+        return moved != 0;
+    }
+
+    private bool ReadBool(int slot)
+    {
+        var call = (delegate* unmanaged[Cdecl]<ulong, byte*, int>)_world.Function(slot);
+        byte value;
+        Check(call(Id.Key, &value));
+        return value != 0;
+    }
+
+    private void WriteBool(int slot, bool value)
+    {
+        var call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(slot);
+        Check(call(Id.Key, value ? (byte)1 : (byte)0));
+    }
+
+    private AActor? ReadActor(int slot)
+    {
+        var call = (delegate* unmanaged[Cdecl]<ulong, ulong*, int>)_world.Function(slot);
+        ulong key;
+        Check(call(Id.Key, &key));
+        return key == 0 ? null : _world.FindActor(new ActorId(key));
+    }
+
+    private void WriteActor(int slot, AActor? actor)
+    {
+        var call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(slot);
+        Check(call(Id.Key, actor?.Id.Key ?? 0));
+    }
+
+    private float ReadFloat(int slot, AActor other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        var call = (delegate* unmanaged[Cdecl]<ulong, ulong, float*, int>)_world.Function(slot);
+        float value;
+        Check(call(Id.Key, other.Id.Key, &value));
+        return value;
+    }
+}

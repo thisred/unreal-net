@@ -23,6 +23,7 @@ img{display:block;border-radius:12px;width:100%;margin-top:16px;border:1px solid
 .actions{justify-content:start}.proof b{font:600 20px Consolas,monospace;color:#8cfae7}
 .proof>div{padding-right:22px}small{color:#a2bbd2;display:block}.tab{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px;text-align:left;white-space:nowrap}th,td{border-bottom:1px solid #253f55;padding:7px}
 summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#facts{overflow-wrap:anywhere}
+#actor{color:#8cfae7;font-variant-numeric:tabular-nums;margin-top:5px}
 </style>
 <header><span>ORBIT &nbsp; / &nbsp; WIN64 SHIPPING</span><span>UE 5.7 &nbsp; · &nbsp; CORECLR 11</span></header>
 <h1>在同一块 UMG 面板上切换 C# 业务代码</h1>
@@ -33,10 +34,11 @@ summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#fact
 <img src="15.png" id="preview" width="1280" style="height:auto;aspect-ratio:16/9" alt="实际 UE 窗口截图">
 <div class="bar"><button id="prev">上一步</button><input id="step" aria-label="选择测试步骤" type="range" min="0" max="23" value="15"><button id="next">下一步</button></div>
 <div id="status"></div>
+<div id="actor" hidden></div>
 </div>
 <p id="facts"></p>
 <details class="card"><summary>展开每次操作的原生读数</summary><div class="tab"><table>
-<thead><tr><th>编号</th><th>操作</th><th>版本</th><th>进度条</th><th>文本</th><th>次数</th><th>扫描按钮</th><th>状态</th></tr></thead>
+<thead><tr id="columns"><th>编号</th><th>操作</th><th>版本</th><th>进度条</th><th>文本</th><th>次数</th><th>扫描按钮</th><th>状态</th></tr></thead>
 <tbody id="rows"></tbody></table></div></details>
 <p>测试在独立副本中运行，开始时仅有 V1。每次切换后，测试代码主动触发 GC 并检查旧加载上下文的弱引用。界面截图来自 UE。</p>
 <div class="actions">
@@ -47,6 +49,15 @@ summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#fact
 const report=__ORBIT_RESULTS__;
 const el=id=>document.getElementById(id);
 const frames=report.Frames, first=frames[0];
+const hasActors=Array.isArray(report.ActorIdentities);
+const actorId=f=>f.ActorId+"/"+f.ActorSerial;
+const coordinates=f=>[f.ActorX,f.ActorY,f.ActorZ].map(Number).join(", ");
+if(hasActors){
+ el("actor").hidden=false;
+ for(const label of ["Actor ID / 序号","世界坐标 XYZ（cm）"]){
+  const th=document.createElement("th");th.textContent=label;el("columns").append(th);
+ }
+}
 const names={Boot:"启动",Scan:"扫描",Reset:"重置",Swap:"切换",Reject:"拒绝损坏的补丁"};
 const keys=[[9,"进度满"],[12,"坏补丁"],[13,"V1 · 24%"],[14,"换到 V2"],[15,"V2 · 49%"],[16,"恢复 V1"],[17,"V1 · 61%"],[23,"重置"]];
 for(const [label,value] of [["游戏进程",first.Pid],["UMG 面板",first.PanelId],["Slate 点击",frames.length-1],["旧上下文已回收",report.Unloads.at(-1).Collected+" / "+report.Unloads.length],["哈希未变的文件",report.StableFiles]]){
@@ -57,7 +68,9 @@ for(const [label,value] of [["游戏进程",first.Pid],["UMG 面板",first.Panel
 for(const [i,title] of keys){const b=document.createElement("button");b.textContent=title;b.dataset.index=i;b.onclick=()=>show(i);el("actions").append(b)}
 for(const f of frames){
  const tr=document.createElement("tr");
- for(const value of [f.Step,names[f.Action],f.ModuleLabel.slice(-2),f.Signal,f.PercentLabel,f.CountLabel,+f.ScanEnabled?"可用":"禁用",f.Status]){
+ const values=[f.Step,names[f.Action],f.ModuleLabel.slice(-2),f.Signal,f.PercentLabel,f.CountLabel,+f.ScanEnabled?"可用":"禁用",f.Status];
+ if(hasActors)values.push(actorId(f),coordinates(f));
+ for(const value of values){
  const td=document.createElement("td");td.textContent=value;tr.append(td)}
  el("rows").append(tr)
 }
@@ -65,11 +78,16 @@ const range=el("step");range.max=frames.length-1;
 function show(i){
  const f=frames[i];range.value=i;el("preview").src=String(i).padStart(2,"0")+".png";
  el("status").textContent=(i+1)+" / "+frames.length+"　"+names[f.Action]+"　"+f.Headline+"　"+f.PercentLabel+"　"+f.Status;
+ if(hasActors){
+  const state=f.Action==="Boot"?"已创建":f.Action==="Reset"?"已重建":f.Action==="Scan"?"已移动":"对象和位置保持不变";
+  el("actor").textContent="ATargetPoint　"+actorId(f)+"　XYZ ("+coordinates(f)+") cm　"+state;
+ }
  for(const b of el("actions").children)b.classList.toggle("on",+b.dataset.index===i);
  for(const [j,tr] of Array.from(el("rows").children).entries())tr.classList.toggle("current",j===i);
  el("prev").disabled=i===0;el("next").disabled=i===frames.length-1;
 }
 el("facts").textContent="进程启动后 "+((Date.parse(report.CompileStartUtc)-Date.parse(report.StartedUtc))/1000).toFixed(2)+" 秒开始编译 V2。扫描、重置和换版按钮的对象 ID 保持为 "+[first.ScanId,first.ResetId,first.SwapId].join("、")+"。";
+if(hasActors)el("facts").textContent+="每个步骤都从 UE 场景读取一个目标点。四次换版保持同一对象，两次重置分别创建新对象。ID 与弱引用序号共同标识每个实例。";
 range.oninput=()=>show(+range.value);el("prev").onclick=()=>show(+range.value-1);el("next").onclick=()=>show(+range.value+1);show(15);
 </script>
 </html>

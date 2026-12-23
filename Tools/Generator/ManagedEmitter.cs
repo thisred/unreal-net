@@ -4,16 +4,18 @@ namespace Orbit.Generator;
 
 internal static class ManagedEmitter
 {
-    internal static string Generate(Surface model, string schema)
+    internal static string Generate(Surface model, Method[] actors, string schema)
     {
         var code = new StringBuilder("#nullable enable\nnamespace Orbit.Bindings;\n\npublic sealed class OrbitPanel\n{\n");
         code.AppendLine($"    public const ulong Schema = 0x{schema}UL;");
         code.AppendLine($"    internal const int FunctionCount = {model.Methods.Length};");
+        code.AppendLine("    public ActorWorld? World { get; }");
         foreach (var widget in model.Widgets)
         {
             code.AppendLine($"    public {widget.Type} {widget.Name} {{ get; }}");
         }
         code.AppendLine("\n    internal OrbitPanel(uint mount)\n    {");
+        code.AppendLine("        World = WidgetHandle.World;");
         for (int i = 0; i < model.Widgets.Length; i++)
         {
             var widget = model.Widgets[i];
@@ -57,6 +59,7 @@ internal static class ManagedEmitter
             }
             code.AppendLine("}");
         }
+        ActorEmitter.EmitManaged(code, actors);
         return code.ToString();
     }
 

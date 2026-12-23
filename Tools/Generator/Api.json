@@ -2,5 +2,10 @@
   "UWidget": ["GetIsEnabled", "SetIsEnabled", "GetRenderOpacity", "SetRenderOpacity"],
   "UButton": ["SetBackgroundColor", "SetColorAndOpacity"],
   "UTextBlock": ["GetText", "SetText", "SetColorAndOpacity", "SetAutoWrapText"],
-  "UProgressBar": ["GetPercent", "SetPercent", "SetFillColorAndOpacity"]
+  "UProgressBar": ["GetPercent", "SetPercent", "SetFillColorAndOpacity"],
+  "AActor": [
+    "K2_GetActorLocation", "K2_SetActorLocation", "GetActorScale3D", "SetActorScale3D",
+    "GetActorForwardVector", "SetActorEnableCollision", "GetActorEnableCollision", "SetActorHiddenInGame",
+    "GetOwner", "SetOwner", "GetDistanceTo"
+  ]
 }

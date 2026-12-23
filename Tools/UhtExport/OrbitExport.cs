@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using EpicGames.Core;
 using EpicGames.UHT.Tables;
@@ -15,7 +16,7 @@ public static class OrbitExport
 
     private static readonly string[] WidgetClasses = ["UButton", "UProgressBar", "UTextBlock"];
 
-    [UhtExporter(Name = "OrbitSurface", ModuleName = "Orbit", Description = "Export Orbit's Win64 UMG bindings")]
+    [UhtExporter(Name = "OrbitSurface", ModuleName = "Orbit", Description = "Export Orbit's UMG and actor bindings")]
     public static void Export(IUhtExportFactory factory)
     {
         UhtSession session = factory.Session;
@@ -36,6 +37,7 @@ public static class OrbitExport
             }
         }
 
+        methods.AddRange(ReadFunctions(FindClass(session, "Engine", "AActor"), FunctionType));
         var widgets = ReadWidgets(FindClass(session, "Orbit", "UOrbitPanel")).ToArray();
         if (widgets.Length == 0)
         {
@@ -63,12 +65,11 @@ public static class OrbitExport
             ?? throw new InvalidOperationException($"UHT did not find {module}.{name}.");
     }
 
-    private static IEnumerable<Method> ReadMethods(UhtClass widget)
+    private static IEnumerable<Method> ReadFunctions(UhtClass owner, Func<UhtProperty, string> typeName)
     {
         const EFunctionFlags required = EFunctionFlags.Public | EFunctionFlags.Native;
         const EFunctionFlags excluded = EFunctionFlags.Static | EFunctionFlags.EditorOnly | EFunctionFlags.Delegate;
-        var emitted = new HashSet<string>(StringComparer.Ordinal);
-        foreach (UhtFunction method in widget.Children.OfType<UhtFunction>())
+        foreach (UhtFunction method in owner.Children.OfType<UhtFunction>())
         {
             if (method.DefineScope != UhtDefineScope.None || !method.FunctionFlags.HasFlag(required) ||
                 (method.FunctionFlags & excluded) != 0 || method.Deprecated)
@@ -76,10 +77,36 @@ public static class OrbitExport
                 continue;
             }
 
-            string[] args = method.ParameterProperties.ToArray().Cast<UhtProperty>().Select(TypeName).ToArray();
-            string result = method.ReturnProperty is { } value ? TypeName(value) : "void";
-            emitted.Add(method.SourceName);
-            yield return new Method(widget.SourceName, method.SourceName, result, args);
+            string[] args = method.ParameterProperties.ToArray().Cast<UhtProperty>().Select(typeName).ToArray();
+            string result = method.ReturnProperty is { } value ? typeName(value) : "void";
+            yield return new Method(owner.SourceName, method.SourceName, result, args);
+        }
+    }
+
+    private static string FunctionType(UhtProperty property)
+    {
+        var text = new StringBuilder();
+        var flags = property.PropertyFlags;
+        // UHT marks returns as OutParm as well, even for values returned by copy.
+        if (flags.HasFlag(EPropertyFlags.ReturnParm))
+        {
+            return property.AppendText(text, UhtPropertyTextType.FunctionThunkRetVal).ToString();
+        }
+        if (flags.HasFlag(EPropertyFlags.OutParm) && !flags.HasFlag(EPropertyFlags.ConstParm))
+        {
+            text.Append(flags.HasFlag(EPropertyFlags.ReferenceParm) ? "ref " : "out ");
+        }
+        property.AppendFullDecl(text, UhtPropertyTextType.ClassFunctionArgOrRetVal, skipParameterName: true);
+        return text.ToString().TrimEnd();
+    }
+
+    private static IEnumerable<Method> ReadMethods(UhtClass widget)
+    {
+        var emitted = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Method method in ReadFunctions(widget, TypeName))
+        {
+            emitted.Add(method.Name);
+            yield return method;
         }
 
         // UHT resolves native accessors such as UProgressBar::GetPercent even without UFUNCTION.

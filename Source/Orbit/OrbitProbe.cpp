@@ -3,6 +3,9 @@
 #include "Components/Button.h"
 #include "Components/ProgressBar.h"
 #include "Components/TextBlock.h"
+#include "Engine/TargetPoint.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
@@ -10,6 +13,8 @@
 #include "Layout/WidgetPath.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "OrbitBridge.h"
+#include "UObject/UObjectArray.h"
 #include "UnrealClient.h"
 #include "Widgets/SWindow.h"
 
@@ -53,6 +58,35 @@ FString QuoteText(const UTextBlock* Label)
     Value.ReplaceInline(TEXT("\n"), TEXT(" "));
     return FString::Printf(TEXT("\"%s\""), *Value);
 }
+
+TArray<ATargetPoint*> FindManagedTargets(UWorld* World)
+{
+    TArray<ATargetPoint*> Targets;
+    if (World)
+    {
+        const FName ManagedTag(TEXT("Orbit.Managed"));
+        for (TActorIterator<ATargetPoint> It(World); It; ++It)
+        {
+            if (It->ActorHasTag(ManagedTag) && !It->IsActorBeingDestroyed())
+            {
+                Targets.Add(*It);
+            }
+        }
+    }
+    return Targets;
+}
+
+FString ReadActorFields(UWorld* World)
+{
+    const auto Targets = FindManagedTargets(World);
+    ATargetPoint* Target = Targets.Num() == 1 ? Targets[0] : nullptr;
+    const uint32 Id = Target ? Target->GetUniqueID() : 0;
+    // UE can reuse an object's index after GC. The weak object serial distinguishes its next occupant.
+    const int32 Serial = Target ? GUObjectArray.GetSerialNumber(static_cast<int32>(Id)) : 0;
+    const FVector Position = Target ? Target->GetActorLocation() : FVector::ZeroVector;
+    return FString::Printf(TEXT(",%d,%u,%d,%.9f,%.9f,%.9f"), Targets.Num(), Id, Serial, Position.X, Position.Y,
+                           Position.Z);
+}
 } // namespace
 
 void UOrbitPanel::RunProbe()
@@ -68,11 +102,25 @@ void UOrbitPanel::RunProbe()
         }
         if (Index == 24)
         {
+            const bool bMounted = MountId && FindManagedTargets(GetWorld()).Num() == 1;
+            FOrbitBridge::Unmount(MountId);
+            MountId = 0;
+            if (bMounted && FindManagedTargets(GetWorld()).IsEmpty())
+            {
+                FFileHelper::SaveStringToFile(TEXT("empty"), *(ProbeDir / TEXT("unmounted.txt")),
+                                              FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+            }
             ProbeDir.Reset();
             FPlatformMisc::RequestExit(false);
             return;
         }
 
+        if (Index == 23)
+        {
+            const auto Targets = FindManagedTargets(GetWorld());
+            if (Targets.Num() != 1 || !Targets[0]->Destroy())
+                LastResult = -102;
+        }
         UButton* Target = Scan.Get();
         if (Index == 10 || Index == 23)
         {
@@ -91,13 +139,14 @@ void UOrbitPanel::RunProbe()
         return;
     }
 
-    const FString Record = FString::Printf(
+    FString Record = FString::Printf(
         TEXT("%u,%u,%u,%u,%u,%u,%u,%u,%d,%.6f,%d,%s,%s,%s,%s,%s,%s,%s,%s,%s"), FPlatformProcess::GetCurrentProcessId(),
         GetUniqueID(), Scan->GetUniqueID(), Reset->GetUniqueID(), Swap->GetUniqueID(), Signal->GetUniqueID(),
         PercentLabel->GetUniqueID(), CountLabel->GetUniqueID(), LastResult, static_cast<double>(Signal->GetPercent()),
         Scan->GetIsEnabled() ? 1 : 0, *QuoteText(PercentLabel.Get()), *QuoteText(CountLabel.Get()),
         *QuoteText(Headline.Get()), *QuoteText(Status.Get()), *QuoteText(Sector.Get()), *QuoteText(ScanLabel.Get()),
         *QuoteText(ResetLabel.Get()), *QuoteText(ModuleLabel.Get()), *QuoteText(SwapLabel.Get()));
+    Record += ReadActorFields(GetWorld());
     FScreenshotRequest::RequestScreenshot(Stem + TEXT(".png"), true, false);
     FFileHelper::SaveStringToFile(Record, *(Stem + TEXT(".csv")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
     ++ProbeStep;

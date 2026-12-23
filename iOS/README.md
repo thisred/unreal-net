@@ -5,12 +5,12 @@
 | UIKit 模拟器应用 | ARM64 iPhone 15 Pro、iOS 17.5、CoreCLR 11.0.1，分别加载运行后构建的 V2 和 Win64 包的同一份 V2 DLL |
 | UIKit 真机应用 | 使用 iPhoneOS 27.3 SDK 编译、链接和检查 arm64 产物，最低系统 17.0。未签名，未安装到 iPhone |
 | UE 5.7.4 iOS | 已接入插件、运行时资源和打包脚本。原生源码通过独立编译与部分链接。尚未在 Mac 用 UE 构建、烘焙或运行 UMG |
-| Win64 Shipping | 原有真实 UMG、Slate 事件和热更流程已回归 |
+| Win64 Shipping | 真实 UMG、Slate 事件和热更流程已回归。验证了 Actor 的创建、移动、跨版本复用与销毁 |
 
 ## 复用的部分
 
 - UE 和验证程序都由原生程序作为进程入口。[OrbitAppleRuntime.mm](../Plugins/OrbitBridge/Source/OrbitBridge/Private/IOS/OrbitAppleRuntime.mm) 在进程内启动 CoreCLR 一次，解析框架 R2R 映像并取得 [Entry.Dispatch](../Managed/Host/Entry.cs) 的函数指针。没有启动第二个进程。主包内的 .NET 基础库使用运行时包的 R2R 映像，外部业务 DLL 为纯 IL。运行时包不包含在源码压缩包里。
-- [生成器](../Tools/Generator/NativeEmitter.cs) 根据同一份 UHT 数据生成 UE 函数表、[验证程序的表](Probe/OrbitTable.inc) 和 C# 代理。两端都检查接口指纹和函数数量。iOS 验证程序使用 [UIKit 适配器](Probe/Controls.mm)，13 个控件和 13 个调用槽位与 UE 相同，测试只转发按钮点击。原生控件、触摸命中和绘制在两个程序中有差异。
+- [生成器](../Tools/Generator/NativeEmitter.cs) 根据同一份 UHT 数据生成 UE 函数表、[验证程序的表](Probe/OrbitTable.inc) 和 C# 代理。两端都检查接口指纹和函数数量。UE 和 [UIKit 适配器](Probe/Controls.mm) 共享 13 个控件和 13 个控件调用槽位。UE 额外提供 11 个 Actor 方法和 3 个生命周期入口。UIKit 中 `view.World` 为 `null`，扫描只更新界面，模拟器测试不覆盖 Actor。原生控件、触摸命中和绘制在两个程序中有差异。
 - [ScanScreen.cs](../Managed/Game/ScanScreen.cs) 无平台分支。共享状态保存在宿主中，[GameModule.cs](../Managed/Host/GameModule.cs) 把两个同名程序集装进各自的可回收 AssemblyLoadContext。每次替换整个业务 DLL。旧模块释放、拒绝坏补丁、事件解绑和同步读回均复用同一套逻辑。
 
 ## 在 Apple Silicon Mac 上复验
@@ -61,7 +61,7 @@ bash iOS/build-probe.sh ios-arm64
 
 ## 用 UE 构建
 
-本轮在 Windows 安装了 UE 5.7.4 的 iOS 目标平台。独立编译使用该组件的真机头文件、项目已有的 Win64 UHT 生成文件，以及按 iOS 平台调整过的编译参数。在 Mac 直接用 clang 编译 14 个翻译单元后，使用 ld -r 与 UMG、Slate、SlateCore、Core、CoreUObject、Engine、InputCore 和 ApplicationCore 的 iOS Shipping 目标文件部分链接。项目引用的 46 个 UWidget、UButton、UTextBlock、UProgressBar 相关符号均已解析。完整引擎的其他依赖尚未链接。这项检查不能覆盖 UnrealBuildTool 生成的工程、资源烘焙、签名和启动。
+本轮在 Windows 安装了 UE 5.7.4 的 iOS 目标平台。独立编译使用该组件的真机头文件、项目已有的 Win64 UHT 生成文件，以及按 iOS 平台调整过的编译参数。在 Mac 直接用 clang 编译包含 OrbitActors.cpp 在内的 15 个翻译单元后，使用 ld -r 与 UMG、Slate、SlateCore、Core、CoreUObject、Engine、InputCore 和 ApplicationCore 的 iOS Shipping 目标文件部分链接。检查的 46 个 UWidget、UButton、UTextBlock、UProgressBar 相关符号均已解析。完整引擎的其他依赖尚未链接。这项检查不能覆盖 UnrealBuildTool 生成的工程、资源烘焙、签名和启动。
 
 1. 在 Mac 的 [Epic Games Launcher](https://dev.epicgames.com/documentation/en-us/unreal-engine/install-unreal-engine?application_version=5.7) 安装 UE 5.7.4，安装选项勾选 iOS。只在 Windows 补装该组件无法代替 Mac 版 UnrealEditor 的本地烘焙。
 2. 查看 Engine/Config/Apple/Apple_SDK.json。本次 UE 5.7.4 安装声明的 Xcode 上限为 26.9.0。可从 [Apple 开发者下载页](https://developer.apple.com/download/all/?q=Xcode) 并行安装兼容的 Xcode 26.x，完成首次启动并装好匹配的 Metal 工具链。保留默认的 Xcode 27.3。下面的示例路径要换成实际安装目录。
