@@ -67,6 +67,9 @@ struct ORBITBRIDGE_API FOrbitBlueprintFunction
     FOrbitBlueprintEnum ResultEnum;
 
     UPROPERTY()
+    TObjectPtr<UScriptStruct> ResultStructure;
+
+    UPROPERTY()
     bool bDelegate = false;
 
     UPROPERTY()

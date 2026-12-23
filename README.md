@@ -46,7 +46,7 @@ public partial int StackCount { get; set; }
 | 改动 | 所需操作 |
 |---|---|
 | 方法体 | PIE 里点「热更新 C#」 |
-| 新增简单 `[UClass]` Actor，增删或改变反射属性 | 停止 PIE，点「编译 C#」。数值、布尔支持只读配置和实时读写。字符串、向量、整数数组、对象引用、字节枚举和自定义结构体支持实时读写 |
+| 新增简单 `[UClass]` Actor，增删或改变反射属性 | 停止 PIE，点「编译 C#」。数值、布尔支持只读配置和实时读写。字符串、向量、整数数组、对象引用、字节枚举、自定义结构体及其数组支持实时读写 |
 | 已经由原生头生成的简单 Actor | 若当前关卡没有放置该原生类实例，可以用「编译 C#」更新，`SpawnActor<T>` 在 PIE 中优先使用动态类 |
 | 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor 上可使用 0 到 16 个参数，包括对象引用、字节枚举和整数数组，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
 | 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
@@ -107,7 +107,31 @@ public int AddItem()
 }
 ```
 
-结构体和数组读出的是副本，修改后要整体赋回。结构体支持 `int`、`float`、`bool`、`string`、`FVector`、`int[]`，字符串和数组用非空引用类型声明，写入 `default` 时这两类成员会读回空串和空数组。单个结构体编码后最多 65,536 字节。暂未支持嵌套结构、对象或枚举成员，以及自定义结构体作为函数参数或返回值。
+结构体和数组读出的是副本，修改后要整体赋回。结构体成员支持 `int`、`float`、`bool`、`string`、`FVector`、`int[]`。字符串和数组用非空引用类型声明，结构体写入 `default` 时这两类成员会读回空串和空数组。暂未支持嵌套结构、对象或枚举成员。
+
+### 让蓝图交换两组道具
+
+把以下代码加入同一个 Actor。蓝图可以通过 `Backpack` 编辑道具列表，用 `SwapItems` 交换一组物品并取得交换前的内容。
+
+```csharp
+[UProperty(BlueprintReadWrite = true)]
+public partial FItemStack[] Backpack { get; set; }
+
+[UFunction]
+public FItemStack[] SwapItems(FItemStack[] incoming, ref FItemStack equipped, out FItemStack previous)
+{
+    previous = equipped;
+    if (incoming.Length > 0)
+    {
+        equipped = incoming[0];
+    }
+    var old = Backpack;
+    Backpack = incoming;
+    return old;
+}
+```
+
+`FItemStack` 和 `FItemStack[]` 都可以作为普通函数、蓝图原生事件和蓝图实现事件的输入、返回值、`ref` 和 `out`。蓝图里的 `ref` 需要连接可写变量，`out` 是独立输出引脚。数组对应 `TArray<FItemStack>`，清空请赋 `[]`，不要传 `null`。单个结构体或整个结构体数组编码后最多 65,536 字节，包含数组长度和每项的长度。
 
 创建派生蓝图时，将生成的 `Content/UnrealNet/Generated/Structs/UE_FItemStack.uasset` 一起提交。已经持久化的结构体如需改变成员，请使用新的结构体名并迁移数据。
 
@@ -217,6 +241,7 @@ public void AnnounceLoot()
 | `UObject?` | Object 引用，可传空。沿用 UE 弱引用和世界校验，已知类型保留具体代理，其他对象可使用 `GetName()`、`IsValid()`。跨帧使用前检查有效性 |
 | `[UEnum]` 字节枚举 | [编辑器](Tools/Editor/UnrealNetEditor/Private/UnrealNetEnums.cpp) 生成独立的蓝图枚举。UE 重载时使用连续序号，绑定把蓝图的 0、1、2 映射回 C# 的 0、7、42。蓝图应按枚举成员分支，避免直接把序号当成业务数值 |
 | `int[]` | UE 的 `TArray<int32>`，允许空数组，最多 65,536 项，不能传 null。普通参数按值复制，`ref/out` 显式写回 |
+| `FItemStack`、`FItemStack[]` | 蓝图结构体引脚及对应的数组引脚。使用[生成的结构体类型](#在编辑器里新增自定义-ustruct-属性)校验各个参数和返回值，结构体数组以整组为单位写回 |
 
 普通函数、原生事件和蓝图实现事件都能使用这些类型。动态多播委托用 `public partial void`，不支持 `ref/out`。已发布的枚举定义和委托签名受保护，需要调整时请新增类型或入口并迁移连线。
 
@@ -233,6 +258,8 @@ public void AnnounceLoot()
 | `LootSignal` → `CaptureSignal` | [子蓝图](Tools/Editor/UnrealNetEditor/Private/UnrealNetSignalTest.cpp) 在 BeginPlay 绑定一次，累计收到 1 → 2 → 3 次回调，`SignalValue` 为 1042 → 2042 → 1042，未绑定的父实例始终为 0 |
 | [`FItemStack` 和 `Reward`](Tools/Editor/UnrealNetEditor/Private/UnrealNetPropertyTest.cpp) | 父子默认值 0 和 5，地图覆盖值 11 和 37。重开地图后在 PIE 和 Shipping 依次读取 `Reward.Count`，父实例为 12 → 14 → 15，子实例为 38 → 40 → 41 |
 | `PickupSource`、`PickupAsset` 和 `PickupTier` | 两个对象属性从自身和关卡切换为空引用，再恢复。枚举原始值依次为 7 → 42 → 7。同步校验中文字符串、向量和整数数组 |
+| `InspectStack`、`ExchangeStack`、`ExchangeStacks` | 由 UE 反射调用 C# 方法，再由 C# 调蓝图原生事件。检查结构体和数组的输入、返回和 `ref/out` 写回，包含清空数组。父子实例的 `Backpack` 长度均为 3 → 2 → 3 |
+| `OnStacks` → `CaptureStacks` | 子蓝图把两种引脚的数据转交给 C#。接收端核对每个成员后记录 138 → 240 → 141，父实例始终为 0 |
 
 ### 单独验证 Win64 Shipping
 
@@ -476,6 +503,7 @@ public partial void LootChanged(int total);
 | `UObject?` | `TObjectPtr<UObject>` | 可读写通过当前世界校验的对象代理和空引用。C# 代理不持有 UE 强引用 |
 | 标记 `[UEnum]` 的枚举 | `UENUM(BlueprintType)` | 公开、E 开头、底层为 `byte`，必须含零值，拒绝别名和 255 |
 | 标记 `[UStruct]` 的结构体 | `USTRUCT(BlueprintType)` 或蓝图结构体 | 按值读写，修改副本后赋回属性 |
+| 自定义结构体数组，如 `FItemStack[]` | `TArray<FItemStack>` | 支持空数组。每个元素独立复制，整个数组通过校验后写回 |
 
 以上属性使用无参的 `[UProperty(BlueprintReadWrite = true)]`。独立的字符串属性最多 65,536 个 UTF-16 代码单元，整数数组最多 65,536 项。枚举成员名和数值、结构体成员名和类型都参与接口校验。修改反射结构或委托签名后要重新打包。具体材质等子类可通过 `UObject?` 属性传递，暂不支持在属性上声明具体代理子类。
 
@@ -498,7 +526,7 @@ string display = ResolveLoot("宝箱📦", new FVector(2.25, 3.5, 5.125), source
 | C# → 蓝图 | `DecorateLoot` 是 `BlueprintImplementableEvent`。装甲蓝图拼接总数，未覆盖时 C# 使用原标签 |
 | C# → UE 监听者 | `LootResolved` 广播最终字符串、数量和整数数组。实包用动态委托接收并逐项对照 |
 
-函数签名支持 `int`、`float`、`bool`、`string`、`FVector`、`int[]`、`AActor?`、`UObject?` 和标记了 `[UEnum]` 的字节枚举。函数可用其中一种作为返回值或返回 `void`。字符串和数组须非空引用。使用公开的 `partial` 类，普通函数保留方法体，事件和委托写成 `public partial` 声明。暂不支持重载、可选参数、泛型函数和 `in`。
+函数签名支持 `int`、`float`、`bool`、`string`、`FVector`、`int[]`、`AActor?`、`UObject?`、标记了 `[UEnum]` 的字节枚举，以及标记了 `[UStruct]` 的结构体及其数组。函数可用其中一种作为返回值或返回 `void`。字符串和数组须非空引用。使用公开的 `partial` 类，普通函数保留方法体，事件和委托写成 `public partial` 声明。暂不支持重载、可选参数、泛型函数和 `in`。
 
 原有零参数或单个 `int` 且返回 `int` 或 `void` 的签名继续直接调用。复杂签名由 [Roslyn 生成器](Tools/BehaviorGenerator/BehaviorGenerator.Calls.cs) 和 [UE 导出器](Tools/ScriptExport/FunctionEmitter.cs) 生成两端代码。每次同步调用都有自己的参数存储，输入按值复制，所有输出转换成功后才一起写回。这个保证仅限本次调用的返回值和引用参数，已经触发的事件或世界状态变化不会自动撤回。改变参数名、类型、方向或返回类型都需要重新生成并打包。
 

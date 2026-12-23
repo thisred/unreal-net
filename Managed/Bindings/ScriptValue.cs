@@ -166,22 +166,47 @@ public readonly unsafe struct ScriptValue
         WriteBuffer(ScriptValueKind.Object, &key, 1);
     }
 
-    internal byte[] ReadStruct()
+    public T ReadStruct<T, TCodec>() where T : struct where TCodec : IScriptStructCodec<T>
     {
-        int length = ReadBuffer(ScriptValueKind.Struct, null, 0);
+        return ScriptStructReader.Decode<T, TCodec>(ReadStruct());
+    }
+
+    public void WriteStruct<T, TCodec>(T value) where T : struct where TCodec : IScriptStructCodec<T>
+    {
+        var writer = new ScriptStructWriter();
+        TCodec.Write(writer, value);
+        WriteStruct(writer.Bytes);
+    }
+
+    public T[] ReadStructArray<T, TCodec>() where T : struct where TCodec : IScriptStructCodec<T>
+    {
+        return ScriptStructReader.DecodeArray<T, TCodec>(ReadStruct(ScriptValueKind.StructArray));
+    }
+
+    public void WriteStructArray<T, TCodec>(T[] value) where T : struct where TCodec : IScriptStructCodec<T>
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        var writer = new ScriptStructWriter();
+        writer.WriteArray<T, TCodec>(value);
+        WriteStruct(writer.Bytes, ScriptValueKind.StructArray);
+    }
+
+    internal byte[] ReadStruct(ScriptValueKind kind = ScriptValueKind.Struct)
+    {
+        int length = ReadBuffer(kind, null, 0);
         var bytes = new byte[length];
         fixed (byte* data = bytes)
         {
-            ReadExact(ScriptValueKind.Struct, data, length);
+            ReadExact(kind, data, length);
         }
         return bytes;
     }
 
-    internal void WriteStruct(ReadOnlySpan<byte> bytes)
+    internal void WriteStruct(ReadOnlySpan<byte> bytes, ScriptValueKind kind = ScriptValueKind.Struct)
     {
         fixed (byte* data = bytes)
         {
-            WriteBuffer(ScriptValueKind.Struct, data, bytes.Length);
+            WriteBuffer(kind, data, bytes.Length);
         }
     }
 

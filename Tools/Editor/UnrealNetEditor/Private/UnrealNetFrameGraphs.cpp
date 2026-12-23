@@ -11,6 +11,7 @@
 #include "OrbitManagedActor.h"
 #include "UnrealNetClassSpec.h"
 #include "UnrealNetEnums.h"
+#include "UnrealNetStructs.h"
 
 namespace UnrealNetFrames
 {
@@ -24,13 +25,21 @@ struct FFrameType
     const TCHAR* Name;
     const TCHAR* Suffix;
     FName Category;
+    bool bUserStruct = false;
 
     FEdGraphPinType PinType(const FString& TypeName, bool bRef = false) const
     {
         FEdGraphPinType Pin;
         Pin.PinCategory = Category;
         Pin.bIsReference = bRef;
-        if (Category == K2::PC_Real)
+        if (bUserStruct)
+        {
+            const FString Element = UnrealNetStructs::ElementName(TypeName);
+            Pin.PinSubCategoryObject = UnrealNetStructs::Find(Element);
+            if (Element != TypeName)
+                Pin.ContainerType = EPinContainerType::Array;
+        }
+        else if (Category == K2::PC_Real)
             Pin.PinSubCategory = K2::PC_Float;
         else if (Category == K2::PC_Object)
             Pin.PinSubCategoryObject = TypeName == TEXT("AActor*") ? AActor::StaticClass() : UObject::StaticClass();
@@ -56,6 +65,9 @@ const FFrameType* FindType(const FString& Name)
     for (const FFrameType& Type : Types)
         if (Name == Type.Name)
             return &Type;
+    static const FFrameType StructType{TEXT(""), TEXT("Struct"), K2::PC_Struct, true};
+    if (UnrealNetStructs::Find(UnrealNetStructs::ElementName(Name)))
+        return &StructType;
     static const FFrameType EnumType{TEXT(""), TEXT("Enum"), K2::PC_Byte};
     return UnrealNetEnums::Find(Name) ? &EnumType : nullptr;
 }
@@ -143,7 +155,8 @@ bool AddOutput(UEdGraph& Graph, UK2Node_CallFunction* Dispatch, UK2Node_Function
         return true;
     }
     auto* Read = AccessPacket(Graph, Dispatch, *Type, Index, false, Result->NodePosX - 368, 224 + 176 * Row);
-    return Read && Connect(Read, K2::PN_ReturnValue, Result, Name);
+    // A custom thunk exposes its wildcard result as an out pin, resolved from this typed return node.
+    return Read && Connect(Read, Type->bUserStruct ? FName(TEXT("Value")) : K2::PN_ReturnValue, Result, Name);
 }
 } // namespace
 

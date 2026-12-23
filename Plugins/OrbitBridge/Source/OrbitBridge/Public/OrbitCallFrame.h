@@ -21,6 +21,32 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     bool Put(int32 Index, float Value);
     bool Put(int32 Index, bool Value);
 
+    bool PutStruct(int32 Index, UScriptStruct* Type, bool bArray, const void* Source);
+    bool GetStruct(int32 Index, UScriptStruct* Type, bool bArray, void* Target) const;
+    bool PutPayload(int32 Index, UScriptStruct* Type, bool bArray, const TArray<uint8>& Bytes);
+    bool GetPayload(int32 Index, UScriptStruct* Type, bool bArray, TArray<uint8>& Bytes) const;
+
+    template <typename T>
+        requires requires { T::StaticStruct(); }
+    bool Put(int32 Index, const T& Value)
+    {
+        return PutStruct(Index, T::StaticStruct(), false, &Value);
+    }
+
+    template <typename T>
+        requires requires { T::StaticStruct(); }
+    bool Put(int32 Index, const TArray<T>& Value)
+    {
+        return PutStruct(Index, T::StaticStruct(), true, &Value);
+    }
+
+    template <typename T>
+        requires requires { T::StaticStruct(); }
+    bool Get(int32 Index, TArray<T>& Value) const
+    {
+        return GetStruct(Index, T::StaticStruct(), true, &Value);
+    }
+
     template <typename T>
         requires std::is_enum_v<T>
     bool Put(int32 Index, T Value)
@@ -34,13 +60,18 @@ struct ORBITBRIDGE_API FOrbitCallFrame
 
     template <typename T> bool Get(int32 Index, T& Out) const
     {
-        if constexpr (std::is_enum_v<T>)
+        if constexpr (requires { T::StaticStruct(); })
+        {
+            return GetStruct(Index, T::StaticStruct(), false, &Out);
+        }
+        else if constexpr (std::is_enum_v<T>)
         {
             static_assert(std::is_same_v<std::underlying_type_t<T>, uint8>);
             uint8 Byte;
             if (!GetEnum(Index, StaticEnum<T>(), Byte))
                 return false;
             Out = static_cast<T>(Byte);
+            return true;
         }
         else
         {
@@ -48,8 +79,8 @@ struct ORBITBRIDGE_API FOrbitCallFrame
             if (!Value)
                 return false;
             Out = *Value;
+            return true;
         }
-        return true;
     }
 
     int32 Transfer(int32 Index, int32 Kind, void* Data, int32 Count, bool bWrite);
@@ -76,9 +107,18 @@ struct ORBITBRIDGE_API FOrbitCallFrame
         uint64 Key;
     };
 
-    // Variant indices are the managed argument kinds. Actor and object keys use separate registries.
+    struct FStructValue
+    {
+        UScriptStruct* Type;
+        bool bArray;
+        TArray<uint8> Bytes;
+    };
+
+    const FStructValue* FindStruct(int32 Index, UScriptStruct* Type, bool bArray) const;
+
+    // Kinds 10 and 11 share the last slot variant. Earlier indices match ScriptValueKind.
     using FValue = TVariant<FEmptyVariantState, FString, FVector, TArray<int32>, uint64, FEnumValue, int32, float, bool,
-                            FObjectValue>;
+                            FObjectValue, FStructValue>;
     FValue Slots[17];
     int32 Error = 0;
 

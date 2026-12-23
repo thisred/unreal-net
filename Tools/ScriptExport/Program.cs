@@ -343,9 +343,14 @@ internal static class Program
             foreach (int index in bufferSlots)
             {
                 var field = surface.Properties[index];
-                string transfer = field.Structure == null ? $"Transfer(this->{field.Name}" :
-                    $"TransferStruct({field.NativeType}::StaticStruct(), &this->{field.Name}";
-                code.AppendLine($"        case {index}: return FOrbitScriptBuffer::{transfer}, Kind, Data, Count, bWrite);");
+                string method = "Transfer";
+                string argument = $"this->{field.Name}";
+                if (field.Structure is { } structure)
+                {
+                    method = field.Property.PropertyType.IsArray ? "TransferStructArray" : "TransferStruct";
+                    argument = $"{structure.Type.Name}::StaticStruct(), &{argument}";
+                }
+                code.AppendLine($"        case {index}: return FOrbitScriptBuffer::{method}({argument}, Kind, Data, Count, bWrite);");
             }
             code.AppendLine("        default: return -2;");
             code.AppendLine("        }");

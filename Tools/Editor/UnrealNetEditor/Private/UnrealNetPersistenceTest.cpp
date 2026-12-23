@@ -375,6 +375,7 @@ class FCheckPersistence final : public IAutomationLatentCommand
     {
         ActivationCount++;
         PropertyResult = CheckProperties();
+        StackResult = CheckStacks();
         ScoreTimesTwo = (int)(2 * ScaleScore(2.5f, true));
         OnLabel("拾取✓", new FVector(11, 22, 33), true);
         ExchangeResult = CheckExchange();
@@ -407,7 +408,8 @@ class FCheckPersistence final : public IAutomationLatentCommand
         FString Error;
         if (!Pair.ResolveTypes() || !UnrealNetFunctionTest::AddOverrides(Pair.Parent, Pair.Child, Error) ||
             !UnrealNetFrameTest::AddOverrides(Pair.Parent, Pair.Child, Error) ||
-            !UnrealNetSignalTest::AddBindings(Pair.Parent, Pair.Child, Error))
+            !UnrealNetSignalTest::AddBindings(Pair.Parent, Pair.Child, Error) ||
+            !UnrealNetPropertyTest::AddStackEvent(Pair.Parent, Pair.Child, Error))
             return Fail(TEXT("Could not add Blueprint overrides: ") + Error);
         FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Pair.Child);
         FKismetEditorUtilities::CompileBlueprint(Pair.Child, EBlueprintCompileOptions::SkipSave);
@@ -554,6 +556,17 @@ class FCheckPersistence final : public IAutomationLatentCommand
         Test.AddInfo(FString::Printf(TEXT("Properties V%d Reward=%d/%d."), Revision,
                                      ReadInt(Pair.BaseActor, TEXT("PropertyResult")),
                                      ReadInt(Pair.DerivedActor, TEXT("PropertyResult"))));
+        const int32 BaseStacks = ReadInt(Pair.BaseActor, TEXT("StackResult"));
+        const int32 ChildStacks = ReadInt(Pair.DerivedActor, TEXT("StackResult"));
+        const int32 Observed = ReadInt(Pair.DerivedActor, TEXT("StackObserved"));
+        const FString StackSummary =
+            FString::Printf(TEXT("Stacks V%d Result=%d/%d Observed=%d."), Revision, BaseStacks, ChildStacks, Observed);
+        if (BaseStacks != 1000 * Revision + ReadInt(Pair.BaseActor, TEXT("PropertyResult")) ||
+            ChildStacks != 1000 * Revision + ReadInt(Pair.DerivedActor, TEXT("PropertyResult")) ||
+            ReadInt(Pair.BaseActor, TEXT("StackObserved")) != 0 ||
+            Observed != 100 * Revision + ReadInt(Pair.DerivedActor, TEXT("PropertyResult")))
+            return Fail(StackSummary);
+        Test.AddInfo(StackSummary);
         Test.AddInfo(FString::Printf(TEXT("UFunction V%d Grant=%d/%d LastReward=%d. Event and parent call passed."),
                                      Revision, BaseGrant, ChildGrant, Recorded));
         if (Stage == EStage::BeginPlay)

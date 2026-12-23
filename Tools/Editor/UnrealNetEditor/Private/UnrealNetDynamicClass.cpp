@@ -4,6 +4,7 @@
 #include "UnrealNetFrameGraphs.h"
 #include "UnrealNetStructs.h"
 #include "Misc/TVariant.h"
+#include "StructUtils/InstancedStruct.h"
 #include "UObject/StructOnScope.h"
 
 #include "EdGraphSchema_K2.h"
@@ -34,20 +35,12 @@ FBPVariableDescription DescribeVariable(const FUnrealNetFieldSpec& Field, const 
     {
         Variable.PropertyFlags |= CPF_BlueprintReadOnly;
     }
-    if (UScriptStruct* Struct = UnrealNetStructs::Find(Field.Kind))
-    {
-        Variable.VarType.PinCategory = UEdGraphSchema_K2::PC_Struct;
-        Variable.VarType.PinSubCategoryObject = Struct;
-    }
-    else
-    {
-        FString Type = Field.Kind;
-        if (Type == TEXT("TObjectPtr<AActor>"))
-            Type = TEXT("AActor*");
-        else if (Type == TEXT("TObjectPtr<UObject>"))
-            Type = TEXT("UObject*");
-        UnrealNetFrames::PinType(Type, false, Variable.VarType);
-    }
+    FString Type = Field.Kind;
+    if (Type == TEXT("TObjectPtr<AActor>"))
+        Type = TEXT("AActor*");
+    else if (Type == TEXT("TObjectPtr<UObject>"))
+        Type = TEXT("UObject*");
+    UnrealNetFrames::PinType(Type, false, Variable.VarType);
     Variable.VarGuid = Previous && Previous->VarType == Variable.VarType ? Previous->VarGuid : FGuid::NewGuid();
     if (IsScalar(Field.Kind))
         Variable.DefaultValue = Field.DefaultValue;
@@ -64,7 +57,13 @@ bool MatchesKind(const FProperty* Property, const FString& Kind)
     if (const auto* Byte = CastField<FByteProperty>(Property))
         return Byte->Enum && Byte->Enum == UnrealNetEnums::Find(Kind);
     if (const auto* Array = CastField<FArrayProperty>(Property))
-        return Kind == TEXT("TArray<int32>") && Array->Inner->IsA<FIntProperty>();
+    {
+        if (Kind == TEXT("TArray<int32>"))
+            return Array->Inner && Array->Inner->IsA<FIntProperty>();
+        const auto* Item = CastField<FStructProperty>(Array->Inner);
+        const FString Element = UnrealNetStructs::ElementName(Kind);
+        return Item && Item->Struct && Element != Kind && Item->Struct == UnrealNetStructs::Find(Element);
+    }
     if (const auto* Object = CastField<FObjectProperty>(Property))
         return (Kind == TEXT("TObjectPtr<AActor>") && Object->PropertyClass == AActor::StaticClass()) ||
                (Kind == TEXT("TObjectPtr<UObject>") && Object->PropertyClass == UObject::StaticClass());
@@ -78,7 +77,8 @@ bool MatchesKind(const FProperty* Property, const FString& Kind)
 struct FStoredField
 {
     FName Kind;
-    TVariant<uint32, FString, TArray<int32>, FSoftObjectPath, TSharedPtr<FStructOnScope>> Value;
+    TVariant<uint32, FString, TArray<int32>, FSoftObjectPath, TSharedPtr<FStructOnScope>, TArray<FInstancedStruct>>
+        Value;
 
     void Capture(const FProperty* Field, UObject* Object)
     {
@@ -90,8 +90,21 @@ struct FStoredField
         }
         else if (const auto* Reference = CastField<FObjectProperty>(Field))
             Value.Set<FSoftObjectPath>(FSoftObjectPath(Reference->GetObjectPropertyValue_InContainer(Object)));
-        else if (Field->IsA<FArrayProperty>())
-            Value.Set<TArray<int32>>(*Field->ContainerPtrToValuePtr<TArray<int32>>(Object));
+        else if (const auto* Array = CastField<FArrayProperty>(Field))
+        {
+            if (const auto* Item = CastField<FStructProperty>(Array->Inner))
+            {
+                // Reinstancing destroys the old FArrayProperty. Own each element, including nested strings and arrays.
+                FScriptArrayHelper Source(Array, Array->ContainerPtrToValuePtr<void>(Object));
+                TArray<FInstancedStruct> Copies;
+                Copies.Reserve(Source.Num());
+                for (int32 Index = 0; Index < Source.Num(); ++Index)
+                    Copies.AddDefaulted_GetRef().InitializeAs(Item->Struct.Get(), Source.GetRawPtr(Index));
+                Value.Set<TArray<FInstancedStruct>>(MoveTemp(Copies));
+            }
+            else
+                Value.Set<TArray<int32>>(*Field->ContainerPtrToValuePtr<TArray<int32>>(Object));
+        }
         else if (Field->IsA<FStrProperty>())
             Value.Set<FString>(*Field->ContainerPtrToValuePtr<FString>(Object));
         else if (const auto* Bool = CastField<FBoolProperty>(Field))
@@ -120,8 +133,22 @@ struct FStoredField
                 return false;
             Reference->SetObjectPropertyValue_InContainer(Object, Target);
         }
-        else if (Field->IsA<FArrayProperty>())
-            *Field->ContainerPtrToValuePtr<TArray<int32>>(Object) = Value.Get<TArray<int32>>();
+        else if (const auto* Array = CastField<FArrayProperty>(Field))
+        {
+            if (const auto* Item = CastField<FStructProperty>(Array->Inner))
+            {
+                const auto& Copies = Value.Get<TArray<FInstancedStruct>>();
+                for (const auto& Copy : Copies)
+                    if (Copy.GetScriptStruct() != Item->Struct)
+                        return false;
+                FScriptArrayHelper Target(Array, Array->ContainerPtrToValuePtr<void>(Object));
+                Target.Resize(Copies.Num());
+                for (int32 Index = 0; Index < Copies.Num(); ++Index)
+                    Item->Struct->CopyScriptStruct(Target.GetRawPtr(Index), Copies[Index].GetMemory());
+            }
+            else
+                *Field->ContainerPtrToValuePtr<TArray<int32>>(Object) = Value.Get<TArray<int32>>();
+        }
         else if (Field->IsA<FStrProperty>())
             *Field->ContainerPtrToValuePtr<FString>(Object) = Value.Get<FString>();
         else if (const auto* Bool = CastField<FBoolProperty>(Field))
@@ -331,6 +358,7 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
         Entry.bDelegate = Method.Kind == TEXT("Delegate");
         Entry.bDispatch = !Entry.bDelegate && Method.Kind != TEXT("BlueprintImplementableEvent");
         Entry.Result = FName(*Method.Result);
+        Entry.ResultStructure = UnrealNetStructs::Find(UnrealNetStructs::ElementName(Method.Result));
         ResolveEnum(Method.Result, Entry.ResultEnum);
         for (const auto& Param : Method.Parameters)
         {
@@ -338,6 +366,7 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
             Pin.Name = Param.Name;
             Pin.Type = FName(*Param.Type);
             Pin.Direction = FName(*Param.Direction);
+            Pin.Structure = UnrealNetStructs::Find(UnrealNetStructs::ElementName(Param.Type));
             ResolveEnum(Param.Type, Pin.Enum);
         }
         const bool bMatches =

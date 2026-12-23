@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text;
 using Orbit.Bindings;
 
 namespace Orbit.Contracts;
@@ -8,6 +9,25 @@ internal sealed record ScriptStruct(Type Type, (string Name, string Type)[] Fiel
 
 internal sealed partial class ScriptSurface
 {
+    internal static Type? StructElement(Type type)
+    {
+        if (type.IsByRef)
+        {
+            type = type.GetElementType()!;
+        }
+        var element = type.IsSZArray ? type.GetElementType()! : type;
+        return element.IsDefined(typeof(UStructAttribute), false) ? element : null;
+    }
+
+    private void AppendStruct(StringBuilder shape, ScriptStruct structure)
+    {
+        Structures.TryAdd(structure.Type, structure);
+        foreach (var member in structure.Fields)
+        {
+            shape.Append(':').Append(member.Name).Append('=').Append(member.Type);
+        }
+    }
+
     internal static ScriptStruct DescribeStruct(Type type)
     {
         if (!type.IsDefined(typeof(UStructAttribute), false) || !type.IsValueType || type.IsEnum ||

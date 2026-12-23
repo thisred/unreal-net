@@ -25,7 +25,7 @@ $files = [ordered]@{
         'Private/UnrealNetDelegateGraphs.h','Private/UnrealNetDelegateGraphs.cpp',
         'Private/UnrealNetEnums.h','Private/UnrealNetEnums.cpp',
         'Private/UnrealNetStructs.h','Private/UnrealNetStructs.cpp',
-        'Private/UnrealNetPropertyTest.h','Private/UnrealNetPropertyTest.cpp',
+        'Private/UnrealNetPropertyTest.h','Private/UnrealNetPropertyTest.cpp','Private/UnrealNetStructArrayTest.h',
         'Private/UnrealNetSignalTest.h','Private/UnrealNetSignalTest.cpp',
         'Private/UnrealNetFunctionTest.h','Private/UnrealNetFunctionTest.cpp',
         'Private/UnrealNetFrameTest.h','Private/UnrealNetFrameTest.cpp'

@@ -33,6 +33,10 @@ internal sealed partial class ScriptSurface
         if (type == typeof(FVector)) return "FVector";
         if (type == typeof(AActor)) return "AActor*";
         if (type == typeof(UObject)) return "UObject*";
+        if (StructElement(type) is { } element)
+        {
+            return type.IsArray ? $"TArray<{element.Name}>" : element.Name;
+        }
         throw new InvalidDataException($"Unsupported Blueprint argument or return type {type}.");
     }
 
@@ -94,6 +98,14 @@ internal sealed partial class ScriptSurface
                 Enumerations.Add(type, enumeration);
             }
             AppendEnum(shape, enumeration);
+        }
+        else if (StructElement(type) is { } element)
+        {
+            if (type.IsArray && nullability.Create(p).ReadState == NullabilityState.Nullable)
+            {
+                throw new InvalidDataException($"Expected a non-null struct array on {p.Member.Name}.");
+            }
+            AppendStruct(shape, Structures.TryGetValue(element, out var structure) ? structure : DescribeStruct(element));
         }
         else if (type.IsClass)
         {

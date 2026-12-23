@@ -159,11 +159,7 @@ internal sealed partial class ScriptSurface
             }
             if (field.Structure is { } structure)
             {
-                Structures.TryAdd(structure.Type, structure);
-                foreach (var member in structure.Fields)
-                {
-                    shape.Append(':').Append(member.Name).Append('=').Append(member.Type);
-                }
+                AppendStruct(shape, structure);
             }
         }
         var nullability = new NullabilityInfoContext();
@@ -279,9 +275,13 @@ internal sealed partial class ScriptSurface
                 }
                 return new(p, p.Name, "TObjectPtr<UObject>", "nullptr") { Buffered = true };
             }
-            if (type.IsDefined(typeof(UStructAttribute), false))
+            if (StructElement(type) is { } element)
             {
-                return new(p, p.Name, type.Name, "") { Buffered = true, Structure = DescribeStruct(type) };
+                if (type.IsArray && new NullabilityInfoContext().Create(p).ReadState == NullabilityState.Nullable)
+                {
+                    throw new InvalidDataException($"Expected a non-null struct array on {p.DeclaringType?.Name}.{p.Name}.");
+                }
+                return new(p, p.Name, NativeType(type), "") { Buffered = true, Structure = DescribeStruct(element) };
             }
         }
         if (value?.GetType() == p.PropertyType)

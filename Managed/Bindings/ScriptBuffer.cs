@@ -12,7 +12,8 @@ internal enum ScriptValueKind
     Single = 7,
     Boolean = 8,
     Object = 9,
-    Struct = 10
+    Struct = 10,
+    StructArray = 11
 }
 
 internal sealed unsafe partial class ScriptAccess
@@ -97,6 +98,26 @@ public abstract partial class ActorBehavior
     protected void WriteObjectReference(string name, UObject? value)
     {
         new ScriptValue(Native, name).WriteObjectReference(value);
+    }
+
+    protected T ReadStruct<T, TCodec>(string name) where T : struct where TCodec : IScriptStructCodec<T>
+    {
+        return new ScriptValue(Native, name).ReadStruct<T, TCodec>();
+    }
+
+    protected void WriteStruct<T, TCodec>(string name, T value) where T : struct where TCodec : IScriptStructCodec<T>
+    {
+        new ScriptValue(Native, name).WriteStruct<T, TCodec>(value);
+    }
+
+    protected T[] ReadStructArray<T, TCodec>(string name) where T : struct where TCodec : IScriptStructCodec<T>
+    {
+        return new ScriptValue(Native, name).ReadStructArray<T, TCodec>();
+    }
+
+    protected void WriteStructArray<T, TCodec>(string name, T[] value) where T : struct where TCodec : IScriptStructCodec<T>
+    {
+        new ScriptValue(Native, name).WriteStructArray<T, TCodec>(value);
     }
 
     protected ScriptStructReader ReadScriptStruct(string name)

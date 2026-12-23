@@ -509,14 +509,66 @@ bool FOrbitCallFrame::GetEnum(int32 Index, const UEnum* Type, uint8& Out) const
     return true;
 }
 
+const FOrbitCallFrame::FStructValue* FOrbitCallFrame::FindStruct(int32 Index, UScriptStruct* Type, bool bArray) const
+{
+    const auto* Value = Find<FStructValue>(Index);
+    return Value && Type && Value->bArray == bArray && (!Value->Type || Value->Type == Type) ? Value : nullptr;
+}
+
+bool FOrbitCallFrame::PutPayload(int32 Index, UScriptStruct* Type, bool bArray, const TArray<uint8>& Bytes)
+{
+    if (!Type || Bytes.IsEmpty() || Bytes.Num() > MaxScriptElements ||
+        (Find<FStructValue>(Index) && !FindStruct(Index, Type, bArray)))
+        return false;
+    return Store(Index, FStructValue{Type, bArray, Bytes});
+}
+
+bool FOrbitCallFrame::GetPayload(int32 Index, UScriptStruct* Type, bool bArray, TArray<uint8>& Bytes) const
+{
+    const auto* Value = FindStruct(Index, Type, bArray);
+    // Validate every output before any K2 ref pin can observe the packet.
+    if (!Value || !FOrbitScriptBuffer::DecodeStruct(Type, bArray, Value->Bytes, nullptr))
+        return false;
+    Bytes = Value->Bytes;
+    return true;
+}
+
+bool FOrbitCallFrame::PutStruct(int32 Index, UScriptStruct* Type, bool bArray, const void* Source)
+{
+    TArray<uint8> Bytes;
+    return FOrbitScriptBuffer::EncodeStruct(Type, bArray, Source, Bytes) && PutPayload(Index, Type, bArray, Bytes);
+}
+
+bool FOrbitCallFrame::GetStruct(int32 Index, UScriptStruct* Type, bool bArray, void* Target) const
+{
+    const auto* Value = FindStruct(Index, Type, bArray);
+    return Value && Target && FOrbitScriptBuffer::DecodeStruct(Type, bArray, Value->Bytes, Target);
+}
+
 int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count, bool bWrite)
 {
     if (Error)
         return Error;
-    if (static_cast<uint32>(Index) >= UE_ARRAY_COUNT(Slots) || !ValidBuffer(Data, Count) || Kind < 1 || Kind > 9)
+    if (static_cast<uint32>(Index) >= UE_ARRAY_COUNT(Slots) || !ValidBuffer(Data, Count) || Kind < 1 || Kind > 11)
         return -2;
     FValue& Slot = Slots[Index];
     const bool bEmpty = Slot.IsType<FEmptyVariantState>();
+    if (Kind >= 10)
+    {
+        const bool bArray = Kind == 11;
+        auto* Previous = Slot.TryGet<FStructValue>();
+        if (!bEmpty && (!Previous || Previous->bArray != bArray))
+            return -2;
+        if (!bWrite)
+            return Previous ? CopyElements(Previous->Bytes.GetData(), Previous->Bytes.Num(), Data, Count) : -2;
+        if (!Count)
+            return -4;
+        // Managed inputs acquire their reflected type when GetStruct resolves the actual signature.
+        FStructValue Value{Previous ? Previous->Type : nullptr, bArray, {}};
+        Value.Bytes.Append(static_cast<const uint8*>(Data), Count);
+        Slot.Set<FStructValue>(MoveTemp(Value));
+        return 0;
+    }
     if (bEmpty ? !bWrite : Slot.GetIndex() != static_cast<SIZE_T>(Kind))
         return -2;
 

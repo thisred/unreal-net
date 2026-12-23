@@ -2,11 +2,17 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "EdGraph/EdGraph.h"
+#include "EdGraphSchema_K2.h"
 #include "Engine/Blueprint.h"
 #include "Engine/Level.h"
 #include "GameFramework/Actor.h"
+#include "K2Node_CallFunction.h"
+#include "K2Node_Event.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "StructUtils/UserDefinedStruct.h"
+#include "UnrealNetStructArrayTest.h"
+#include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
 namespace UnrealNetPropertyTest
@@ -44,6 +50,15 @@ public struct FItemStack
     public partial FItemStack Reward { get; set; }
 
     [UProperty(BlueprintReadWrite = true)]
+    public partial FItemStack[] Backpack { get; set; }
+
+    [UProperty(0, BlueprintReadWrite = true)]
+    public partial int StackResult { get; set; }
+
+    [UProperty(0, BlueprintReadWrite = true)]
+    public partial int StackObserved { get; set; }
+
+    [UProperty(BlueprintReadWrite = true)]
     public partial string PickupLabel { get; set; }
 
     [UProperty(BlueprintReadWrite = true)]
@@ -64,12 +79,31 @@ public struct FItemStack
     [UProperty(0, BlueprintReadWrite = true)]
     public partial int PropertyResult { get; set; }
 
-    private bool HasPickupState(int count, bool linked)
+    private static FItemStack MakeStack(int count)
     {
-        FItemStack stack = Reward;
+        return new FItemStack
+        {
+            Count = count, Weight = count + 0.25f, IsRare = count % 2 != 0, Label = "战利品✓" + count,
+            Offset = new FVector(count + 0.5, -2.25, 3), Ids = [count, -7, int.MaxValue]
+        };
+    }
+
+    private static bool MatchesStack(FItemStack stack, int count)
+    {
         return stack.Count == count && stack.Weight == count + 0.25f && stack.IsRare == (count % 2 != 0) &&
             stack.Label == "战利品✓" + count && stack.Offset == new FVector(count + 0.5, -2.25, 3) &&
-            stack.Ids is [var id, -7, int.MaxValue] && id == count &&
+            stack.Ids is [var id, -7, int.MaxValue] && id == count;
+    }
+
+    private static bool MatchesBag(FItemStack[] bag, int count, bool expanded)
+    {
+        return bag.Length == (expanded ? 3 : 2) && MatchesStack(bag[0], count) && MatchesStack(bag[1], -count) &&
+            (!expanded || MatchesStack(bag[2], 100 + count));
+    }
+
+    private bool HasPickupState(int count, bool linked)
+    {
+        return MatchesStack(Reward, count) && MatchesBag(Backpack, count, linked) &&
             PickupLabel == "背包📦" + count && PickupOffset == new FVector(16777217.125, count, -2.5) &&
             PickupIds is [var first, 0, 42] && first == -count &&
             PickupTier == (linked ? ELootTier.Rare : ELootTier.Epic) &&
@@ -92,6 +126,13 @@ public struct FItemStack
         stack.Offset = stack.Offset with { X = stack.Offset.X + GameEntry.Revision };
         stack.Ids[0] = stack.Count;
         Reward = stack;
+        Backpack = [];
+        if (Backpack.Length != 0)
+        {
+            return -3;
+        }
+        Backpack = linked ? [stack, MakeStack(-stack.Count)] :
+            [stack, MakeStack(-stack.Count), MakeStack(stack.Count + 100)];
         PickupLabel = "背包📦" + stack.Count;
         PickupOffset = PickupOffset with { Y = stack.Count };
         PickupIds = [-stack.Count, 0, 42];
@@ -101,6 +142,70 @@ public struct FItemStack
         return HasPickupState(previous + GameEntry.Revision, !linked) ? stack.Count : -2;
     }
 
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial FItemStack ExchangeStack(FItemStack offered, ref FItemStack held, out FItemStack spare);
+
+    private FItemStack ExchangeStack_Implementation(FItemStack offered, ref FItemStack held, out FItemStack spare)
+    {
+        spare = held;
+        held = offered;
+        return MakeStack(offered.Count + GameEntry.Revision);
+    }
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial FItemStack[] ExchangeStacks(FItemStack[] offered, ref FItemStack[] held, out FItemStack[] spare);
+
+    private FItemStack[] ExchangeStacks_Implementation(FItemStack[] offered, ref FItemStack[] held, out FItemStack[] spare)
+    {
+        spare = held;
+        held = offered;
+        return offered.Length < 2 ? offered : [offered[1], offered[0], MakeStack(GameEntry.Revision)];
+    }
+
+    [UFunction]
+    public FItemStack InspectStack(FItemStack sample, FItemStack[] batch, ref FItemStack carried, out FItemStack[] copies)
+    {
+        copies = [carried, .. batch];
+        carried = sample;
+        return MakeStack(sample.Count + GameEntry.Revision);
+    }
+
+    [UFunction(BlueprintImplementableEvent = true)]
+    public partial void OnStacks(FItemStack sample, FItemStack[] batch);
+
+    [UFunction]
+    public void CaptureStacks(FItemStack sample, FItemStack[] batch)
+    {
+        StackObserved = MatchesStack(sample, PropertyResult) && MatchesBag(batch, PropertyResult, GameEntry.Revision == 1)
+            ? 100 * GameEntry.Revision + sample.Count : -1;
+    }
+
+    private int CheckStacks()
+    {
+        int count = PropertyResult;
+        FItemStack held = MakeStack(-count);
+        FItemStack result = ExchangeStack(Reward, ref held, out FItemStack spare);
+        if (!MatchesStack(result, count + GameEntry.Revision) || !MatchesStack(held, count) || !MatchesStack(spare, -count))
+        {
+            return -1;
+        }
+        FItemStack[] bag = [MakeStack(0)];
+        FItemStack[] returned = ExchangeStacks(Backpack, ref bag, out FItemStack[] previous);
+        if (!MatchesBag(bag, count, GameEntry.Revision == 1) || previous.Length != 1 || !MatchesStack(previous[0], 0) ||
+            returned.Length != 3 || !MatchesStack(returned[0], -count) || !MatchesStack(returned[1], count) ||
+            !MatchesStack(returned[2], GameEntry.Revision))
+        {
+            return -2;
+        }
+        returned = ExchangeStacks([], ref bag, out previous);
+        if (returned.Length != 0 || bag.Length != 0 || !MatchesBag(previous, count, GameEntry.Revision == 1))
+        {
+            return -3;
+        }
+        OnStacks(Reward, Backpack);
+        return 1000 * GameEntry.Revision + count;
+    }
+
     private void ActivatePickup())CS");
     return Source.ReplaceInline(TEXT("[UClass]"), Declaration, ESearchCase::CaseSensitive) == 1 &&
            Source.ReplaceInline(TEXT("    private void ActivatePickup()"), Properties, ESearchCase::CaseSensitive) == 1;
@@ -108,6 +213,15 @@ public struct FItemStack
 
 namespace
 {
+using K2 = UEdGraphSchema_K2;
+
+bool Connect(UEdGraphNode* From, FName Output, UEdGraphNode* To, FName Input)
+{
+    UEdGraphPin* Out = From->FindPin(Output, EGPD_Output);
+    UEdGraphPin* In = To->FindPin(Input, EGPD_Input);
+    return Out && In && From->GetSchema()->TryCreateConnection(Out, In);
+}
+
 template <typename T>
 const T* Member(const UScriptStruct* Struct, const TCHAR* Name)
 {
@@ -127,6 +241,7 @@ bool Editable(const FProperty* Property)
 struct FProperties
 {
     const FStructProperty* Reward;
+    const FArrayProperty* Backpack;
     const FStrProperty* PickupLabel;
     const FStructProperty* PickupOffset;
     const FArrayProperty* PickupIds;
@@ -141,6 +256,12 @@ struct FProperties
     const FStructProperty* Offset;
     const FArrayProperty* Ids;
 
+    bool StackArray(const FArrayProperty* Property) const
+    {
+        const auto* Element = Property ? CastField<FStructProperty>(Property->Inner) : nullptr;
+        return Element && Element->Struct == Reward->Struct;
+    }
+
     bool Resolve(UClass* Parent, FString& Error)
     {
         Reward = FindFProperty<FStructProperty>(Parent, TEXT("Reward"));
@@ -151,6 +272,12 @@ struct FProperties
             return false;
         }
         const UScriptStruct* Struct = Reward->Struct;
+        Backpack = FindFProperty<FArrayProperty>(Parent, TEXT("Backpack"));
+        if (!Editable(Backpack) || !StackArray(Backpack))
+        {
+            Error = TEXT("Expected editable TArray<UE_FItemStack> Backpack.");
+            return false;
+        }
         Count = Member<FIntProperty>(Struct, TEXT("Count"));
         Weight = Member<FFloatProperty>(Struct, TEXT("Weight"));
         IsRare = Member<FBoolProperty>(Struct, TEXT("IsRare"));
@@ -179,16 +306,34 @@ struct FProperties
         return true;
     }
 
-    void Set(AActor* Actor, int32 Seed) const
+    void SetStack(uint8* Stack, int32 Seed) const
     {
-        Actor->Modify();
-        uint8* Stack = Reward->ContainerPtrToValuePtr<uint8>(Actor);
         Count->SetPropertyValue_InContainer(Stack, Seed);
         Weight->SetPropertyValue_InContainer(Stack, Seed + 0.25f);
         IsRare->SetPropertyValue_InContainer(Stack, Seed % 2 != 0);
         Label->SetPropertyValue_InContainer(Stack, FString::Printf(TEXT("战利品✓%d"), Seed));
         *Offset->ContainerPtrToValuePtr<FVector>(Stack) = FVector(Seed + 0.5, -2.25, 3);
         *Ids->ContainerPtrToValuePtr<TArray<int32>>(Stack) = {Seed, -7, MAX_int32};
+    }
+
+    bool MatchesStack(const uint8* Stack, int32 Expected) const
+    {
+        return Count->GetPropertyValue_InContainer(Stack) == Expected &&
+               Weight->GetPropertyValue_InContainer(Stack) == Expected + 0.25f &&
+               IsRare->GetPropertyValue_InContainer(Stack) == (Expected % 2 != 0) &&
+               Label->GetPropertyValue_InContainer(Stack) == FString::Printf(TEXT("战利品✓%d"), Expected) &&
+               *Offset->ContainerPtrToValuePtr<FVector>(Stack) == FVector(Expected + 0.5, -2.25, 3) &&
+               *Ids->ContainerPtrToValuePtr<TArray<int32>>(Stack) == TArray<int32>{Expected, -7, MAX_int32};
+    }
+
+    void Set(AActor* Actor, int32 Seed) const
+    {
+        Actor->Modify();
+        SetStack(Reward->ContainerPtrToValuePtr<uint8>(Actor), Seed);
+        FScriptArrayHelper Bag(Backpack, Backpack->ContainerPtrToValuePtr<void>(Actor));
+        Bag.Resize(2);
+        SetStack(Bag.GetRawPtr(0), Seed);
+        SetStack(Bag.GetRawPtr(1), -Seed);
         PickupLabel->SetPropertyValue_InContainer(Actor, FString::Printf(TEXT("背包📦%d"), Seed));
         *PickupOffset->ContainerPtrToValuePtr<FVector>(Actor) = FVector(16777217.125, Seed, -2.5);
         *PickupIds->ContainerPtrToValuePtr<TArray<int32>>(Actor) = {-Seed, 0, 42};
@@ -200,15 +345,18 @@ struct FProperties
         const uint8* Stack = Reward->ContainerPtrToValuePtr<uint8>(Actor);
         const bool bLinked = Step == 1 || Step == 3;
         const uint8 Tier = PickupTier->GetPropertyValue_InContainer(Actor);
-        if (Count->GetPropertyValue_InContainer(Stack) != Expected ||
-            Weight->GetPropertyValue_InContainer(Stack) != Expected + 0.25f ||
-            IsRare->GetPropertyValue_InContainer(Stack) != (Expected % 2 != 0) ||
-            Label->GetPropertyValue_InContainer(Stack) != FString::Printf(TEXT("战利品✓%d"), Expected) ||
-            *Offset->ContainerPtrToValuePtr<FVector>(Stack) != FVector(Expected + 0.5, -2.25, 3) ||
-            *Ids->ContainerPtrToValuePtr<TArray<int32>>(Stack) != TArray<int32>{Expected, -7, MAX_int32})
+        if (!MatchesStack(Stack, Expected))
         {
             Error = FString::Printf(TEXT("%s lost FItemStack data at step %d, expected count %d, got %d."),
                                     *Actor->GetName(), Step, Expected, Count->GetPropertyValue_InContainer(Stack));
+            return false;
+        }
+        FScriptArrayHelper Bag(Backpack, Backpack->ContainerPtrToValuePtr<void>(Actor));
+        if (Bag.Num() != (bLinked ? 3 : 2) || !MatchesStack(Bag.GetRawPtr(0), Expected) ||
+            !MatchesStack(Bag.GetRawPtr(1), -Expected) || (bLinked && !MatchesStack(Bag.GetRawPtr(2), Expected + 100)))
+        {
+            Error = FString::Printf(TEXT("%s lost Backpack contents at step %d, got %d stacks."), *Actor->GetName(),
+                                    Step, Bag.Num());
             return false;
         }
         if (PickupLabel->GetPropertyValue_InContainer(Actor) != FString::Printf(TEXT("背包📦%d"), Expected) ||
@@ -224,8 +372,87 @@ struct FProperties
         }
         return true;
     }
+
+    bool CheckCall(AActor* Actor, int32 Revision, FString& Error) const
+    {
+        UFunction* Function = Actor->GetClass()->FindFunctionByName(TEXT("InspectStack"));
+        if (!Function || Function->NumParms != 5)
+        {
+            Error = TEXT("Expected four InspectStack parameters and a return value.");
+            return false;
+        }
+        const auto* Sample = FindFProperty<FStructProperty>(Function, TEXT("Sample"));
+        const auto* Batch = FindFProperty<FArrayProperty>(Function, TEXT("Batch"));
+        const auto* Carried = FindFProperty<FStructProperty>(Function, TEXT("Carried"));
+        const auto* Copies = FindFProperty<FArrayProperty>(Function, TEXT("Copies"));
+        const auto* Output = CastField<FStructProperty>(Function->GetReturnProperty());
+        if (!Sample || !Carried || !Output || Sample->Struct != Reward->Struct || Carried->Struct != Reward->Struct ||
+            Output->Struct != Reward->Struct || !StackArray(Batch) || !StackArray(Copies) ||
+            Sample->HasAnyPropertyFlags(CPF_OutParm) ||
+            !Carried->HasAllPropertyFlags(CPF_OutParm | CPF_ReferenceParm) ||
+            !Copies->HasAllPropertyFlags(CPF_OutParm) || Copies->HasAnyPropertyFlags(CPF_ConstParm))
+        {
+            Error = TEXT("Invalid InspectStack struct or array pin type/direction.");
+            return false;
+        }
+        FStructOnScope Parameters(Function);
+        uint8* Data = Parameters.GetStructMemory();
+        SetStack(Sample->ContainerPtrToValuePtr<uint8>(Data), 19);
+        SetStack(Carried->ContainerPtrToValuePtr<uint8>(Data), 34);
+        FScriptArrayHelper Input(Batch, Batch->ContainerPtrToValuePtr<void>(Data));
+        Input.Resize(2);
+        SetStack(Input.GetRawPtr(0), 18);
+        SetStack(Input.GetRawPtr(1), -20);
+        Actor->ProcessEvent(Function, Data);
+        FScriptArrayHelper Returned(Copies, Copies->ContainerPtrToValuePtr<void>(Data));
+        if (!MatchesStack(Output->ContainerPtrToValuePtr<uint8>(Data), 19 + Revision) ||
+            !MatchesStack(Carried->ContainerPtrToValuePtr<uint8>(Data), 19) || Returned.Num() != 3 ||
+            !MatchesStack(Returned.GetRawPtr(0), 34) || !MatchesStack(Returned.GetRawPtr(1), 18) ||
+            !MatchesStack(Returned.GetRawPtr(2), -20))
+        {
+            Error = FString::Printf(TEXT("%s.InspectStack V%d failed to return the original struct values."),
+                                    *Actor->GetName(), Revision);
+            return false;
+        }
+        return true;
+    }
 };
 } // namespace
+
+bool AddStackEvent(UClass* Parent, UBlueprint* Child, FString& Error)
+{
+    const FName Name(TEXT("OnStacks"));
+    UEdGraph* Graph = FBlueprintEditorUtils::FindEventGraph(Child);
+    UFunction* Capture = Parent->FindFunctionByName(TEXT("CaptureStacks"));
+    if (!Graph || !Capture || !K2::FunctionCanBePlacedAsEvent(Parent->FindFunctionByName(Name)) ||
+        FBlueprintEditorUtils::FindOverrideForFunction(Child, Parent, Name))
+    {
+        Error = TEXT("Expected a new OnStacks event, CaptureStacks and a child event graph.");
+        return false;
+    }
+    Child->Modify();
+    Graph->Modify();
+    FGraphNodeCreator<UK2Node_Event> Source(*Graph);
+    UK2Node_Event* Event = Source.CreateNode();
+    Event->EventReference.SetExternalMember(Name, Parent);
+    Event->bOverrideFunction = true;
+    Event->NodePosY = 2544;
+    Source.Finalize();
+    FGraphNodeCreator<UK2Node_CallFunction> Target(*Graph);
+    UK2Node_CallFunction* Handler = Target.CreateNode();
+    Handler->SetFromFunction(Capture);
+    Handler->NodePosX = 448;
+    Handler->NodePosY = Event->NodePosY;
+    Target.Finalize();
+    if (!Connect(Event, K2::PN_Then, Handler, K2::PN_Execute) ||
+        !Connect(Event, TEXT("Sample"), Handler, TEXT("Sample")) ||
+        !Connect(Event, TEXT("Batch"), Handler, TEXT("Batch")))
+    {
+        Error = TEXT("Could not forward OnStacks(Sample, Batch) to CaptureStacks.");
+        return false;
+    }
+    return true;
+}
 
 bool SetOverrides(UBlueprint* Child, AActor* BaseActor, AActor* ChildActor, FString& Error)
 {
@@ -236,7 +463,7 @@ bool SetOverrides(UBlueprint* Child, AActor* BaseActor, AActor* ChildActor, FStr
     FBlueprintEditorUtils::MarkBlueprintAsModified(Child);
     Fields.Set(BaseActor, 11);
     Fields.Set(ChildActor, 37);
-    return Verify(BaseActor, ChildActor, 0, Error);
+    return UnrealNetStructArrayTest::Check(BaseActor, Error) && Verify(BaseActor, ChildActor, 0, Error);
 }
 
 bool Verify(AActor* BaseActor, AActor* ChildActor, int32 Step, FString& Error)
@@ -246,15 +473,18 @@ bool Verify(AActor* BaseActor, AActor* ChildActor, int32 Step, FString& Error)
         return false;
     AActor* Defaults = BaseActor->GetClass()->GetDefaultObject<AActor>();
     const auto* Stack = Fields.Reward->ContainerPtrToValuePtr<uint8>(Defaults);
-    if (Fields.Count->GetPropertyValue_InContainer(Stack) != 0)
+    if (Fields.Count->GetPropertyValue_InContainer(Stack) != 0 ||
+        FScriptArrayHelper(Fields.Backpack, Fields.Backpack->ContainerPtrToValuePtr<void>(Defaults)).Num() != 0)
     {
         Error = TEXT("The child default changed the parent Reward.");
         return false;
     }
     constexpr int32 Increments[] = {0, 1, 3, 4};
+    const int32 Revision = Step == 2 ? 2 : 1;
     return Fields.Check(ChildActor->GetClass()->GetDefaultObject<AActor>(), 5, 0, Error) &&
            Fields.Check(BaseActor, 11 + Increments[Step], Step, Error) &&
-           Fields.Check(ChildActor, 37 + Increments[Step], Step, Error);
+           Fields.Check(ChildActor, 37 + Increments[Step], Step, Error) &&
+           (!Step || (Fields.CheckCall(BaseActor, Revision, Error) && Fields.CheckCall(ChildActor, Revision, Error)));
 }
 } // namespace UnrealNetPropertyTest
 

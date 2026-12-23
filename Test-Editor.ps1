@@ -66,6 +66,12 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
             $properties[2] -ne 'Properties V1 Reward=15/41.') {
             throw 'Pickup properties or the saved FItemStack did not survive compilation and reload.'
         }
+        $stacks = @($messages -match '^Stacks V[12] ')
+        if ($stacks.Count -ne 3 -or $stacks[0] -ne 'Stacks V1 Result=1012/1038 Observed=138.' -or
+            $stacks[1] -ne 'Stacks V2 Result=2014/2040 Observed=240.' -or
+            $stacks[2] -ne 'Stacks V1 Result=1015/1041 Observed=141.') {
+            throw 'FItemStack or FItemStack[] failed a function round trip or Blueprint event.'
+        }
     }
     $messages | Write-Host
 }
@@ -124,7 +130,9 @@ if ($VerifyShipping) {
     $body = @'
 Granted = Grant();
         var csv = Path.Combine(Path.GetDirectoryName(typeof(ActorWorld).Assembly.Location)!, "..", "Persistence.csv");
-        File.AppendAllText(csv, $"{Environment.ProcessId},{GameEntry.Revision},{Id},{GetClassPath()},{ActivationCount},{StackCount},{Granted},{LastReward},{ScoreTimesTwo},{LabelObserved},{ExchangeResult},{SignalCount},{SignalValue},{ShelfResult},{PropertyResult},{Reward.Count},{(byte)PickupTier}\n");
+        File.AppendAllText(csv, $"{Environment.ProcessId},{GameEntry.Revision},{Id},{GetClassPath()},{ActivationCount},{StackCount}," +
+            $"{Granted},{LastReward},{ScoreTimesTwo},{LabelObserved},{ExchangeResult},{SignalCount},{SignalValue},{ShelfResult}," +
+            $"{PropertyResult},{Reward.Count},{(byte)PickupTier},{Backpack.Length},{StackResult},{StackObserved}\n");
 '@
     [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('Granted = Grant();',$body))
     & $cli build $game -Engine $Engine
@@ -133,7 +141,8 @@ Granted = Grant();
     $report = Get-Content -LiteralPath "$game/out/Verify.json" -Raw | ConvertFrom-Json
     $processId = $report.Steps[0].ProcessId
     $columns = @('Process','Version','Actor','Class','Activations','Stack','Granted','Recorded','ScoreTimesTwo',
-        'Label','Exchange','SignalCount','SignalValue','ShelfResult','PropertyResult','RewardCount','PickupTier')
+        'Label','Exchange','SignalCount','SignalValue','ShelfResult','PropertyResult','RewardCount','PickupTier',
+        'BackpackLength','StackResult','StackObserved')
     $rows = @(Import-Csv -LiteralPath $trace -Header $columns |
         Where-Object Process -EQ $processId)
     $expected = @{
@@ -153,13 +162,16 @@ Granted = Grant();
         $signalCounts = if ($child) { '1,2,3' } else { '0,0,0' }
         $signalValues = if ($child) { '1042,2042,1042' } else { '0,0,0' }
         $rewards = if ($child) { '38,40,41' } else { '12,14,15' }
+        $stackResults = if ($child) { '1038,2040,1041' } else { '1012,2014,1015' }
+        $stackEvents = if ($child) { '138,240,141' } else { '0,0,0' }
         if ($events.Count -ne 3 -or @($events.Actor | Sort-Object -Unique).Count -ne 1 -or
             ($events.Granted -join ',') -ne $grants -or ($events.Recorded -join ',') -ne $recordings -or
             ($events.ScoreTimesTwo -join ',') -ne $scores -or ($events.Label -join ',') -ne $labels -or
             ($events.Exchange -join ',') -ne '7,14,7' -or ($events.ShelfResult -join ',') -ne '43,44,43' -or
             ($events.SignalCount -join ',') -ne $signalCounts -or ($events.SignalValue -join ',') -ne $signalValues -or
             ($events.PropertyResult -join ',') -ne $rewards -or ($events.RewardCount -join ',') -ne $rewards -or
-            ($events.PickupTier -join ',') -ne '7,42,7' -or
+            ($events.PickupTier -join ',') -ne '7,42,7' -or ($events.BackpackLength -join ',') -ne '3,2,3' -or
+            ($events.StackResult -join ',') -ne $stackResults -or ($events.StackObserved -join ',') -ne $stackEvents -or
             ($events.Version -join ',') -ne '1,2,1' -or ($events.Stack -join ',') -ne '12,12,12' -or
             ($events.Activations -join ',') -ne $expected[$path]) {
             throw "Unexpected packaged behavior for $path. Inspect $trace."

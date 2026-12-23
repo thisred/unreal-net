@@ -38,6 +38,9 @@ struct ORBITBRIDGE_API FOrbitBlueprintParameter
 
     UPROPERTY()
     FOrbitBlueprintEnum Enum;
+
+    UPROPERTY()
+    TObjectPtr<UScriptStruct> Structure;
 };
 
 USTRUCT(BlueprintType)
@@ -75,8 +78,15 @@ struct ORBITBRIDGE_API FOrbitBlueprintValue
     UPROPERTY()
     uint8 Byte = 0;
 
+    UPROPERTY()
+    TObjectPtr<UScriptStruct> Structure;
+
+    UPROPERTY()
+    TArray<uint8> Payload;
+
     bool Put(FOrbitCallFrame& Frame, int32 Index, const FOrbitBlueprintParameter& Param) const;
-    bool Get(const FOrbitCallFrame& Frame, int32 Index, FName Type, const FOrbitBlueprintEnum& Enum);
+    bool Get(const FOrbitCallFrame& Frame, int32 Index, FName Type, const FOrbitBlueprintEnum& Enum,
+             UScriptStruct* Expected);
 };
 
 USTRUCT(BlueprintType)
@@ -96,6 +106,21 @@ class ORBITBRIDGE_API UOrbitBlueprintCalls : public UBlueprintFunctionLibrary
     GENERATED_BODY()
 
   public:
+    UFUNCTION(BlueprintPure, CustomThunk, Category = "C#",
+              meta = (BlueprintInternalUseOnly = "true", CustomStructureParam = "Value"))
+    static FOrbitBlueprintValue PackStruct(const int32& Value);
+    DECLARE_FUNCTION(execPackStruct);
+
+    UFUNCTION(BlueprintPure, CustomThunk, Category = "C#",
+              meta = (BlueprintInternalUseOnly = "true", CustomStructureParam = "Value"))
+    static void ReadStruct(const FOrbitBlueprintPacket& Packet, int32 Index, int32& Value);
+    DECLARE_FUNCTION(execReadStruct);
+
+    UFUNCTION(BlueprintCallable, CustomThunk, Category = "C#",
+              meta = (BlueprintInternalUseOnly = "true", CustomStructureParam = "Target"))
+    static void AssignStruct(UPARAM(ref) int32& Target, const FOrbitBlueprintPacket& Packet, int32 Index);
+    DECLARE_FUNCTION(execAssignStruct);
+
     UFUNCTION(BlueprintPure, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
     static FOrbitBlueprintValue PackInt(int32 Value);
 

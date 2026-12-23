@@ -212,6 +212,13 @@ bool EnsureOne(const FUnrealNetStructSpec& Spec, bool bPersistent, FUnrealNetAss
 }
 } // namespace
 
+FString ElementName(const FString& Type)
+{
+    return Type.StartsWith(TEXT("TArray<"), ESearchCase::CaseSensitive) && Type.EndsWith(TEXT(">"))
+               ? Type.Mid(7, Type.Len() - 8)
+               : Type;
+}
+
 UScriptStruct* Find(const FString& Name)
 {
     check(IsInGameThread());

@@ -32,7 +32,8 @@ internal static class FunctionEmitter
         {
             return reflected && !parameter.IsOut ? $"UPARAM(ref) {type}&" : $"{type}&";
         }
-        return type is "FString" or "TArray<int32>" ? $"const {type}&" : type;
+        return type is "FString" or "TArray<int32>" || ScriptSurface.StructElement(parameter.ParameterType) != null
+            ? $"const {type}&" : type;
     }
 
     private static string Arguments(ParameterInfo[] parameters, bool reflected)

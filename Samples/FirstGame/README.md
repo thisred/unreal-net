@@ -66,7 +66,31 @@ public int AddItem()
 }
 ```
 
-结构体和数组读出的是副本，修改后要整体赋回。结构体支持 `int`、`float`、`bool`、`string`、`FVector`、`int[]`，字符串和数组用非空引用类型声明，写入 `default` 时这两类成员会读回空串和空数组。单个结构体编码后最多 65,536 字节。暂未支持嵌套结构、对象或枚举成员，以及自定义结构体作为函数参数或返回值。
+结构体和数组读出的是副本，修改后要整体赋回。结构体成员支持 `int`、`float`、`bool`、`string`、`FVector`、`int[]`。字符串和数组用非空引用类型声明，结构体写入 `default` 时这两类成员会读回空串和空数组。暂未支持嵌套结构、对象或枚举成员。
+
+### 让蓝图交换两组道具
+
+把以下代码加入同一个 Actor。蓝图可以通过 `Backpack` 编辑道具列表，用 `SwapItems` 交换一组物品并取得交换前的内容。
+
+```csharp
+[UProperty(BlueprintReadWrite = true)]
+public partial FItemStack[] Backpack { get; set; }
+
+[UFunction]
+public FItemStack[] SwapItems(FItemStack[] incoming, ref FItemStack equipped, out FItemStack previous)
+{
+    previous = equipped;
+    if (incoming.Length > 0)
+    {
+        equipped = incoming[0];
+    }
+    var old = Backpack;
+    Backpack = incoming;
+    return old;
+}
+```
+
+`FItemStack` 和 `FItemStack[]` 都可以作为普通函数、蓝图原生事件和蓝图实现事件的输入、返回值、`ref` 和 `out`。蓝图里的 `ref` 需要连接可写变量，`out` 是独立输出引脚。数组对应 `TArray<FItemStack>`，清空请赋 `[]`，不要传 `null`。单个结构体或整个结构体数组编码后最多 65,536 字节，包含数组长度和每项的长度。
 
 创建派生蓝图时，将生成的 `Content/UnrealNet/Generated/Structs/UE_FItemStack.uasset` 一起提交。已经持久化的结构体如需改变成员，请使用新的结构体名并迁移数据。
 
@@ -97,7 +121,7 @@ public partial void OnReward(int amount);
 
 在子蓝图中重写 `AdjustReward`，将父调用的结果加 5 再返回。在事件图中添加 `Event On Reward`，将 `Amount` 传给 `Set Activation Count`。从 `Event BeginPlay` 调用 `Grant(7)`，预期返回 19，计数也会变成 19。保存蓝图和地图。
 
-动态函数和两种蓝图事件都支持 0 到 16 个参数。可以混用 `int`、`float`、`bool`、`string`、`FVector`、`AActor?`、`UObject?`、`int[]` 和标有 `[UEnum]` 的字节枚举，可以返回其中一种或 `void`。以下方法可以直接加入同一个 Actor。
+动态函数和两种蓝图事件都支持 0 到 16 个参数。可以混用 `int`、`float`、`bool`、`string`、`FVector`、`AActor?`、`UObject?`、`int[]`、标有 `[UEnum]` 的字节枚举、标有 `[UStruct]` 的结构体及其数组，可以返回其中一种或 `void`。以下方法可以直接加入同一个 Actor。
 
 ```csharp
 [UFunction]

@@ -16,6 +16,10 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
     static int32 Transfer(TObjectPtr<AActor>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(TObjectPtr<UObject>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 TransferStruct(UScriptStruct* Type, void* Address, int32 Kind, void* Data, int32 Count, bool bWrite);
+    static int32 TransferStructArray(UScriptStruct* Type, void* Address, int32 Kind, void* Data, int32 Count,
+                                     bool bWrite);
+    static bool EncodeStruct(UScriptStruct* Type, bool bArray, const void* Value, TArray<uint8>& Bytes);
+    static bool DecodeStruct(UScriptStruct* Type, bool bArray, TConstArrayView<uint8> Bytes, void* Value);
 
     template <typename T> static int32 Transfer(T& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
     {

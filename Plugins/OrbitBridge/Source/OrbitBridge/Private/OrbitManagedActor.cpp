@@ -244,6 +244,9 @@ int32 AOrbitBlueprintActor::TransferScriptValue(int32 Slot, int32 Kind, void* Da
         return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<FString>(this), Kind, Data, Count, bWrite);
     if (const auto* Array = CastField<FArrayProperty>(Field))
     {
+        if (const auto* Inner = CastField<FStructProperty>(Array->Inner))
+            return FOrbitScriptBuffer::TransferStructArray(Inner->Struct, Array->ContainerPtrToValuePtr<void>(this),
+                                                           Kind, Data, Count, bWrite);
         if (!Array->Inner->IsA<FIntProperty>())
             return -2;
         return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<TArray<int32>>(this), Kind, Data, Count,

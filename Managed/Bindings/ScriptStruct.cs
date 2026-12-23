@@ -8,6 +8,13 @@ file static class StructText
     internal static readonly UnicodeEncoding Utf16 = new(bigEndian: false, byteOrderMark: false, throwOnInvalidBytes: true);
 }
 
+/// <summary>The generator emits one codec per [UStruct] shared by live properties and call frames.</summary>
+public interface IScriptStructCodec<T> where T : struct
+{
+    static abstract T Read(ref ScriptStructReader reader);
+    static abstract void Write(ScriptStructWriter writer, T value);
+}
+
 /// <summary>Generated code consumes members in ordinal name order, never in native memory layout order.</summary>
 public ref struct ScriptStructReader
 {
@@ -16,6 +23,50 @@ public ref struct ScriptStructReader
     internal ScriptStructReader(ReadOnlySpan<byte> bytes)
     {
         _remaining = bytes;
+    }
+
+    internal static T Decode<T, TCodec>(ReadOnlySpan<byte> bytes) where T : struct where TCodec : IScriptStructCodec<T>
+    {
+        var reader = new ScriptStructReader(bytes);
+        var value = TCodec.Read(ref reader);
+        reader.EnsureComplete();
+        return value;
+    }
+
+    internal static T[] DecodeArray<T, TCodec>(ReadOnlySpan<byte> bytes) where T : struct where TCodec : IScriptStructCodec<T>
+    {
+        int count = ReadLength(ref bytes);
+        // Each non-empty element needs a length header and at least one tagged boolean.
+        if ((uint)count > bytes.Length / (sizeof(int) + 2))
+        {
+            throw new InvalidDataException("Invalid UE struct array count.");
+        }
+        var values = new T[count];
+        for (int i = 0; i < count; i++)
+        {
+            int length = ReadLength(ref bytes);
+            if ((uint)length > bytes.Length)
+            {
+                throw new InvalidDataException("Invalid UE struct element length.");
+            }
+            values[i] = Decode<T, TCodec>(bytes[..length]);
+            bytes = bytes[length..];
+        }
+        if (!bytes.IsEmpty)
+        {
+            throw new InvalidDataException("Unexpected trailing UE struct array data.");
+        }
+        return values;
+    }
+
+    private static int ReadLength(ref ReadOnlySpan<byte> bytes)
+    {
+        if (!BinaryPrimitives.TryReadInt32LittleEndian(bytes, out int length))
+        {
+            throw new InvalidDataException("Truncated UE struct array.");
+        }
+        bytes = bytes[sizeof(int)..];
+        return length;
     }
 
     public readonly void EnsureComplete()
@@ -109,20 +160,39 @@ public sealed class ScriptStructWriter
         get { return _buffer.AsSpan(0, _length); }
     }
 
-    private Span<byte> Append(ScriptValueKind kind, int size)
+    internal void WriteArray<T, TCodec>(T[] values) where T : struct where TCodec : IScriptStructCodec<T>
     {
-        if (size >= ActorBehavior.MaxPropertyElements - _length)
+        BinaryPrimitives.WriteInt32LittleEndian(Reserve(sizeof(int)), values.Length);
+        foreach (var value in values)
+        {
+            int offset = _length;
+            Reserve(sizeof(int));
+            TCodec.Write(this, value);
+            // Growing the buffer can relocate it, so patch the length by index only after encoding.
+            BinaryPrimitives.WriteInt32LittleEndian(_buffer.AsSpan(offset), _length - offset - sizeof(int));
+        }
+    }
+
+    private Span<byte> Reserve(int size)
+    {
+        if (size > ActorBehavior.MaxPropertyElements - _length)
         {
             throw new ArgumentOutOfRangeException(nameof(size), "UE struct exceeds the transfer limit.");
         }
-        int end = _length + size + 1;
+        int end = _length + size;
         if (end > _buffer.Length)
         {
             Array.Resize(ref _buffer, Math.Min(ActorBehavior.MaxPropertyElements, Math.Max(end, _buffer.Length * 2)));
         }
-        _buffer[_length] = (byte)kind;
         _length = end;
         return _buffer.AsSpan(end - size, size);
+    }
+
+    private Span<byte> Append(ScriptValueKind kind, int size)
+    {
+        var bytes = Reserve(size + 1);
+        bytes[0] = (byte)kind;
+        return bytes[1..];
     }
 
     private Span<byte> AppendElements(ScriptValueKind kind, int count, int stride)

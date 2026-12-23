@@ -18,6 +18,10 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
                 (node is MethodDeclarationSyntax || member.Modifiers.Any(SyntaxKind.PartialKeyword)),
             static (source, token) => source.SemanticModel.GetDeclaredSymbol(source.Node, token));
         context.RegisterSourceOutput(declarations, Emit);
+        var structures = context.SyntaxProvider.ForAttributeWithMetadataName("Orbit.Contracts.UStructAttribute",
+            static (node, _) => node is TypeDeclarationSyntax,
+            static (item, _) => (INamedTypeSymbol)item.TargetSymbol);
+        context.RegisterSourceOutput(structures, EmitStructCodec);
     }
 
     private static void Emit(SourceProductionContext context, ISymbol? member)
@@ -59,35 +63,24 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         if (member is IPropertySymbol property)
         {
             string? accessor = Accessor(property.Type);
-            bool structure = property.Type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UStructAttribute");
-            if (!Flag(attribute, "BlueprintReadWrite") || accessor == null && !structure ||
+            if (!Flag(attribute, "BlueprintReadWrite") || accessor == null ||
                 property.GetMethod?.DeclaredAccessibility != Accessibility.Public ||
                 property.SetMethod is not { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false })
             {
-                Error(context, member, "Expected a public partial BlueprintReadWrite property with get and set. Supported types are int, float, bool, string, int[], FVector, AActor?, UObject?, [UEnum] and [UStruct].");
+                Error(context, member, "Expected a public partial BlueprintReadWrite property with get and set. Supported types are int, float, bool, string, int[], FVector, AActor?, UObject?, [UEnum], [UStruct] or a non-null [UStruct] array.");
                 return;
             }
             suffix = "Property";
-            if (structure)
-            {
-                if (!TryEmitStructProperty(property, context, out source))
-                {
-                    return;
-                }
-            }
-            else
-            {
-                string declaration = TypeName(property.Type);
-                string cast = accessor == "EnumByte" ? $"({declaration})" : "";
-                string assigned = accessor == "EnumByte" ? "(byte)value" : "value";
-                source = $$"""
-                    public partial {{declaration}} {{name}}
-                        {
-                            get { return {{cast}}this.Read{{accessor}}(nameof({{name}})); }
-                            set { this.Write{{accessor}}(nameof({{name}}), {{assigned}}); }
-                        }
-                    """;
-            }
+            string declaration = TypeName(property.Type);
+            string cast = accessor == "EnumByte" ? $"({declaration})" : "";
+            string assigned = accessor == "EnumByte" ? "(byte)value" : "value";
+            source = $$"""
+                public partial {{declaration}} {{name}}
+                    {
+                        get { return {{cast}}this.Read{{accessor}}(nameof(this.{{name}})); }
+                        set { this.Write{{accessor}}(nameof(this.{{name}}), {{assigned}}); }
+                    }
+                """;
         }
         else
         {
@@ -138,7 +131,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             SpecialType.System_Boolean => "Boolean",
             SpecialType.System_String => "String",
             _ when type.ToDisplayString() == "Orbit.Bindings.FVector" => "LiveVector",
-            _ => null
+            _ => StructAccessor(type)
         };
     }
 
