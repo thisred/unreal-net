@@ -41,6 +41,7 @@ static FOrbitEntry Entry = nullptr;
 static uint32 Generation = 0;
 static uint32 WorldId = 0;
 static TWeakObjectPtr<UWorld> BoundWorld;
+static FDelegateHandle AssetTick;
 static uint32 Active = 0;
 static bool Unmounting = false;
 static bool Dispatching = false;
@@ -181,7 +182,17 @@ void UOrbitWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
     {
         UE_LOG(LogTemp, Error, TEXT("Managed world startup failed: %s"), *Failure);
         Stop();
+        return;
     }
+    AssetTick = FWorldDelegates::OnWorldTickEnd.AddLambda([](UWorld* World, ELevelTick, float)
+    {
+        if (World == OrbitNative::BoundWorld.Get() && !World->bIsTearingDown &&
+            !OrbitNative::Dispatching && OrbitNative::PendingAssetCount() > 0)
+        {
+            if (!OrbitNative::Dispatch(-5, 0))
+                UE_LOG(LogTemp, Error, TEXT("Orbit asset delivery failed: %s"), *OrbitNative::Failure);
+        }
+    });
 }
 
 void UOrbitWorldSubsystem::OnWorldEndPlay(UWorld& InWorld)
@@ -202,9 +213,14 @@ void UOrbitWorldSubsystem::Stop()
     if (!Session || Session != WorldId)
         return;
     Session = 0;
+    FWorldDelegates::OnWorldTickEnd.Remove(AssetTick);
+    AssetTick.Reset();
     FOrbitBridge::Unmount(Active);
+    // Managed cancellation must run while native streamable handles still belong to this mount.
+    Dispatch(-6, 0);
+    const int32 Remaining = PendingAssetCount();
     UnmountActors();
-    Dispatch(1, -1);
+    Dispatch(1, Remaining);
     BoundWorld.Reset();
     WorldId = 0;
 }

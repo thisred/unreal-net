@@ -83,6 +83,15 @@ summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#fact
 <div id="actor" hidden></div>
 </div>
 <p id="facts"></p>
+<section class="card" id="asyncAssets" hidden>
+<b>热更时，正在加载的贴图去了哪里？</b>
+<p id="asyncSummary"></p>
+<div class="tab"><table>
+<thead><tr><th>回看画面</th><th>操作</th><th>原版本请求</th><th>候选版本请求</th><th>游戏线程 ID</th></tr></thead>
+<tbody id="asyncRows"></tbody></table></div>
+<p id="asyncStop"></p>
+<a id="asyncLink">查看全部异步记录，包括取消、资源缺失和类型错误</a>
+</section>
 <section class="card" id="stills" hidden>
 <b>静止模型上的材质测试</b>
 <p id="stillText"></p>
@@ -169,6 +178,25 @@ if(hasAssets){
  el("materialNote").textContent="点击任一记录回看 UE 实际渲染的模型。下方色块仅示意材质参数。两张纹理已随包烘焙，无需替换资源包。";
  el("assets").hidden=false;
  el("assetEvidence").href="asset-loads.txt";el("assetEvidence").hidden=false;
+}
+if(report.AsyncAssets?.length){
+ const loads=report.AsyncAssets, current=loads.filter(e=>e.Phase==="Current");
+ const swaps=frames.filter(f=>["Swap","Reject","MissingScript","SchemaMismatch"].includes(f.Action));
+ const canceled=current.filter(e=>e.Outcome==="Canceled").length;
+ const result=e=>e?"V"+e.Version+" · "+(e.Outcome==="Canceled"?"已取消":e.Outcome):"DLL 未能加载";
+ el("asyncAssets").hidden=false;
+ el("asyncLink").href="async-assets.csv";
+ el("asyncSummary").textContent="每次尝试换版前，原版本都发起一次贴图请求。"+canceled+" 次换版成功，旧请求取消。其余 "+(current.length-canceled)+" 次补丁被拒，原版本继续加载。";
+ for(const e of current){
+  const candidate=loads.find(a=>a.Phase==="Candidate"&&a.Attempt===e.Attempt);
+  const f=swaps[Number(e.Attempt)-1],i=frames.indexOf(f);
+  const row=el("asyncRows").insertRow(),button=document.createElement("button");
+  button.textContent="第 "+i+" 步";button.onclick=()=>show(i);
+  row.insertCell().append(button);
+  for(const value of [names[f.Action],result(e),result(candidate),e.Thread])row.insertCell().textContent=value;
+ }
+ const stopped=loads.find(e=>e.Phase==="Stopped");
+ el("asyncStop").textContent="退出世界时取消最后一次模型请求。UE 原生请求表剩余 "+stopped.Outcome+" 项。";
 }
 for(const [label,value] of [["游戏进程",first.Pid],["UMG 面板",first.PanelId],["Slate 点击",frames.length-1],["旧上下文已回收",report.Unloads.at(-1).Collected+" / "+report.Unloads.length],["哈希未变的文件",report.StableFiles]]){
  const div=document.createElement("div");

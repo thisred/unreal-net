@@ -10,7 +10,8 @@ internal static class ActorEmitter
         "LoadActorClass", "SpawnActor", "FindSceneComponent", "ComponentIsValid", "GetActorClassPath", "SetScriptSink",
         "ReadScriptValue", "WriteScriptValue", "InvokeScriptEvent", "CallParentDamage", "TransferScriptValue",
         "NewScriptFrame", "DeleteScriptFrame", "TransferScriptArgument", "InvokeScriptFrame", "ComponentKind",
-        "ObjectKind", "GetObjectName", "LoadAsset", "GetComponentName", "AddComponent", "DestroyComponent", "GetStaticMesh"
+        "ObjectKind", "GetObjectName", "LoadAsset", "GetComponentName", "AddComponent", "DestroyComponent", "GetStaticMesh",
+        "BeginLoadAsset", "PollLoadAsset", "ReleaseLoadAsset"
     ];
 
     internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body,

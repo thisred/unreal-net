@@ -100,6 +100,53 @@ function Test-OrbitMaterialPreview {
     }
 }
 
+function Assert-OrbitAsyncAssets($Samples, $Cases, [string] $Rejection) {
+    $expected = @{
+        'Mesh/0' = '0,Cylinder'
+        'Texture/0' = '0,T_SignalB'
+        'Material/0' = '0,M_SignalPreview'
+        'WrongType/0' = '0,TypeLoadException'
+        'Missing/0' = '0,TypeLoadException'
+        'Malformed/0' = '0,ArgumentException'
+        'Unsupported/0' = '0,NotSupportedException'
+        'PreCanceled/0' = '0,Canceled'
+        'Explicit/0' = '0,Canceled'
+        'Teardown/0' = '0,Canceled'
+        'Stopped/0' = '0,0'
+    }
+    $attempt = 0
+    $active = 1
+    foreach ($case in $Cases) {
+        $action, $version = $case[0], $case[1]
+        if ($action -notin 'Swap', 'Reject', $Rejection) { continue }
+        $attempt++
+        if ($action -ceq 'Swap') {
+            $expected["Current/$attempt"] = "$active,Canceled"
+            $expected["Candidate/$attempt"] = "$version,T_SignalB"
+            $active = $version
+        } else {
+            $expected["Current/$attempt"] = "$active,T_SignalB"
+            # Both script failures happen during restoration, after the candidate starts its own load.
+            if ($action -ceq $Rejection) {
+                $expected["Candidate/$attempt"] = "2,Canceled"
+            }
+        }
+    }
+    $stop = $Samples[-1]
+    if ($stop.Phase -cne 'Stopped' -or [int]$stop.Thread -le 0) { throw 'Missing world stop on the game thread.' }
+    foreach ($sample in $Samples) {
+        $key = "$($sample.Phase)/$($sample.Attempt)"
+        $actual = "$($sample.Version),$($sample.Outcome)"
+        $mustDefer = $sample.Phase -in 'Mesh', 'Texture', 'Material', 'Explicit', 'Current', 'Candidate', 'Teardown'
+        if ($expected[$key] -cne $actual -or $sample.Thread -cne $stop.Thread -or
+            ($mustDefer -and $sample.Deferred -cne 'True')) {
+            throw "Unexpected async asset result for $key. Expected $($expected[$key]) on thread $($stop.Thread). Got $sample"
+        }
+        $expected.Remove($key)
+    }
+    if ($expected.Count) { throw "Missing async asset results for $($expected.Keys -join ', ')." }
+}
+
 function Get-OrbitRuntime {
     $modules = (Get-Process -Id $process.Id).Modules |
         Where-Object { $_.ModuleName -in 'hostfxr.dll', 'coreclr.dll', 'clrjit.dll' } |
@@ -511,6 +558,8 @@ try {
 }
 
 $preview = Test-OrbitMaterialPreview
+$asyncAssets = @(Import-Csv -LiteralPath "$evidence\async-assets.csv")
+Assert-OrbitAsyncAssets $asyncAssets $cases $rejectionAction
 $assets = @(Get-Content -LiteralPath "$evidence\asset-loads.txt")
 if (($assets -join ',') -cne 'Cube,M_Signal,T_SignalA,T_SignalB,restored,cleared') {
     throw "Incomplete mesh, material and texture checks: $assets"
@@ -613,6 +662,7 @@ if ($PublishPatch) {
     RuntimeComponentIdentities = $runtimeIdentities
     NativeComponents = $nativeComponents
     AssetLoads = $assets
+    AsyncAssets = $asyncAssets
     Preview = $preview
     ExternalCleanup = $cleanup
     TypedChecks = $typed

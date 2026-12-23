@@ -10,6 +10,7 @@ public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
     private UStaticMesh? _model;
     private UMaterial? _baseMaterial;
     private UTexture2D? _pattern;
+    private CancellationTokenSource? _patternLoad;
     public int Version { get; } = ScanRules.Version;
     public ulong BindingSchema { get; } = OrbitPanel.Schema;
 
@@ -20,14 +21,35 @@ public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
             _targetClass = world.LoadActorClass(ScanRules.TargetClass);
             _model = world.Load<UStaticMesh>(ScanRules.MeshPath);
             _baseMaterial = world.Load<UMaterial>("/Game/Orbit/Signals/M_Signal");
-            if (Version == 2)
-            {
-                _pattern = world.Load<UTexture2D>("/Game/Orbit/Signals/T_SignalB");
-            }
         }
         view.Scan.OnClicked += Scan;
         view.Reset.OnClicked += Reset;
         Refresh();
+        if (Version == 2 && view.World is { } scene)
+        {
+            _patternLoad = new CancellationTokenSource();
+            _ = LoadPatternAsync(scene, _patternLoad.Token);
+        }
+    }
+
+    private async Task LoadPatternAsync(ActorWorld world, CancellationToken cancellationToken)
+    {
+        try
+        {
+            _pattern = await world.LoadAsync<UTexture2D>("/Game/Orbit/Signals/T_SignalB", cancellationToken);
+            if (state.SignalMesh is { } mesh && mesh.IsValid() && mesh.GetMaterial(0) is UMaterialInstanceDynamic material)
+            {
+                material.SetTextureParameterValue("Pattern", _pattern);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // The panel or its module retired while UE was streaming the texture.
+        }
+        catch (Exception ex)
+        {
+            view.Status.SetText($"Texture failed   /   {ex.GetType().Name}");
+        }
     }
 
     private void Scan()
@@ -183,13 +205,19 @@ public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
         {
             active = mesh.CreateDynamicMaterialInstance(0, _baseMaterial, "")
                 ?? throw new InvalidOperationException("SignalMesh has no material slot 0.");
-            active.SetTextureParameterValue("Pattern", _pattern);
+            if (_pattern != null)
+            {
+                active.SetTextureParameterValue("Pattern", _pattern);
+            }
         }
         active.SetVectorParameterValue("Color", new FLinearColor(0.5f, state.Percent / 100f, 1f));
     }
 
     public void Dispose()
     {
+        _patternLoad?.Cancel();
+        _patternLoad?.Dispose();
+        _patternLoad = null;
         view.Scan.OnClicked -= Scan;
         view.Reset.OnClicked -= Reset;
     }

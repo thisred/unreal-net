@@ -33,6 +33,7 @@ public sealed unsafe partial class ActorWorld
 
     internal void Disconnect()
     {
+        CancelAssetLoads();
         _functions = [];
         _actors.Clear();
         _components.Clear();
@@ -166,6 +167,12 @@ public sealed unsafe partial class ActorWorld
     /// The proxy is borrowed. Assign the asset to a UE owner to retain it across native GC.</summary>
     public T Load<T>(string path) where T : UObject
     {
+        ulong key = StartAssetLoad<T>(path, LoadAssetSlot);
+        return GetObjectProxy<T>(key) ?? throw new InvalidOperationException("UE returned no asset.");
+    }
+
+    private ulong StartAssetLoad<T>(string path, int slot) where T : UObject
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if ((!path.StartsWith("/Game/", StringComparison.Ordinal) && !path.StartsWith("/Engine/", StringComparison.Ordinal)) ||
             path.Length > 1023 || path.Contains('\0'))
@@ -173,7 +180,7 @@ public sealed unsafe partial class ActorWorld
             throw new ArgumentException("Expected an asset path like /Game/Models/Ship or /Game/Models/Ship.Ship.", nameof(path));
         }
         var kind = UObject.AssetKind<T>();
-        var load = (delegate* unmanaged[Cdecl]<uint, byte, char*, int, ulong*, int>)Function(LoadAssetSlot);
+        var load = (delegate* unmanaged[Cdecl]<uint, byte, char*, int, ulong*, int>)Function(slot);
         ulong key;
         fixed (char* text = path)
         {
@@ -188,7 +195,11 @@ public sealed unsafe partial class ActorWorld
             }
             AActor.Check(result);
         }
-        return GetObjectProxy<T>(key) ?? throw new InvalidOperationException("UE returned no asset.");
+        if (key >> 32 != _mount)
+        {
+            throw new InvalidOperationException("UE returned an asset or request outside this world.");
+        }
+        return key;
     }
 
     internal bool IsValid(ActorId id)

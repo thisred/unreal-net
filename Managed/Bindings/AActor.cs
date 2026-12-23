@@ -8,6 +8,10 @@ public unsafe partial class AActor : ActorBehavior
         get { return _attached ?? throw new InvalidOperationException("An actor needs a live UE instance."); }
     }
     public ActorId Id { get; private set; }
+    public ActorWorld World
+    {
+        get { return _world; }
+    }
 
     protected AActor()
     {

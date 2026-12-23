@@ -410,6 +410,15 @@ if ($runtime.pid -cne "$gamePid" -or $runtime.rid -cne 'win-x64' -or $runtime.fr
 }
 Assert-MonsterFrames $frames $gamePid
 Assert-MonsterEvents $events
+$monsterAssets = @(Import-Csv -LiteralPath "$evidence\monster-assets.csv" -Header Actor, Version, Mesh, Texture)
+$reloads = @($events | Where-Object Event -CEQ 'Reload')
+if ($monsterAssets.Count -ne $reloads.Count) { throw 'Expected two chained async loads for every monster reload.' }
+foreach ($event in $reloads) {
+    $samples = @($monsterAssets | Where-Object { $_.Actor -ceq $event.Actor -and $_.Version -ceq $event.Version })
+    if ($samples.Count -ne 1 -or $samples[0].Mesh -cne 'Cylinder' -or $samples[0].Texture -cne 'T_SignalB') {
+        throw "Async loading failed for monster $($event.Actor) on V$($event.Version) without UI."
+    }
+}
 $placed = (Get-Content -LiteralPath "$evidence\placed.txt" -Raw).Trim()
 if (@($events | Where-Object { $_.Actor -ceq $placed -and $_.Event -ceq 'BeginPlay' -and $_.Health -ceq '180' }).Count -ne 1) {
     throw 'C# did not resolve the preplaced monster by its UE tag.'
@@ -443,6 +452,7 @@ if ((Compare-Object $before $after) -or (Compare-Object $before @(Get-MonsterMan
     Callbacks = $callbacks
     Loot = $loot
     RewardCalls = $calls
+    MonsterAssets = $monsterAssets
     TestedFailure = [bool]$TestCallFailure
     Unloads = $unloads
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$evidence\results.json"

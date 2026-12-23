@@ -1,6 +1,6 @@
 # unreal-net · 在 Unreal Engine 中用 C# 写游戏逻辑
 
-**Orbit** 是这个仓库里的 UE 5.7 示例工程。[OrbitBridge](Plugins/OrbitBridge) 在 UE 游戏进程内启动 .NET 11 CoreCLR。UE 负责世界、蓝图、UMG 和渲染，C# 通过生成的强类型接口同步调用 UE 原生函数。游戏运行时可以替换整个 `Orbit.Game.dll`，保留场景中的 Actor、组件和显式保存的业务状态。
+**Orbit** 是这个仓库里的 UE 5.7 示例工程。[OrbitBridge](Plugins/OrbitBridge) 在 UE 游戏进程内启动 .NET 11 CoreCLR。UE 负责世界、蓝图、UMG 和渲染，C# 通过强类型绑定调用 UE 原生函数，也能用 `await` 等待 UE 加载资源。游戏运行时可以替换整个 `Orbit.Game.dll`，保留场景中的 Actor、组件和显式保存的业务状态。
 
 在 Win64 Shipping 包里，先把扫描进度打到 **24%**，再加载 V2。进度仍是 **24%**，下一次点击从加 12 改为加 25，读数变成 **49%**。雷达中心的青色网格球换成紫色斜纹立方体，同一个 `SignalMesh` 组件继续使用。另一个示例在关闭 UI 后给怪物换伤害算法，血量和对象身份继续保留。
 
@@ -14,6 +14,7 @@
 | 从 C# 创建、挂接、销毁组件 | [运行时组件](#在运行时创建和销毁组件) · [实际脚本](Managed/Game/ScanTargetScript.cs) |
 | 按类型或标签查找组件 | [泛型查询示例](#按类型或标签查找组件) · [实包检查](Managed/Host/ComponentQueryProbe.cs) |
 | 加载模型、设置贴图和材质 | [动态材质示例](#从-c-读写网格材质) · [实包检查](Managed/Host/TypedBindingProbe.cs) |
+| 异步加载资源、处理取消 | [用 await 加载资源](#用-await-加载资源) · [换版与取消实测](Managed/Host/AsyncAssetProbe.cs) |
 | 跟踪 DLL 加载、状态恢复和卸载 | [GameModule.cs](Managed/Host/GameModule.cs) · [WorldSession.cs](Managed/Host/WorldSession.cs) |
 
 **平台进度**　Win64 已在 UE 5.7.4 Shipping 包中验证。iOS 模拟器使用 UIKit 验证同一份业务 DLL 的换版。UE iOS 原生部分已做 ARM64 独立编译和部分链接，尚未完成 UE iOS 整包运行或 iPhone 真机验证。
@@ -411,7 +412,7 @@ public sealed class CounterScript : ActorScript<int>
 
 ### 查看哪些引擎方法可以直接调用
 
-运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 26 个入口用于对象登记、创建、脚本交互等固定操作。
+运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 29 个入口用于对象登记、创建、脚本交互等固定操作。
 
 | UE 5.7.4 声明类 | 扫描 | 必选 | 自动 | 跳过 |
 |---|---:|---:|---:|---:|
@@ -443,9 +444,39 @@ if (target.FindSceneComponent("SignalMesh") is UStaticMeshComponent mesh)
 
 [扫描业务](Managed/Game/ScanScreen.cs) 在两个版本中都调用自动生成的 `SetRelativeTransform`。[实包检查](Managed/Host/AutomaticBindingProbe.cs) 抽测 22 个自动方法，覆盖大坐标、视点、包围盒、网格层级、材质数量和碰撞配置。完整的 363 个方法通过编译、链接和双端槽位检查。生成器重排 UHT 输入后，双端代码、UIKit 表和报告须保持逐字节一致。
 
+### 用 await 加载资源
+
+在 `AActor` 中用 `World`，挂在蓝图上的脚本用 `Owner.World`，面板用 `view.World`。下面的方法可以放进 `AActor` 子类。
+
+```csharp
+private async Task ChangeMeshAsync(CancellationToken token)
+{
+    var model = await World.LoadAsync<UStaticMesh>("/Engine/BasicShapes/Cube", token);
+    if (IsValid() && FindSceneComponent("SignalMesh") is UStaticMeshComponent mesh)
+    {
+        mesh.SetStaticMesh(model);
+    }
+}
+```
+
+[LoadAsync<T>](Managed/Bindings/AssetLoading.cs) 返回 `ValueTask<T>`，支持的类型、路径和错误与 `Load<T>` 一致。请在游戏线程发起并直接 `await` 一次。UE 通过 `FStreamableManager.RequestAsyncLoad` 加载，世界在 Tick 结束时检查请求。即使缓存命中，成功结果也会等到检查时交付。业务代码可以在恢复执行后立即访问 UE。其他异步 API 的线程调度仍由各自的实现决定。
+
+原生加载句柄保留到这次续体返回。请在下一次 `await` 之前将资源赋给组件或材质，单独保存 C# 代理无法阻止 UE 回收。等待期间目标可能被重建，写入前应重新获取或验证目标。[扫描示例](Managed/Game/ScanScreen.cs) 在 V2 中异步加载条纹贴图，网格和基础材质继续同步加载。
+
+| 发生什么 | 等待中的请求如何结束 |
+|---|---|
+| 面板关闭或 Actor 销毁 | 业务在 `Dispose` 或 `EndPlay` 中取消自己的令牌。下次检查时抛出 `OperationCanceledException` |
+| 补丁接管成功 | 保留新版本请求，在卸载旧 DLL 前取消旧版本请求 |
+| 候选脚本恢复失败 | 取消候选请求，原版本的请求继续执行 |
+| 世界退出 | 在拆除世界句柄前取消全部请求，释放 UE 加载句柄 |
+
+换版和世界退出时，取消处理在游戏线程同步执行。取消分支只做清理，避免再次发起加载或写旧界面。取消会结束本次等待并释放句柄，共享同一资源的其他请求可以继续。当前接口适用于已烘焙的资源，蓝图类仍用 `LoadActorClass` 同步获取。
+
+`./Verify.ps1` 的报告可回看每次换版的原版本与候选请求。原始记录见 `async-assets.csv`，其中 `Stopped` 行记录原生请求表剩余数量。`./Verify-Monster.ps1` 在关闭面板的两次换版中，从 5 个 Actor 分别连续等待模型与贴图，结果见 `monster-assets.csv`。
+
 ### 从 C# 读写网格材质
 
-[ScanScreen.ApplyAppearance](Managed/Game/ScanScreen.cs) 在 V2 首次刷新时把模型改为立方体、创建动态材质并将 `Pattern` 换成 `T_SignalB`。后续扫描会修改同一实例的 `Color` 参数，绿色通道随进度变化。切回 V1 后，网格恢复在 [ScanState](Managed/Contracts/IScanScreen.cs) 中记录的基准材质 `M_Signal`，使用其默认纹理 `T_SignalA`。以下片段可在已加载的示例场景中运行。
+[ScanScreen.ApplyAppearance](Managed/Game/ScanScreen.cs) 在 V2 首次刷新时把模型改为立方体并创建动态材质。`LoadPatternAsync` 等 UE 加载好贴图后，将当前材质的 `Pattern` 换成 `T_SignalB`。后续扫描会修改同一实例的 `Color` 参数，绿色通道随进度变化。切回 V1 后，网格恢复在 [ScanState](Managed/Contracts/IScanScreen.cs) 中记录的基准材质 `M_Signal`，使用其默认纹理 `T_SignalA`。以下片段演示相同资源的同步用法。
 
 ```csharp
 if (target.FindSceneComponent("SignalMesh") is UStaticMeshComponent mesh)

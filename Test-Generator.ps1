@@ -204,7 +204,7 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         if ($expected -cnotin $automatic) { throw "Missing automatic binding $expected." }
     }
     foreach ($expected in 'ObjectKind', 'GetObjectName', 'LoadAsset', 'ComponentKind', 'GetComponentName',
-        'AddComponent', 'DestroyComponent', 'GetStaticMesh') {
+        'AddComponent', 'DestroyComponent', 'GetStaticMesh', 'BeginLoadAsset', 'PollLoadAsset', 'ReleaseLoadAsset') {
         $adapter = [regex]::Match($managed, "internal const int $($expected)Slot = (\d+);")
         if (!$adapter.Success -or $slots[$ui.Count + [int]$adapter.Groups[1].Value] -cne $expected) {
             throw "Missing or mismatched adapter $expected."

@@ -7,10 +7,12 @@
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/AssetManager.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/Level.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StreamableManager.h"
 #include "Engine/TargetPoint.h"
 #include "Engine/Texture.h"
 #include "Engine/Texture2D.h"
@@ -45,6 +47,22 @@ struct FTrackedComponent
     bool bRuntime = false;
 };
 
+struct FAssetLoad
+{
+    TSharedPtr<FStreamableHandle> Handle;
+    UClass* AssetClass = nullptr;
+
+    void Release() const
+    {
+        if (!Handle->IsActive())
+            return;
+        if (Handle->HasLoadCompleted())
+            Handle->ReleaseHandle();
+        else
+            Handle->CancelHandle();
+    }
+};
+
 // All world object types share one sequence. The lower half of the slot range belongs to widgets.
 constexpr uint32 WorldBit = 0x80000000u;
 uint32 ActorMount = 0;
@@ -55,6 +73,7 @@ TWeakObjectPtr<UWorld> ActorWorld;
 TMap<uint64, FTrackedActor> Actors;
 TMap<FObjectKey, uint64> ActorKeys;
 TMap<uint64, FTrackedComponent> TrackedComponents;
+TMap<uint64, FAssetLoad> AssetLoads;
 TMap<uint64, FObjectKey> TrackedObjects;
 TMap<FObjectKey, uint64> ObjectKeys;
 int32 NextObjectSweep = 64;
@@ -209,6 +228,7 @@ void UnmountActors()
     // Destroy can re-enter game code. Invalidate every handle before the first callback.
     auto Retired = MoveTemp(Actors);
     auto RetiredComponents = MoveTemp(TrackedComponents);
+    auto RetiredLoads = MoveTemp(AssetLoads);
     ActorKeys.Reset();
     TrackedObjects.Reset();
     ObjectKeys.Reset();
@@ -218,6 +238,8 @@ void UnmountActors()
     ActorMount = 0;
     ActorWorld.Reset();
     DestroyedHandler.Reset();
+    for (const auto& Pair : RetiredLoads)
+        Pair.Value.Release();
     // Borrowed actors belong to UE. Clear their bindings before destroying anything that can re-enter gameplay.
     for (const auto& Pair : Retired)
     {
@@ -536,7 +558,7 @@ int32 CDECL GetObjectName(uint64 Key, TCHAR* Out, int32 Capacity)
     return CopyObjectName(ResolveTrackedObject(Key), Out, Capacity);
 }
 
-int32 CDECL LoadAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length, uint64* Out)
+static int32 RequestAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length, uint64* Out, bool bAsync)
 {
     if (!IsInGameThread() || !Path || !Out || Length <= 0 || Length >= NAME_SIZE)
         return -2;
@@ -566,6 +588,27 @@ int32 CDECL LoadAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length,
         return -2;
     if (ObjectPath.Len() >= NAME_SIZE || !FPackageName::IsValidObjectPath(ObjectPath))
         return -2;
+
+    if (bAsync)
+    {
+        // Let streaming report a missing package without a synchronous filesystem lookup.
+        const uint64 Key = IssueWorldKey();
+        if (!Key)
+            return -2;
+        auto Handle = UAssetManager::GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(ObjectPath));
+        if (!Handle)
+            return -4;
+        FAssetLoad Load{MoveTemp(Handle), AssetClass};
+        if (Mount != ActorMount || ActorWorld.Get() != World || World->bIsTearingDown)
+        {
+            Load.Release();
+            return -1;
+        }
+        AssetLoads.Add(Key, MoveTemp(Load));
+        *Out = Key;
+        return 0;
+    }
+
     if (!FPackageName::DoesPackageExist(Package))
         return -4;
 
@@ -573,6 +616,50 @@ int32 CDECL LoadAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length,
     if (Mount != ActorMount || ActorWorld.Get() != World || World->bIsTearingDown)
         return -1;
     return IsValid(Asset) && Asset->IsA(AssetClass) ? TrackObject(Asset, Out) : -4;
+}
+
+int32 CDECL LoadAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length, uint64* Out)
+{
+    return RequestAsset(Mount, Kind, Path, Length, Out, false);
+}
+
+int32 CDECL BeginLoadAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length, uint64* Out)
+{
+    return RequestAsset(Mount, Kind, Path, Length, Out, true);
+}
+
+int32 CDECL PollLoadAsset(uint64 Request, uint64* Out)
+{
+    if (!IsInGameThread() || !Out)
+        return -2;
+    *Out = 0;
+    UWorld* World = ActorWorld.Get();
+    const FAssetLoad* Load = AssetLoads.Find(Request);
+    if (!Load || !World || World->bIsTearingDown)
+        return -1;
+    if (!Load->Handle->IsActive())
+        return -4;
+    if (!Load->Handle->HasLoadCompleted())
+        return 1;
+    // TrackObject creates a weak proxy. Keep the streamable handle alive through the await continuation.
+    UObject* Asset = Load->Handle->GetLoadedAsset();
+    return IsValid(Asset) && Asset->IsA(Load->AssetClass) ? TrackObject(Asset, Out) : -4;
+}
+
+int32 CDECL ReleaseLoadAsset(uint64 Request)
+{
+    if (!IsInGameThread())
+        return -2;
+    FAssetLoad Load;
+    if (!AssetLoads.RemoveAndCopyValue(Request, Load))
+        return -1;
+    Load.Release();
+    return 0;
+}
+
+int32 PendingAssetCount()
+{
+    return IsInGameThread() ? AssetLoads.Num() : 0;
 }
 
 static int32 FindOrTrackComponent(uint64 ActorKey, UActorComponent* Component, uint64* Out)

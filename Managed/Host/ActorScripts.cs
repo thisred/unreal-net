@@ -193,6 +193,10 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
         var snapshot = script.CaptureState();
         if (snapshot is MonsterState monster)
         {
+            if (action == "Reload" && script is AActor actor)
+            {
+                _ = AsyncAssetProbe.ObserveMonsterAsync(evidence, actor, module.Game.Version);
+            }
             if (action == "BeginPlay" && script.NativeActor.ActorHasTag("OrbitPlacedMonster"))
             {
                 File.WriteAllText(Path.Combine(evidence, "placed.txt"), key.Actor.ToString());

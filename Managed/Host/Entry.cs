@@ -51,7 +51,7 @@ public static class Entry
             }
             else if (operation == 1)
             {
-                Disconnect();
+                Disconnect(slot);
             }
             else
             {
@@ -65,6 +65,12 @@ public static class Entry
                         break;
                     case -4:
                         _session.Reload(slot);
+                        break;
+                    case -5:
+                        _session.PumpAssetLoads();
+                        break;
+                    case -6:
+                        WidgetHandle.World?.CancelAssetLoads();
                         break;
                     case >= 2:
                         _session.Dispatch(slot, operation - 2);
@@ -89,11 +95,18 @@ public static class Entry
         }
     }
 
-    private static void Disconnect()
+    private static void Disconnect(int remaining = 0)
     {
         try
         {
-            _session?.Dispose();
+            try
+            {
+                _session?.Stopped(remaining);
+            }
+            finally
+            {
+                _session?.Dispose();
+            }
         }
         finally
         {

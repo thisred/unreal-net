@@ -8,6 +8,8 @@ internal sealed class WorldSession(string? probe, string? evidence) : IDisposabl
 {
     private readonly ActorWorld? _world = WidgetHandle.World;
     private readonly TypedBindingProbe? _typedProbe = probe == null ? null : new();
+    private AsyncAssetProbe? _assetProbe;
+    private bool _verifyAppearance;
     private readonly List<WeakReference> _retired = [];
     private WeakReference? _rejected;
     private int _verified;
@@ -22,6 +24,11 @@ internal sealed class WorldSession(string? probe, string? evidence) : IDisposabl
         {
             Scripts = new ActorScripts(_module, _world, evidence);
             _module.Game.StartWorld(_world);
+            if (probe != null)
+            {
+                _assetProbe = new AsyncAssetProbe(probe, _world);
+                _assetProbe.Start();
+            }
         }
         if (evidence != null)
         {
@@ -67,6 +74,7 @@ internal sealed class WorldSession(string? probe, string? evidence) : IDisposabl
         }
         try
         {
+            _assetProbe?.BeforeStop();
             _panel.Dispose();
         }
         finally
@@ -106,11 +114,30 @@ internal sealed class WorldSession(string? probe, string? evidence) : IDisposabl
                 ComponentProbe.VerifyTransition(probe, previousMesh!, _state.Target!, _state.SignalMesh!, changed, expired);
                 if (changed)
                 {
-                    AssetProbe.VerifySwap(_world, _state.SignalMesh!, _module.Game.Version);
+                    _verifyAppearance = true;
                     _typedProbe!.VerifySwap(probe, _state, previousOriginal, _module.Game.Version);
                 }
             }
         }
+    }
+
+    internal void PumpAssetLoads()
+    {
+        if (_world == null)
+        {
+            return;
+        }
+        _world.PumpAssetLoads();
+        if (_verifyAppearance && !_world.HasPendingAssets)
+        {
+            AssetProbe.VerifySwap(_world, _state.SignalMesh!, _module.Game.Version);
+            _verifyAppearance = false;
+        }
+    }
+
+    internal void Stopped(int remaining)
+    {
+        _assetProbe?.Stopped(remaining);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -131,12 +158,15 @@ internal sealed class WorldSession(string? probe, string? evidence) : IDisposabl
             SignalMesh = _state.SignalMesh,
             OriginalMaterial = _state.OriginalMaterial
         };
+        _assetProbe?.BeforeReload(previous.Game);
         var candidate = GameModule.Create(version);
         PanelSession? nextPanel = null;
+        _world?.BeginAssetReload();
         try
         {
             if (_world != null)
             {
+                _assetProbe?.Candidate(candidate.Game);
                 var scripts = new ActorScripts(candidate, _world, evidence);
                 scripts.Restore(oldScripts);
                 // Opening a screen can synchronously spawn actors that call back into this session.
@@ -154,6 +184,7 @@ internal sealed class WorldSession(string? probe, string? evidence) : IDisposabl
                 Scripts?.Revoke();
             }
             Scripts = oldScripts;
+            _world?.EndAssetReload(commit: false);
             if (evidence != null)
             {
                 _rejected = new WeakReference(candidate, trackResurrection: true);
@@ -164,6 +195,7 @@ internal sealed class WorldSession(string? probe, string? evidence) : IDisposabl
 
         _module = candidate;
         oldScripts?.Revoke();
+        _world?.EndAssetReload(commit: true);
         _panel = nextPanel;
         _state = nextState;
         Scripts?.RecordReloads();
@@ -194,6 +226,7 @@ internal sealed class WorldSession(string? probe, string? evidence) : IDisposabl
     {
         try
         {
+            _world?.CancelAssetLoads();
             if (_panel != null)
             {
                 DetachPanel(_panel.Id);
