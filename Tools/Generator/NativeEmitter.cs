@@ -1,0 +1,84 @@
+using System.Text;
+
+namespace Orbit.Generator;
+
+internal static class NativeEmitter
+{
+    internal static string Generate(Surface model, string schema)
+    {
+        var code = new StringBuilder();
+        code.AppendLine($"constexpr uint64 OrbitSchema = 0x{schema}ULL;");
+        foreach (var method in model.Methods)
+        {
+            EmitFunction(code, method);
+        }
+        code.AppendLine("static const FOrbitFunction Functions[] = {");
+        foreach (var method in model.Methods)
+        {
+            code.AppendLine($"    reinterpret_cast<FOrbitFunction>(&{method.Owner}_{method.Name}),");
+        }
+        code.AppendLine("};");
+        code.AppendLine("static bool RegisterWidgets(UWidgetTree* Tree, FString& Error)\n{");
+        for (int i = 0; i < model.Widgets.Length; i++)
+        {
+            var widget = model.Widgets[i];
+            code.AppendLine($"    if (!Register<{widget.Type}>(Tree, TEXT(\"{widget.Name}\"), {i}, Error)) return false;");
+        }
+        code.AppendLine("    return true;\n}");
+        code.AppendLine("static void Wire(UButton* Button, int32 Slot, bool Enable)\n{");
+        for (int i = 0; i < model.Events.Length; i++)
+        {
+            code.AppendLine($"    SetRoute(Button, Button->{model.Events[i].Name}, Slot, {i}, Enable);");
+        }
+        code.AppendLine("}");
+        return code.ToString();
+    }
+
+    internal static string GenerateProbeTable(Surface model, string schema)
+    {
+        var code = new StringBuilder();
+        int clicked = Array.IndexOf(model.Events, new Signal("UButton", "OnClicked"));
+        code.AppendLine($"constexpr uint64_t OrbitSchema = 0x{schema}ULL;");
+        code.AppendLine($"constexpr int32_t OrbitClick = {2 + clicked};");
+        code.AppendLine("static NSString* const WidgetNames[] = {");
+        foreach (var widget in model.Widgets)
+        {
+            code.AppendLine($"    @\"{widget.Name}\",");
+        }
+        code.AppendLine("};");
+        code.AppendLine("static const uintptr_t Functions[] = {");
+        foreach (var method in model.Methods)
+        {
+            code.AppendLine($"    reinterpret_cast<uintptr_t>(&{method.Owner}_{method.Name}),");
+        }
+        code.AppendLine("};");
+        return code.ToString();
+    }
+
+    private static void EmitFunction(StringBuilder code, Method method)
+    {
+        var (owner, name, result, args) = method;
+        var (parameters, expression) = (result, args) switch
+        {
+            ("void", ["float"]) => ("float Value", $"Target->{name}(Value);"),
+            ("void", ["bool"]) => ("uint8 Value", $"Target->{name}(Value != 0);"),
+            ("void", ["FLinearColor"]) => ("uint32 Rgb", $"Target->{name}(FromRgb(Rgb));"),
+            ("void", ["FSlateColor"]) => ("uint32 Rgb", $"Target->{name}(FSlateColor(FromRgb(Rgb)));"),
+            ("void", ["FText"]) => ("const TCHAR* Text, int32 Length",
+                $"Target->{name}(FText::FromString(FString(Length, Text)));"),
+            ("float", []) => ("float* Out", $"*Out = Target->{name}();"),
+            ("bool", []) => ("uint8* Out", $"*Out = Target->{name}() ? 1 : 0;"),
+            ("FText", []) => ("TCHAR* Out, int32 Capacity", $"return CopyText(Target->{name}(), Out, Capacity);"),
+            _ => throw new InvalidDataException($"No converter for {result} {owner}.{name}({string.Join(", ", args)}).")
+        };
+        code.AppendLine($"static int32 CDECL {owner}_{name}(uint64 Key, {parameters})\n{{");
+        code.AppendLine($"    {owner}* Target = Resolve<{owner}>(Key);");
+        code.AppendLine("    if (!Target) return -1;");
+        code.AppendLine($"    {expression}");
+        if (result != "FText")
+        {
+            code.AppendLine("    return 0;");
+        }
+        code.AppendLine("}");
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "UWidget": ["GetIsEnabled", "SetIsEnabled", "GetRenderOpacity", "SetRenderOpacity"],
+  "UButton": ["SetBackgroundColor", "SetColorAndOpacity"],
+  "UTextBlock": ["GetText", "SetText", "SetColorAndOpacity", "SetAutoWrapText"],
+  "UProgressBar": ["GetPercent", "SetPercent", "SetFillColorAndOpacity"]
+}

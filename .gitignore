@@ -1,0 +1,14 @@
+Binaries/
+Intermediate/
+DerivedDataCache/
+Saved/
+Build/Windows/FileOpenOrder/
+.vs/
+.idea/
+*.sln
+*.VC.db
+bin/
+obj/
+out/
+/Plugins/OrbitBridge/ThirdParty/IOS/
+*.user

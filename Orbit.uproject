@@ -1,0 +1,17 @@
+{
+    "FileVersion": 3,
+    "EngineAssociation": "5.7",
+    "Category": "Labs",
+    "Description": "Strongly typed UMG bindings for CoreCLR 11",
+    "Modules": [
+        { "Name": "Orbit", "Type": "Runtime", "LoadingPhase": "Default" }
+    ],
+    "Plugins": [
+        { "Name": "OrbitBridge", "Enabled": true },
+        { "Name": "AndroidFileServer", "Enabled": false },
+        { "Name": "ModelingToolsEditorMode", "Enabled": false },
+        { "Name": "Fab", "Enabled": false },
+        { "Name": "Bridge", "Enabled": false }
+    ],
+    "TargetPlatforms": [ "Windows", "Mac", "IOS" ]
+}

@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/Managed/">
+    <Project Path="Managed/Bindings/Orbit.Bindings.csproj" />
+    <Project Path="Managed/Contracts/Orbit.Contracts.csproj" />
+    <Project Path="Managed/Game/Orbit.Game.csproj" />
+    <Project Path="Managed/Host/Orbit.Host.csproj" />
+  </Folder>
+  <Project Path="Tools/Generator/Orbit.Generator.csproj" />
+</Solution>

@@ -1,0 +1,73 @@
+using System;
+using System.IO;
+using System.Linq;
+using UnrealBuildTool;
+
+public class OrbitBridge : ModuleRules
+{
+    public OrbitBridge(ReadOnlyTargetRules target) : base(target)
+    {
+        PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+        PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "UMG" });
+        PrivateDependencyModuleNames.AddRange(new[] { "Engine", "SlateCore" });
+
+        if (target.Platform == UnrealTargetPlatform.IOS)
+        {
+            if (target.Architecture != UnrealArch.Arm64)
+            {
+                throw new BuildException("Orbit's UE runtime is staged for ios-arm64 devices only.");
+            }
+            AddIosRuntime();
+        }
+        else if (target.Platform == UnrealTargetPlatform.Win64)
+        {
+            AddWindowsHost();
+        }
+    }
+
+    private void AddIosRuntime()
+    {
+        string root = Path.Combine(PluginDirectory, "ThirdParty", "IOS");
+        string managed = Path.Combine(root, "Managed");
+        string frameworks = Path.Combine(root, "Frameworks");
+        if (!File.Exists(Path.Combine(managed, "Orbit.Host.dll")) || !Directory.Exists(frameworks))
+        {
+            throw new BuildException("Missing Orbit iOS runtime. Run bash iOS/build-ue.sh first.");
+        }
+
+        PublicFrameworks.Add("Foundation");
+        // Modern Xcode copies folder references outside UE's pak, preserving the host's bundle-relative paths.
+        AdditionalBundleResources.Add(new BundleResource(managed));
+        string[] paths = Directory.GetDirectories(frameworks, "*.framework");
+        if (!File.Exists(Path.Combine(frameworks, "libcoreclr.framework", "libcoreclr"))
+            || !File.Exists(Path.Combine(frameworks, "libcoreclr.framework", "System.Private.CoreLib.dll")))
+        {
+            throw new BuildException("Orbit requires libcoreclr.framework in {0}.", frameworks);
+        }
+        foreach (string path in paths.OrderBy(path => path, StringComparer.Ordinal))
+        {
+            string name = Path.GetFileNameWithoutExtension(path);
+            PublicAdditionalFrameworks.Add(new Framework(name, path, Framework.FrameworkMode.Copy));
+        }
+    }
+
+    private void AddWindowsHost()
+    {
+        // UAT can set DOTNET_ROOT to UE's own build SDK.
+        string[] installs =
+        {
+            Environment.GetEnvironmentVariable("DOTNET_ROOT_X64"),
+            Environment.GetEnvironmentVariable("DOTNET_ROOT"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet")
+        };
+        string native = installs.Where(root => !string.IsNullOrWhiteSpace(root))
+            .Select(root => Path.Combine(root, "packs", "Microsoft.NETCore.App.Host.win-x64"))
+            .Where(Directory.Exists)
+            .SelectMany(pack => Directory.EnumerateDirectories(pack, "11.0.*"))
+            .Where(dir => Version.TryParse(Path.GetFileName(dir), out _))
+            .OrderByDescending(dir => Version.Parse(Path.GetFileName(dir)))
+            .Select(dir => Path.Combine(dir, "runtimes", "win-x64", "native"))
+            .FirstOrDefault(dir => File.Exists(Path.Combine(dir, "hostfxr.h")));
+        PrivateIncludePaths.Add(native ?? throw new BuildException("Orbit requires the .NET 11 x64 host pack."));
+    }
+}

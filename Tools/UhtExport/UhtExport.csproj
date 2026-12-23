@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <NuGetAudit>false</NuGetAudit>
+    <EngineDir Condition="'$(EngineDir)' == ''">C:\Program Files\Epic Games\UE_5.7\Engine</EngineDir>
+    <UbtDir>$(EngineDir)\Binaries\DotNET\UnrealBuildTool</UbtDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="EpicGames.UHT" HintPath="$(UbtDir)\EpicGames.UHT.dll" Private="false" />
+    <Reference Include="EpicGames.Core" HintPath="$(UbtDir)\EpicGames.Core.dll" Private="false" />
+    <Reference Include="EpicGames.Build" HintPath="$(UbtDir)\EpicGames.Build.dll" Private="false" />
+  </ItemGroup>
+</Project>

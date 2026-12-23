@@ -1,0 +1,77 @@
+#requires -Version 7.2
+[CmdletBinding()]
+param([string] $Evidence = (Get-Content "$PSScriptRoot\out\LastRun.path" -Raw).Trim())
+$ErrorActionPreference = 'Stop'
+$report = Get-Content -LiteralPath "$Evidence\results.json" -Raw | ConvertFrom-Json
+if (!$report.Passed) { throw 'Verification did not pass.' }
+$data = $report | ConvertTo-Json -Depth 7 -Compress -EscapeHandling EscapeHtml
+$page = @'
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orbit · Win64 热更实测</title>
+<style>
+*{box-sizing:border-box}body{background:#07121f;color:#eaf4ff;margin:0 auto;padding:30px 18px 48px;max-width:1140px;font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif}
+header,.bar,.actions,.proof{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header{font-size:13px;letter-spacing:2px;color:#75e8d9;font-weight:700}h1{margin:12px 0;font-size:clamp(24px,3vw,34px)}
+p{margin:4px 0 12px;color:#b2cbe0}a{color:#8ceee0;text-underline-offset:4px}button{font:inherit;padding:7px 13px;border:1px solid #34516c;background:#12263a;border-radius:7px;color:inherit;cursor:pointer}
+button:hover,button.on{background:#67efdc;color:#07121f}button:disabled{opacity:.45;cursor:auto}
+img{display:block;border-radius:12px;width:100%;margin-top:16px;border:1px solid #29445c}
+.card{border:1px solid #28425d;border-radius:12px;background:#0d2033;padding:17px 20px;margin-top:18px}
+.bar{margin:12px 0;flex-wrap:nowrap}input{min-width:40px;flex:1;accent-color:#60e9da}
+.actions{justify-content:start}.proof b{font:600 20px Consolas,monospace;color:#8cfae7}
+.proof>div{padding-right:22px}small{color:#a2bbd2;display:block}.tab{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px;text-align:left;white-space:nowrap}th,td{border-bottom:1px solid #253f55;padding:7px}
+summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#facts{overflow-wrap:anywhere}
+</style>
+<header><span>ORBIT &nbsp; / &nbsp; WIN64 SHIPPING</span><span>UE 5.7 &nbsp; · &nbsp; CORECLR 11</span></header>
+<h1>在同一块 UMG 面板上切换 C# 业务代码</h1>
+<p>先在 V1 扫描到 24%，再载入游戏启动后编译的 V2。切换保留读数，下一次扫描从 24% 到 49%。恢复 V1 后再扫一次到 61%。</p>
+<div class="proof card" id="proof"></div>
+<div class="card">
+<div class="actions" id="actions"></div>
+<img src="15.png" id="preview" width="1280" style="height:auto;aspect-ratio:16/9" alt="实际 UE 窗口截图">
+<div class="bar"><button id="prev">上一步</button><input id="step" aria-label="选择测试步骤" type="range" min="0" max="23" value="15"><button id="next">下一步</button></div>
+<div id="status"></div>
+</div>
+<p id="facts"></p>
+<details class="card"><summary>展开每次操作的原生读数</summary><div class="tab"><table>
+<thead><tr><th>编号</th><th>操作</th><th>版本</th><th>进度条</th><th>文本</th><th>次数</th><th>扫描按钮</th><th>状态</th></tr></thead>
+<tbody id="rows"></tbody></table></div></details>
+<p>测试在独立副本中运行，开始时仅有 V1。每次切换后，测试代码主动触发 GC 并检查旧加载上下文的弱引用。界面截图来自 UE。</p>
+<div class="actions">
+<a href="frames.csv">原生读数</a><a href="unloads.csv">回收记录</a><a href="results.json">测试明细</a>
+<a href="patch-build.log">V2 编译日志</a><a href="before.sha256">初始哈希</a><a href="after.sha256">结束哈希</a><a href="runtime.json">运行时模块</a>
+</div>
+<script>
+const report=__ORBIT_RESULTS__;
+const el=id=>document.getElementById(id);
+const frames=report.Frames, first=frames[0];
+const names={Boot:"启动",Scan:"扫描",Reset:"重置",Swap:"切换",Reject:"拒绝损坏的补丁"};
+const keys=[[9,"进度满"],[12,"坏补丁"],[13,"V1 · 24%"],[14,"换到 V2"],[15,"V2 · 49%"],[16,"恢复 V1"],[17,"V1 · 61%"],[23,"重置"]];
+for(const [label,value] of [["游戏进程",first.Pid],["UMG 面板",first.PanelId],["Slate 点击",frames.length-1],["旧上下文已回收",report.Unloads.at(-1).Collected+" / "+report.Unloads.length],["哈希未变的文件",report.StableFiles]]){
+ const div=document.createElement("div");
+ for(const [name,text] of [["small",label],["b",value]]){const t=document.createElement(name);t.textContent=text;div.append(t)}
+ el("proof").append(div);
+}
+for(const [i,title] of keys){const b=document.createElement("button");b.textContent=title;b.dataset.index=i;b.onclick=()=>show(i);el("actions").append(b)}
+for(const f of frames){
+ const tr=document.createElement("tr");
+ for(const value of [f.Step,names[f.Action],f.ModuleLabel.slice(-2),f.Signal,f.PercentLabel,f.CountLabel,+f.ScanEnabled?"可用":"禁用",f.Status]){
+ const td=document.createElement("td");td.textContent=value;tr.append(td)}
+ el("rows").append(tr)
+}
+const range=el("step");range.max=frames.length-1;
+function show(i){
+ const f=frames[i];range.value=i;el("preview").src=String(i).padStart(2,"0")+".png";
+ el("status").textContent=(i+1)+" / "+frames.length+"　"+names[f.Action]+"　"+f.Headline+"　"+f.PercentLabel+"　"+f.Status;
+ for(const b of el("actions").children)b.classList.toggle("on",+b.dataset.index===i);
+ for(const [j,tr] of Array.from(el("rows").children).entries())tr.classList.toggle("current",j===i);
+ el("prev").disabled=i===0;el("next").disabled=i===frames.length-1;
+}
+el("facts").textContent="进程启动后 "+((Date.parse(report.CompileStartUtc)-Date.parse(report.StartedUtc))/1000).toFixed(2)+" 秒开始编译 V2。扫描、重置和换版按钮的对象 ID 保持为 "+[first.ScanId,first.ResetId,first.SwapId].join("、")+"。";
+range.oninput=()=>show(+range.value);el("prev").onclick=()=>show(+range.value-1);el("next").onclick=()=>show(+range.value+1);show(15);
+</script>
+</html>
+'@
+$page.Replace('__ORBIT_RESULTS__', $data) | Set-Content -Encoding utf8NoBOM -LiteralPath "$Evidence\report.html"

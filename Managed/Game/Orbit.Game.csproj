@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PatchVersion Condition="'$(PatchVersion)' == ''">1</PatchVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Bindings/Orbit.Bindings.csproj" />
+    <ProjectReference Include="../Contracts/Orbit.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(PatchVersion)' == '2'">
+    <Compile Remove="ScanRules.cs" />
+    <Compile Include="../Versions/V2.cs" Link="ScanRules.cs" />
+  </ItemGroup>
+</Project>

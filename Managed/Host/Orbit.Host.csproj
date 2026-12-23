@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Contracts/Orbit.Contracts.csproj" />
+    <ProjectReference Include="../Bindings/Orbit.Bindings.csproj" />
+  </ItemGroup>
+</Project>
