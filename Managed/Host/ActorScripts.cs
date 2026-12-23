@@ -3,13 +3,12 @@ using Orbit.Contracts;
 
 namespace Orbit.Host;
 
-internal sealed class ActorScripts(GameModule module, ActorWorld world, string? evidence)
+internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
 {
     private readonly record struct Key(ulong Actor, uint Component);
 
     private readonly Dictionary<Key, ActorBehavior> _active = [];
     private readonly ScriptBinder _binder = new(world);
-    private readonly List<Key> _restored = [];
     private int _callbackDepth;
 
     internal bool IsDispatching
@@ -28,8 +27,16 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
         }
         var script = (ActorBehavior)Activator.CreateInstance(type)!;
         script.Attach(owner);
-        _binder.Bind(script, id);
-        return script;
+        try
+        {
+            _binder.Bind(script, id);
+            return script;
+        }
+        catch
+        {
+            script.Retire();
+            throw;
+        }
     }
 
     internal void Restore(ActorScripts? previous)
@@ -41,12 +48,13 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
         foreach (var (key, old) in previous._active)
         {
             var next = Create(old.GetType().FullName!, old.NativeActor, key.Component);
-            next.RestoreState(old.CaptureState());
             _active.Add(key, next);
-            _restored.Add(key);
+            next.RestoreState(old.CaptureState());
+            TrackRestored(key);
         }
         foreach (var script in _active.Values)
         {
+            using var scope = world.EnterCallback(script);
             script.OnReload();
         }
         foreach (var script in _active.Values)
@@ -57,22 +65,22 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
 
     internal void Revoke()
     {
-        foreach (var script in _active.Values)
+        foreach (var (key, script) in _active.ToArray())
         {
-            script.Access = null;
+            Retire(key, script);
         }
     }
 
-    internal void RecordReloads()
+    private void Retire(Key key, ActorBehavior script)
     {
-        foreach (var key in _restored)
+        try
         {
-            if (_active.TryGetValue(key, out var script))
-            {
-                Record("Reload", key, script);
-            }
+            script.Retire();
         }
-        _restored.Clear();
+        catch (AggregateException ex)
+        {
+            ReportFailure(key.Actor, key.Component, 2, ex);
+        }
     }
 
     internal int Dispatch(ulong owner, uint id, int operation, ReadOnlySpan<char> text, float deltaSeconds, int value, nint frame)
@@ -103,6 +111,7 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
             _active.Add(key, script);
             try
             {
+                using var scope = world.EnterCallback(script);
                 script.BeginPlay();
                 if (!_active.ContainsKey(key))
                 {
@@ -114,7 +123,7 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
             catch
             {
                 _active.Remove(key);
-                script.Access = null;
+                Retire(key, script);
                 throw;
             }
         }
@@ -122,6 +131,12 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
         {
             return -1;
         }
+        if (operation == 2)
+        {
+            End(key, current, value);
+            return 0;
+        }
+        using var callback = world.EnterCallback(current);
         switch (operation)
         {
             case -2:
@@ -145,9 +160,6 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
             case 1:
                 current.Tick(deltaSeconds);
                 return 0;
-            case 2:
-                End(key, current, value);
-                return 0;
             case 3:
                 return current.OnEvent(text.ToString(), value);
             default:
@@ -159,7 +171,8 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
     private void End(Key key, ActorBehavior script, int reason)
     {
         _active.Remove(key);
-        script.Access = null;
+        Retire(key, script);
+        using var scope = world.EnterCallback(script);
         script.EndPlay(reason);
         Record(reason < 0 ? "Detached" : "EndPlay", key, script);
     }
@@ -184,57 +197,16 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
         }
     }
 
-    private void Record(string action, Key key, ActorBehavior script)
-    {
-        if (evidence == null)
-        {
-            return;
-        }
-        var snapshot = script.CaptureState();
-        if (snapshot is MonsterState monster)
-        {
-            if (action == "Reload" && script is AActor actor)
-            {
-                _ = AsyncAssetProbe.ObserveMonsterAsync(evidence, actor, module.Game.Version);
-            }
-            if (action == "BeginPlay" && script.NativeActor.ActorHasTag("OrbitPlacedMonster"))
-            {
-                File.WriteAllText(Path.Combine(evidence, "placed.txt"), key.Actor.ToString());
-            }
-            var path = Path.Combine(evidence, "monsters.csv");
-            if (!File.Exists(path))
-            {
-                File.WriteAllText(path, "Event,Actor,Version,Ticks,Health,Begins,Reloads\n");
-            }
-            File.AppendAllText(path, FormattableString.Invariant(
-                $"{action},{key.Actor},{module.Game.Version},{monster.Ticks},{monster.LastObservedHealth},{monster.Begins},{monster.Reloads}\n"));
-            return;
-        }
-        if (snapshot is not ScanScriptState state)
-        {
-            return;
-        }
-        if (state.Playing != (action is "BeginPlay" or "Reload"))
-        {
-            throw new InvalidOperationException("Scan script reported an inconsistent lifecycle.");
-        }
-        var file = Path.Combine(evidence, "scripts.csv");
-        if (!File.Exists(file))
-        {
-            File.WriteAllText(file, "Event,Actor,ScriptId,Version,Ticks,Seconds,Charge\n");
-        }
-        File.AppendAllText(file, FormattableString.Invariant(
-            $"{action},{key.Actor},{key.Component},{module.Game.Version},{state.Ticks},{state.Seconds:R},{state.Charge}\n"));
-    }
+    partial void TrackRestored(Key key);
+    partial void Record(string action, Key key, ActorBehavior script);
+    partial void WriteFailure(string detail, ref bool handled);
 
     internal void ReportFailure(ulong owner, uint id, int operation, Exception error)
     {
         string detail = $"Script {owner}/{id} callback {operation} failed: {error}";
-        if (evidence != null)
-        {
-            File.AppendAllText(Path.Combine(evidence, "script-errors.txt"), detail + Environment.NewLine);
-        }
-        else
+        bool handled = false;
+        WriteFailure(detail, ref handled);
+        if (!handled)
         {
             Console.Error.WriteLine(detail);
         }

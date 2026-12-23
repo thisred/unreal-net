@@ -1,6 +1,10 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([string] $Engine = 'C:\Program Files\Epic Games\UE_5.7')
+param(
+    [string] $Engine = 'C:\Program Files\Epic Games\UE_5.7',
+    [string] $Project,
+    [switch] $Standalone
+)
 
 $ErrorActionPreference = 'Stop'
 if (Test-Path -LiteralPath "$Engine\Engine\Binaries") {
@@ -9,14 +13,24 @@ if (Test-Path -LiteralPath "$Engine\Engine\Binaries") {
 $Engine = (Resolve-Path -LiteralPath $Engine).Path
 $sdk = "$Engine\Binaries\ThirdParty\DotNet\8.0.412\win-x64\dotnet.exe"
 $ubt = "$Engine\Binaries\DotNET\UnrealBuildTool\UnrealBuildTool.dll"
-$project = "$PSScriptRoot\Orbit.uproject"
-$output = "$PSScriptRoot\Intermediate\Bindings"
+if (!$Project) {
+    if ($Standalone) { throw 'Specify -Project <path to .uproject> for standalone export.' }
+    $Project = "$PSScriptRoot\Orbit.uproject"
+}
+$Project = (Resolve-Path -LiteralPath $Project).Path
+if ([IO.Path]::GetExtension($Project) -ne '.uproject' -or !(Test-Path -LiteralPath $Project -PathType Leaf)) {
+    throw "Expected a .uproject file, got $Project."
+}
+$root = Split-Path -Parent $Project
+$target = [IO.Path]::GetFileNameWithoutExtension($Project)
+$output = "$root\Intermediate\Bindings"
 $exporter = "$PSScriptRoot\Tools\UhtExport"
-$manifest = "$PSScriptRoot\Intermediate\Build\Win64\Orbit\Shipping\Orbit.uhtmanifest"
+$manifest = "$root\Intermediate\Build\Win64\$target\Shipping\$target.uhtmanifest"
 New-Item -ItemType Directory -Force -Path $output | Out-Null
 
 $environment = @{
     ORBIT_UHT_RUN = [Guid]::NewGuid().ToString('N')
+    ORBIT_UHT_STANDALONE = [string][int]$Standalone.IsPresent
     DOTNET_CLI_HOME = $output
     DOTNET_CLI_TELEMETRY_OPTOUT = '1'
     DOTNET_NOLOGO = '1'
@@ -25,26 +39,27 @@ $environment = @{
     TMP = $output
 }
 $original = @{}
-Push-Location -LiteralPath $PSScriptRoot
+Push-Location -LiteralPath $root
 try {
     foreach ($key in $environment.Keys) {
         $original[$key] = [Environment]::GetEnvironmentVariable($key)
         [Environment]::SetEnvironmentVariable($key, $environment[$key])
     }
-    & $sdk build "$exporter\UhtExport.csproj" -c Release "-p:EngineDir=$Engine" -p:UseSharedCompilation=false
+    & $sdk build "$exporter\UhtExport.csproj" -c Release "-p:EngineDir=$Engine" -p:UseSharedCompilation=false `
+        --artifacts-path "$output\UhtExport"
     if ($LASTEXITCODE) { throw 'Failed to compile the UE 5.7 UHT exporter.' }
 
-    $options = @('-Mode=UnrealHeaderTool', '-NoDefaultExporters', '-NoCodeGen', '-NoOutput', '-NoLog', "-Project=$project")
-    & $sdk $ubt @options "-Target=Orbit Win64 Shipping -Project=`"$project`""
-    if ($LASTEXITCODE) { throw 'Failed to collect the Orbit target headers.' }
+    $options = @('-Mode=UnrealHeaderTool', '-NoDefaultExporters', '-NoCodeGen', '-NoOutput', '-NoLog', "-Project=$Project")
+    & $sdk $ubt @options "-Target=$target Win64 Shipping -Project=`"$Project`""
+    if ($LASTEXITCODE) { throw "Failed to collect the $target target headers." }
 
     # Scope the exporter to this invocation. A normal UE build keeps its original manifest.
     $copy = Get-Content -Raw -LiteralPath $manifest | ConvertFrom-Json
-    $copy.UhtPlugins = @("$exporter\bin\Release\net8.0\UhtExport.dll")
-    $copy.ExternalDependenciesFile = "$output\Orbit.deps"
-    $copy | ConvertTo-Json -Depth 32 -Compress | Set-Content -LiteralPath "$output\Orbit.uhtmanifest" -Encoding utf8NoBOM
-    & $sdk $ubt @options $project "$output\Orbit.uhtmanifest" -OrbitSurface
-    if ($LASTEXITCODE) { throw 'UHT failed to export the UMG bindings.' }
+    $copy.UhtPlugins = @("$output\UhtExport\bin\UhtExport\release\UhtExport.dll")
+    $copy.ExternalDependenciesFile = "$output\$target.deps"
+    $copy | ConvertTo-Json -Depth 32 -Compress | Set-Content -LiteralPath "$output\$target.uhtmanifest" -Encoding utf8NoBOM
+    & $sdk $ubt @options $Project "$output\$target.uhtmanifest" -OrbitSurface
+    if ($LASTEXITCODE) { throw "UHT failed to export the $target bindings." }
     # UHT may skip an exporter with a missing module and still return success.
     $staging = "$output\surface.$($environment.ORBIT_UHT_RUN).json"
     if (!(Test-Path -LiteralPath $staging -PathType Leaf)) { throw 'UHT skipped the OrbitSurface exporter.' }

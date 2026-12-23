@@ -7,8 +7,15 @@ internal static partial class SurfaceTests
 {
     internal static void Run()
     {
+        string bootstrap = Program.Generate([]);
+        if (bootstrap.Contains("OrbitScriptTypes.generated.h") || bootstrap.Contains("UCLASS(") ||
+            !bootstrap.Contains("inline UClass* OrbitFindManagedActorClass("))
+        {
+            throw new InvalidDataException("An empty project needs the actor resolver without a UHT-generated include.");
+        }
         string header = Program.Generate([typeof(ProbeScript), typeof(AProbeActor), typeof(EmptyScript)]);
         if (header != Program.Generate([typeof(EmptyScript), typeof(ProbeScript), typeof(AProbeActor)]) ||
+            !header.Contains("#include \"OrbitScriptTypes.generated.h\"") ||
             !header.Contains("UOrbitEmptyScriptComponent") ||
             !header.Contains("float Factor = 1.25f;") ||
             !header.Contains("int32 Add(int32 Points)") ||

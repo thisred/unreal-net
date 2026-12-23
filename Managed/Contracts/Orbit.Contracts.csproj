@@ -4,4 +4,7 @@
     <InternalsVisibleTo Include="Orbit.Host" />
     <InternalsVisibleTo Include="Orbit.ScriptExport" />
   </ItemGroup>
+  <ItemGroup Condition="'$(OrbitStandalone)' == 'true'">
+    <Compile Remove="IScanScreen.cs;MonsterState.cs;ScanScriptState.cs" />
+  </ItemGroup>
 </Project>

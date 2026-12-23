@@ -4,7 +4,7 @@ using Orbit.Bindings;
 
 namespace Orbit.Host;
 
-public static class Entry
+public static partial class Entry
 {
     private static WorldSession? _session;
     private static uint _mount;
@@ -15,15 +15,18 @@ public static class Entry
     {
         try
         {
+#if ORBIT_STANDALONE
+            if (operation == -1)
+#else
             // UIKit starts a stand-alone panel (0). UE starts a world (-1) with optional panels.
             if (operation is 0 or -1)
+#endif
             {
                 WidgetHandle.Connect(mount, schema, functions, count);
                 _mount = mount;
                 try
                 {
-                    string? probe = Environment.GetEnvironmentVariable("ORBIT_PROBE");
-                    _session = new WorldSession(probe, probe ?? Environment.GetEnvironmentVariable("ORBIT_MONSTER_PROBE"));
+                    _session = new WorldSession();
                     if (WidgetHandle.World is { } world)
                     {
                         delegate* unmanaged[Cdecl]<uint, ulong, uint, int, char*, int, float, int, nint, int> callback = &DispatchScript;
@@ -34,10 +37,7 @@ public static class Entry
                         }
                     }
                     _session.Start();
-                    if (operation == 0)
-                    {
-                        _session.AttachPanel(mount);
-                    }
+                    AfterStart(_session, operation, mount);
                 }
                 catch
                 {
@@ -57,28 +57,25 @@ public static class Entry
             {
                 switch (operation)
                 {
-                    case -2:
-                        _session.AttachPanel(unchecked((uint)slot));
-                        break;
-                    case -3:
-                        _session.DetachPanel(unchecked((uint)slot));
-                        break;
                     case -4:
                         _session.Reload(slot);
                         break;
                     case -5:
-                        _session.PumpAssetLoads();
+                        _session.Tick();
                         break;
                     case -6:
-                        WidgetHandle.World?.CancelAssetLoads();
-                        break;
-                    case >= 2:
-                        _session.Dispatch(slot, operation - 2);
+                        WidgetHandle.World?.CancelPendingWork();
                         break;
                     default:
-                        return -2;
+                        bool handled = false;
+                        DispatchExtension(_session, operation, slot, ref handled);
+                        if (!handled)
+                        {
+                            return -2;
+                        }
+                        break;
                 }
-                _session.VerifyUnloads();
+                AfterDispatch(_session);
             }
 
             return 0;
@@ -95,18 +92,15 @@ public static class Entry
         }
     }
 
+    static partial void AfterStart(WorldSession session, int operation, uint mount);
+    static partial void DispatchExtension(WorldSession session, int operation, int slot, ref bool handled);
+    static partial void AfterDispatch(WorldSession session);
+
     private static void Disconnect(int remaining = 0)
     {
         try
         {
-            try
-            {
-                _session?.Stopped(remaining);
-            }
-            finally
-            {
-                _session?.Dispose();
-            }
+            _session?.Stop(remaining);
         }
         finally
         {

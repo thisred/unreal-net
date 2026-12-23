@@ -2,10 +2,25 @@ namespace Orbit.Bindings;
 
 public abstract partial class ActorBehavior
 {
+    private CancellationTokenSource? _lifetime;
+
+    /// <summary>For attached behaviors. Canceled on EndPlay or when this version of the script is retired.</summary>
+    public CancellationToken LifetimeToken { get; private set; }
+
     internal AActor NativeActor { get; private set; } = null!;
     internal virtual void Attach(AActor actor)
     {
         NativeActor = actor;
+        _lifetime = new CancellationTokenSource();
+        LifetimeToken = _lifetime.Token;
+    }
+
+    internal void Retire()
+    {
+        Access = null;
+        using var lifetime = _lifetime;
+        _lifetime = null;
+        lifetime?.Cancel();
     }
     internal Func<int, int>[] Calls { get; set; } = [];
     internal Action<ScriptFrame>?[] FrameCalls { get; set; } = [];

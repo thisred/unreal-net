@@ -1,0 +1,135 @@
+$patchDir = "$managed/Patch"
+$sessionFile = "$patchDir/session.txt"
+
+function Get-UnrealNetSession {
+    if (![IO.File]::Exists($sessionFile)) { return }
+    $number = 0
+    if (![int]::TryParse([IO.File]::ReadAllText($sessionFile), [ref]$number)) { return }
+    $process = Get-Process -Id $number -ErrorAction SilentlyContinue
+    if ($process -and $process.Path -eq [IO.Path]::GetFullPath($player)) { return $process }
+}
+
+function Assert-UnrealNetPackage {
+    if (!(Test-Path -LiteralPath "$work/Shipping.json")) { throw 'Build the project first.' }
+    $manifest = Get-Content -LiteralPath "$work/Shipping.json" -Raw | ConvertFrom-Json
+    $checks = @{
+        Player = $player
+        Header = "$root/$header"
+        Api = $api
+        Game = "$managed/Orbit.Game.dll"
+        Bindings = "$managed/Orbit.Bindings.dll"
+        Contracts = "$managed/Orbit.Contracts.dll"
+    }
+    foreach ($key in $checks.Keys) {
+        if ((Get-FileHash -LiteralPath $checks[$key]).Hash -ne $manifest.$key) {
+            throw "Package mismatch ($key). Rebuild this project."
+        }
+    }
+    foreach ($key in 'Bindings','Contracts') {
+        if ((Get-FileHash -LiteralPath "$work/References/Orbit.$key.dll").Hash -ne $manifest.$key) {
+            throw "Generated $key changed. Rebuild this project."
+        }
+    }
+}
+
+function Start-UnrealNetGame([switch] $VerifyUnload) {
+    Assert-UnrealNetPackage
+    if (Get-UnrealNetSession) { throw 'Game already running. Use hotfix or stop.' }
+    $start = [Diagnostics.ProcessStartInfo]::new($player, '-windowed -ResX=800 -ResY=450 -nosound -unattended -NoSplash')
+    $start.WorkingDirectory = $bin
+    $start.UseShellExecute = $false
+    $start.WindowStyle = 'Hidden'
+    $start.Environment['UNREALNET_HOTFIX'] = '1'
+    $start.Environment['UNREALNET_VERIFY_UNLOAD'] = [int]$VerifyUnload.IsPresent
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while ($timer.Elapsed.TotalSeconds -lt 60) {
+            if ($process.HasExited) { throw "Game exited with code $($process.ExitCode) before StartWorld." }
+            $active = Get-UnrealNetSession
+            if ($active -and $active.Id -eq $process.Id) {
+                Write-Host "Started $name (PID $($process.Id))."
+                return $process
+            }
+            Start-Sleep -Milliseconds 100
+        }
+        throw "No development session. Check StartWorld and write access to $managed."
+    } catch {
+        Stop-UnrealNetGame $process
+        throw
+    }
+}
+
+function Stop-UnrealNetGame([Diagnostics.Process] $Process) {
+    if (!$Process -or $Process.HasExited) { return }
+    if ($Process.Path -ne [IO.Path]::GetFullPath($player)) { throw 'Unexpected game executable.' }
+    if (!$Process.CloseMainWindow()) {
+        # CloseMainWindow ignores hidden windows. Let UE run EndPlay before exiting.
+        if (!('UnrealNet.Windows' -as [type])) {
+            Add-Type -Namespace UnrealNet -Name Windows -MemberDefinition @'
+                [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+                public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr previous, string className, IntPtr title);
+                [DllImport("user32.dll")]
+                public static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+                [DllImport("user32.dll")]
+                public static extern bool PostMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+'@
+        }
+        $window = [IntPtr]::Zero
+        $owner = [uint32]0
+        while (($window = [UnrealNet.Windows]::FindWindowEx(0,$window,'UnrealWindow',0)) -ne 0) {
+            [void][UnrealNet.Windows]::GetWindowThreadProcessId($window, [ref]$owner)
+            if ($owner -eq $Process.Id -and !$Process.HasExited) {
+                [void][UnrealNet.Windows]::PostMessage($window, 0x0010, 0, 0)
+                break
+            }
+        }
+    }
+    if (!$Process.WaitForExit(10000)) {
+        Write-Warning "UE did not close in 10 seconds. Terminating the test process $($Process.Id)."
+        $Process.Kill()
+        if (!$Process.WaitForExit(5000)) { throw 'The game did not exit.' }
+    }
+    if ([IO.File]::Exists($sessionFile) -and [IO.File]::ReadAllText($sessionFile) -eq [string]$Process.Id) {
+        [IO.File]::Delete($sessionFile)
+    }
+    Write-Host "Stopped $name (PID $($Process.Id))."
+}
+
+function Update-UnrealNetGame([switch] $UseOriginal, [int] $VerifyPid = 0) {
+    $active = Get-UnrealNetSession
+    if (!$active -or ($VerifyPid -and $active.Id -ne $VerifyPid)) { throw 'No matching game session. Use run first.' }
+    Assert-UnrealNetPackage
+    $version = if ($UseOriginal) { 1 } else { 2 }
+    $nonce = [guid]::NewGuid().ToString('N')
+    $temp = "$patchDir/$nonce.tmp"
+    $result = "$patchDir/$nonce.result"
+    try {
+        if (!$UseOriginal) {
+            Build-UnrealNetModule 2 | Out-Host
+            Export-UnrealNetScripts 2 "$work/Check" | Out-Host
+            if ((Get-FileHash -LiteralPath "$work/Check/$header").Hash -ne (Get-FileHash -LiteralPath "$root/$header").Hash) {
+                throw 'UE reflection types changed. Stop and rebuild the game.'
+            }
+            [IO.File]::Copy("$work/Game2/bin/$name/release/Orbit.Game.dll", $temp)
+            [IO.File]::Move($temp, "$patchDir/Orbit.Game.dll", $true)
+        }
+        if ($active.HasExited) { throw 'Game exited before reload.' }
+        [IO.File]::WriteAllText($temp, "$($active.Id) $nonce $version")
+        [IO.File]::Move($temp, "$patchDir/request.txt", $true)
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (![IO.File]::Exists($result)) {
+            if ($active.HasExited -or $timer.Elapsed.TotalSeconds -ge 30) { throw "No response from PID $($active.Id)." }
+            Start-Sleep -Milliseconds 75
+        }
+        $response = [IO.File]::ReadAllLines($result)
+        if ($response[0] -cne "ok $($active.Id) $version") { throw $response[0] }
+        if ($VerifyPid -and ($response.Length -ne 2 -or $response[1] -cne 'unloaded')) {
+            throw "Previous load context was retained on switch to V$version."
+        }
+        Write-Host "Applied V$version in PID $($active.Id)."
+    } finally {
+        [IO.File]::Delete($temp)
+        [IO.File]::Delete($result)
+    }
+}

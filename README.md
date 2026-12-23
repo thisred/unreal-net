@@ -1,5 +1,65 @@
 # unreal-net · 在 Unreal Engine 中用 C# 写游戏逻辑
 
+新项目从 [FirstGame](Samples/FirstGame) 开始。它只有一个 UE C++ 游戏模块、一个 C# 入口和一个 C# Actor。想先看 UMG、蓝图和怪物战斗，可以直接[运行 Orbit 示例](#快速开始)。
+
+## 空白工程接入
+
+在 Windows x64 安装 PowerShell 7.2+、.NET 11 x64 SDK、UE 5.7.4 和能构建 UE C++ 项目的 MSVC 工具链。在仓库根目录打开 PowerShell。将 `D:\Games\MyGame` 换成一个空目录，末级目录名用字母开头的英文标识符。
+
+```powershell
+./unreal-net.ps1 init   D:\Games\MyGame
+./unreal-net.ps1 build  D:\Games\MyGame
+./unreal-net.ps1 verify D:\Games\MyGame
+```
+
+`build` 包含绑定生成和 Win64 Shipping 打包。如果 UE 安装在其他位置，给 `build` 或 `generate` 加上 `-Engine 'D:\Epic\UE_5.7'`。使用现成模板时跳过 `init`，把路径改为 `./Samples/FirstGame`。也可以先执行 `./Pack-Sdk.ps1`，解压 `out/UnrealNet-SDK.zip`，在解压目录运行同样的三条命令。源码包不含 Orbit 游戏、蓝图资产或预生成的绑定。
+
+**成功时看 `MyGame/out/Verify.json`。** 入口在 UE 自带的空地图中创建一个没有可见网格的 Beacon。验证脚本启动游戏，运行中编译并替换业务 DLL，再恢复包内版本。每次移动都等待下一帧，读回原生 Actor 的位置和属性。
+
+| 阶段 | C# 回调 | X 坐标 | 原生属性 DistanceMoved |
+|---|---|---|---|
+| 启动 V1 | BeginPlay | 100 → 110 | 10 |
+| 热更 V2 | OnReload | 110 → 135 | 35 |
+| 回退 V1 | OnReload | 135 → 145 | 45 |
+
+脚本还检查进程号、原生类路径、Actor 标识、包内 CoreCLR 路径、原始文件哈希和两次旧程序集回收。`verify` 的预期值专用于未修改的模板。要亲手改一次步长，见 [FirstGame 操作说明](Samples/FirstGame/README.md)。
+
+### 业务代码写在哪里
+
+| 想做什么 | 打开哪个文件 |
+|---|---|
+| 进入世界、生成第一个 Actor | [Managed/GameEntry.cs](Samples/FirstGame/Managed/GameEntry.cs) |
+| 修改行为、声明 UE 可见属性、处理重载 | [Managed/AFirstGameBeacon.cs](Samples/FirstGame/Managed/AFirstGameBeacon.cs) |
+| 在 IDE 里写游戏代码 | 先执行 `./unreal-net.ps1 generate D:\Games\MyGame`，再打开 `MyGame/Managed/MyGame.csproj` |
+| 修改 UE 模块、地图和资源 | 新游戏自己的 `Source/`、`Config/`、`Content/` |
+| 修改框架实现 | SDK 的 [原生插件](Plugins/OrbitBridge/Source/OrbitBridge)、[运行时](Managed/Host)、[绑定](Managed/Bindings)、[共享契约](Managed/Contracts)、[工具](Tools) |
+
+项目里的 `Plugins/OrbitBridge` 是工具生成的运行时插件副本。`Intermediate/Bindings` 存放本项目的 UHT 数据和生成的 C# 代理，`Intermediate/UnrealNet` 存放编译引用与导出工具。业务代码无需修改这些文件。根目录的 `Orbit.uproject`、`Source`、`Content`、`Managed/Game` 和 `Managed/Versions` 属于下方的完整示例。
+
+### 日常迭代
+
+```powershell
+$game = 'D:\Games\MyGame'
+./unreal-net.ps1 run $game
+# 修改 Managed/AMyGameBeacon.cs 的移动步长，保存后执行
+./unreal-net.ps1 hotfix $game
+./unreal-net.ps1 hotfix $game -Restore
+./unreal-net.ps1 stop $game
+```
+
+`hotfix` 只编译业务 DLL，先在隔离目录重新导出 UE 反射声明，再请求当前进程加载。可多次替换 V2。已挂载的脚本切换到新实例并调用 `OnReload`，原生属性跟随 UE 对象保留。普通 C# 字段需要显式迁移。`-Restore` 切回包内 V1，已发生的场景变更继续保留。改动反射声明、原生代码或绑定范围后需要停止并重新 `build`。
+
+### 已有 UE 项目如何接入
+
+1. 保留自己的 C++ 主模块、地图和资源。在 `.uproject` 的 `Plugins` 数组启用 `{ "Name": "OrbitBridge", "Enabled": true }`。工具会拒绝覆盖没有 `.unreal-net` 标记的同名插件。不要对已有工程执行 `init`。
+2. 参照 [FirstGame.csproj](Samples/FirstGame/Managed/FirstGame.csproj) 创建 `Managed/<项目名>.csproj`，保留程序集名 `Orbit.Game`、绑定引用和版本约定。用自己的命名空间实现一个公开、可实例化、有公开无参构造函数的 [IGameEntry](Managed/Contracts/IGameEntry.cs)。`StartWorld` 处理新世界，`OnWorldReload` 可选。
+3. 用 `generate` 传入目标 `.uproject` 路径。工具先从这个游戏的头文件生成世界 API，再从游戏 DLL 导出 C# 类型，声明发生变化时再运行一次 UHT。默认列表在 [Api.json](Tools/Generator/Api.json)，项目自定义列表放在 `Managed/Api.json`。
+4. 运行 `build`，再用 `run` 和 `hotfix` 测试自己的业务流程。UE [世界子系统](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitBridge.cpp) 启动 CoreCLR，通过 [Entry](Managed/Host/Entry.cs) 和 [WorldSession](Managed/Host/WorldSession.cs) 调用游戏入口。
+
+**适用范围**　独立接入已覆盖 Win64 Shipping 的世界与 Actor 路径。新工程的 UMG 自动生成、编辑器工作流和 iOS 打包尚未纳入该命令。热更通道仅供可写目录中的本地开发，`run` 和 `verify` 只给子进程设置 `UNREALNET_HOTFIX=1`。直接启动游戏默认关闭通道。只加载可信 DLL。
+
+## Orbit 示例
+
 **Orbit** 是这个仓库里的 UE 5.7 示例工程。[OrbitBridge](Plugins/OrbitBridge) 在 UE 游戏进程内启动 .NET 11 CoreCLR。UE 负责世界、蓝图、UMG 和渲染，C# 通过强类型绑定调用 UE 原生函数，也能用 `await` 等待 UE 加载资源。游戏运行时可以替换整个 `Orbit.Game.dll`，保留场景中的 Actor、组件和显式保存的业务状态。
 
 在 Win64 Shipping 包里，先把扫描进度打到 **24%**，再加载 V2。进度仍是 **24%**，下一次点击从加 12 改为加 25，读数变成 **49%**。雷达中心的青色网格球换成紫色斜纹立方体，同一个 `SignalMesh` 组件继续使用。另一个示例在关闭 UI 后给怪物换伤害算法，血量和对象身份继续保留。
@@ -14,6 +74,7 @@
 | 从 C# 创建、挂接、销毁组件 | [运行时组件](#在运行时创建和销毁组件) · [实际脚本](Managed/Game/ScanTargetScript.cs) |
 | 按类型或标签查找组件 | [泛型查询示例](#按类型或标签查找组件) · [实包检查](Managed/Host/ComponentQueryProbe.cs) |
 | 加载模型、设置贴图和材质 | [动态材质示例](#从-c-读写网格材质) · [实包检查](Managed/Host/TypedBindingProbe.cs) |
+| 等待下一帧、按游戏时间延时、从工作线程回来 | [游戏线程与异步等待](#游戏线程与异步等待) · [时序实测](Managed/Host/WorldTimeProbe.cs) |
 | 异步加载资源、处理取消 | [用 await 加载资源](#用-await-加载资源) · [换版与取消实测](Managed/Host/AsyncAssetProbe.cs) |
 | 跟踪 DLL 加载、状态恢复和卸载 | [GameModule.cs](Managed/Host/GameModule.cs) · [WorldSession.cs](Managed/Host/WorldSession.cs) |
 
@@ -412,7 +473,7 @@ public sealed class CounterScript : ActorScript<int>
 
 ### 查看哪些引擎方法可以直接调用
 
-运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 29 个入口用于对象登记、创建、脚本交互等固定操作。
+运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 30 个入口用于对象登记、创建、脚本交互等固定操作。
 
 | UE 5.7.4 声明类 | 扫描 | 必选 | 自动 | 跳过 |
 |---|---:|---:|---:|---:|
@@ -444,6 +505,50 @@ if (target.FindSceneComponent("SignalMesh") is UStaticMeshComponent mesh)
 
 [扫描业务](Managed/Game/ScanScreen.cs) 在两个版本中都调用自动生成的 `SetRelativeTransform`。[实包检查](Managed/Host/AutomaticBindingProbe.cs) 抽测 22 个自动方法，覆盖大坐标、视点、包围盒、网格层级、材质数量和碰撞配置。完整的 363 个方法通过编译、链接和双端槽位检查。生成器重排 UHT 输入后，双端代码、UIKit 表和报告须保持逐字节一致。
 
+### 游戏线程与异步等待
+
+可在 `AActor` 的 `BeginPlay` 或 `OnReload` 中启动异步方法。挂在蓝图上的脚本把示例里的 `World` 换成 `Owner.World`。UE 在每次世界 Tick 结束时处理回调，关闭 UMG 面板不会停止它。
+
+```csharp
+private async Task MoveLaterAsync()
+{
+    try
+    {
+        await World.NextFrameAsync();
+        var start = GetActorLocation();
+        await World.DelayAsync(0.25);
+        if (IsValid())
+        {
+            SetActorLocation(new FVector(start.X + 100, start.Y, start.Z));
+        }
+    }
+    catch (OperationCanceledException)
+    {
+        return;
+    }
+}
+```
+
+| [ActorWorld 接口](Managed/Bindings/WorldTime.cs) | 何时继续执行 |
+|---|---|
+| `NextFrameAsync(token)` | UE 的 `GFrameCounter` 大于提交时的值。可通过 `FrameNumber` 读回 |
+| `DelayAsync(seconds, token)` | 等到 `GameTimeSeconds` 达到目标，跟随世界暂停与时间缩放。传 0 等下一帧 |
+| `SwitchToGameThreadAsync(token)` | 已在游戏线程时立即完成，工作线程发起时由世界 Tick 接手 |
+
+令牌可省略。每个返回值都是 `ValueTask`，直接 `await` 一次。成功切回前不要从后台访问 UE。比如先在游戏线程读取坐标，后台只处理复制的数值。
+
+```csharp
+var world = World;
+var start = GetActorLocation();
+var destination = await Task.Run(() => new FVector(start.X + 100, start.Y, start.Z), LifetimeToken);
+await world.SwitchToGameThreadAsync();
+if (IsValid()) SetActorLocation(destination);
+```
+
+从行为回调启动的等待会继承该脚本的生命周期。脚本退出、被替换或候选恢复失败时会取消 `LifetimeToken`，世界也会释放该版本的等待。传入自己的令牌可提前取消。面板关闭时由业务在 `Dispose` 中取消面板令牌。独立的后台运算仍需自己监听取消，长时间持有旧 DLL 对象会推迟卸载。
+
+`SwitchToGameThreadAsync` 需要保留来自 UE 回调的 .NET 执行上下文。工作线程迟于换版才请求切回时，旧版本会收到取消，取消异常可能在工作线程抛出。取消分支不要写 UE 对象。实包记录见 `world-time.csv`、`world-cancellations.csv` 和扫描报告中的 `LateWorkers`。
+
 ### 用 await 加载资源
 
 在 `AActor` 中用 `World`，挂在蓝图上的脚本用 `Owner.World`，面板用 `view.World`。下面的方法可以放进 `AActor` 子类。
@@ -465,7 +570,7 @@ private async Task ChangeMeshAsync(CancellationToken token)
 
 | 发生什么 | 等待中的请求如何结束 |
 |---|---|
-| 面板关闭或 Actor 销毁 | 业务在 `Dispose` 或 `EndPlay` 中取消自己的令牌。下次检查时抛出 `OperationCanceledException` |
+| 面板关闭或 Actor 销毁 | 面板在 `Dispose` 中取消自己的令牌。脚本的生命周期令牌随 `EndPlay` 自动取消。下次检查时抛出 `OperationCanceledException` |
 | 补丁接管成功 | 保留新版本请求，在卸载旧 DLL 前取消旧版本请求 |
 | 候选脚本恢复失败 | 取消候选请求，原版本的请求继续执行 |
 | 世界退出 | 在拆除世界句柄前取消全部请求，释放 UE 加载句柄 |

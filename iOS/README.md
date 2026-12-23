@@ -1,18 +1,18 @@
 # Orbit 在 iOS 上的运行方式
 
-当前接口指纹为 `13962681F75B7AF9`。旧版本应用需要重新生成绑定并构建。当前版本通过了生成器的 UIKit 函数表隔离测试。两轮 UIKit 模拟器测试各完成 4 次换版，旧上下文全部回收，应用目录内 211 个文件的哈希保持不变。其中一轮使用了 Win64 实包测试生成的同一份 V2 业务 DLL，已核对 SHA-256。
+当前接口指纹为 `CE9F6F14416A451D`。旧版本应用需要重新生成绑定并构建。当前版本通过了生成器的 UIKit 函数表隔离测试。两轮 UIKit 模拟器测试各完成 4 次换版，旧上下文全部回收，应用目录内 211 个文件的哈希保持不变。其中一轮使用了 Win64 实包测试生成的同一份 V2 业务 DLL，已核对 SHA-256。
 
 | 目标 | 最近一次验证 |
 |---|---|
 | UIKit 模拟器应用 | ARM64 iPhone 15 Pro、iOS 17.5、CoreCLR 11.0.1，分别加载运行后构建的 V2 和 Win64 包的同一份 V2 DLL |
 | UIKit 真机应用 | 使用 iPhoneOS 27.3 SDK 编译、链接和检查 arm64 产物，最低系统 17.0。未签名，未安装到 iPhone |
 | UE 5.7.4 iOS | 已接入插件、运行时资源和打包脚本。原生源码通过独立编译与部分链接。尚未在 Mac 用 UE 构建、烘焙或运行 UMG |
-| Win64 Shipping | 当前版已验证异步资源加载、热更取消与回滚、动态材质换版、旧材质代理失效、Actor 数组和碰撞枚举，以及复杂函数、`ref/out` 回写与嵌套失败保护、实时属性、数组、枚举、Actor 引用、多播委托、蓝图父调用、原生 `TakeDamage` 和无 UI 换版 |
+| Win64 Shipping | 当前版已验证等帧、游戏时间延时、切回游戏线程、脚本生命周期取消、异步资源加载、热更取消与回滚、动态材质换版、旧材质代理失效、Actor 数组和碰撞枚举，以及复杂函数、`ref/out` 回写与嵌套失败保护、实时属性、数组、枚举、Actor 引用、多播委托、蓝图父调用、原生 `TakeDamage` 和无 UI 换版 |
 
 ## 复用的部分
 
 - UE 和验证程序都由原生程序作为进程入口。[OrbitAppleRuntime.mm](../Plugins/OrbitBridge/Source/OrbitBridge/Private/IOS/OrbitAppleRuntime.mm) 在进程内启动 CoreCLR 一次，解析框架 R2R 映像并取得 [Entry.Dispatch](../Managed/Host/Entry.cs) 的函数指针。没有启动第二个进程。主包内的 .NET 基础库使用运行时包的 R2R 映像，外部业务 DLL 为纯 IL。运行时包不包含在源码压缩包里。
-- [生成器](../Tools/Generator/NativeEmitter.cs) 根据同一份 UHT 数据生成 UE 函数表、[验证程序的表](Probe/OrbitTable.inc) 和 C# 代理。两端都检查接口指纹和函数数量。UE 和 [UIKit 适配器](Probe/Controls.mm) 共享 13 个控件和 13 个控件调用槽位。UE 额外提供 101 个 Actor 方法、252 个组件方法、10 个动态材质方法和 29 个固定入口。自动生成的方法及其跳过原因见[绑定报告](../out/Bindings/index.html)。UIKit 中 `view.World` 为 `null`，扫描只更新界面，模拟器测试不覆盖 Actor、蓝图、运行时组件、UE 同步或异步加载资源、材质和模型替换。原生控件、触摸命中和绘制在两个程序中有差异。
+- [生成器](../Tools/Generator/NativeEmitter.cs) 根据同一份 UHT 数据生成 UE 函数表、[验证程序的表](Probe/OrbitTable.inc) 和 C# 代理。两端都检查接口指纹和函数数量。UE 和 [UIKit 适配器](Probe/Controls.mm) 共享 13 个控件和 13 个控件调用槽位。UE 额外提供 101 个 Actor 方法、252 个组件方法、10 个动态材质方法和 30 个固定入口。自动生成的方法及其跳过原因见[绑定报告](../out/Bindings/index.html)。UIKit 中 `view.World` 为 `null`，扫描只更新界面，模拟器测试不覆盖世界时钟、游戏线程调度、Actor、蓝图、运行时组件、UE 同步或异步加载资源、材质和模型替换。原生控件、触摸命中和绘制在两个程序中有差异。
 - [ScanScreen.cs](../Managed/Game/ScanScreen.cs) 无平台分支。共享状态保存在宿主中，[GameModule.cs](../Managed/Host/GameModule.cs) 把两个同名程序集装进各自的可回收 AssemblyLoadContext。每次替换整个业务 DLL。旧模块释放、拒绝坏补丁、事件解绑和同步读回均复用同一套逻辑。
 
 ## 在 Apple Silicon Mac 上复验

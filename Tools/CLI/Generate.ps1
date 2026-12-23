@@ -1,0 +1,38 @@
+function Build-UnrealNetModule([int] $Version) {
+    & dotnet build $gameProject -c Release "-p:PatchVersion=$Version" --artifacts-path "$work/Game$Version" --nologo -v:q
+    if ($LASTEXITCODE) { throw "Game V$Version build failed." }
+}
+
+function Export-UnrealNetScripts([int] $Version, [string] $Destination) {
+    $dll = "$work/Game$Version/bin/$name/release/Orbit.Game.dll"
+    & dotnet $exporter --assembly $dll $Destination
+    if ($LASTEXITCODE) { throw "Could not export the project's C# types." }
+}
+
+function New-UnrealNetBindings {
+    Install-UnrealNetBridge
+    & dotnet build "$sdkRoot/Tools/Generator" -c Release --artifacts-path $artifacts --nologo -v:q
+    if ($LASTEXITCODE) { throw 'Binding generator build failed.' }
+    & dotnet build "$sdkRoot/Tools/BehaviorGenerator" -c Release --artifacts-path $artifacts --nologo -v:q
+    if ($LASTEXITCODE) { throw 'C# behavior generator build failed.' }
+    [IO.Directory]::CreateDirectory("$work/References") | Out-Null
+    Copy-Item -LiteralPath "$artifacts/bin/Orbit.BehaviorGenerator/release/Orbit.BehaviorGenerator.dll" -Destination "$work/References" -Force
+    for ($pass = 1; $pass -le 2; $pass++) {
+        $before = (Get-FileHash -LiteralPath "$root/$header").Hash
+        & "$sdkRoot/Export-Uht.ps1" -Engine $Engine -Project $uproject.FullName -Standalone
+        & dotnet "$artifacts/bin/Orbit.Generator/release/Orbit.Generator.dll" $root --standalone $sdkRoot
+        if ($LASTEXITCODE) { throw 'Generating native and managed bindings failed.' }
+        & dotnet build "$sdkRoot/Tools/ScriptExport" -c Release @properties --artifacts-path $artifacts --nologo -v:q
+        if ($LASTEXITCODE) { throw 'Building the script exporter failed.' }
+        $tools = Split-Path -Parent $exporter
+        Copy-Item -LiteralPath "$tools/Orbit.Bindings.dll","$tools/Orbit.Contracts.dll" -Destination "$work/References" -Force
+        Build-UnrealNetModule 1
+        Export-UnrealNetScripts 1 $root
+        if ((Get-FileHash -LiteralPath "$root/$header").Hash -eq $before) {
+            Write-Host "Generated $name bindings at $bindings"
+            return
+        }
+        # UHT now sees the component classes declared by this project's C# scripts.
+    }
+    throw 'C# reflection types changed on the second generation pass.'
+}

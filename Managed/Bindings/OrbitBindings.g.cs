@@ -4,7 +4,7 @@ namespace Orbit.Bindings;
 
 public sealed class OrbitPanel
 {
-    public const ulong Schema = 0x13962681F75B7AF9UL;
+    public const ulong Schema = 0xCE9F6F14416A451DUL;
     internal const int FunctionCount = 13;
     public ActorWorld? World { get; }
     public UButton Scan { get; }
@@ -373,7 +373,7 @@ internal static class ComponentTypes
 
 public sealed partial class ActorWorld
 {
-    internal const int FunctionCount = 392;
+    internal const int FunctionCount = 393;
     internal const int SpawnTargetPointSlot = 0;
     internal const int ActorIsValidSlot = 1;
     internal const int DestroyActorSlot = 2;
@@ -403,163 +403,164 @@ public sealed partial class ActorWorld
     internal const int BeginLoadAssetSlot = 26;
     internal const int PollLoadAssetSlot = 27;
     internal const int ReleaseLoadAssetSlot = 28;
+    internal const int ReadWorldClockSlot = 29;
 }
 
 public unsafe partial class AActor
 {
     public FVector GetActorLocation()
     {
-        return ReadVector(29);
+        return ReadVector(30);
     }
     public bool SetActorLocation(FVector position, bool teleport = false)
     {
-        return Move(30, position, teleport);
+        return Move(31, position, teleport);
     }
     public FVector GetActorScale3D()
     {
-        return ReadVector(31);
+        return ReadVector(32);
     }
     public void SetActorScale3D(FVector value)
     {
-        WriteVector(32, value);
+        WriteVector(33, value);
     }
     public FVector GetActorForwardVector()
     {
-        return ReadVector(33);
+        return ReadVector(34);
     }
     public void SetActorEnableCollision(bool value)
     {
-        WriteBool(34, value);
+        WriteBool(35, value);
     }
     public bool GetActorEnableCollision()
     {
-        return ReadBool(35);
+        return ReadBool(36);
     }
     public void SetActorHiddenInGame(bool value)
     {
-        WriteBool(36, value);
+        WriteBool(37, value);
     }
     public AActor? GetOwner()
     {
-        return ReadActor(37);
+        return ReadActor(38);
     }
     public void SetOwner(AActor? owner)
     {
-        WriteActor(38, owner);
+        WriteActor(39, owner);
     }
     public float GetDistanceTo(AActor other)
     {
-        return ReadFloat(39, other);
+        return ReadFloat(40, other);
     }
     public float GetHorizontalDistanceTo(AActor other)
     {
-        return ReadFloat(40, other);
+        return ReadFloat(41, other);
     }
     public float GetSquaredDistanceTo(AActor other)
     {
-        return ReadFloat(41, other);
+        return ReadFloat(42, other);
     }
     public float GetDotProductTo(AActor other)
     {
-        return ReadFloat(42, other);
+        return ReadFloat(43, other);
     }
     public FRotator GetActorRotation()
     {
-        return _world.ReadValue<FRotator>(43, Id.Key);
+        return _world.ReadValue<FRotator>(44, Id.Key);
     }
     public bool SetActorRotation(FRotator rotation, bool teleportPhysics = false)
     {
-        return Rotate(44, rotation, teleportPhysics);
+        return Rotate(45, rotation, teleportPhysics);
     }
     public FVector GetActorRightVector()
     {
-        return ReadVector(45);
+        return ReadVector(46);
     }
     public FVector GetActorUpVector()
     {
-        return ReadVector(46);
+        return ReadVector(47);
     }
     public FVector GetVelocity()
     {
-        return ReadVector(47);
+        return ReadVector(48);
     }
     public bool ActorHasTag(string name)
     {
-        return _world.QueryName(48, Id.Key, name);
+        return _world.QueryName(49, Id.Key, name);
     }
     public float GetActorTickInterval()
     {
-        return _world.ReadValue<float>(49, Id.Key);
+        return _world.ReadValue<float>(50, Id.Key);
     }
     public void SetActorTickInterval(float value)
     {
-        WriteFloat(50, value);
+        WriteFloat(51, value);
     }
     public bool IsActorTickEnabled()
     {
-        return ReadBool(51);
+        return ReadBool(52);
     }
     public void SetActorTickEnabled(bool value)
     {
-        WriteBool(52, value);
+        WriteBool(53, value);
     }
     public float GetGameTimeSinceCreation()
     {
-        return _world.ReadValue<float>(53, Id.Key);
+        return _world.ReadValue<float>(54, Id.Key);
     }
     public float GetLifeSpan()
     {
-        return _world.ReadValue<float>(54, Id.Key);
+        return _world.ReadValue<float>(55, Id.Key);
     }
     public void SetLifeSpan(float value)
     {
-        WriteFloat(55, value);
+        WriteFloat(56, value);
     }
     public AActor? GetAttachParentActor()
     {
-        return ReadActor(56);
+        return ReadActor(57);
     }
     public bool HasAuthority()
     {
-        return ReadBool(57);
+        return ReadBool(58);
     }
     public void AddTickPrerequisiteActor(AActor prerequisiteActor)
     {
         ArgumentNullException.ThrowIfNull(prerequisiteActor);
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(71);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(72);
         Check(__call(Id.Key, prerequisiteActor.Id.Key));
     }
     public void AddTickPrerequisiteComponent(UActorComponent prerequisiteComponent)
     {
         ArgumentNullException.ThrowIfNull(prerequisiteComponent);
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(72);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(73);
         Check(__call(Id.Key, prerequisiteComponent.NativeKey));
     }
     public bool CanTriggerResimulation()
     {
-        return ReadBool(73);
+        return ReadBool(74);
     }
     public UActorComponent? FindComponentByTag(TSubclassOf<UActorComponent> componentClass, string tag)
     {
-        return _world.ReadComponent<UActorComponent>(74, Id.Key, new ComponentFilter(componentClass, tag));
+        return _world.ReadComponent<UActorComponent>(75, Id.Key, new ComponentFilter(componentClass, tag));
     }
     public T? FindComponentByTag<T>(string tag) where T : UActorComponent
     {
-        return _world.ReadComponent<T>(74, Id.Key, new ComponentFilter(TSubclassOf<UActorComponent>.Of<T>(), tag));
+        return _world.ReadComponent<T>(75, Id.Key, new ComponentFilter(TSubclassOf<UActorComponent>.Of<T>(), tag));
     }
     public void FlushNetDormancy()
-    {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(75);
-        Check(__call(Id.Key));
-    }
-    public void ForceNetUpdate()
     {
         var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(76);
         Check(__call(Id.Key));
     }
+    public void ForceNetUpdate()
+    {
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(77);
+        Check(__call(Id.Key));
+    }
     public void GetActorBounds(bool onlyCollidingComponents, out FVector origin, out FVector boxExtent, bool includeFromChildActors = false)
     {
-        var call = (delegate* unmanaged[Cdecl]<ulong, byte, FVector*, FVector*, byte, int>)_world.Function(77);
+        var call = (delegate* unmanaged[Cdecl]<ulong, byte, FVector*, FVector*, byte, int>)_world.Function(78);
         FVector center, halfSize;
         Check(call(Id.Key, onlyCollidingComponents ? (byte)1 : (byte)0, &center, &halfSize, includeFromChildActors ? (byte)1 : (byte)0));
         origin = center;
@@ -567,7 +568,7 @@ public unsafe partial class AActor
     }
     public void GetActorEyesViewPoint(out FVector location, out FRotator rotation)
     {
-        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FRotator*, int>)_world.Function(78);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FRotator*, int>)_world.Function(79);
         FVector position;
         FRotator view;
         Check(call(Id.Key, &position, &view));
@@ -576,187 +577,187 @@ public unsafe partial class AActor
     }
     public FVector GetActorRelativeScale3D()
     {
-        return ReadVector(79);
+        return ReadVector(80);
     }
     public float GetActorTimeDilation()
     {
-        return _world.ReadValue<float>(80, Id.Key);
+        return _world.ReadValue<float>(81, Id.Key);
     }
     public AActor[] GetAllChildActors(bool includeDescendants = true)
     {
-        return _world.ReadObjectArray<AActor>(81, Id.Key, Check, includeDescendants);
+        return _world.ReadObjectArray<AActor>(82, Id.Key, Check, includeDescendants);
     }
     public string GetAttachParentSocketName()
     {
         char* __text = stackalloc char[1024];
         int __length;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int*, int>)_world.Function(82);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int*, int>)_world.Function(83);
         Check(__call(Id.Key, __text, &__length));
         return new string(__text, 0, __length);
     }
     public AActor[] GetAttachedActors(bool recursivelyIncludeAttachedActors = false)
     {
-        return _world.ReadObjectArray<AActor>(83, Id.Key, Check, recursivelyIncludeAttachedActors);
+        return _world.ReadObjectArray<AActor>(84, Id.Key, Check, recursivelyIncludeAttachedActors);
     }
     public UActorComponent? GetComponentByClass(TSubclassOf<UActorComponent> componentClass)
     {
-        return _world.ReadComponent<UActorComponent>(84, Id.Key, new ComponentFilter(componentClass));
+        return _world.ReadComponent<UActorComponent>(85, Id.Key, new ComponentFilter(componentClass));
     }
     public T? GetComponent<T>() where T : UActorComponent
     {
-        return _world.ReadComponent<T>(84, Id.Key, new ComponentFilter(TSubclassOf<UActorComponent>.Of<T>()));
+        return _world.ReadComponent<T>(85, Id.Key, new ComponentFilter(TSubclassOf<UActorComponent>.Of<T>()));
     }
     public UActorComponent[] GetComponentsByTag(TSubclassOf<UActorComponent> componentClass, string tag)
     {
-        return _world.ReadObjectArray<UActorComponent>(85, Id.Key, Check, filter: new ComponentFilter(componentClass, tag));
+        return _world.ReadObjectArray<UActorComponent>(86, Id.Key, Check, filter: new ComponentFilter(componentClass, tag));
     }
     public T[] GetComponentsByTag<T>(string tag) where T : UActorComponent
     {
-        return _world.ReadObjectArray<T>(85, Id.Key, Check, filter: new ComponentFilter(TSubclassOf<UActorComponent>.Of<T>(), tag));
+        return _world.ReadObjectArray<T>(86, Id.Key, Check, filter: new ComponentFilter(TSubclassOf<UActorComponent>.Of<T>(), tag));
     }
     public float GetHorizontalDotProductTo(AActor other)
     {
-        return ReadFloat(86, other);
+        return ReadFloat(87, other);
     }
     public ULevel? GetLevel()
     {
         ulong __key;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong*, int>)_world.Function(87);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong*, int>)_world.Function(88);
         Check(__call(Id.Key, &__key));
         return _world.GetObjectProxy<ULevel>(__key);
     }
     public FTransform GetLevelTransform()
     {
-        return _world.ReadValue<FTransform>(88, Id.Key);
+        return _world.ReadValue<FTransform>(89, Id.Key);
     }
     public ENetRole GetLocalRole()
     {
         int __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int*, int>)_world.Function(89);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int*, int>)_world.Function(90);
         Check(__call(Id.Key, &__result));
         return (ENetRole)__result;
     }
     public float GetMinNetUpdateFrequency()
     {
-        return _world.ReadValue<float>(90, Id.Key);
+        return _world.ReadValue<float>(91, Id.Key);
     }
     public float GetNetCullDistanceSquared()
     {
-        return _world.ReadValue<float>(91, Id.Key);
+        return _world.ReadValue<float>(92, Id.Key);
     }
     public float GetNetUpdateFrequency()
     {
-        return _world.ReadValue<float>(92, Id.Key);
+        return _world.ReadValue<float>(93, Id.Key);
     }
     public UPrimitiveComponent[] GetOverlappingComponents()
     {
-        return _world.ReadObjectArray<UPrimitiveComponent>(93, Id.Key, Check);
+        return _world.ReadObjectArray<UPrimitiveComponent>(94, Id.Key, Check);
     }
     public AActor? GetParentActor()
     {
-        return ReadActor(94);
+        return ReadActor(95);
     }
     public UChildActorComponent? GetParentComponent()
     {
         ulong __key;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong*, int>)_world.Function(95);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong*, int>)_world.Function(96);
         Check(__call(Id.Key, &__key));
         return __key == 0 ? null : _world.GetComponentProxy<UChildActorComponent>(__key);
     }
     public EPhysicsReplicationMode GetPhysicsReplicationMode()
     {
         int __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int*, int>)_world.Function(96);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int*, int>)_world.Function(97);
         Check(__call(Id.Key, &__result));
         return (EPhysicsReplicationMode)__result;
     }
     public int GetRayTracingGroupId()
     {
-        return _world.ReadValue<int>(97, Id.Key);
+        return _world.ReadValue<int>(98, Id.Key);
     }
     public ENetRole GetRemoteRole()
     {
         int __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int*, int>)_world.Function(98);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int*, int>)_world.Function(99);
         Check(__call(Id.Key, &__result));
         return (ENetRole)__result;
     }
     public float GetResimulationThreshold()
     {
-        return _world.ReadValue<float>(99, Id.Key);
+        return _world.ReadValue<float>(100, Id.Key);
     }
     public float GetSquaredHorizontalDistanceTo(AActor other)
     {
-        return ReadFloat(100, other);
+        return ReadFloat(101, other);
     }
     public bool GetTickableWhenPaused()
     {
-        return ReadBool(101);
+        return ReadBool(102);
     }
     public FTransform GetTransform()
     {
-        return _world.ReadValue<FTransform>(102, Id.Key);
+        return _world.ReadValue<FTransform>(103, Id.Key);
     }
     public float GetVerticalDistanceTo(AActor other)
     {
-        return ReadFloat(103, other);
+        return ReadFloat(104, other);
     }
     public bool IsActorBeingDestroyed()
     {
-        return ReadBool(104);
+        return ReadBool(105);
     }
     public bool IsChildActor()
     {
-        return ReadBool(105);
+        return ReadBool(106);
     }
     public bool IsOverlappingActor(AActor other)
     {
         ArgumentNullException.ThrowIfNull(other);
         byte __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, byte*, int>)_world.Function(106);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, byte*, int>)_world.Function(107);
         Check(__call(Id.Key, other.Id.Key, &__result));
         return __result != 0;
     }
     public void AddActorLocalOffset(FVector value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(107);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(108);
         Check(call(Id.Key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void AddActorLocalRotation(FRotator value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, int>)_world.Function(108);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, int>)_world.Function(109);
         Check(call(Id.Key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void AddActorLocalTransform(FTransform value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(109);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(110);
         Check(call(Id.Key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void AddActorWorldOffset(FVector value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(110);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(111);
         Check(call(Id.Key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void AddActorWorldRotation(FRotator value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, int>)_world.Function(111);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, int>)_world.Function(112);
         Check(call(Id.Key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void AddActorWorldTransform(FTransform value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(112);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(113);
         Check(call(Id.Key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void AddActorWorldTransformKeepScale(FTransform value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(113);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(114);
         Check(call(Id.Key, &value, teleport ? (byte)1 : (byte)0));
     }
     public bool AttachToActor(AActor parentActor, string socketName, EAttachmentRule locationRule, EAttachmentRule rotationRule, EAttachmentRule scaleRule, bool weldSimulatedBodies)
@@ -768,7 +769,7 @@ public unsafe partial class AActor
         if ((int)rotationRule is not (0 or 1 or 2)) throw new ArgumentOutOfRangeException(nameof(rotationRule));
         if ((int)scaleRule is not (0 or 1 or 2)) throw new ArgumentOutOfRangeException(nameof(scaleRule));
         byte __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, char*, int, int, int, int, byte, byte*, int>)_world.Function(114);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, char*, int, int, int, int, byte, byte*, int>)_world.Function(115);
         fixed (char* __arg1 = socketName)
         {
             Check(__call(Id.Key, parentActor.Id.Key, __arg1, socketName.Length, (int)locationRule, (int)rotationRule, (int)scaleRule, weldSimulatedBodies ? (byte)1 : (byte)0, &__result));
@@ -784,7 +785,7 @@ public unsafe partial class AActor
         if ((int)rotationRule is not (0 or 1 or 2)) throw new ArgumentOutOfRangeException(nameof(rotationRule));
         if ((int)scaleRule is not (0 or 1 or 2)) throw new ArgumentOutOfRangeException(nameof(scaleRule));
         byte __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, char*, int, int, int, int, byte, byte*, int>)_world.Function(115);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, char*, int, int, int, int, byte, byte*, int>)_world.Function(116);
         fixed (char* __arg1 = socketName)
         {
             Check(__call(Id.Key, parent.NativeKey, __arg1, socketName.Length, (int)locationRule, (int)rotationRule, (int)scaleRule, weldSimulatedBodies ? (byte)1 : (byte)0, &__result));
@@ -796,22 +797,22 @@ public unsafe partial class AActor
         if ((int)locationRule is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(locationRule));
         if ((int)rotationRule is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(rotationRule));
         if ((int)scaleRule is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(scaleRule));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int, int, int>)_world.Function(116);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int, int, int>)_world.Function(117);
         Check(__call(Id.Key, (int)locationRule, (int)rotationRule, (int)scaleRule));
     }
     public UActorComponent[] GetComponentsByClass(TSubclassOf<UActorComponent> componentClass)
     {
-        return _world.ReadObjectArray<UActorComponent>(117, Id.Key, Check, filter: new ComponentFilter(componentClass));
+        return _world.ReadObjectArray<UActorComponent>(118, Id.Key, Check, filter: new ComponentFilter(componentClass));
     }
     public T[] GetComponents<T>() where T : UActorComponent
     {
-        return _world.ReadObjectArray<T>(117, Id.Key, Check, filter: new ComponentFilter(TSubclassOf<UActorComponent>.Of<T>()));
+        return _world.ReadObjectArray<T>(118, Id.Key, Check, filter: new ComponentFilter(TSubclassOf<UActorComponent>.Of<T>()));
     }
     public bool SetActorLocationAndRotation(FVector location, FRotator rotation, bool teleport = false)
     {
         location.Validate();
         rotation.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FRotator*, byte, byte*, int>)_world.Function(118);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FRotator*, byte, byte*, int>)_world.Function(119);
         byte moved;
         Check(call(Id.Key, &location, &rotation, teleport ? (byte)1 : (byte)0, &moved));
         return moved != 0;
@@ -819,25 +820,25 @@ public unsafe partial class AActor
     public void SetActorRelativeLocation(FVector value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(119);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(120);
         Check(call(Id.Key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void SetActorRelativeRotation(FRotator value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, int>)_world.Function(120);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, int>)_world.Function(121);
         Check(call(Id.Key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void SetActorRelativeTransform(FTransform value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(121);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(122);
         Check(call(Id.Key, &value, teleport ? (byte)1 : (byte)0));
     }
     public bool SetActorTransform(FTransform value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, byte*, int>)_world.Function(122);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, byte*, int>)_world.Function(123);
         byte moved;
         Check(call(Id.Key, &value, teleport ? (byte)1 : (byte)0, &moved));
         return moved != 0;
@@ -846,7 +847,7 @@ public unsafe partial class AActor
     {
         location.Validate();
         rotation.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FRotator*, byte*, int>)_world.Function(123);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FRotator*, byte*, int>)_world.Function(124);
         byte moved;
         Check(call(Id.Key, &location, &rotation, &moved));
         return moved != 0;
@@ -854,96 +855,96 @@ public unsafe partial class AActor
     public void PrestreamTextures(float seconds, bool enableStreaming, int cinematicTextureGroups)
     {
         if (!float.IsFinite(seconds)) throw new ArgumentOutOfRangeException(nameof(seconds));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, byte, int, int>)_world.Function(124);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, byte, int, int>)_world.Function(125);
         Check(__call(Id.Key, seconds, enableStreaming ? (byte)1 : (byte)0, cinematicTextureGroups));
     }
     public void RegisterAsFocalPointInPhysicsReplicationLOD()
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(125);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(126);
         Check(__call(Id.Key));
     }
     public void RemoveTickPrerequisiteActor(AActor prerequisiteActor)
     {
         ArgumentNullException.ThrowIfNull(prerequisiteActor);
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(126);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(127);
         Check(__call(Id.Key, prerequisiteActor.Id.Key));
     }
     public void RemoveTickPrerequisiteComponent(UActorComponent prerequisiteComponent)
     {
         ArgumentNullException.ThrowIfNull(prerequisiteComponent);
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(127);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(128);
         Check(__call(Id.Key, prerequisiteComponent.NativeKey));
     }
     public void SetActorRelativeScale3D(FVector value)
     {
-        WriteVector(128, value);
+        WriteVector(129, value);
     }
     public void SetAutoDestroyWhenFinished(bool value)
     {
-        WriteBool(129, value);
+        WriteBool(130, value);
     }
     public void SetMinNetUpdateFrequency(float value)
     {
-        WriteFloat(130, value);
+        WriteFloat(131, value);
     }
     public void SetNetCullDistanceSquared(float value)
     {
-        WriteFloat(131, value);
+        WriteFloat(132, value);
     }
     public void SetNetDormancy(ENetDormancy newDormancy)
     {
         if ((int)newDormancy is not (0 or 1 or 2 or 3 or 4)) throw new ArgumentOutOfRangeException(nameof(newDormancy));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(132);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(133);
         Check(__call(Id.Key, (int)newDormancy));
     }
     public void SetNetUpdateFrequency(float value)
     {
-        WriteFloat(133, value);
+        WriteFloat(134, value);
     }
     public void SetPhysicsReplicationMode(EPhysicsReplicationMode replicationMode)
     {
         if ((int)replicationMode is not (0 or 1 or 2)) throw new ArgumentOutOfRangeException(nameof(replicationMode));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(134);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(135);
         Check(__call(Id.Key, (int)replicationMode));
     }
     public void SetRayTracingGroupId(int inRaytracingGroupId)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(135);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(136);
         Check(__call(Id.Key, inRaytracingGroupId));
     }
     public void SetReplicateMovement(bool value)
     {
-        WriteBool(136, value);
+        WriteBool(137, value);
     }
     public void SetReplicates(bool value)
     {
-        WriteBool(137, value);
+        WriteBool(138, value);
     }
     public void SetTickGroup(ETickingGroup newTickGroup)
     {
         if ((int)newTickGroup is not (0 or 2 or 4 or 5)) throw new ArgumentOutOfRangeException(nameof(newTickGroup));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(138);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(139);
         Check(__call(Id.Key, (int)newTickGroup));
     }
     public void SetTickableWhenPaused(bool value)
     {
-        WriteBool(139, value);
+        WriteBool(140, value);
     }
     public void TearOff()
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(140);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(141);
         Check(__call(Id.Key));
     }
     public void UnregisterAsFocalPointInPhysicsReplicationLOD()
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(141);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(142);
         Check(__call(Id.Key));
     }
     public bool WasRecentlyRendered(float tolerance)
     {
         if (!float.IsFinite(tolerance)) throw new ArgumentOutOfRangeException(nameof(tolerance));
         byte __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, byte*, int>)_world.Function(142);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, byte*, int>)_world.Function(143);
         Check(__call(Id.Key, tolerance, &__result));
         return __result != 0;
     }
@@ -953,64 +954,64 @@ public unsafe partial class USceneComponent
 {
     public FVector GetComponentLocation()
     {
-        return ReadVector(58);
+        return ReadVector(59);
     }
     public void SetRelativeLocation(FVector position, bool teleport = false)
     {
-        Move(59, position, teleport);
+        Move(60, position, teleport);
     }
     public FVector GetComponentScale()
     {
-        return ReadVector(60);
+        return ReadVector(61);
     }
     public void SetRelativeScale3D(FVector value)
     {
-        WriteVector(61, value);
+        WriteVector(62, value);
     }
     public void SetVisibility(bool visible, bool propagateToChildren = false)
     {
-        WriteVisibility(62, visible, propagateToChildren);
+        WriteVisibility(63, visible, propagateToChildren);
     }
     public bool IsVisible()
     {
-        return ReadBool(63);
+        return ReadBool(64);
     }
     public int GetNumChildrenComponents()
     {
-        return _world.ReadValue<int>(64, _key);
+        return _world.ReadValue<int>(65, _key);
     }
     public bool DoesSocketExist(string name)
     {
-        return _world.QueryName(65, _key, name);
+        return _world.QueryName(66, _key, name);
     }
     public FRotator GetComponentRotation()
     {
-        return _world.ReadValue<FRotator>(66, _key);
+        return _world.ReadValue<FRotator>(67, _key);
     }
     public FVector GetForwardVector()
     {
-        return ReadVector(67);
+        return ReadVector(68);
     }
     public FVector GetRightVector()
     {
-        return ReadVector(68);
+        return ReadVector(69);
     }
     public FVector GetUpVector()
     {
-        return ReadVector(69);
+        return ReadVector(70);
     }
     public void SetWorldScale3D(FVector value)
     {
-        WriteVector(70, value);
+        WriteVector(71, value);
     }
     public string[] GetAllSocketNames()
     {
-        return _world.ReadNameArray(174, _key, Check);
+        return _world.ReadNameArray(175, _key, Check);
     }
     public USceneComponent? GetAttachParent()
     {
         ulong __key;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong*, int>)_world.Function(175);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong*, int>)_world.Function(176);
         Check(__call(_key, &__key));
         return __key == 0 ? null : _world.GetComponentProxy<USceneComponent>(__key);
     }
@@ -1018,43 +1019,43 @@ public unsafe partial class USceneComponent
     {
         char* __text = stackalloc char[1024];
         int __length;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int*, int>)_world.Function(176);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int*, int>)_world.Function(177);
         Check(__call(_key, __text, &__length));
         return new string(__text, 0, __length);
     }
     public USceneComponent? GetChildComponent(int childIndex)
     {
         ulong __key;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, ulong*, int>)_world.Function(177);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, ulong*, int>)_world.Function(178);
         Check(__call(_key, childIndex, &__key));
         return __key == 0 ? null : _world.GetComponentProxy<USceneComponent>(__key);
     }
     public USceneComponent[] GetChildrenComponents(bool includeAllDescendants)
     {
-        return _world.ReadObjectArray<USceneComponent>(178, _key, Check, includeAllDescendants);
+        return _world.ReadObjectArray<USceneComponent>(179, _key, Check, includeAllDescendants);
     }
     public FVector GetComponentVelocity()
     {
-        return ReadVector(179);
+        return ReadVector(180);
     }
     public USceneComponent[] GetParentComponents()
     {
-        return _world.ReadObjectArray<USceneComponent>(180, _key, Check);
+        return _world.ReadObjectArray<USceneComponent>(181, _key, Check);
     }
     public FTransform GetRelativeTransform()
     {
-        return _world.ReadValue<FTransform>(181, _key);
+        return _world.ReadValue<FTransform>(182, _key);
     }
     public bool GetShouldUpdatePhysicsVolume()
     {
-        return ReadBool(182);
+        return ReadBool(183);
     }
     public FVector GetSocketLocation(string inSocketName)
     {
         ArgumentNullException.ThrowIfNull(inSocketName);
         if (inSocketName.Length > 1023 || inSocketName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(inSocketName));
         FVector __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FVector*, int>)_world.Function(183);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FVector*, int>)_world.Function(184);
         fixed (char* __arg0 = inSocketName)
         {
             Check(__call(_key, __arg0, inSocketName.Length, &__result));
@@ -1066,7 +1067,7 @@ public unsafe partial class USceneComponent
         ArgumentNullException.ThrowIfNull(inSocketName);
         if (inSocketName.Length > 1023 || inSocketName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(inSocketName));
         FRotator __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FRotator*, int>)_world.Function(184);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FRotator*, int>)_world.Function(185);
         fixed (char* __arg0 = inSocketName)
         {
             Check(__call(_key, __arg0, inSocketName.Length, &__result));
@@ -1079,7 +1080,7 @@ public unsafe partial class USceneComponent
         if (inSocketName.Length > 1023 || inSocketName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(inSocketName));
         if ((int)transformSpace is not (0 or 1 or 2 or 3)) throw new ArgumentOutOfRangeException(nameof(transformSpace));
         FTransform __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int, FTransform*, int>)_world.Function(185);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int, FTransform*, int>)_world.Function(186);
         fixed (char* __arg0 = inSocketName)
         {
             Check(__call(_key, __arg0, inSocketName.Length, (int)transformSpace, &__result));
@@ -1088,14 +1089,14 @@ public unsafe partial class USceneComponent
     }
     public bool IsAnySimulatingPhysics()
     {
-        return ReadBool(186);
+        return ReadBool(187);
     }
     public bool IsSimulatingPhysics(string boneName)
     {
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
         byte __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, byte*, int>)_world.Function(187);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, byte*, int>)_world.Function(188);
         fixed (char* __arg0 = boneName)
         {
             Check(__call(_key, __arg0, boneName.Length, &__result));
@@ -1105,55 +1106,55 @@ public unsafe partial class USceneComponent
     public void AddLocalOffset(FVector value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(188);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(189);
         Check(call(_key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void AddLocalRotation(FRotator value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, int>)_world.Function(189);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, int>)_world.Function(190);
         Check(call(_key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void AddLocalTransform(FTransform value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(190);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(191);
         Check(call(_key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void AddRelativeLocation(FVector value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(191);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(192);
         Check(call(_key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void AddRelativeRotation(FRotator value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, int>)_world.Function(192);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, int>)_world.Function(193);
         Check(call(_key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void AddWorldOffset(FVector value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(193);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(194);
         Check(call(_key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void AddWorldRotation(FRotator value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, int>)_world.Function(194);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, int>)_world.Function(195);
         Check(call(_key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void AddWorldTransform(FTransform value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(195);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(196);
         Check(call(_key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void AddWorldTransformKeepScale(FTransform value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(196);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(197);
         Check(call(_key, &value, teleport ? (byte)1 : (byte)0));
     }
     public bool AttachToComponent(USceneComponent parent, string socketName, EAttachmentRule locationRule, EAttachmentRule rotationRule, EAttachmentRule scaleRule, bool weldSimulatedBodies)
@@ -1165,7 +1166,7 @@ public unsafe partial class USceneComponent
         if ((int)rotationRule is not (0 or 1 or 2)) throw new ArgumentOutOfRangeException(nameof(rotationRule));
         if ((int)scaleRule is not (0 or 1 or 2)) throw new ArgumentOutOfRangeException(nameof(scaleRule));
         byte __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, char*, int, int, int, int, byte, byte*, int>)_world.Function(197);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, char*, int, int, int, int, byte, byte*, int>)_world.Function(198);
         fixed (char* __arg1 = socketName)
         {
             Check(__call(_key, parent.NativeKey, __arg1, socketName.Length, (int)locationRule, (int)rotationRule, (int)scaleRule, weldSimulatedBodies ? (byte)1 : (byte)0, &__result));
@@ -1177,86 +1178,86 @@ public unsafe partial class USceneComponent
         if ((int)locationRule is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(locationRule));
         if ((int)rotationRule is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(rotationRule));
         if ((int)scaleRule is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(scaleRule));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int, int, byte, int>)_world.Function(198);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int, int, byte, int>)_world.Function(199);
         Check(__call(_key, (int)locationRule, (int)rotationRule, (int)scaleRule, callModify ? (byte)1 : (byte)0));
     }
     public FTransform GetComponentToWorld()
     {
-        return _world.ReadValue<FTransform>(199, _key);
+        return _world.ReadValue<FTransform>(200, _key);
     }
     public void SetRelativeLocationAndRotation(FVector location, FRotator rotation, bool teleport = false)
     {
         location.Validate();
         rotation.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FRotator*, byte, int>)_world.Function(200);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FRotator*, byte, int>)_world.Function(201);
         Check(call(_key, &location, &rotation, teleport ? (byte)1 : (byte)0));
     }
     public void SetRelativeRotation(FRotator value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, int>)_world.Function(201);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, int>)_world.Function(202);
         Check(call(_key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void SetRelativeTransform(FTransform value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(202);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(203);
         Check(call(_key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void SetWorldLocation(FVector value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(203);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(204);
         Check(call(_key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void SetWorldLocationAndRotation(FVector location, FRotator rotation, bool teleport = false)
     {
         location.Validate();
         rotation.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FRotator*, byte, int>)_world.Function(204);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FRotator*, byte, int>)_world.Function(205);
         Check(call(_key, &location, &rotation, teleport ? (byte)1 : (byte)0));
     }
     public void SetWorldRotation(FRotator value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, int>)_world.Function(205);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, int>)_world.Function(206);
         Check(call(_key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void SetWorldTransform(FTransform value, bool teleport = false)
     {
         value.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(206);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FTransform*, byte, int>)_world.Function(207);
         Check(call(_key, &value, teleport ? (byte)1 : (byte)0));
     }
     public void ResetRelativeTransform()
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(207);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(208);
         Check(__call(_key));
     }
     public void SetAbsolute(bool newAbsoluteLocation, bool newAbsoluteRotation, bool newAbsoluteScale)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, byte, byte, int>)_world.Function(208);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, byte, byte, int>)_world.Function(209);
         Check(__call(_key, newAbsoluteLocation ? (byte)1 : (byte)0, newAbsoluteRotation ? (byte)1 : (byte)0, newAbsoluteScale ? (byte)1 : (byte)0));
     }
     public void SetHiddenInGame(bool newHidden, bool propagateToChildren)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, byte, int>)_world.Function(209);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, byte, int>)_world.Function(210);
         Check(__call(_key, newHidden ? (byte)1 : (byte)0, propagateToChildren ? (byte)1 : (byte)0));
     }
     public void SetMobility(EComponentMobility newMobility)
     {
         if ((int)newMobility is not (0 or 1 or 2)) throw new ArgumentOutOfRangeException(nameof(newMobility));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(210);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(211);
         Check(__call(_key, (int)newMobility));
     }
     public void SetShouldUpdatePhysicsVolume(bool inShouldUpdatePhysicsVolume)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(211);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(212);
         Check(__call(_key, inShouldUpdatePhysicsVolume ? (byte)1 : (byte)0));
     }
     public void ToggleVisibility(bool propagateToChildren)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(212);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(213);
         Check(__call(_key, propagateToChildren ? (byte)1 : (byte)0));
     }
 }
@@ -1265,111 +1266,111 @@ public unsafe partial class UActorComponent
 {
     public void Activate(bool reset)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(143);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(144);
         Check(__call(_key, reset ? (byte)1 : (byte)0));
     }
     public void AddTickPrerequisiteActor(AActor prerequisiteActor)
     {
         ArgumentNullException.ThrowIfNull(prerequisiteActor);
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(144);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(145);
         Check(__call(_key, prerequisiteActor.Id.Key));
     }
     public void AddTickPrerequisiteComponent(UActorComponent prerequisiteComponent)
     {
         ArgumentNullException.ThrowIfNull(prerequisiteComponent);
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(145);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(146);
         Check(__call(_key, prerequisiteComponent.NativeKey));
     }
     public bool ComponentHasTag(string name)
     {
-        return _world.QueryName(146, _key, name);
+        return _world.QueryName(147, _key, name);
     }
     public void Deactivate()
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(147);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(148);
         Check(__call(_key));
     }
     public float GetComponentTickInterval()
     {
-        return _world.ReadValue<float>(148, _key);
+        return _world.ReadValue<float>(149, _key);
     }
     public AActor? GetOwner()
     {
         ulong __key;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong*, int>)_world.Function(149);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong*, int>)_world.Function(150);
         Check(__call(_key, &__key));
         return __key == 0 ? null : _world.FindActor(new ActorId(__key));
     }
     public bool IsActive()
     {
-        return ReadBool(150);
+        return ReadBool(151);
     }
     public bool IsBeingDestroyed()
     {
-        return ReadBool(151);
+        return ReadBool(152);
     }
     public bool IsComponentTickEnabled()
     {
-        return ReadBool(152);
+        return ReadBool(153);
     }
     public void RemoveTickPrerequisiteActor(AActor prerequisiteActor)
     {
         ArgumentNullException.ThrowIfNull(prerequisiteActor);
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(153);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(154);
         Check(__call(_key, prerequisiteActor.Id.Key));
     }
     public void RemoveTickPrerequisiteComponent(UActorComponent prerequisiteComponent)
     {
         ArgumentNullException.ThrowIfNull(prerequisiteComponent);
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(154);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(155);
         Check(__call(_key, prerequisiteComponent.NativeKey));
     }
     public void SetActive(bool newActive, bool reset)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, byte, int>)_world.Function(155);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, byte, int>)_world.Function(156);
         Check(__call(_key, newActive ? (byte)1 : (byte)0, reset ? (byte)1 : (byte)0));
     }
     public void SetAutoActivate(bool newAutoActivate)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(156);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(157);
         Check(__call(_key, newAutoActivate ? (byte)1 : (byte)0));
     }
     public void SetComponentTickEnabled(bool enabled)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(157);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(158);
         Check(__call(_key, enabled ? (byte)1 : (byte)0));
     }
     public void SetComponentTickInterval(float tickInterval)
     {
         if (!float.IsFinite(tickInterval)) throw new ArgumentOutOfRangeException(nameof(tickInterval));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(158);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(159);
         Check(__call(_key, tickInterval));
     }
     public void SetComponentTickIntervalAndCooldown(float tickInterval)
     {
         if (!float.IsFinite(tickInterval)) throw new ArgumentOutOfRangeException(nameof(tickInterval));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(159);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(160);
         Check(__call(_key, tickInterval));
     }
     public void SetIsReplicated(bool shouldReplicate)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(160);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(161);
         Check(__call(_key, shouldReplicate ? (byte)1 : (byte)0));
     }
     public void SetTickGroup(ETickingGroup newTickGroup)
     {
         if ((int)newTickGroup is not (0 or 2 or 4 or 5)) throw new ArgumentOutOfRangeException(nameof(newTickGroup));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(161);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(162);
         Check(__call(_key, (int)newTickGroup));
     }
     public void SetTickableWhenPaused(bool tickableWhenPaused)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(162);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(163);
         Check(__call(_key, tickableWhenPaused ? (byte)1 : (byte)0));
     }
     public void ToggleActive()
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(163);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(164);
         Check(__call(_key));
     }
 }
@@ -1383,7 +1384,7 @@ public sealed unsafe partial class UMaterialInstanceDynamic
         if (!float.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
         int __arg2;
         byte __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float, int*, byte*, int>)_world.Function(164);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float, int*, byte*, int>)_world.Function(165);
         fixed (char* __arg0 = parameterName)
         {
             Check(__call(_key, __arg0, parameterName.Length, value, &__arg2, &__result));
@@ -1393,7 +1394,7 @@ public sealed unsafe partial class UMaterialInstanceDynamic
     }
     public void CopyMaterialInstanceParameters(UMaterialInterface? source, bool quickParametersOnly)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, byte, int>)_world.Function(165);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, byte, int>)_world.Function(166);
         Check(__call(_key, source?.GetNativeKey(_world) ?? 0UL, quickParametersOnly ? (byte)1 : (byte)0));
     }
     public float GetScalarParameterValue(string parameterName)
@@ -1401,7 +1402,7 @@ public sealed unsafe partial class UMaterialInstanceDynamic
         ArgumentNullException.ThrowIfNull(parameterName);
         if (parameterName.Length > 1023 || parameterName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(parameterName));
         float __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float*, int>)_world.Function(166);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float*, int>)_world.Function(167);
         fixed (char* __arg0 = parameterName)
         {
             Check(__call(_key, __arg0, parameterName.Length, &__result));
@@ -1413,7 +1414,7 @@ public sealed unsafe partial class UMaterialInstanceDynamic
         ArgumentNullException.ThrowIfNull(parameterName);
         if (parameterName.Length > 1023 || parameterName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(parameterName));
         ulong __key;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, ulong*, int>)_world.Function(167);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, ulong*, int>)_world.Function(168);
         fixed (char* __arg0 = parameterName)
         {
             Check(__call(_key, __arg0, parameterName.Length, &__key));
@@ -1425,7 +1426,7 @@ public sealed unsafe partial class UMaterialInstanceDynamic
         ArgumentNullException.ThrowIfNull(parameterName);
         if (parameterName.Length > 1023 || parameterName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(parameterName));
         FLinearColor __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FLinearColor*, int>)_world.Function(168);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FLinearColor*, int>)_world.Function(169);
         fixed (char* __arg0 = parameterName)
         {
             Check(__call(_key, __arg0, parameterName.Length, &__result));
@@ -1437,7 +1438,7 @@ public sealed unsafe partial class UMaterialInstanceDynamic
         ArgumentNullException.ThrowIfNull(parameterName);
         if (parameterName.Length > 1023 || parameterName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(parameterName));
         value.Validate();
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FVector4*, int>)_world.Function(169);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FVector4*, int>)_world.Function(170);
         fixed (char* __arg0 = parameterName)
         {
             Check(__call(_key, __arg0, parameterName.Length, &value));
@@ -1447,7 +1448,7 @@ public sealed unsafe partial class UMaterialInstanceDynamic
     {
         if (!float.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
         byte __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, float, byte*, int>)_world.Function(170);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, float, byte*, int>)_world.Function(171);
         Check(__call(_key, parameterIndex, value, &__result));
         return __result != 0;
     }
@@ -1456,7 +1457,7 @@ public sealed unsafe partial class UMaterialInstanceDynamic
         ArgumentNullException.ThrowIfNull(parameterName);
         if (parameterName.Length > 1023 || parameterName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(parameterName));
         if (!float.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float, int>)_world.Function(171);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float, int>)_world.Function(172);
         fixed (char* __arg0 = parameterName)
         {
             Check(__call(_key, __arg0, parameterName.Length, value));
@@ -1466,7 +1467,7 @@ public sealed unsafe partial class UMaterialInstanceDynamic
     {
         ArgumentNullException.ThrowIfNull(parameterName);
         if (parameterName.Length > 1023 || parameterName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(parameterName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, ulong, int>)_world.Function(172);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, ulong, int>)_world.Function(173);
         fixed (char* __arg0 = parameterName)
         {
             Check(__call(_key, __arg0, parameterName.Length, value?.GetNativeKey(_world) ?? 0UL));
@@ -1477,7 +1478,7 @@ public sealed unsafe partial class UMaterialInstanceDynamic
         ArgumentNullException.ThrowIfNull(parameterName);
         if (parameterName.Length > 1023 || parameterName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(parameterName));
         value.Validate();
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FLinearColor*, int>)_world.Function(173);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FLinearColor*, int>)_world.Function(174);
         fixed (char* __arg0 = parameterName)
         {
             Check(__call(_key, __arg0, parameterName.Length, &value));
@@ -1490,118 +1491,118 @@ public unsafe partial class UCameraComponent
     public void SetAspectRatio(float inAspectRatio)
     {
         if (!float.IsFinite(inAspectRatio)) throw new ArgumentOutOfRangeException(nameof(inAspectRatio));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(213);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(214);
         Check(__call(_key, inAspectRatio));
     }
     public void SetAspectRatioAxisConstraint(EAspectRatioAxisConstraint inAspectRatioAxisConstraint)
     {
         if ((int)inAspectRatioAxisConstraint is not (0 or 1 or 2)) throw new ArgumentOutOfRangeException(nameof(inAspectRatioAxisConstraint));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(214);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(215);
         Check(__call(_key, (int)inAspectRatioAxisConstraint));
     }
     public void SetAutoCalculateOrthoPlanes(bool autoCalculate)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(215);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(216);
         Check(__call(_key, autoCalculate ? (byte)1 : (byte)0));
     }
     public void SetAutoPlaneShift(float inAutoPlaneShift)
     {
         if (!float.IsFinite(inAutoPlaneShift)) throw new ArgumentOutOfRangeException(nameof(inAutoPlaneShift));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(216);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(217);
         Check(__call(_key, inAutoPlaneShift));
     }
     public void SetConstraintAspectRatio(bool inConstrainAspectRatio)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(217);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(218);
         Check(__call(_key, inConstrainAspectRatio ? (byte)1 : (byte)0));
     }
     public void SetCropOverscan(bool inCropOverscan)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(218);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(219);
         Check(__call(_key, inCropOverscan ? (byte)1 : (byte)0));
     }
     public void SetEnableFirstPersonFieldOfView(bool inEnableFirstPersonFieldOfView)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(219);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(220);
         Check(__call(_key, inEnableFirstPersonFieldOfView ? (byte)1 : (byte)0));
     }
     public void SetEnableFirstPersonScale(bool inEnableFirstPersonScale)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(220);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(221);
         Check(__call(_key, inEnableFirstPersonScale ? (byte)1 : (byte)0));
     }
     public void SetFieldOfView(float inFieldOfView)
     {
         if (!float.IsFinite(inFieldOfView)) throw new ArgumentOutOfRangeException(nameof(inFieldOfView));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(221);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(222);
         Check(__call(_key, inFieldOfView));
     }
     public void SetFirstPersonFieldOfView(float inFirstPersonFieldOfView)
     {
         if (!float.IsFinite(inFirstPersonFieldOfView)) throw new ArgumentOutOfRangeException(nameof(inFirstPersonFieldOfView));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(222);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(223);
         Check(__call(_key, inFirstPersonFieldOfView));
     }
     public void SetFirstPersonScale(float inFirstPersonScale)
     {
         if (!float.IsFinite(inFirstPersonScale)) throw new ArgumentOutOfRangeException(nameof(inFirstPersonScale));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(223);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(224);
         Check(__call(_key, inFirstPersonScale));
     }
     public void SetOrthoFarClipPlane(float inOrthoFarClipPlane)
     {
         if (!float.IsFinite(inOrthoFarClipPlane)) throw new ArgumentOutOfRangeException(nameof(inOrthoFarClipPlane));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(224);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(225);
         Check(__call(_key, inOrthoFarClipPlane));
     }
     public void SetOrthoNearClipPlane(float inOrthoNearClipPlane)
     {
         if (!float.IsFinite(inOrthoNearClipPlane)) throw new ArgumentOutOfRangeException(nameof(inOrthoNearClipPlane));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(225);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(226);
         Check(__call(_key, inOrthoNearClipPlane));
     }
     public void SetOrthoWidth(float inOrthoWidth)
     {
         if (!float.IsFinite(inOrthoWidth)) throw new ArgumentOutOfRangeException(nameof(inOrthoWidth));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(226);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(227);
         Check(__call(_key, inOrthoWidth));
     }
     public void SetOverscan(float inOverscan)
     {
         if (!float.IsFinite(inOverscan)) throw new ArgumentOutOfRangeException(nameof(inOverscan));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(227);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(228);
         Check(__call(_key, inOverscan));
     }
     public void SetPostProcessBlendWeight(float inPostProcessBlendWeight)
     {
         if (!float.IsFinite(inPostProcessBlendWeight)) throw new ArgumentOutOfRangeException(nameof(inPostProcessBlendWeight));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(228);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(229);
         Check(__call(_key, inPostProcessBlendWeight));
     }
     public void SetProjectionMode(ECameraProjectionMode inProjectionMode)
     {
         if ((int)inProjectionMode is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(inProjectionMode));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(229);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(230);
         Check(__call(_key, (int)inProjectionMode));
     }
     public void SetScaleResolutionWithOverscan(bool inScaleResolutionWithOverscan)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(230);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(231);
         Check(__call(_key, inScaleResolutionWithOverscan ? (byte)1 : (byte)0));
     }
     public void SetUpdateOrthoPlanes(bool inUpdateOrthoPlanes)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(231);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(232);
         Check(__call(_key, inUpdateOrthoPlanes ? (byte)1 : (byte)0));
     }
     public void SetUseCameraHeightAsViewTarget(bool inUseCameraHeightAsViewTarget)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(232);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(233);
         Check(__call(_key, inUseCameraHeightAsViewTarget ? (byte)1 : (byte)0));
     }
     public void SetUseFieldOfViewForLOD(bool inUseFieldOfViewForLOD)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(233);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(234);
         Check(__call(_key, inUseFieldOfViewForLOD ? (byte)1 : (byte)0));
     }
 }
@@ -1613,7 +1614,7 @@ public unsafe partial class UPrimitiveComponent
         impulse.Validate();
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, byte, int>)_world.Function(234);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, byte, int>)_world.Function(235);
         fixed (char* __arg1 = boneName)
         {
             Check(__call(_key, &impulse, __arg1, boneName.Length, velChange ? (byte)1 : (byte)0));
@@ -1624,7 +1625,7 @@ public unsafe partial class UPrimitiveComponent
         impulse.Validate();
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, byte, int>)_world.Function(235);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, byte, int>)_world.Function(236);
         fixed (char* __arg1 = boneName)
         {
             Check(__call(_key, &impulse, __arg1, boneName.Length, velChange ? (byte)1 : (byte)0));
@@ -1635,7 +1636,7 @@ public unsafe partial class UPrimitiveComponent
         force.Validate();
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, byte, int>)_world.Function(236);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, byte, int>)_world.Function(237);
         fixed (char* __arg1 = boneName)
         {
             Check(__call(_key, &force, __arg1, boneName.Length, accelChange ? (byte)1 : (byte)0));
@@ -1647,7 +1648,7 @@ public unsafe partial class UPrimitiveComponent
         location.Validate();
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FVector*, char*, int, int>)_world.Function(237);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FVector*, char*, int, int>)_world.Function(238);
         fixed (char* __arg2 = boneName)
         {
             Check(__call(_key, &force, &location, __arg2, boneName.Length));
@@ -1659,7 +1660,7 @@ public unsafe partial class UPrimitiveComponent
         location.Validate();
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FVector*, char*, int, int>)_world.Function(238);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FVector*, char*, int, int>)_world.Function(239);
         fixed (char* __arg2 = boneName)
         {
             Check(__call(_key, &force, &location, __arg2, boneName.Length));
@@ -1670,7 +1671,7 @@ public unsafe partial class UPrimitiveComponent
         impulse.Validate();
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, byte, int>)_world.Function(239);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, byte, int>)_world.Function(240);
         fixed (char* __arg1 = boneName)
         {
             Check(__call(_key, &impulse, __arg1, boneName.Length, velChange ? (byte)1 : (byte)0));
@@ -1682,7 +1683,7 @@ public unsafe partial class UPrimitiveComponent
         location.Validate();
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FVector*, char*, int, int>)_world.Function(240);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FVector*, char*, int, int>)_world.Function(241);
         fixed (char* __arg2 = boneName)
         {
             Check(__call(_key, &impulse, &location, __arg2, boneName.Length));
@@ -1694,7 +1695,7 @@ public unsafe partial class UPrimitiveComponent
         if (!float.IsFinite(radius)) throw new ArgumentOutOfRangeException(nameof(radius));
         if (!float.IsFinite(strength)) throw new ArgumentOutOfRangeException(nameof(strength));
         if ((int)falloff is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(falloff));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, float, float, int, byte, int>)_world.Function(241);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, float, float, int, byte, int>)_world.Function(242);
         Check(__call(_key, &origin, radius, strength, (int)falloff, accelChange ? (byte)1 : (byte)0));
     }
     public void AddRadialImpulse(FVector origin, float radius, float strength, ERadialImpulseFalloff falloff, bool velChange)
@@ -1703,7 +1704,7 @@ public unsafe partial class UPrimitiveComponent
         if (!float.IsFinite(radius)) throw new ArgumentOutOfRangeException(nameof(radius));
         if (!float.IsFinite(strength)) throw new ArgumentOutOfRangeException(nameof(strength));
         if ((int)falloff is not (0 or 1)) throw new ArgumentOutOfRangeException(nameof(falloff));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, float, float, int, byte, int>)_world.Function(242);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, float, float, int, byte, int>)_world.Function(243);
         Check(__call(_key, &origin, radius, strength, (int)falloff, velChange ? (byte)1 : (byte)0));
     }
     public void AddTorqueInDegrees(FVector torque, string boneName, bool accelChange)
@@ -1711,7 +1712,7 @@ public unsafe partial class UPrimitiveComponent
         torque.Validate();
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, byte, int>)_world.Function(243);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, byte, int>)_world.Function(244);
         fixed (char* __arg1 = boneName)
         {
             Check(__call(_key, &torque, __arg1, boneName.Length, accelChange ? (byte)1 : (byte)0));
@@ -1722,7 +1723,7 @@ public unsafe partial class UPrimitiveComponent
         torque.Validate();
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, byte, int>)_world.Function(244);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, byte, int>)_world.Function(245);
         fixed (char* __arg1 = boneName)
         {
             Check(__call(_key, &torque, __arg1, boneName.Length, accelChange ? (byte)1 : (byte)0));
@@ -1734,7 +1735,7 @@ public unsafe partial class UPrimitiveComponent
         location.Validate();
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FVector*, char*, int, int>)_world.Function(245);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FVector*, char*, int, int>)_world.Function(246);
         fixed (char* __arg2 = boneName)
         {
             Check(__call(_key, &impulse, &location, __arg2, boneName.Length));
@@ -1742,28 +1743,28 @@ public unsafe partial class UPrimitiveComponent
     }
     public void ClearMoveIgnoreActors()
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(246);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(247);
         Check(__call(_key));
     }
     public void ClearMoveIgnoreComponents()
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(247);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(248);
         Check(__call(_key));
     }
     public AActor[] CopyArrayOfMoveIgnoreActors()
     {
-        return _world.ReadObjectArray<AActor>(248, _key, Check);
+        return _world.ReadObjectArray<AActor>(249, _key, Check);
     }
     public UPrimitiveComponent[] CopyArrayOfMoveIgnoreComponents()
     {
-        return _world.ReadObjectArray<UPrimitiveComponent>(249, _key, Check);
+        return _world.ReadObjectArray<UPrimitiveComponent>(250, _key, Check);
     }
     public UMaterialInstanceDynamic? CreateDynamicMaterialInstance(int elementIndex, UMaterialInterface? sourceMaterial, string optionalName)
     {
         ArgumentNullException.ThrowIfNull(optionalName);
         if (optionalName.Length > 1023 || optionalName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(optionalName));
         ulong __key;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, ulong, char*, int, ulong*, int>)_world.Function(250);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, ulong, char*, int, ulong*, int>)_world.Function(251);
         fixed (char* __arg2 = optionalName)
         {
             Check(__call(_key, elementIndex, sourceMaterial?.GetNativeKey(_world) ?? 0UL, __arg2, optionalName.Length, &__key));
@@ -1772,14 +1773,14 @@ public unsafe partial class UPrimitiveComponent
     }
     public float GetAngularDamping()
     {
-        return _world.ReadValue<float>(251, _key);
+        return _world.ReadValue<float>(252, _key);
     }
     public FVector GetCenterOfMass(string boneName)
     {
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
         FVector __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FVector*, int>)_world.Function(252);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FVector*, int>)_world.Function(253);
         fixed (char* __arg0 = boneName)
         {
             Check(__call(_key, __arg0, boneName.Length, &__result));
@@ -1793,7 +1794,7 @@ public unsafe partial class UPrimitiveComponent
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
         float __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FVector*, char*, int, float*, int>)_world.Function(253);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FVector*, char*, int, float*, int>)_world.Function(254);
         fixed (char* __arg2 = boneName)
         {
             Check(__call(_key, &point, &__arg1, __arg2, boneName.Length, &__result));
@@ -1804,14 +1805,14 @@ public unsafe partial class UPrimitiveComponent
     public ECollisionEnabled GetCollisionEnabled()
     {
         int __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int*, int>)_world.Function(254);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int*, int>)_world.Function(255);
         Check(__call(_key, &__result));
         return (ECollisionEnabled)__result;
     }
     public ECollisionChannel GetCollisionObjectType()
     {
         int __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int*, int>)_world.Function(255);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int*, int>)_world.Function(256);
         Check(__call(_key, &__result));
         return (ECollisionChannel)__result;
     }
@@ -1819,7 +1820,7 @@ public unsafe partial class UPrimitiveComponent
     {
         char* __text = stackalloc char[1024];
         int __length;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int*, int>)_world.Function(256);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int*, int>)_world.Function(257);
         Check(__call(_key, __text, &__length));
         return new string(__text, 0, __length);
     }
@@ -1827,23 +1828,11 @@ public unsafe partial class UPrimitiveComponent
     {
         if ((int)channel is not (0 or 1 or 2 or 3 or 4 or 5 or 6 or 7)) throw new ArgumentOutOfRangeException(nameof(channel));
         int __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int*, int>)_world.Function(257);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int*, int>)_world.Function(258);
         Check(__call(_key, (int)channel, &__result));
         return (ECollisionResponse)__result;
     }
     public int GetCustomPrimitiveDataIndexForScalarParameter(string parameterName)
-    {
-        ArgumentNullException.ThrowIfNull(parameterName);
-        if (parameterName.Length > 1023 || parameterName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(parameterName));
-        int __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int*, int>)_world.Function(258);
-        fixed (char* __arg0 = parameterName)
-        {
-            Check(__call(_key, __arg0, parameterName.Length, &__result));
-        }
-        return __result;
-    }
-    public int GetCustomPrimitiveDataIndexForVectorParameter(string parameterName)
     {
         ArgumentNullException.ThrowIfNull(parameterName);
         if (parameterName.Length > 1023 || parameterName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(parameterName));
@@ -1855,20 +1844,32 @@ public unsafe partial class UPrimitiveComponent
         }
         return __result;
     }
+    public int GetCustomPrimitiveDataIndexForVectorParameter(string parameterName)
+    {
+        ArgumentNullException.ThrowIfNull(parameterName);
+        if (parameterName.Length > 1023 || parameterName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(parameterName));
+        int __result;
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int*, int>)_world.Function(260);
+        fixed (char* __arg0 = parameterName)
+        {
+            Check(__call(_key, __arg0, parameterName.Length, &__result));
+        }
+        return __result;
+    }
     public bool GetGenerateOverlapEvents()
     {
-        return ReadBool(260);
+        return ReadBool(261);
     }
     public bool GetGyroscopicTorqueEnabled()
     {
-        return ReadBool(261);
+        return ReadBool(262);
     }
     public FVector GetInertiaTensor(string boneName)
     {
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
         FVector __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FVector*, int>)_world.Function(262);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FVector*, int>)_world.Function(263);
         fixed (char* __arg0 = boneName)
         {
             Check(__call(_key, __arg0, boneName.Length, &__result));
@@ -1877,18 +1878,18 @@ public unsafe partial class UPrimitiveComponent
     }
     public float GetLinearDamping()
     {
-        return _world.ReadValue<float>(263, _key);
+        return _world.ReadValue<float>(264, _key);
     }
     public float GetMass()
     {
-        return _world.ReadValue<float>(264, _key);
+        return _world.ReadValue<float>(265, _key);
     }
     public float GetMassScale(string boneName)
     {
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
         float __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float*, int>)_world.Function(265);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float*, int>)_world.Function(266);
         fixed (char* __arg0 = boneName)
         {
             Check(__call(_key, __arg0, boneName.Length, &__result));
@@ -1898,7 +1899,7 @@ public unsafe partial class UPrimitiveComponent
     public UMaterialInterface? GetMaterial(int elementIndex)
     {
         ulong __key;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, ulong*, int>)_world.Function(266);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, ulong*, int>)_world.Function(267);
         Check(__call(_key, elementIndex, &__key));
         return _world.GetObjectProxy<UMaterialInterface>(__key);
     }
@@ -1907,7 +1908,7 @@ public unsafe partial class UPrimitiveComponent
         ArgumentNullException.ThrowIfNull(materialSlotName);
         if (materialSlotName.Length > 1023 || materialSlotName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(materialSlotName));
         ulong __key;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, ulong*, int>)_world.Function(267);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, ulong*, int>)_world.Function(268);
         fixed (char* __arg0 = materialSlotName)
         {
             Check(__call(_key, __arg0, materialSlotName.Length, &__key));
@@ -1918,7 +1919,7 @@ public unsafe partial class UPrimitiveComponent
     {
         int __arg1;
         ulong __key;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int*, ulong*, int>)_world.Function(268);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int*, ulong*, int>)_world.Function(269);
         Check(__call(_key, faceIndex, &__arg1, &__key));
         sectionIndex = __arg1;
         return _world.GetObjectProxy<UMaterialInterface>(__key);
@@ -1928,7 +1929,7 @@ public unsafe partial class UPrimitiveComponent
         ArgumentNullException.ThrowIfNull(materialSlotName);
         if (materialSlotName.Length > 1023 || materialSlotName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(materialSlotName));
         int __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int*, int>)_world.Function(269);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int*, int>)_world.Function(270);
         fixed (char* __arg0 = materialSlotName)
         {
             Check(__call(_key, __arg0, materialSlotName.Length, &__result));
@@ -1937,14 +1938,14 @@ public unsafe partial class UPrimitiveComponent
     }
     public string[] GetMaterialSlotNames()
     {
-        return _world.ReadNameArray(270, _key, Check);
+        return _world.ReadNameArray(271, _key, Check);
     }
     public float GetMaxDepenetrationVelocity(string boneName)
     {
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
         float __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float*, int>)_world.Function(271);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float*, int>)_world.Function(272);
         fixed (char* __arg0 = boneName)
         {
             Check(__call(_key, __arg0, boneName.Length, &__result));
@@ -1953,25 +1954,13 @@ public unsafe partial class UPrimitiveComponent
     }
     public int GetNumMaterials()
     {
-        return _world.ReadValue<int>(272, _key);
+        return _world.ReadValue<int>(273, _key);
     }
     public UPrimitiveComponent[] GetOverlappingComponents()
     {
-        return _world.ReadObjectArray<UPrimitiveComponent>(273, _key, Check);
+        return _world.ReadObjectArray<UPrimitiveComponent>(274, _key, Check);
     }
     public FVector GetPhysicsAngularVelocityInDegrees(string boneName)
-    {
-        ArgumentNullException.ThrowIfNull(boneName);
-        if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        FVector __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FVector*, int>)_world.Function(274);
-        fixed (char* __arg0 = boneName)
-        {
-            Check(__call(_key, __arg0, boneName.Length, &__result));
-        }
-        return __result;
-    }
-    public FVector GetPhysicsAngularVelocityInRadians(string boneName)
     {
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
@@ -1983,12 +1972,24 @@ public unsafe partial class UPrimitiveComponent
         }
         return __result;
     }
-    public FVector GetPhysicsLinearVelocity(string boneName)
+    public FVector GetPhysicsAngularVelocityInRadians(string boneName)
     {
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
         FVector __result;
         var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FVector*, int>)_world.Function(276);
+        fixed (char* __arg0 = boneName)
+        {
+            Check(__call(_key, __arg0, boneName.Length, &__result));
+        }
+        return __result;
+    }
+    public FVector GetPhysicsLinearVelocity(string boneName)
+    {
+        ArgumentNullException.ThrowIfNull(boneName);
+        if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
+        FVector __result;
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FVector*, int>)_world.Function(277);
         fixed (char* __arg0 = boneName)
         {
             Check(__call(_key, __arg0, boneName.Length, &__result));
@@ -2001,7 +2002,7 @@ public unsafe partial class UPrimitiveComponent
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
         FVector __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, FVector*, int>)_world.Function(277);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, FVector*, int>)_world.Function(278);
         fixed (char* __arg1 = boneName)
         {
             Check(__call(_key, &point, __arg1, boneName.Length, &__result));
@@ -2010,43 +2011,43 @@ public unsafe partial class UPrimitiveComponent
     }
     public bool GetStaticWhenNotMoveable()
     {
-        return ReadBool(278);
+        return ReadBool(279);
     }
     public bool GetUpdateKinematicFromSimulation()
     {
-        return ReadBool(279);
+        return ReadBool(280);
     }
     public void IgnoreActorWhenMoving(AActor actor, bool shouldIgnore)
     {
         ArgumentNullException.ThrowIfNull(actor);
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, byte, int>)_world.Function(280);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, byte, int>)_world.Function(281);
         Check(__call(_key, actor.Id.Key, shouldIgnore ? (byte)1 : (byte)0));
     }
     public void IgnoreComponentWhenMoving(UPrimitiveComponent component, bool shouldIgnore)
     {
         ArgumentNullException.ThrowIfNull(component);
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, byte, int>)_world.Function(281);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, byte, int>)_world.Function(282);
         Check(__call(_key, component.NativeKey, shouldIgnore ? (byte)1 : (byte)0));
     }
     public void InvalidateLumenSurfaceCache()
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(282);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(283);
         Check(__call(_key));
     }
     public bool IsAnyRigidBodyAwake()
     {
-        return ReadBool(283);
+        return ReadBool(284);
     }
     public bool IsGravityEnabled()
     {
-        return ReadBool(284);
+        return ReadBool(285);
     }
     public bool IsMaterialSlotNameValid(string materialSlotName)
     {
         ArgumentNullException.ThrowIfNull(materialSlotName);
         if (materialSlotName.Length > 1023 || materialSlotName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(materialSlotName));
         byte __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, byte*, int>)_world.Function(285);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, byte*, int>)_world.Function(286);
         fixed (char* __arg0 = materialSlotName)
         {
             Check(__call(_key, __arg0, materialSlotName.Length, &__result));
@@ -2057,7 +2058,7 @@ public unsafe partial class UPrimitiveComponent
     {
         ArgumentNullException.ThrowIfNull(other);
         byte __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, byte*, int>)_world.Function(286);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, byte*, int>)_world.Function(287);
         Check(__call(_key, other.Id.Key, &__result));
         return __result != 0;
     }
@@ -2065,27 +2066,27 @@ public unsafe partial class UPrimitiveComponent
     {
         ArgumentNullException.ThrowIfNull(otherComp);
         byte __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, byte*, int>)_world.Function(287);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, byte*, int>)_world.Function(288);
         Check(__call(_key, otherComp.NativeKey, &__result));
         return __result != 0;
     }
     public bool IsCollisionEnabled()
     {
-        return ReadBool(288);
+        return ReadBool(289);
     }
     public bool IsPhysicsCollisionEnabled()
     {
-        return ReadBool(289);
+        return ReadBool(290);
     }
     public bool IsQueryCollisionEnabled()
     {
-        return ReadBool(290);
+        return ReadBool(291);
     }
     public void PutRigidBodyToSleep(string boneName)
     {
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int>)_world.Function(291);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int>)_world.Function(292);
         fixed (char* __arg0 = boneName)
         {
             Check(__call(_key, __arg0, boneName.Length));
@@ -2093,7 +2094,7 @@ public unsafe partial class UPrimitiveComponent
     }
     public void RegisterAsFocalPointInPhysicsReplicationLOD()
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(292);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(293);
         Check(__call(_key));
     }
     public FVector ScaleByMomentOfInertia(FVector inputVector, string boneName)
@@ -2102,7 +2103,7 @@ public unsafe partial class UPrimitiveComponent
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
         FVector __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, FVector*, int>)_world.Function(293);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, FVector*, int>)_world.Function(294);
         fixed (char* __arg1 = boneName)
         {
             Check(__call(_key, &inputVector, __arg1, boneName.Length, &__result));
@@ -2111,63 +2112,63 @@ public unsafe partial class UPrimitiveComponent
     }
     public void SetAffectDistanceFieldLighting(bool newAffectDistanceFieldLighting)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(294);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(295);
         Check(__call(_key, newAffectDistanceFieldLighting ? (byte)1 : (byte)0));
     }
     public void SetAffectDynamicIndirectLighting(bool newAffectDynamicIndirectLighting)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(295);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(296);
         Check(__call(_key, newAffectDynamicIndirectLighting ? (byte)1 : (byte)0));
     }
     public void SetAffectIndirectLightingWhileHidden(bool newAffectIndirectLightingWhileHidden)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(296);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(297);
         Check(__call(_key, newAffectIndirectLightingWhileHidden ? (byte)1 : (byte)0));
     }
     public void SetAllAllowPartialIslandSleep(bool inAllowPartialIslandSleep)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(297);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(298);
         Check(__call(_key, inAllowPartialIslandSleep ? (byte)1 : (byte)0));
     }
     public void SetAllMassScale(float inMassScale)
     {
         if (!float.IsFinite(inMassScale)) throw new ArgumentOutOfRangeException(nameof(inMassScale));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(298);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(299);
         Check(__call(_key, inMassScale));
     }
     public void SetAllPhysicsAngularVelocityInDegrees(FVector newAngVel, bool addToCurrent)
     {
         newAngVel.Validate();
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(299);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(300);
         Check(__call(_key, &newAngVel, addToCurrent ? (byte)1 : (byte)0));
     }
     public void SetAllPhysicsAngularVelocityInRadians(FVector newAngVel, bool addToCurrent)
     {
         newAngVel.Validate();
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(300);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(301);
         Check(__call(_key, &newAngVel, addToCurrent ? (byte)1 : (byte)0));
     }
     public void SetAllPhysicsLinearVelocity(FVector newVel, bool addToCurrent)
     {
         newVel.Validate();
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(301);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(302);
         Check(__call(_key, &newVel, addToCurrent ? (byte)1 : (byte)0));
     }
     public void SetAllUseCCD(bool inUseCCD)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(302);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(303);
         Check(__call(_key, inUseCCD ? (byte)1 : (byte)0));
     }
     public void SetAllUseMACD(bool inUseMACD)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(303);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(304);
         Check(__call(_key, inUseMACD ? (byte)1 : (byte)0));
     }
     public void SetAllowPartialIslandSleep(bool inAllowPartialIslandSleep, string boneName)
     {
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, char*, int, int>)_world.Function(304);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, char*, int, int>)_world.Function(305);
         fixed (char* __arg1 = boneName)
         {
             Check(__call(_key, inAllowPartialIslandSleep ? (byte)1 : (byte)0, __arg1, boneName.Length));
@@ -2176,33 +2177,33 @@ public unsafe partial class UPrimitiveComponent
     public void SetAngularDamping(float inDamping)
     {
         if (!float.IsFinite(inDamping)) throw new ArgumentOutOfRangeException(nameof(inDamping));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(305);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(306);
         Check(__call(_key, inDamping));
     }
     public void SetBoundsScale(float newBoundsScale)
     {
         if (!float.IsFinite(newBoundsScale)) throw new ArgumentOutOfRangeException(nameof(newBoundsScale));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(306);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(307);
         Check(__call(_key, newBoundsScale));
     }
     public void SetCastContactShadow(bool inCastContactShadow)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(307);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(308);
         Check(__call(_key, inCastContactShadow ? (byte)1 : (byte)0));
     }
     public void SetCastHiddenShadow(bool newCastHiddenShadow)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(308);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(309);
         Check(__call(_key, newCastHiddenShadow ? (byte)1 : (byte)0));
     }
     public void SetCastInsetShadow(bool inCastInsetShadow)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(309);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(310);
         Check(__call(_key, inCastInsetShadow ? (byte)1 : (byte)0));
     }
     public void SetCastShadow(bool newCastShadow)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(310);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(311);
         Check(__call(_key, newCastShadow ? (byte)1 : (byte)0));
     }
     public void SetCenterOfMass(FVector centerOfMassOffset, string boneName)
@@ -2210,7 +2211,7 @@ public unsafe partial class UPrimitiveComponent
         centerOfMassOffset.Validate();
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, int>)_world.Function(311);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, char*, int, int>)_world.Function(312);
         fixed (char* __arg1 = boneName)
         {
             Check(__call(_key, &centerOfMassOffset, __arg1, boneName.Length));
@@ -2219,20 +2220,20 @@ public unsafe partial class UPrimitiveComponent
     public void SetCollisionEnabled(ECollisionEnabled newType)
     {
         if ((int)newType is not (0 or 1 or 2 or 3 or 4 or 5)) throw new ArgumentOutOfRangeException(nameof(newType));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(312);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(313);
         Check(__call(_key, (int)newType));
     }
     public void SetCollisionObjectType(ECollisionChannel channel)
     {
         if ((int)channel is not (0 or 1 or 2 or 3 or 4 or 5 or 6 or 7)) throw new ArgumentOutOfRangeException(nameof(channel));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(313);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(314);
         Check(__call(_key, (int)channel));
     }
     public void SetCollisionProfileName(string inCollisionProfileName, bool updateOverlaps)
     {
         ArgumentNullException.ThrowIfNull(inCollisionProfileName);
         if (inCollisionProfileName.Length > 1023 || inCollisionProfileName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(inCollisionProfileName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, byte, int>)_world.Function(314);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, byte, int>)_world.Function(315);
         fixed (char* __arg0 = inCollisionProfileName)
         {
             Check(__call(_key, __arg0, inCollisionProfileName.Length, updateOverlaps ? (byte)1 : (byte)0));
@@ -2241,150 +2242,150 @@ public unsafe partial class UPrimitiveComponent
     public void SetCollisionResponseToAllChannels(ECollisionResponse newResponse)
     {
         if ((int)newResponse is not (0 or 1 or 2)) throw new ArgumentOutOfRangeException(nameof(newResponse));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(315);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(316);
         Check(__call(_key, (int)newResponse));
     }
     public void SetCollisionResponseToChannel(ECollisionChannel channel, ECollisionResponse newResponse)
     {
         if ((int)channel is not (0 or 1 or 2 or 3 or 4 or 5 or 6 or 7)) throw new ArgumentOutOfRangeException(nameof(channel));
         if ((int)newResponse is not (0 or 1 or 2)) throw new ArgumentOutOfRangeException(nameof(newResponse));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int, int>)_world.Function(316);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int, int>)_world.Function(317);
         Check(__call(_key, (int)channel, (int)newResponse));
     }
     public void SetConstraintMode(EDOFMode constraintMode)
     {
         if ((int)constraintMode is not (0 or 1 or 2 or 3 or 4 or 5 or 6)) throw new ArgumentOutOfRangeException(nameof(constraintMode));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(317);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(318);
         Check(__call(_key, (int)constraintMode));
     }
     public void SetCullDistance(float newCullDistance)
     {
         if (!float.IsFinite(newCullDistance)) throw new ArgumentOutOfRangeException(nameof(newCullDistance));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(318);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(319);
         Check(__call(_key, newCullDistance));
     }
     public void SetCustomDepthStencilValue(int value)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(319);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(320);
         Check(__call(_key, value));
     }
     public void SetCustomDepthStencilWriteMask(ERendererStencilMask writeMaskBit)
     {
         if ((int)writeMaskBit is not (0 or 1 or 2 or 3 or 4 or 5 or 6 or 7 or 8 or 9)) throw new ArgumentOutOfRangeException(nameof(writeMaskBit));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(320);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(321);
         Check(__call(_key, (int)writeMaskBit));
     }
     public void SetCustomPrimitiveDataFloat(int dataIndex, float value)
     {
         if (!float.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, float, int>)_world.Function(321);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, float, int>)_world.Function(322);
         Check(__call(_key, dataIndex, value));
     }
     public void SetCustomPrimitiveDataFloatArray(int dataIndex, float[] values)
     {
-        WritePrimitiveFloats(322, dataIndex, values);
+        WritePrimitiveFloats(323, dataIndex, values);
     }
     public void SetCustomPrimitiveDataVector2(int dataIndex, FVector2D value)
     {
         value.Validate();
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, FVector2D*, int>)_world.Function(323);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, FVector2D*, int>)_world.Function(324);
         Check(__call(_key, dataIndex, &value));
     }
     public void SetCustomPrimitiveDataVector3(int dataIndex, FVector value)
     {
         value.Validate();
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, FVector*, int>)_world.Function(324);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, FVector*, int>)_world.Function(325);
         Check(__call(_key, dataIndex, &value));
     }
     public void SetCustomPrimitiveDataVector4(int dataIndex, FVector4 value)
     {
         value.Validate();
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, FVector4*, int>)_world.Function(325);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, FVector4*, int>)_world.Function(326);
         Check(__call(_key, dataIndex, &value));
     }
     public void SetDefaultCustomPrimitiveDataFloat(int dataIndex, float value)
     {
         if (!float.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, float, int>)_world.Function(326);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, float, int>)_world.Function(327);
         Check(__call(_key, dataIndex, value));
     }
     public void SetDefaultCustomPrimitiveDataFloatArray(int dataIndex, float[] values)
     {
-        WritePrimitiveFloats(327, dataIndex, values);
+        WritePrimitiveFloats(328, dataIndex, values);
     }
     public void SetDefaultCustomPrimitiveDataVector2(int dataIndex, FVector2D value)
     {
         value.Validate();
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, FVector2D*, int>)_world.Function(328);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, FVector2D*, int>)_world.Function(329);
         Check(__call(_key, dataIndex, &value));
     }
     public void SetDefaultCustomPrimitiveDataVector3(int dataIndex, FVector value)
     {
         value.Validate();
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, FVector*, int>)_world.Function(329);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, FVector*, int>)_world.Function(330);
         Check(__call(_key, dataIndex, &value));
     }
     public void SetDefaultCustomPrimitiveDataVector4(int dataIndex, FVector4 value)
     {
         value.Validate();
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, FVector4*, int>)_world.Function(330);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, FVector4*, int>)_world.Function(331);
         Check(__call(_key, dataIndex, &value));
     }
     public void SetEmissiveLightSource(bool newEmissiveLightSource)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(331);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(332);
         Check(__call(_key, newEmissiveLightSource ? (byte)1 : (byte)0));
     }
     public void SetEnableGravity(bool gravityEnabled)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(332);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(333);
         Check(__call(_key, gravityEnabled ? (byte)1 : (byte)0));
     }
     public void SetExcludeFromLightAttachmentGroup(bool inExcludeFromLightAttachmentGroup)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(333);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(334);
         Check(__call(_key, inExcludeFromLightAttachmentGroup ? (byte)1 : (byte)0));
     }
     public void SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType value)
     {
         if ((int)value is not (0 or 1 or 2)) throw new ArgumentOutOfRangeException(nameof(value));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(334);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(335);
         Check(__call(_key, (int)value));
     }
     public void SetGenerateOverlapEvents(bool inGenerateOverlapEvents)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(335);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(336);
         Check(__call(_key, inGenerateOverlapEvents ? (byte)1 : (byte)0));
     }
     public void SetGyroscopicTorqueEnabled(bool inGyroscopicTorqueEnabled)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(336);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(337);
         Check(__call(_key, inGyroscopicTorqueEnabled ? (byte)1 : (byte)0));
     }
     public void SetHiddenInSceneCapture(bool value)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(337);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(338);
         Check(__call(_key, value ? (byte)1 : (byte)0));
     }
     public void SetHoldout(bool newHoldout)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(338);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(339);
         Check(__call(_key, newHoldout ? (byte)1 : (byte)0));
     }
     public void SetLightAttachmentsAsGroup(bool inLightAttachmentsAsGroup)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(339);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(340);
         Check(__call(_key, inLightAttachmentsAsGroup ? (byte)1 : (byte)0));
     }
     public void SetLightingChannels(bool channel0, bool channel1, bool channel2)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, byte, byte, int>)_world.Function(340);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, byte, byte, int>)_world.Function(341);
         Check(__call(_key, channel0 ? (byte)1 : (byte)0, channel1 ? (byte)1 : (byte)0, channel2 ? (byte)1 : (byte)0));
     }
     public void SetLinearDamping(float inDamping)
     {
         if (!float.IsFinite(inDamping)) throw new ArgumentOutOfRangeException(nameof(inDamping));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(341);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(342);
         Check(__call(_key, inDamping));
     }
     public void SetMassOverrideInKg(string boneName, float massInKg, bool overrideMass)
@@ -2392,7 +2393,7 @@ public unsafe partial class UPrimitiveComponent
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
         if (!float.IsFinite(massInKg)) throw new ArgumentOutOfRangeException(nameof(massInKg));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float, byte, int>)_world.Function(342);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float, byte, int>)_world.Function(343);
         fixed (char* __arg0 = boneName)
         {
             Check(__call(_key, __arg0, boneName.Length, massInKg, overrideMass ? (byte)1 : (byte)0));
@@ -2403,7 +2404,7 @@ public unsafe partial class UPrimitiveComponent
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
         if (!float.IsFinite(inMassScale)) throw new ArgumentOutOfRangeException(nameof(inMassScale));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float, int>)_world.Function(343);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float, int>)_world.Function(344);
         fixed (char* __arg0 = boneName)
         {
             Check(__call(_key, __arg0, boneName.Length, inMassScale));
@@ -2411,14 +2412,14 @@ public unsafe partial class UPrimitiveComponent
     }
     public void SetMaterial(int elementIndex, UMaterialInterface? material)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, ulong, int>)_world.Function(344);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, ulong, int>)_world.Function(345);
         Check(__call(_key, elementIndex, material?.GetNativeKey(_world) ?? 0UL));
     }
     public void SetMaterialByName(string materialSlotName, UMaterialInterface? material)
     {
         ArgumentNullException.ThrowIfNull(materialSlotName);
         if (materialSlotName.Length > 1023 || materialSlotName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(materialSlotName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, ulong, int>)_world.Function(345);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, ulong, int>)_world.Function(346);
         fixed (char* __arg0 = materialSlotName)
         {
             Check(__call(_key, __arg0, materialSlotName.Length, material?.GetNativeKey(_world) ?? 0UL));
@@ -2429,7 +2430,7 @@ public unsafe partial class UPrimitiveComponent
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
         if (!float.IsFinite(inMaxDepenetrationVelocity)) throw new ArgumentOutOfRangeException(nameof(inMaxDepenetrationVelocity));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float, int>)_world.Function(346);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float, int>)_world.Function(347);
         fixed (char* __arg0 = boneName)
         {
             Check(__call(_key, __arg0, boneName.Length, inMaxDepenetrationVelocity));
@@ -2437,36 +2438,25 @@ public unsafe partial class UPrimitiveComponent
     }
     public void SetNotifyRigidBodyCollision(bool newNotifyRigidBodyCollision)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(347);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(348);
         Check(__call(_key, newNotifyRigidBodyCollision ? (byte)1 : (byte)0));
     }
     public void SetOnlyOwnerSee(bool newOnlyOwnerSee)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(348);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(349);
         Check(__call(_key, newOnlyOwnerSee ? (byte)1 : (byte)0));
     }
     public void SetOwnerNoSee(bool newOwnerNoSee)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(349);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(350);
         Check(__call(_key, newOwnerNoSee ? (byte)1 : (byte)0));
     }
     public void SetPhysMaterialOverride(UPhysicalMaterial? newPhysMaterial)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(350);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, int>)_world.Function(351);
         Check(__call(_key, newPhysMaterial?.GetNativeKey(_world) ?? 0UL));
     }
     public void SetPhysicsAngularVelocityInDegrees(FVector newAngVel, bool addToCurrent, string boneName)
-    {
-        newAngVel.Validate();
-        ArgumentNullException.ThrowIfNull(boneName);
-        if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, char*, int, int>)_world.Function(351);
-        fixed (char* __arg2 = boneName)
-        {
-            Check(__call(_key, &newAngVel, addToCurrent ? (byte)1 : (byte)0, __arg2, boneName.Length));
-        }
-    }
-    public void SetPhysicsAngularVelocityInRadians(FVector newAngVel, bool addToCurrent, string boneName)
     {
         newAngVel.Validate();
         ArgumentNullException.ThrowIfNull(boneName);
@@ -2477,12 +2467,23 @@ public unsafe partial class UPrimitiveComponent
             Check(__call(_key, &newAngVel, addToCurrent ? (byte)1 : (byte)0, __arg2, boneName.Length));
         }
     }
+    public void SetPhysicsAngularVelocityInRadians(FVector newAngVel, bool addToCurrent, string boneName)
+    {
+        newAngVel.Validate();
+        ArgumentNullException.ThrowIfNull(boneName);
+        if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, char*, int, int>)_world.Function(353);
+        fixed (char* __arg2 = boneName)
+        {
+            Check(__call(_key, &newAngVel, addToCurrent ? (byte)1 : (byte)0, __arg2, boneName.Length));
+        }
+    }
     public void SetPhysicsLinearVelocity(FVector newVel, bool addToCurrent, string boneName)
     {
         newVel.Validate();
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, char*, int, int>)_world.Function(353);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, char*, int, int>)_world.Function(354);
         fixed (char* __arg2 = boneName)
         {
             Check(__call(_key, &newVel, addToCurrent ? (byte)1 : (byte)0, __arg2, boneName.Length));
@@ -2493,7 +2494,7 @@ public unsafe partial class UPrimitiveComponent
         if (!float.IsFinite(newMaxAngVel)) throw new ArgumentOutOfRangeException(nameof(newMaxAngVel));
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, byte, char*, int, int>)_world.Function(354);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, byte, char*, int, int>)_world.Function(355);
         fixed (char* __arg2 = boneName)
         {
             Check(__call(_key, newMaxAngVel, addToCurrent ? (byte)1 : (byte)0, __arg2, boneName.Length));
@@ -2504,7 +2505,7 @@ public unsafe partial class UPrimitiveComponent
         if (!float.IsFinite(newMaxAngVel)) throw new ArgumentOutOfRangeException(nameof(newMaxAngVel));
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, byte, char*, int, int>)_world.Function(355);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, byte, char*, int, int>)_world.Function(356);
         fixed (char* __arg2 = boneName)
         {
             Check(__call(_key, newMaxAngVel, addToCurrent ? (byte)1 : (byte)0, __arg2, boneName.Length));
@@ -2512,36 +2513,25 @@ public unsafe partial class UPrimitiveComponent
     }
     public void SetReceivesDecals(bool newReceivesDecals)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(356);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(357);
         Check(__call(_key, newReceivesDecals ? (byte)1 : (byte)0));
     }
     public void SetRenderCustomDepth(bool value)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(357);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(358);
         Check(__call(_key, value ? (byte)1 : (byte)0));
     }
     public void SetRenderInDepthPass(bool value)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(358);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(359);
         Check(__call(_key, value ? (byte)1 : (byte)0));
     }
     public void SetRenderInMainPass(bool value)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(359);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(360);
         Check(__call(_key, value ? (byte)1 : (byte)0));
     }
     public void SetScalarParameterForCustomPrimitiveData(string parameterName, float value)
-    {
-        ArgumentNullException.ThrowIfNull(parameterName);
-        if (parameterName.Length > 1023 || parameterName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(parameterName));
-        if (!float.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float, int>)_world.Function(360);
-        fixed (char* __arg0 = parameterName)
-        {
-            Check(__call(_key, __arg0, parameterName.Length, value));
-        }
-    }
-    public void SetScalarParameterForDefaultCustomPrimitiveData(string parameterName, float value)
     {
         ArgumentNullException.ThrowIfNull(parameterName);
         if (parameterName.Length > 1023 || parameterName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(parameterName));
@@ -2552,42 +2542,53 @@ public unsafe partial class UPrimitiveComponent
             Check(__call(_key, __arg0, parameterName.Length, value));
         }
     }
+    public void SetScalarParameterForDefaultCustomPrimitiveData(string parameterName, float value)
+    {
+        ArgumentNullException.ThrowIfNull(parameterName);
+        if (parameterName.Length > 1023 || parameterName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(parameterName));
+        if (!float.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, float, int>)_world.Function(362);
+        fixed (char* __arg0 = parameterName)
+        {
+            Check(__call(_key, __arg0, parameterName.Length, value));
+        }
+    }
     public void SetSimulatePhysics(bool simulate)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(362);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(363);
         Check(__call(_key, simulate ? (byte)1 : (byte)0));
     }
     public void SetSingleSampleShadowFromStationaryLights(bool newSingleSampleShadowFromStationaryLights)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(363);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(364);
         Check(__call(_key, newSingleSampleShadowFromStationaryLights ? (byte)1 : (byte)0));
     }
     public void SetStaticWhenNotMoveable(bool inStaticWhenNotMoveable)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(364);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(365);
         Check(__call(_key, inStaticWhenNotMoveable ? (byte)1 : (byte)0));
     }
     public void SetTranslucencySortDistanceOffset(float newTranslucencySortDistanceOffset)
     {
         if (!float.IsFinite(newTranslucencySortDistanceOffset)) throw new ArgumentOutOfRangeException(nameof(newTranslucencySortDistanceOffset));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(365);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(366);
         Check(__call(_key, newTranslucencySortDistanceOffset));
     }
     public void SetTranslucentSortPriority(int newTranslucentSortPriority)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(366);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(367);
         Check(__call(_key, newTranslucentSortPriority));
     }
     public void SetUpdateKinematicFromSimulation(bool updateKinematicFromSimulation)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(367);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(368);
         Check(__call(_key, updateKinematicFromSimulation ? (byte)1 : (byte)0));
     }
     public void SetUseCCD(bool inUseCCD, string boneName)
     {
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, char*, int, int>)_world.Function(368);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, char*, int, int>)_world.Function(369);
         fixed (char* __arg1 = boneName)
         {
             Check(__call(_key, inUseCCD ? (byte)1 : (byte)0, __arg1, boneName.Length));
@@ -2597,7 +2598,7 @@ public unsafe partial class UPrimitiveComponent
     {
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, char*, int, int>)_world.Function(369);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, char*, int, int>)_world.Function(370);
         fixed (char* __arg1 = boneName)
         {
             Check(__call(_key, inUseMACD ? (byte)1 : (byte)0, __arg1, boneName.Length));
@@ -2608,7 +2609,7 @@ public unsafe partial class UPrimitiveComponent
         ArgumentNullException.ThrowIfNull(parameterName);
         if (parameterName.Length > 1023 || parameterName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(parameterName));
         value.Validate();
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FVector4*, int>)_world.Function(370);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FVector4*, int>)_world.Function(371);
         fixed (char* __arg0 = parameterName)
         {
             Check(__call(_key, __arg0, parameterName.Length, &value));
@@ -2619,7 +2620,7 @@ public unsafe partial class UPrimitiveComponent
         ArgumentNullException.ThrowIfNull(parameterName);
         if (parameterName.Length > 1023 || parameterName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(parameterName));
         value.Validate();
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FVector4*, int>)_world.Function(371);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, FVector4*, int>)_world.Function(372);
         fixed (char* __arg0 = parameterName)
         {
             Check(__call(_key, __arg0, parameterName.Length, &value));
@@ -2627,29 +2628,29 @@ public unsafe partial class UPrimitiveComponent
     }
     public void SetVisibleInRayTracing(bool newVisibleInRayTracing)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(372);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(373);
         Check(__call(_key, newVisibleInRayTracing ? (byte)1 : (byte)0));
     }
     public void SetVisibleInSceneCaptureOnly(bool value)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(373);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(374);
         Check(__call(_key, value ? (byte)1 : (byte)0));
     }
     public void UnregisterAsFocalPointInPhysicsReplicationLOD()
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(374);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(375);
         Check(__call(_key));
     }
     public void WakeAllRigidBodies()
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(375);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(376);
         Check(__call(_key));
     }
     public void WakeRigidBody(string boneName)
     {
         ArgumentNullException.ThrowIfNull(boneName);
         if (boneName.Length > 1023 || boneName.Contains('\0')) throw new ArgumentException("Invalid UE name.", nameof(boneName));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int>)_world.Function(376);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int>)_world.Function(377);
         fixed (char* __arg0 = boneName)
         {
             Check(__call(_key, __arg0, boneName.Length));
@@ -2659,7 +2660,7 @@ public unsafe partial class UPrimitiveComponent
     {
         if (!float.IsFinite(tolerance)) throw new ArgumentOutOfRangeException(nameof(tolerance));
         byte __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, byte*, int>)_world.Function(377);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, byte*, int>)_world.Function(378);
         Check(__call(_key, tolerance, &__result));
         return __result != 0;
     }
@@ -2669,17 +2670,17 @@ public unsafe partial class UBoxComponent
 {
     public FVector GetScaledBoxExtent()
     {
-        return ReadVector(378);
+        return ReadVector(379);
     }
     public FVector GetUnscaledBoxExtent()
     {
-        return ReadVector(379);
+        return ReadVector(380);
     }
     public void SetBoxExtent(FVector extent, bool updateOverlaps = true)
     {
         extent.Validate();
         if (extent.X < 0 || extent.Y < 0 || extent.Z < 0) throw new ArgumentOutOfRangeException(nameof(extent));
-        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(380);
+        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function(381);
         Check(call(_key, &extent, updateOverlaps ? (byte)1 : (byte)0));
     }
 }
@@ -2688,13 +2689,13 @@ public unsafe partial class UStaticMeshComponent
 {
     public bool GetInitialEvaluateWorldPositionOffset()
     {
-        return ReadBool(381);
+        return ReadBool(382);
     }
     public void GetLocalBounds(out FVector min, out FVector max)
     {
         FVector __arg0;
         FVector __arg1;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FVector*, int>)_world.Function(382);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, FVector*, FVector*, int>)_world.Function(383);
         Check(__call(_key, &__arg0, &__arg1));
         min = __arg0;
         max = __arg1;
@@ -2702,49 +2703,49 @@ public unsafe partial class UStaticMeshComponent
     public void SetDistanceFieldSelfShadowBias(float newValue)
     {
         if (!float.IsFinite(newValue)) throw new ArgumentOutOfRangeException(nameof(newValue));
-        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(383);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(384);
         Check(__call(_key, newValue));
     }
     public void SetEvaluateWorldPositionOffset(bool newValue)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(384);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(385);
         Check(__call(_key, newValue ? (byte)1 : (byte)0));
     }
     public void SetEvaluateWorldPositionOffsetInRayTracing(bool newValue)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(385);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(386);
         Check(__call(_key, newValue ? (byte)1 : (byte)0));
     }
     public void SetForceDisableNanite(bool inForceDisableNanite)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(386);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(387);
         Check(__call(_key, inForceDisableNanite ? (byte)1 : (byte)0));
     }
     public void SetForcedLodModel(int newForcedLodModel)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(387);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(388);
         Check(__call(_key, newForcedLodModel));
     }
     public void SetReverseCulling(bool reverseCulling)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(388);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(389);
         Check(__call(_key, reverseCulling ? (byte)1 : (byte)0));
     }
     public bool SetStaticMesh(UStaticMesh? newMesh)
     {
         byte __result;
-        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, byte*, int>)_world.Function(389);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, ulong, byte*, int>)_world.Function(390);
         Check(__call(_key, newMesh?.GetNativeKey(_world) ?? 0UL, &__result));
         return __result != 0;
     }
     public void SetWorldPositionOffsetDisableDistance(int newValue)
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(390);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int, int>)_world.Function(391);
         Check(__call(_key, newValue));
     }
     public void UpdateInitialEvaluateWorldPositionOffset()
     {
-        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(391);
+        var __call = (delegate* unmanaged[Cdecl]<ulong, int>)_world.Function(392);
         Check(__call(_key));
     }
 }

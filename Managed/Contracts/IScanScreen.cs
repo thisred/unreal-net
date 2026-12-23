@@ -2,6 +2,14 @@ using Orbit.Bindings;
 
 namespace Orbit.Contracts;
 
+public partial interface IGameEntry
+{
+    IScanScreen CreateScreen(OrbitPanel view, ScanState state)
+    {
+        throw new NotSupportedException("This game has no Orbit scan panel.");
+    }
+}
+
 public interface IScanScreen : IDisposable
 {
     int Version { get; }

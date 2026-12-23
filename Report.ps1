@@ -90,6 +90,7 @@ summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#fact
 <thead><tr><th>回看画面</th><th>操作</th><th>原版本请求</th><th>候选版本请求</th><th>游戏线程 ID</th></tr></thead>
 <tbody id="asyncRows"></tbody></table></div>
 <p id="asyncStop"></p>
+<p id="lateWorkers" hidden></p>
 <a id="asyncLink">查看全部异步记录，包括取消、资源缺失和类型错误</a>
 </section>
 <section class="card" id="stills" hidden>
@@ -197,6 +198,12 @@ if(report.AsyncAssets?.length){
  }
  const stopped=loads.find(e=>e.Phase==="Stopped");
  el("asyncStop").textContent="退出世界时取消最后一次模型请求。UE 原生请求表剩余 "+stopped.Outcome+" 项。";
+ if(report.LateWorkers?.length){
+  const retired=report.LateWorkers.filter(w=>w.Outcome==="Canceled").length;
+  const resumed=report.LateWorkers.filter(w=>w.Outcome==="Resumed").length;
+  el("lateWorkers").hidden=false;
+  el("lateWorkers").textContent="后台任务等到补丁处理结束才请求切回。"+retired+" 次旧版本任务被取消。补丁被拒后，"+resumed+" 次原版本任务成功切回游戏线程。";
+ }
 }
 for(const [label,value] of [["游戏进程",first.Pid],["UMG 面板",first.PanelId],["Slate 点击",frames.length-1],["旧上下文已回收",report.Unloads.at(-1).Collected+" / "+report.Unloads.length],["哈希未变的文件",report.StableFiles]]){
  const div=document.createElement("div");

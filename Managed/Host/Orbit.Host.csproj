@@ -2,7 +2,14 @@
   <PropertyGroup>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
+    <DefineConstants Condition="'$(OrbitStandalone)' == 'true'">$(DefineConstants);ORBIT_STANDALONE</DefineConstants>
   </PropertyGroup>
+  <ItemGroup Condition="'$(OrbitStandalone)' == 'true'">
+    <Compile Remove="*Probe.cs;PanelSession.cs;Sample/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(OrbitStandalone)' != 'true'">
+    <Compile Remove="DevelopmentReload.cs" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Contracts/Orbit.Contracts.csproj" />
     <ProjectReference Include="../Bindings/Orbit.Bindings.csproj" />

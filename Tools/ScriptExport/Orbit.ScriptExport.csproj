@@ -6,7 +6,15 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
-  <ItemGroup>
+  <PropertyGroup Condition="'$(OrbitStandalone)' == 'true'">
+    <DefineConstants>$(DefineConstants);ORBIT_STANDALONE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(OrbitStandalone)' == 'true'">
+    <Compile Remove="SurfaceTests.cs;FrameTests.cs" />
+    <ProjectReference Include="../../Managed/Bindings/Orbit.Bindings.csproj" />
+    <ProjectReference Include="../../Managed/Contracts/Orbit.Contracts.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(OrbitStandalone)' != 'true'">
     <ProjectReference Include="../../Managed/Game/Orbit.Game.csproj" />
   </ItemGroup>
 </Project>

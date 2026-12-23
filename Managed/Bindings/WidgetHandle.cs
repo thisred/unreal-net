@@ -16,7 +16,7 @@ public abstract unsafe class WidgetHandle
     internal static void Connect(uint mount, ulong schema, nint* functions, int count)
     {
         int widgetCount = OrbitPanel.FunctionCount;
-        if (_table.Length != 0 || mount == 0 || schema != OrbitPanel.Schema || functions == null ||
+        if (World != null || _table.Length != 0 || count <= 0 || mount == 0 || schema != OrbitPanel.Schema || functions == null ||
             (count != widgetCount && count != widgetCount + ActorWorld.FunctionCount))
         {
             throw new InvalidOperationException("Native API mismatch. Rebuild the player and bindings together.");

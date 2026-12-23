@@ -1,0 +1,253 @@
+using System.Threading.Tasks.Sources;
+
+namespace Orbit.Bindings;
+
+public sealed partial class ActorWorld
+{
+    private readonly AsyncLocal<Invocation?> _invocation = new();
+    private Schedule _schedule = new();
+    private Schedule? _previousSchedule;
+
+    internal void BeginReload()
+    {
+        if (_previousSchedule != null || _schedule.Closed)
+        {
+            throw new InvalidOperationException("A world module is already retiring.");
+        }
+        _previousSchedule = _schedule;
+        _schedule = new Schedule();
+    }
+
+    internal void EndReload(bool commit)
+    {
+        var previous = _previousSchedule ?? throw new InvalidOperationException("No module is loading.");
+        _previousSchedule = null;
+        var candidate = _schedule;
+        _schedule = commit ? candidate : previous;
+        (commit ? previous : candidate).Close(this);
+    }
+
+    internal void CancelPendingWork()
+    {
+        _schedule.Close(this);
+        _previousSchedule?.Close(this);
+        _previousSchedule = null;
+    }
+
+    public ulong FrameNumber
+    {
+        get { return ReadClock().Frame; }
+    }
+
+    public double GameTimeSeconds
+    {
+        get { return ReadClock().Time; }
+    }
+
+    private unsafe (ulong Frame, double Time) ReadClock()
+    {
+        var read = (delegate* unmanaged[Cdecl]<uint, ulong*, double*, int>)Function(ReadWorldClockSlot);
+        ulong frame;
+        double time;
+        AActor.Check(read(_mount, &frame, &time));
+        return (frame, time);
+    }
+
+    /// <summary>Resume at the end of a later engine frame on the game thread.</summary>
+    public ValueTask NextFrameAsync(CancellationToken cancellationToken = default)
+    {
+        return DelayAsync(0, cancellationToken);
+    }
+
+    /// <summary>Wait for game time, including pause and time dilation. Zero waits for the next frame.</summary>
+    public ValueTask DelayAsync(double seconds, CancellationToken cancellationToken = default)
+    {
+        if (!double.IsFinite(seconds) || seconds < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(seconds));
+        }
+        var (frame, time) = ReadClock();
+        var owner = CurrentInvocation();
+        if (owner.Canceled(cancellationToken) is { } canceled)
+        {
+            return ValueTask.FromCanceled(canceled);
+        }
+        var wait = new GameWait(owner, cancellationToken, frame, time + seconds);
+        owner.Schedule.Waits.Enqueue(wait);
+        return wait.Task;
+    }
+
+    /// <summary>Directly await from work started in a game callback. Already on the game thread completes inline.</summary>
+    public ValueTask SwitchToGameThreadAsync(CancellationToken cancellationToken = default)
+    {
+        var owner = CurrentInvocation();
+        if (owner.Canceled(cancellationToken) is { } canceled)
+        {
+            return ValueTask.FromCanceled(canceled);
+        }
+        if (Environment.CurrentManagedThreadId == _thread)
+        {
+            return ValueTask.CompletedTask;
+        }
+        return new GameWait(owner, cancellationToken, null, 0).Task;
+    }
+
+    private Invocation CurrentInvocation()
+    {
+        if (_invocation.Value is { } current)
+        {
+            return current;
+        }
+        if (Environment.CurrentManagedThreadId != _thread)
+        {
+            throw new InvalidOperationException("Start worker tasks in a game callback and preserve ExecutionContext.");
+        }
+        return _schedule.Root;
+    }
+
+    internal CallbackScope EnterCallback(ActorBehavior? script = null)
+    {
+        return new CallbackScope(this, script);
+    }
+
+    internal readonly struct CallbackScope : IDisposable
+    {
+        private readonly ActorWorld _world;
+        private readonly Invocation? _previous;
+
+        internal CallbackScope(ActorWorld world, ActorBehavior? script = null)
+        {
+            _world = world;
+            _previous = world._invocation.Value;
+            world._invocation.Value = script == null ? world._schedule.Root :
+                new Invocation(world._schedule, script.LifetimeToken);
+        }
+
+        public void Dispose()
+        {
+            _world._invocation.Value = _previous;
+        }
+    }
+
+    private sealed record Invocation(Schedule Schedule, CancellationToken Lifetime)
+    {
+        internal CancellationToken? Canceled(CancellationToken token)
+        {
+            if (token.IsCancellationRequested) return token;
+            if (Lifetime.IsCancellationRequested) return Lifetime;
+            if (Schedule.Closed) return new CancellationToken(true);
+            return null;
+        }
+    }
+
+    private sealed class Schedule
+    {
+        internal readonly Invocation Root;
+        internal readonly List<AssetRequest> Assets = [];
+        internal readonly Queue<GameWait> Waits = new();
+        private readonly Queue<GameWait> _workers = new();
+        internal volatile bool Closed;
+
+        internal Schedule()
+        {
+            Root = new Invocation(this, default);
+        }
+
+        internal bool Post(GameWait wait)
+        {
+            lock (_workers)
+            {
+                if (Closed) return false;
+                _workers.Enqueue(wait);
+                return true;
+            }
+        }
+
+        internal void CollectWorkers(bool closing)
+        {
+            lock (_workers)
+            {
+                if (closing) Closed = true;
+                while (_workers.TryDequeue(out var wait))
+                {
+                    Waits.Enqueue(wait);
+                }
+            }
+        }
+
+        internal void Close(ActorWorld world)
+        {
+            CollectWorkers(closing: true);
+            while (Waits.TryDequeue(out var wait))
+            {
+                wait.TryComplete(0, 0);
+            }
+            world.CancelAssetLoads(Assets);
+        }
+    }
+
+    internal void PumpGameTime()
+    {
+        var schedule = _schedule;
+        schedule.CollectWorkers(closing: false);
+        var waits = schedule.Waits;
+        if (waits.Count == 0) return;
+        var (frame, time) = ReadClock();
+        // Continuations may schedule another wait or destroy another actor.
+        for (int count = waits.Count; count > 0; count--)
+        {
+            var wait = waits.Dequeue();
+            if (!wait.TryComplete(frame, time))
+            {
+                waits.Enqueue(wait);
+            }
+        }
+    }
+
+    private sealed class GameWait(Invocation owner, CancellationToken token, ulong? origin, double due) : IValueTaskSource
+    {
+        private ManualResetValueTaskSourceCore<bool> _source;
+
+        internal ValueTask Task
+        {
+            get { return new ValueTask(this, _source.Version); }
+        }
+
+        internal bool TryComplete(ulong frame, double time)
+        {
+            if (owner.Canceled(token) is { } canceled)
+            {
+                _source.SetException(new OperationCanceledException(canceled));
+            }
+            else if (origin.HasValue && (frame <= origin.Value || time < due))
+            {
+                return false;
+            }
+            else
+            {
+                _source.SetResult(true);
+            }
+            return true;
+        }
+
+        public void GetResult(short version)
+        {
+            _source.GetResult(version);
+        }
+
+        public ValueTaskSourceStatus GetStatus(short version)
+        {
+            return _source.GetStatus(version);
+        }
+
+        public void OnCompleted(Action<object?> continuation, object? state, short version, ValueTaskSourceOnCompletedFlags flags)
+        {
+            _source.OnCompleted(continuation, state, version, flags & ~ValueTaskSourceOnCompletedFlags.UseSchedulingContext);
+            // A worker must publish only after registration. Earlier completion could resume await on the worker.
+            if (!origin.HasValue && !owner.Schedule.Post(this))
+            {
+                _source.SetException(new OperationCanceledException(new CancellationToken(true)));
+            }
+        }
+    }
+}

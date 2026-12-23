@@ -1,0 +1,13 @@
+Binaries/
+Build/
+DerivedDataCache/
+Intermediate/
+Plugins/OrbitBridge/
+Config/DefaultInput.ini
+Saved/
+bin/
+obj/
+out/
+.vs/
+.idea/
+*.sln

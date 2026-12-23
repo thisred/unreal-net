@@ -1,0 +1,99 @@
+#requires -Version 7.2
+[CmdletBinding()]
+param(
+    [Alias('OutputPath')]
+    [string] $Output = "$PSScriptRoot/out/UnrealNet-SDK.zip"
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$plugin = 'Plugins/OrbitBridge'
+$runtime = "$plugin/Source/OrbitBridge"
+$sample = 'Samples/FirstGame'
+# Only named source files ship, even when run in a local tree containing staged games and signing files.
+$files = [ordered]@{
+    '' = @('unreal-net.ps1','Export-Uht.ps1')
+    'Tools/CLI' = @('Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1')
+    'Tools/UhtExport' = @('UhtExport.csproj','OrbitExport.cs')
+    'Tools/BehaviorGenerator' = @('Orbit.BehaviorGenerator.csproj','BehaviorGenerator.cs','BehaviorGenerator.Calls.cs')
+    'Tools/Generator' = @(
+        'Orbit.Generator.csproj','Program.cs','Api.json','ActorEmitter.cs','ArrayEmitter.cs','ComponentCatalog.cs',
+        'ComponentQueryEmitter.cs','CoverageReport.cs','CoverageReport.html','DirectEmitter.cs','EnumCatalog.cs',
+        'ManagedEmitter.cs','MotionEmitter.cs','NativeEmitter.cs','WorldPlanner.cs'
+    )
+    'Tools/ScriptExport' = @('Orbit.ScriptExport.csproj','Program.cs','FunctionEmitter.cs')
+    'Managed' = @('Directory.Build.props')
+    'Managed/Bindings' = @(
+        'Orbit.Bindings.csproj','AActor.cs','ActorBehavior.cs','ActorClass.cs','ActorWorld.cs','AssetLoading.cs',
+        'ComponentLifetime.cs','ComponentQuery.cs','FRotator.cs','FTransform.cs','FVector.cs','MaterialValues.cs',
+        'ScriptAccess.cs','ScriptBuffer.cs','ScriptFrame.cs','ScriptValue.cs','StatefulActor.cs','UActorComponent.cs',
+        'UObject.cs','UPrimitiveComponent.cs','USceneComponent.cs','WidgetHandle.cs','WorldArrays.cs','WorldTime.cs'
+    )
+    'Managed/Contracts' = @(
+        'Orbit.Contracts.csproj','ActorScript.cs','IGameEntry.cs','ScriptAttributes.cs','ScriptSurface.cs','ScriptSurface.Functions.cs'
+    )
+    'Managed/Host' = @(
+        'Orbit.Host.csproj','ActorScripts.cs','DevelopmentReload.cs','Entry.cs','GameModule.cs','ScriptBinder.cs','WorldSession.cs'
+    )
+    $plugin = @('OrbitBridge.uplugin')
+    $runtime = @('OrbitBridge.Build.cs')
+    "$runtime/Private" = @(
+        'OrbitActors.cpp','OrbitActors.h','OrbitBridge.cpp','OrbitClick.h','OrbitHost.cpp','OrbitHost.h',
+        'OrbitManagedActor.cpp','OrbitScriptComponent.cpp','OrbitWorldArrays.h'
+    )
+    "$runtime/Public" = @(
+        'OrbitBridge.h','OrbitCallFrame.h','OrbitComponentReference.h','OrbitManagedActor.h',
+        'OrbitScriptBuffer.h','OrbitScriptComponent.h','OrbitWorldSubsystem.h'
+    )
+    $sample = @(
+        '.gitignore','README.md','FirstGame.uproject','Config/DefaultEngine.ini','Config/DefaultGame.ini','Content/.gitkeep',
+        'Source/FirstGame.Target.cs','Source/FirstGameEditor.Target.cs','Source/FirstGame/FirstGame.Build.cs',
+        'Source/FirstGame/FirstGame.cpp','Managed/FirstGame.csproj','Managed/GameEntry.cs','Managed/AFirstGameBeacon.cs'
+    )
+}
+$destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
+if ([IO.Path]::GetExtension($destination) -ne '.zip') { throw 'Output must be a .zip file.' }
+$folder = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
+$temporary = Join-Path $folder.FullName ([IO.Path]::GetRandomFileName())
+$stamp = [DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
+$count = 0
+try {
+    $zip = [IO.Compression.ZipFile]::Open($temporary, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($prefix in $files.Keys) {
+            foreach ($file in $files[$prefix]) {
+                $relative = if ($prefix) { "$prefix/$file" } else { $file }
+                $source = $PSScriptRoot
+                foreach ($part in $relative.Split('/')) {
+                    $source = Join-Path $source $part
+                    if ([IO.File]::GetAttributes($source) -band [IO.FileAttributes]::ReparsePoint) {
+                        throw "Refusing to package a link: $source"
+                    }
+                }
+                $entry = $zip.CreateEntry($relative)
+                $entry.LastWriteTime = $stamp
+                if ($relative -eq "$plugin/OrbitBridge.uplugin") {
+                    $descriptor = Get-Content -LiteralPath $source -Raw | ConvertFrom-Json
+                    $descriptor.Modules = @($descriptor.Modules | Where-Object { $_.Name -ceq 'OrbitBridge' -and $_.Type -ceq 'Runtime' })
+                    if ($descriptor.Modules.Count -ne 1) { throw 'Expected exactly one OrbitBridge runtime module.' }
+                    $descriptor.SupportedTargetPlatforms = @('Win64')
+                    $descriptor.Modules[0].PlatformAllowList = @('Win64')
+                    $writer = [IO.StreamWriter]::new($entry.Open())
+                    try { $writer.Write(($descriptor | ConvertTo-Json -Depth 8)) } finally { $writer.Dispose() }
+                } else {
+                    $stream = $entry.Open()
+                    try {
+                        $reader = [IO.File]::OpenRead($source)
+                        try { $reader.CopyTo($stream) } finally { $reader.Dispose() }
+                    } finally { $stream.Dispose() }
+                }
+                $count++
+            }
+        }
+    } finally { $zip.Dispose() }
+    [IO.File]::Move($temporary, $destination, $true)
+} finally {
+    if (Test-Path -LiteralPath $temporary -PathType Leaf) { Remove-Item -LiteralPath $temporary }
+}
+Write-Host "Packed Win64 source SDK ($count files): $destination"

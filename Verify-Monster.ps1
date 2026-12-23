@@ -98,6 +98,48 @@ function Assert-MonsterEvents($Events) {
     if ($destroyed.Count -ne 1) { throw 'The UE-spawned monster must receive EndPlay exactly once.' }
 }
 
+function Assert-MonsterWorldTime($Samples, $Canceled, $Events, $Frames) {
+    $frame = @{}
+    foreach ($row in $Frames) { $frame[[int]$row.Step] = [uint64]$row.Frame }
+    $thread = $Samples[0].Thread
+    $reloads = @($Events | Where-Object Event -CEQ 'Reload')
+    if ($Samples.Count -ne $reloads.Count -or [int]$thread -le 0) { throw 'Expected one time sample per reloaded monster.' }
+    foreach ($event in $reloads) {
+        $step = if ($event.Version -ceq '2') { 2 } else { 4 }
+        $rows = @($Samples | Where-Object { $_.Actor -ceq $event.Actor -and $_.Version -ceq $event.Version })
+        if ($rows.Count -ne 1) { throw "Missing or duplicate time sample for $event." }
+        $row = $rows[0]
+        if ($row.Outcome -cne 'Completed' -or $row.Thread -cne $thread -or [int]$row.Worker -le 0 -or
+            $row.Worker -ceq $thread -or $row.Guarded -cne 'True' -or $row.Resumed -cne $thread) {
+            throw "Expected a guarded worker read followed by a successful game thread read. $row"
+        }
+        $before = [double]::Parse($row.Before, [Globalization.CultureInfo]::InvariantCulture)
+        $after = [double]::Parse($row.After, [Globalization.CultureInfo]::InvariantCulture)
+        if ([uint64]$row.Start -ne $frame[$step] -or [uint64]$row.Switched -lt $frame[$step] -or
+            [uint64]$row.First -le [uint64]$row.Switched -or [uint64]$row.Second -le [uint64]$row.First -or
+            ![double]::IsFinite($after - $before) -or $after - $before -lt (0.01 - 1e-9)) {
+            throw "Expected two successive UE frame advances and at least 10 ms of game time. $row"
+        }
+    }
+
+    # The final four survivors may also be canceled during world teardown. Check the victim while the world is live.
+    $victim = ($Events | Where-Object { $_.Event -ceq 'EndPlay' -and $_.Health -ceq '151' }).Actor
+    foreach ($event in $Events) {
+        if ($event.Event -ceq 'BeginPlay') { $step = 2 }
+        elseif ($event.Event -ceq 'Reload' -and $event.Version -ceq '2') { $step = 4 }
+        elseif ($event.Event -ceq 'Reload' -and $event.Actor -ceq $victim) { $step = 6 }
+        else { continue }
+        $rows = @($Canceled | Where-Object {
+            $_.Actor -ceq $event.Actor -and $_.Phase -ceq $event.Event -and $_.Version -ceq $event.Version
+        })
+        if ($rows.Count -ne 1 -or $rows[0].Outcome -cne 'Canceled' -or $rows[0].Thread -cne $thread -or
+            $rows[0].LifetimeCanceled -cne 'True' -or [uint64]$rows[0].Frame -lt $frame[$step] -or
+            [uint64]$rows[0].Frame -ge $frame[$step + 1]) {
+            throw "Expected the pending wait for $event to cancel during step $step. $rows"
+        }
+    }
+}
+
 function Assert-MonsterCallbacks($Samples, $Frames) {
     if ($Samples.Count -ne 6) { throw 'Expected three pairs of callback samples.' }
     $ids = @{}
@@ -256,6 +298,10 @@ small{display:block;color:#aac5d8}strong{color:#75e8d9}footer{margin-top:22px}
 <p>表格高亮与截图对应的采样。场景中的两只怪物来自同一份蓝图，C# 直接创建的原生怪物没有网格。</p>
 <article><table><thead><tr><th>步骤</th><th>版本</th><th>顶层控件</th><th>关卡预放</th><th>C# 创建</th><th>UE 动态创建</th></tr></thead><tbody id="samples"></tbody></table></article>
 <p>每格显示剩余血量与 Tick。界面重建后，测试对 UE 动态创建的怪物额外造成 1 点伤害，再将它销毁。该实例以 151 点血量执行了一次 EndPlay，另外两个实例继续运行。</p>
+<h2>游戏线程与等待取消</h2>
+<p>每次换版后，5 个怪物分别在线程池尝试读取 UE 帧号。调用被拦截后，任务切回游戏线程，连续等待两帧，再等待至少 10 毫秒游戏时间。线程列使用 .NET 线程编号。</p>
+<article><table><thead><tr><th>版本</th><th>Actor 句柄</th><th>游戏 → 工作 → 游戏线程</th><th>换版帧</th><th>切回帧 → 第一次 → 第二次</th><th>游戏时间间隔</th></tr></thead><tbody id="worldTime"></tbody></table></article>
+<p>两次换版各取消 5 个未传显式令牌的长等待。重建界面后，额外验证了单独销毁怪物时的取消。<a href="world-time.csv">查看帧号与时钟</a>　<a href="world-cancellations.csv">查看取消记录</a></p>
 <h2>同一帧里的蓝图与 C# 调用</h2>
 <p>镜头外另有两个实例。原生实例由 UE 直接改血量，装甲怪由蓝图改血量并立即读取 C# 的返回值。两者都先把倍率写成 1.25，再由 C# 读回并重置为 1。禁用伤害时血量不变。</p>
 <article><table><thead><tr><th>版本</th><th>实例</th><th>写入 → 读回</th><th>禁伤时血量</th><th>伤害</th><th>扣后血量</th><th>蓝图通知值</th><th>父类广播 → 返回</th></tr></thead><tbody id="callbacks"></tbody></table></article>
@@ -284,6 +330,13 @@ const rows=stages.map((label,i)=>{
  }
  return row;
 });
+for(const sample of report.WorldTime){
+ const row=el("worldTime").insertRow();
+ for(const value of ["V"+sample.Version,sample.Actor,[sample.Thread,sample.Worker,sample.Resumed].join(" → "),
+  sample.Start,[sample.Switched,sample.First,sample.Second].join(" → "),((sample.After-sample.Before)*1000).toFixed(2)+" ms"]){
+  row.insertCell().textContent=value;
+ }
+}
 for(const c of report.Callbacks){
  const armored=c.Source==="Armored",row=el("callbacks").insertRow();
  for(const value of [+c.Step===3?"V2":+c.Step===5?"恢复 V1":"V1",armored?"装甲蓝图":"原生",
@@ -410,6 +463,10 @@ if ($runtime.pid -cne "$gamePid" -or $runtime.rid -cne 'win-x64' -or $runtime.fr
 }
 Assert-MonsterFrames $frames $gamePid
 Assert-MonsterEvents $events
+$worldTime = @(Import-Csv -LiteralPath "$evidence\world-time.csv")
+$worldCancellations = @(Import-Csv -LiteralPath "$evidence\world-cancellations.csv")
+Assert-MonsterWorldTime $worldTime $worldCancellations $events $frames
+Write-Host 'PASS  10 worker switches, two frame waits and a game-time delay per switch, 10 reload cancellations and explicit EndPlay cancellation.'
 $monsterAssets = @(Import-Csv -LiteralPath "$evidence\monster-assets.csv" -Header Actor, Version, Mesh, Texture)
 $reloads = @($events | Where-Object Event -CEQ 'Reload')
 if ($monsterAssets.Count -ne $reloads.Count) { throw 'Expected two chained async loads for every monster reload.' }
@@ -453,6 +510,8 @@ if ((Compare-Object $before $after) -or (Compare-Object $before @(Get-MonsterMan
     Loot = $loot
     RewardCalls = $calls
     MonsterAssets = $monsterAssets
+    WorldTime = $worldTime
+    WorldCancellations = $worldCancellations
     TestedFailure = [bool]$TestCallFailure
     Unloads = $unloads
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$evidence\results.json"

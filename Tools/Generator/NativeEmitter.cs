@@ -24,6 +24,18 @@ internal static class NativeEmitter
             code.AppendLine($"    reinterpret_cast<FOrbitFunction>(&{name}),");
         }
         code.AppendLine("};");
+        if (model.Widgets.Length == 0)
+        {
+            code.AppendLine("""
+                static bool RegisterWidgets(UWidgetTree*, FString& Error)
+                {
+                    Error = TEXT("This game was generated without a UMG panel.");
+                    return false;
+                }
+                static void Wire(UButton*, int32, bool) {}
+                """);
+            return code.ToString();
+        }
         code.AppendLine("static bool RegisterWidgets(UWidgetTree* Tree, FString& Error)\n{");
         for (int i = 0; i < model.Widgets.Length; i++)
         {

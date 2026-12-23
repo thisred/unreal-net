@@ -29,36 +29,19 @@ public static class OrbitExport
     ];
     private static readonly string[] ComponentLeaves = ["UStaticMeshComponent", "UChildActorComponent", "UCameraComponent", "UBoxComponent"];
 
-    [UhtExporter(Name = "OrbitSurface", ModuleName = "Orbit", Description = "Export Orbit's UMG, world bindings and component hierarchy")]
+    [UhtExporter(Name = "OrbitSurface", ModuleName = "OrbitBridge", Description = "Export world bindings, component hierarchy and optional UMG bindings")]
     public static void Export(IUhtExportFactory factory)
     {
         UhtSession session = factory.Session;
+        bool standalone = Environment.GetEnvironmentVariable("ORBIT_UHT_STANDALONE") == "1";
         var methods = new List<Method>();
         var events = new List<Event>();
-        foreach (string owner in WidgetClasses.Append("UWidget"))
-        {
-            UhtClass widget = FindClass(session, "UMG", owner);
-            methods.AddRange(ReadMethods(widget));
-            foreach (UhtMulticastDelegateProperty signal in widget.Children.OfType<UhtMulticastDelegateProperty>())
-            {
-                if (signal.DefineScope == UhtDefineScope.None && signal.Function.Children.Count == 0 &&
-                    signal.PropertyFlags.HasFlag(EPropertyFlags.BlueprintAssignable) &&
-                    signal.PropertyExportFlags.HasFlag(UhtPropertyExportFlags.Public))
-                {
-                    events.Add(new Event(owner, signal.SourceName));
-                }
-            }
-        }
+        Widget[] widgets = standalone ? [] : ReadPanel(session, methods, events);
 
         var enums = new HashSet<UhtEnum>();
         foreach (string owner in WorldClasses)
         {
             methods.AddRange(ReadFunctions(FindClass(session, "Engine", owner), enums));
-        }
-        var widgets = ReadWidgets(FindClass(session, "Orbit", "UOrbitPanel")).ToArray();
-        if (widgets.Length == 0)
-        {
-            throw new InvalidOperationException("UOrbitPanel declares no UPROPERTY(meta=(OrbitBind)) fields.");
         }
 
         var surface = new
@@ -75,10 +58,36 @@ public static class OrbitExport
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
             WriteIndented = true
         };
-        string root = session.ProjectDirectory ?? throw new InvalidOperationException("UHT requires Orbit.uproject.");
+        string root = session.ProjectDirectory ?? throw new InvalidOperationException("UHT requires a .uproject file.");
         string run = Environment.GetEnvironmentVariable("ORBIT_UHT_RUN") ?? throw new InvalidOperationException("Use Export-Uht.ps1.");
         string output = Path.Combine(root, "Intermediate", "Bindings", $"surface.{Guid.ParseExact(run, "N"):N}.json");
         File.WriteAllText(output, JsonSerializer.Serialize(surface, options) + "\n");
+    }
+
+    private static Widget[] ReadPanel(UhtSession session, List<Method> methods, List<Event> events)
+    {
+        foreach (string owner in WidgetClasses.Append("UWidget"))
+        {
+            UhtClass widget = FindClass(session, "UMG", owner);
+            methods.AddRange(ReadMethods(widget));
+            foreach (UhtMulticastDelegateProperty signal in widget.Children.OfType<UhtMulticastDelegateProperty>())
+            {
+                if (signal.DefineScope == UhtDefineScope.None && signal.Function.Children.Count == 0 &&
+                    signal.PropertyFlags.HasFlag(EPropertyFlags.BlueprintAssignable) &&
+                    signal.PropertyExportFlags.HasFlag(UhtPropertyExportFlags.Public))
+                {
+                    events.Add(new Event(owner, signal.SourceName));
+                }
+            }
+        }
+
+        var widgets = ReadWidgets(FindClass(session, "Orbit", "UOrbitPanel")).ToArray();
+        if (widgets.Length == 0)
+        {
+            throw new InvalidOperationException("UOrbitPanel declares no UPROPERTY(meta=(OrbitBind)) fields.");
+        }
+
+        return widgets;
     }
 
     private static UhtClass FindClass(UhtSession session, string module, string name)

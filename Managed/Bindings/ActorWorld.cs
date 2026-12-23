@@ -8,10 +8,17 @@ public readonly record struct ActorId
     {
         Key = key;
     }
+
+    public override string ToString()
+    {
+        return Key.ToString("X16");
+    }
 }
 
 public sealed unsafe partial class ActorWorld
 {
+    public const ulong Schema = OrbitPanel.Schema;
+
     private readonly uint _mount;
     private readonly int _thread = Environment.CurrentManagedThreadId;
     private readonly ProxyCache<ActorId, AActor> _actors = new(static (world, id) => new AActor(world, id));
@@ -33,7 +40,7 @@ public sealed unsafe partial class ActorWorld
 
     internal void Disconnect()
     {
-        CancelAssetLoads();
+        CancelPendingWork();
         _functions = [];
         _actors.Clear();
         _components.Clear();

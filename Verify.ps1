@@ -560,6 +560,15 @@ try {
 $preview = Test-OrbitMaterialPreview
 $asyncAssets = @(Import-Csv -LiteralPath "$evidence\async-assets.csv")
 Assert-OrbitAsyncAssets $asyncAssets $cases $rejectionAction
+$workers = foreach ($sample in $asyncAssets | Where-Object Phase -CEQ 'Current') {
+    $row = (Get-Content -Raw -LiteralPath "$evidence\worker-$($sample.Attempt).txt") -split ','
+    $expected = if ($sample.Outcome -ceq 'Canceled') { 'Canceled' } else { 'Resumed' }
+    if ($row.Count -ne 4 -or $row[0] -cne $sample.Thread -or [int]$row[1] -le 0 -or $row[1] -ceq $row[0] -or
+        $row[3] -cne $expected -or ($expected -ceq 'Resumed' -and $row[2] -cne $row[0])) {
+        throw "Unexpected return from a worker released after reload $($sample.Attempt). $row"
+    }
+    [ordered]@{ Attempt = $sample.Attempt; Worker = $row[1]; Outcome = $row[3]; Thread = $row[2] }
+}
 $assets = @(Get-Content -LiteralPath "$evidence\asset-loads.txt")
 if (($assets -join ',') -cne 'Cube,M_Signal,T_SignalA,T_SignalB,restored,cleared') {
     throw "Incomplete mesh, material and texture checks: $assets"
@@ -663,6 +672,7 @@ if ($PublishPatch) {
     NativeComponents = $nativeComponents
     AssetLoads = $assets
     AsyncAssets = $asyncAssets
+    LateWorkers = $workers
     Preview = $preview
     ExternalCleanup = $cleanup
     TypedChecks = $typed

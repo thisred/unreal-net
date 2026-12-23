@@ -41,7 +41,7 @@ static FOrbitEntry Entry = nullptr;
 static uint32 Generation = 0;
 static uint32 WorldId = 0;
 static TWeakObjectPtr<UWorld> BoundWorld;
-static FDelegateHandle AssetTick;
+static FDelegateHandle AsyncTick;
 static uint32 Active = 0;
 static bool Unmounting = false;
 static bool Dispatching = false;
@@ -118,6 +118,18 @@ template <typename T> void SetRoute(UButton* Button, T& Event, int32 Slot, int32
     }
 }
 
+static int32 CDECL ReadWorldClock(uint32 Mount, uint64* Frame, double* Seconds)
+{
+    if (!IsInGameThread() || !Frame || !Seconds || !Mount || WorldId != Mount)
+        return -1;
+    UWorld* World = BoundWorld.Get();
+    if (!World || World->bIsTearingDown)
+        return -1;
+    *Frame = GFrameCounter;
+    *Seconds = World->GetTimeSeconds();
+    return 0;
+}
+
 #include "OrbitGenerated.inl"
 
 static void WireButtons(bool Enable)
@@ -184,13 +196,12 @@ void UOrbitWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
         Stop();
         return;
     }
-    AssetTick = FWorldDelegates::OnWorldTickEnd.AddLambda([](UWorld* World, ELevelTick, float)
+    AsyncTick = FWorldDelegates::OnWorldTickEnd.AddLambda([](UWorld* World, ELevelTick, float)
     {
-        if (World == OrbitNative::BoundWorld.Get() && !World->bIsTearingDown &&
-            !OrbitNative::Dispatching && OrbitNative::PendingAssetCount() > 0)
+        if (World == OrbitNative::BoundWorld.Get() && !World->bIsTearingDown && !OrbitNative::Dispatching)
         {
             if (!OrbitNative::Dispatch(-5, 0))
-                UE_LOG(LogTemp, Error, TEXT("Orbit asset delivery failed: %s"), *OrbitNative::Failure);
+                UE_LOG(LogTemp, Error, TEXT("Orbit async tick failed: %s"), *OrbitNative::Failure);
         }
     });
 }
@@ -213,8 +224,8 @@ void UOrbitWorldSubsystem::Stop()
     if (!Session || Session != WorldId)
         return;
     Session = 0;
-    FWorldDelegates::OnWorldTickEnd.Remove(AssetTick);
-    AssetTick.Reset();
+    FWorldDelegates::OnWorldTickEnd.Remove(AsyncTick);
+    AsyncTick.Reset();
     FOrbitBridge::Unmount(Active);
     // Managed cancellation must run while native streamable handles still belong to this mount.
     Dispatch(-6, 0);

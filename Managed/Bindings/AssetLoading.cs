@@ -4,76 +4,28 @@ namespace Orbit.Bindings;
 
 public sealed partial class ActorWorld
 {
-    private List<AssetRequest> _loads = [];
-    private List<AssetRequest>? _previousLoads;
-    private bool _closingLoads;
-
     internal bool HasPendingAssets
     {
-        get { return _loads.Count != 0; }
+        get { return _schedule.Assets.Count != 0; }
     }
 
     /// <summary>Await once on the game thread. A successful load resumes at world tick end, even on a cache hit.
     /// Assign the borrowed asset to a UE owner before yielding again. Reload and world teardown cancel pending loads.</summary>
     public ValueTask<T> LoadAsync<T>(string path, CancellationToken cancellationToken = default) where T : UObject
     {
-        if (_closingLoads || !IsConnected)
+        ObjectDisposedException.ThrowIf(!IsConnected, this);
+        var owner = CurrentInvocation();
+        if (owner.Canceled(cancellationToken) is { } canceled)
         {
-            throw new ObjectDisposedException(nameof(ActorWorld), "The current module is retiring.");
-        }
-        if (cancellationToken.IsCancellationRequested)
-        {
-            return ValueTask.FromCanceled<T>(cancellationToken);
+            return ValueTask.FromCanceled<T>(canceled);
         }
         ulong id = StartAssetLoad<T>(path, BeginLoadAssetSlot);
-        var request = new AssetRequest<T>(id, path, cancellationToken);
-        _loads.Add(request);
+        var request = new AssetRequest<T>(id, path, owner, cancellationToken);
+        owner.Schedule.Assets.Add(request);
         return request.AsValueTask();
     }
 
-    internal void BeginAssetReload()
-    {
-        if (_previousLoads != null || _closingLoads)
-        {
-            throw new InvalidOperationException("An asset scope is already changing.");
-        }
-        _previousLoads = _loads;
-        _loads = [];
-    }
-
-    internal void EndAssetReload(bool commit)
-    {
-        var previous = _previousLoads ?? throw new InvalidOperationException("No candidate asset scope.");
-        _previousLoads = null;
-        var retired = commit ? previous : _loads;
-        if (!commit)
-        {
-            _loads = previous;
-        }
-        // Do not allow cancellation handlers to enqueue loads into the surviving module.
-        _closingLoads = true;
-        try
-        {
-            Drain(retired);
-        }
-        finally
-        {
-            _closingLoads = false;
-        }
-    }
-
-    internal void CancelAssetLoads()
-    {
-        _closingLoads = true;
-        Drain(_loads);
-        if (_previousLoads != null)
-        {
-            Drain(_previousLoads);
-            _previousLoads = null;
-        }
-    }
-
-    private void Drain(List<AssetRequest> requests)
+    private void CancelAssetLoads(List<AssetRequest> requests)
     {
         foreach (var request in requests)
         {
@@ -91,22 +43,24 @@ public sealed partial class ActorWorld
 
     internal unsafe void PumpAssetLoads()
     {
+        var loads = _schedule.Assets;
+        if (loads.Count == 0) return;
         var poll = (delegate* unmanaged[Cdecl]<ulong, ulong*, int>)Function(PollLoadAssetSlot);
         // A continuation can enqueue another load. Only process requests present at tick entry.
-        for (int i = _loads.Count - 1; i >= 0; --i)
+        for (int i = loads.Count - 1; i >= 0; --i)
         {
-            var request = _loads[i];
+            var request = loads[i];
             ulong key = 0;
-            int result = request.Token.IsCancellationRequested ? 0 : poll(request.Id, &key);
+            int result = request.Canceled.HasValue ? 0 : poll(request.Id, &key);
             if (result == 1)
             {
                 continue;
             }
-            _loads[i] = _loads[^1];
-            _loads.RemoveAt(_loads.Count - 1);
+            loads[i] = loads[^1];
+            loads.RemoveAt(loads.Count - 1);
             try
             {
-                if (request.Token.IsCancellationRequested)
+                if (request.Canceled.HasValue)
                 {
                     request.Cancel();
                 }
@@ -128,16 +82,19 @@ public sealed partial class ActorWorld
         AActor.Check(release(id));
     }
 
-    private abstract class AssetRequest(ulong id, CancellationToken token)
+    private abstract class AssetRequest(ulong id, Invocation owner, CancellationToken token)
     {
         internal ulong Id { get; } = id;
-        internal CancellationToken Token { get; } = token;
+        internal CancellationToken? Canceled
+        {
+            get { return owner.Canceled(token); }
+        }
         internal abstract void Complete(ActorWorld world, int result, ulong key);
         internal abstract void Cancel();
     }
 
-    private sealed class AssetRequest<T>(ulong id, string path, CancellationToken token)
-        : AssetRequest(id, token), IValueTaskSource<T> where T : UObject
+    private sealed class AssetRequest<T>(ulong id, string path, Invocation owner, CancellationToken token)
+        : AssetRequest(id, owner, token), IValueTaskSource<T> where T : UObject
     {
         private ManualResetValueTaskSourceCore<T> _source;
 
@@ -148,7 +105,7 @@ public sealed partial class ActorWorld
 
         internal override void Cancel()
         {
-            _source.SetException(new OperationCanceledException(Token.IsCancellationRequested ? Token : new CancellationToken(true)));
+            _source.SetException(new OperationCanceledException(Canceled ?? new CancellationToken(true)));
         }
 
         internal override void Complete(ActorWorld world, int result, ulong key)

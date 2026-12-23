@@ -6,4 +6,8 @@
     <InternalsVisibleTo Include="Orbit.Host" />
     <InternalsVisibleTo Include="Orbit.Contracts" />
   </ItemGroup>
+  <ItemGroup Condition="'$(OrbitBindingsFile)' != ''">
+    <Compile Remove="OrbitBindings.g.cs" />
+    <Compile Include="$(OrbitBindingsFile)" Link="OrbitBindings.g.cs" />
+  </ItemGroup>
 </Project>

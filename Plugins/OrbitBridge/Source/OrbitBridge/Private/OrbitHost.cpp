@@ -19,6 +19,7 @@ FOrbitEntry LoadOrbitHost(FString& Error)
 #elif PLATFORM_WINDOWS
 #include "HAL/PlatformFile.h"
 #include "HAL/PlatformProcess.h"
+#include "Misc/App.h"
 #include "Misc/Paths.h"
 
 THIRD_PARTY_INCLUDES_START
@@ -32,7 +33,8 @@ bool ResolvePaths(FString& DotNet, FString& HostFxr, FString& Managed, FString& 
 {
 #if WITH_EDITOR
     const FString Base =
-        FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("out/Package/Windows/Orbit/Binaries/Win64"));
+        FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("out/Package/Windows") /
+                                         FApp::GetProjectName() / TEXT("Binaries/Win64"));
 #else
     const FString Base = FPaths::ConvertRelativePathToFull(FPlatformProcess::BaseDir());
 #endif

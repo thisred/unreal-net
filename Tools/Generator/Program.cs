@@ -28,7 +28,11 @@ internal static class Program
     {
         try
         {
-            Generate(Path.GetFullPath(args.Single()));
+            if (args is not ([_] or [_, "--standalone", _]))
+            {
+                throw new InvalidDataException("Usage: Orbit.Generator <project-root> [--standalone <sdk-root>]");
+            }
+            Generate(Path.GetFullPath(args[0]), args.Length == 3 ? Path.GetFullPath(args[2]) : null);
             return 0;
         }
         catch (Exception ex) when (ex is InvalidDataException or JsonException or IOException)
@@ -38,17 +42,35 @@ internal static class Program
         }
     }
 
-    private static void Generate(string root)
+    private static void Generate(string root, string? sdk)
     {
+        bool standalone = sdk != null;
         var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         var all = JsonSerializer.Deserialize<Surface>(
-            File.ReadAllText(Path.Combine(root, "Intermediate/Bindings/surface.json")), options)!;
-        var api = JsonSerializer.Deserialize<Dictionary<string, string[]>>(
-            File.ReadAllText(Path.Combine(root, "Tools/Generator/Api.json")))!;
+            File.ReadAllText(Path.Combine(root, "Intermediate/Bindings/surface.json")), options)
+            ?? throw new InvalidDataException("Missing UHT surface. Run Export-Uht.ps1.");
+        string projectApi = Path.Combine(root, "Managed/Api.json");
+        string apiPath = standalone && File.Exists(projectApi) ? projectApi : Path.Combine(sdk ?? root, "Tools/Generator/Api.json");
+        var api = JsonSerializer.Deserialize<Dictionary<string, string[]>>(File.ReadAllText(apiPath))
+            ?? throw new InvalidDataException($"Missing API specification in {apiPath}.");
+        if (api.Values.Any(names => names == null))
+        {
+            throw new InvalidDataException($"Each API entry must be an array in {apiPath}.");
+        }
         api.Remove("$auto", out var auto);
+        if (standalone)
+        {
+            // FindComponent<T> and AttachTo are handwritten helpers and must survive a reduced project API.
+            RequireMethod(api, auto, "UActorComponent", "GetOwner");
+            RequireMethod(api, auto, "USceneComponent", "K2_AttachToComponent");
+        }
         var selected = new List<Method>();
         foreach (var (owner, names) in api)
         {
+            if (standalone && owner is "UWidget" or "UButton" or "UProgressBar" or "UTextBlock")
+            {
+                continue;
+            }
             foreach (var name in names)
             {
                 var matches = all.Methods.Where(m => m.Owner == owner && m.Name == name).ToArray();
@@ -78,7 +100,14 @@ internal static class Program
         {
             throw new InvalidDataException("The world requires AActor and USceneComponent methods.");
         }
-        if (model.Widgets.Length == 0 || model.Widgets.Any(w => !api.ContainsKey(w.Type))
+        if (standalone)
+        {
+            if (model.Widgets.Length != 0 || model.Events.Length != 0 || model.Methods.Length != 0)
+            {
+                throw new InvalidDataException("Expected a world-only surface. Run Export-Uht.ps1 with -Standalone.");
+            }
+        }
+        else if (model.Widgets.Length == 0 || model.Widgets.Any(w => !api.ContainsKey(w.Type))
             || model.Widgets.DistinctBy(w => w.Name).Count() != model.Widgets.Length
             || !model.Events.Contains(new Signal("UButton", "OnClicked"))
             || model.Events.Any(e => e.Owner != "UButton"))
@@ -97,17 +126,30 @@ internal static class Program
             world = world.Select(b => new { signature = Signature(b.Method), b.Code.Parameters }),
             ActorEmitter.Adapters
         });
-        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes("orbit-v8/" + specification));
+        string protocol = standalone ? "orbit-v8/world/" : "orbit-v8/";
+        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(protocol + specification));
         string schema = Convert.ToHexString(digest.AsSpan(0, 8));
         string native = NativeEmitter.Generate(model, world, schema);
         string managed = ManagedEmitter.Generate(model, world, schema);
         Save(root, "Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitGenerated.inl", native);
-        Save(root, "Managed/Bindings/OrbitBindings.g.cs", managed);
-        Save(root, "iOS/Probe/OrbitTable.inc", NativeEmitter.GenerateProbeTable(model, schema));
+        Save(root, standalone ? "Intermediate/Bindings/OrbitBindings.g.cs" : "Managed/Bindings/OrbitBindings.g.cs", managed);
+        if (!standalone)
+        {
+            Save(root, "iOS/Probe/OrbitTable.inc", NativeEmitter.GenerateProbeTable(model, schema));
+        }
         CoverageReport.Write(root, schema, plan.Coverage);
         Console.WriteLine($"Orbit {schema} | {model.Methods.Length} UMG calls | {actors} actor calls | " +
             $"{components} component calls | {materials} material calls | {ActorEmitter.Adapters.Length} world adapters | " +
             $"{model.Events.Length} events | {model.Widgets.Length} widgets");
+    }
+
+    private static void RequireMethod(Dictionary<string, string[]> api, string[]? automatic, string owner, string name)
+    {
+        var methods = api.GetValueOrDefault(owner) ?? [];
+        if (automatic?.Contains(owner) != true && !methods.Contains(name))
+        {
+            api[owner] = [.. methods, name];
+        }
     }
 
     private static object Signature(Method method)

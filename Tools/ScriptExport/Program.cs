@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.Loader;
 using System.Text;
 using Orbit.Bindings;
 using Orbit.Contracts;
@@ -11,28 +12,71 @@ internal static class Program
     {
         try
         {
-            if (args is ["--test"])
+            IEnumerable<Type> types;
+            string root;
+            switch (args)
             {
-                SurfaceTests.Run();
-                return 0;
+                case ["--empty", var project]:
+                    root = project;
+                    types = [];
+                    break;
+                case ["--assembly", var file, var project]:
+                    root = project;
+                    string path = Path.GetFullPath(file);
+                    if (!File.Exists(path))
+                    {
+                        throw new FileNotFoundException($"Missing game assembly '{path}'.");
+                    }
+                    types = new GameAssemblyContext(path).LoadFromAssemblyPath(path).GetTypes();
+                    break;
+#if !ORBIT_STANDALONE
+                case ["--test"]:
+                    SurfaceTests.Run();
+                    return 0;
+                case [var project] when !project.StartsWith("--", StringComparison.Ordinal):
+                    root = project;
+                    types = typeof(Game.GameEntry).Assembly.GetTypes();
+                    break;
+#endif
+                default:
+                    throw new InvalidDataException("Expected --assembly <game.dll> <project-root> or --empty <project-root>.");
             }
-            var types = typeof(Game.GameEntry).Assembly.GetTypes()
-                .Where(t => t.IsDefined(typeof(OrbitScriptAttribute), false) || t.IsAssignableTo(typeof(ActorScript)) ||
+            string output = Generate(types.Where(t =>
+                    t.IsDefined(typeof(OrbitScriptAttribute), false) || t.IsAssignableTo(typeof(ActorScript)) ||
                     t.IsDefined(typeof(UClassAttribute), false) || t.IsAssignableTo(typeof(AActor)) ||
-                    t.IsDefined(typeof(UEnumAttribute), false));
-            string output = Generate(types);
-            string path = Path.Combine(args.Single(), "Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h");
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            if (!File.Exists(path) || File.ReadAllText(path) != output)
+                    t.IsDefined(typeof(UEnumAttribute), false)));
+            string header = Path.Combine(root, "Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h");
+            Directory.CreateDirectory(Path.GetDirectoryName(header)!);
+            if (!File.Exists(header) || File.ReadAllText(header) != output)
             {
-                File.WriteAllText(path, output);
+                File.WriteAllText(header, output);
             }
             return 0;
         }
-        catch (Exception error) when (error is InvalidDataException or IOException)
+        catch (Exception error) when (error is InvalidDataException or IOException or BadImageFormatException
+            or ReflectionTypeLoadException or TypeLoadException or UnauthorizedAccessException or InvalidOperationException)
         {
             Console.Error.WriteLine(error.Message);
             return 1;
+        }
+    }
+
+    private sealed class GameAssemblyContext(string path) : AssemblyLoadContext
+    {
+        private readonly AssemblyDependencyResolver _dependencies = new(path);
+
+        protected override Assembly? Load(AssemblyName name)
+        {
+            // The exporter's reflection checks require identical attribute and base type identities.
+            foreach (var shared in new[] { typeof(AActor).Assembly, typeof(ActorScript).Assembly })
+            {
+                if (AssemblyName.ReferenceMatchesDefinition(name, shared.GetName()))
+                {
+                    return shared;
+                }
+            }
+            string? file = _dependencies.ResolveAssemblyToPath(name);
+            return file == null ? null : LoadFromAssemblyPath(file);
         }
     }
 
@@ -45,7 +89,6 @@ internal static class Program
         code.AppendLine("#include \"OrbitManagedActor.h\"");
         code.AppendLine("#include \"OrbitScriptBuffer.h\"");
         code.AppendLine("#include \"OrbitScriptComponent.h\"");
-        code.AppendLine("#include \"OrbitScriptTypes.generated.h\"");
         var actors = new List<Type>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "OrbitManagedActor", "OrbitScriptComponent" };
         var entries = new List<(Type Type, string Name, ScriptSurface Surface)>();
@@ -77,6 +120,10 @@ internal static class Program
                 enums.TryAdd(enumeration.Type, enumeration);
             }
             entries.Add((type, name, surface));
+        }
+        if (entries.Count != 0 || enums.Count != 0)
+        {
+            code.AppendLine("#include \"OrbitScriptTypes.generated.h\"");
         }
         foreach (var enumeration in enums.Values.OrderBy(e => e.Type.Name, StringComparer.Ordinal))
         {
