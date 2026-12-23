@@ -6,6 +6,22 @@ namespace PlayLab;
 
 public sealed partial class APersistentPickup
 {
+    private bool _reuseMessage;
+    private (string Label, int Count, string Message) _lastMessage;
+
+    private string FormatExchangeMessage(string label, int count)
+    {
+        if (!_reuseMessage)
+        {
+            return label + "|" + count;
+        }
+        if (_lastMessage.Count != count || _lastMessage.Label != label)
+        {
+            _lastMessage = (label, count, label + "|" + count);
+        }
+        return _lastMessage.Message;
+    }
+
     private void MeasureActors()
     {
         string actor = GetClassPath() switch
@@ -23,14 +39,43 @@ public sealed partial class APersistentPickup
         const int accesses = 4096;
         const int calls = 512;
         const string sample = "拾取✓";
+        var labels = new string[calls];
+        var messages = new string[calls];
+        for (int i = 0; i < calls; i++)
+        {
+            labels[i] = $"拾{(char)(0x4e00 + i)}✓";
+            messages[i] = labels[i] + "|14";
+        }
         int total = 0;
         double sum = 0;
-        int count = 0;
-        float amount = 0;
-        bool active = false;
         bool success = false;
-        string message = "";
-        FVector position = default;
+
+        void RunExchange(string input, string expected, bool direct)
+        {
+            float amount = -0.5f;
+            bool active = false;
+            var position = new FVector(1, 2, 3);
+            int count;
+            string message;
+            success = direct
+                ? Exchange_Implementation(input, out count, ref amount, ref active, out message, ref position)
+                : Exchange(input, out count, ref amount, ref active, out message, ref position);
+            if (!success || count != 14 || amount != 2 || !active || message != expected ||
+                position != new FVector(1.5, 2, 4))
+            {
+                throw new InvalidOperationException($"Unexpected Exchange result for {input}.");
+            }
+        }
+
+        void Repeat(int _)
+        {
+            RunExchange(sample, "拾取✓|14", false);
+        }
+
+        void Change(int index)
+        {
+            RunExchange(labels[index], messages[index], false);
+        }
 
         (string Name, int Operations, Action<int> Run, Func<bool> Verify)[] cases =
         [
@@ -48,14 +93,11 @@ public sealed partial class APersistentPickup
                 () => total == calls * (calls - 1 + (child ? 5 : 0))),
             ("ScaleScore", calls, _ => sum += ScaleScore(2.5f, true), () => sum == calls * (child ? 10.5 : 10)),
             ("GetOffset", calls, _ => sum += GetOffset().X, () => sum == calls * 16777217.125),
-            ("Exchange", calls, _ =>
-            {
-                amount = -0.5f;
-                active = false;
-                position = new FVector(1, 2, 3);
-                success = Exchange(sample, out count, ref amount, ref active, out message, ref position);
-            }, () => success && count == 14 && amount == 2 && active && message == "拾取✓|14" &&
-                position == new FVector(1.5, 2, 4)),
+            ("ExchangeDirect", calls, _ => RunExchange(sample, "拾取✓|14", true), () => success),
+            ("Exchange", calls, Repeat, () => success),
+            ("ExchangeChanging", calls, Change, () => success),
+            ("ExchangeCached", calls, Repeat, () => success),
+            ("ExchangeCachedChanging", calls, Change, () => success),
             ("OnReward", calls, i => OnReward(i), () => LastReward == (child ? calls - 1 + 200 : reward))
         ];
         var rows = new List<string>();
@@ -72,6 +114,11 @@ public sealed partial class APersistentPickup
                     PickupLabel = label;
                     total = 0;
                     sum = 0;
+                    _reuseMessage = scenario.Name is "ExchangeCached" or "ExchangeCachedChanging";
+                    if (scenario.Name == "ExchangeCached")
+                    {
+                        FormatExchangeMessage(sample, 14);
+                    }
                     long before = GC.GetAllocatedBytesForCurrentThread();
                     long start = Stopwatch.GetTimestamp();
                     for (int i = 0; i < scenario.Operations; i++)
@@ -96,6 +143,8 @@ public sealed partial class APersistentPickup
         }
         finally
         {
+            _reuseMessage = false;
+            _lastMessage = default;
             StackCount = stack;
             LastReward = reward;
             PickupOffset = offset;

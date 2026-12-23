@@ -81,9 +81,26 @@ public readonly unsafe partial struct ScriptValue
         const int capacity = 128;
         char* local = stackalloc char[capacity];
         int length = ReadBuffer(ScriptValueKind.String, local, capacity);
+        string? candidate = _frame?.GetStrings(false)?[_index];
         if (length <= capacity)
         {
-            return new string(local, 0, length);
+            return MatchString(new ReadOnlySpan<char>(local, length), candidate);
+        }
+        if (candidate?.Length == length)
+        {
+            char[] buffer = ArrayPool<char>.Shared.Rent(length);
+            try
+            {
+                fixed (char* text = buffer)
+                {
+                    ReadExact(ScriptValueKind.String, text, length);
+                }
+                return MatchString(buffer.AsSpan(0, length), candidate);
+            }
+            finally
+            {
+                ArrayPool<char>.Shared.Return(buffer, clearArray: true);
+            }
         }
         return string.Create(length, this, static (chars, state) =>
         {
@@ -94,12 +111,22 @@ public readonly unsafe partial struct ScriptValue
         });
     }
 
+    private static string MatchString(ReadOnlySpan<char> text, string? candidate)
+    {
+        // Blueprint may have replaced a string without changing its UTF-16 length.
+        return candidate != null && text.SequenceEqual(candidate) ? candidate : new string(text);
+    }
+
     public void WriteString(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
         fixed (char* text = value)
         {
             WriteBuffer(ScriptValueKind.String, text, value.Length);
+        }
+        if (_frame?.GetStrings(true) is { } strings)
+        {
+            strings[_index] = value;
         }
     }
 

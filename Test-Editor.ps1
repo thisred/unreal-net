@@ -168,7 +168,17 @@ Granted = Grant();
         MeasureActors();
 #endif
 '@
-        [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('Granted = Grant();',$hook))
+        $format = @'
+#if GAME_PATCH
+        message = FormatExchangeMessage(label, count);
+#else
+        message = label + "|" + count;
+#endif
+'@
+        $assignment = 'message = label + "|" + count;'
+        $actorSource = [IO.File]::ReadAllText($source).Replace('Granted = Grant();',$hook)
+        if (!$actorSource.Contains($assignment)) { throw 'Missing Exchange assignment in the test fixture.' }
+        [IO.File]::WriteAllText($source,$actorSource.Replace($assignment,$format))
     }
     if ($MeasureContainers) {
         Copy-Item -LiteralPath "$PSScriptRoot/Tools/Benchmarks/ContainerBenchmark.cs" -Destination "$game/Managed/ContainerBenchmark.cs"
@@ -250,7 +260,8 @@ Granted = Grant();
         $metrics = "$game/out/Package/Windows/PlayLab/Binaries/Win64/Actors-$processId.csv"
         $samples = @(Import-Csv -LiteralPath $metrics)
         $properties = @('IntRead','IntWrite','IntIncrement','FourReads','VectorRead','VectorWrite','StringRead','StringWrite')
-        $functions = @('AdjustReward','ScaleScore','GetOffset','Exchange','OnReward')
+        $functions = @('AdjustReward','ScaleScore','GetOffset','ExchangeDirect','Exchange','ExchangeChanging',
+            'ExchangeCached','ExchangeCachedChanging','OnReward')
         if ($samples.Count -ne (2 * ($properties.Count + $functions.Count) * 9) -or
             @($samples | Where-Object Process -ne $processId).Count) {
             throw "Unexpected Actor samples in $metrics."
@@ -266,8 +277,13 @@ Granted = Grant();
                     throw "Missing or invalid Actor samples for $actor $case."
                 }
                 $bytes = @($group | ForEach-Object { [double]$_.ManagedBytesPerOp } | Sort-Object)[4]
-                if ($case -in 'ScaleScore','GetOffset' -and $bytes -ne 0) {
+                if ($case -in 'ScaleScore','GetOffset','ExchangeCached' -and $bytes -ne 0) {
                     throw "Expected no steady-state frame allocations for $actor $case. Measured $bytes B/op."
+                }
+                if ($case -eq 'ExchangeDirect') {
+                    $messageBytes = $bytes
+                } elseif ($case -in 'Exchange','ExchangeChanging','ExchangeCachedChanging' -and $bytes -ne $messageBytes) {
+                    throw "Extra string allocations for $actor $case. Measured $bytes B/op, direct call $messageBytes B/op."
                 }
                 [pscustomobject]@{
                     Actor = $actor

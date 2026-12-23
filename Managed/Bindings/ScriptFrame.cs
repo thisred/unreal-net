@@ -2,7 +2,14 @@ namespace Orbit.Bindings;
 
 internal sealed unsafe partial class ScriptAccess
 {
-    private ScriptFrame?[]? _frames;
+    private struct FrameSlot
+    {
+        internal ScriptFrame? Frame;
+        internal string?[]? Strings;
+        internal bool HasStrings;
+    }
+
+    private FrameSlot[]? _frames;
 
     private nint CreateHandle(string name, out int slot)
     {
@@ -38,9 +45,9 @@ internal sealed unsafe partial class ScriptAccess
     private ScriptCall StartCall(nint handle, int slot)
     {
         // A generated event and its synchronous callback normally occupy the first two entries.
-        var frames = _frames ??= new ScriptFrame?[2];
+        var frames = _frames ??= new FrameSlot[2];
         int index = 0;
-        while (index < frames.Length && frames[index] is { Active: true })
+        while (index < frames.Length && frames[index].Frame is { Active: true })
         {
             index++;
         }
@@ -49,12 +56,51 @@ internal sealed unsafe partial class ScriptAccess
             Array.Resize(ref frames, frames.Length * 2);
             _frames = frames;
         }
-        var frame = frames[index];
+        var frame = frames[index].Frame;
         if (frame == null || frame.Exhausted)
         {
-            frame = frames[index] = new ScriptFrame(this, 0);
+            frame = frames[index].Frame = new ScriptFrame(this, 0);
         }
         return frame.Start(handle, slot);
+    }
+
+    internal string?[]? GetStrings(ScriptFrame? caller, bool create)
+    {
+        if (_frames == null)
+        {
+            return null;
+        }
+        // A callback has a separate UE handle. Its nearest invoking frame owns the strings.
+        for (int i = _frames.Length - 1; i >= 0; i--)
+        {
+            ref var slot = ref _frames[i];
+            if (caller == null ? slot.Frame is { IsInvoking: true } : slot.Frame == caller)
+            {
+                if (create)
+                {
+                    slot.Strings ??= new string?[17];
+                    slot.HasStrings = true;
+                }
+                return slot.Strings;
+            }
+        }
+        return null;
+    }
+
+    internal void ReleaseStrings(ScriptFrame frame)
+    {
+        foreach (ref var slot in _frames.AsSpan())
+        {
+            if (slot.Frame == frame)
+            {
+                if (slot.HasStrings)
+                {
+                    Array.Clear(slot.Strings!);
+                    slot.HasStrings = false;
+                }
+                return;
+            }
+        }
     }
 
     internal void InvokeFrame(int slot, nint handle)
@@ -186,6 +232,16 @@ public sealed unsafe class ScriptFrame : IDisposable
         }
     }
 
+    internal bool IsInvoking
+    {
+        get { return _event == Invoking; }
+    }
+
+    internal string?[]? GetStrings(bool create)
+    {
+        return _access.GetStrings(_event == -1 ? null : this, create);
+    }
+
     internal int Transfer(uint generation, int index, ScriptValueKind kind, void* data, int count, bool write)
     {
         Validate(generation);
@@ -206,6 +262,7 @@ public sealed unsafe class ScriptFrame : IDisposable
         }
         if (_event >= 0)
         {
+            _access.ReleaseStrings(this);
             var destroy = (delegate* unmanaged[Cdecl]<nint, void>)_access.Function(ActorWorld.DeleteScriptFrameSlot);
             destroy(_handle);
         }
