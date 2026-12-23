@@ -26,6 +26,49 @@ FString ManagedRoot()
     return FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Binaries/UnrealNet/Win64/Managed"));
 }
 
+bool ReadFunctions(const FJsonObject& Actor, FUnrealNetClassSpec& Spec, TSet<FName>& Names, FString& Error)
+{
+    if (!Actor.HasField(TEXT("functions")))
+        return true;
+    const TArray<TSharedPtr<FJsonValue>>* Functions = nullptr;
+    if (!Actor.TryGetArrayField(TEXT("functions"), Functions))
+    {
+        Error = TEXT("Invalid C# function list on ") + Spec.ManagedName;
+        return false;
+    }
+    for (const auto& Value : *Functions)
+    {
+        const auto& Method = Value->AsObject();
+        FUnrealNetFunctionSpec Entry;
+        FString Name, Argument;
+        if (!Method.IsValid() || !Method->TryGetStringField(TEXT("name"), Name) || Name.Len() >= NAME_SIZE ||
+            !Method->TryGetStringField(TEXT("kind"), Entry.Kind) ||
+            !Method->TryGetStringField(TEXT("argument"), Argument) || Argument.Len() >= NAME_SIZE ||
+            !Method->TryGetBoolField(TEXT("returnsInt"), Entry.bReturnsInt) ||
+            (Entry.Kind != TEXT("Callable") && Entry.Kind != TEXT("BlueprintNativeEvent") &&
+             Entry.Kind != TEXT("BlueprintImplementableEvent")))
+        {
+            Error = TEXT("Unsupported C# function on ") + Spec.ManagedName;
+            return false;
+        }
+        Entry.Name = FName(*Name);
+        Entry.Argument = FName(*Argument);
+        if (Entry.Name.IsNone() || Names.Contains(Entry.Name) ||
+            AOrbitBlueprintActor::StaticClass()->FindPropertyByName(Entry.Name) ||
+            AOrbitBlueprintActor::StaticClass()->FindFunctionByName(Entry.Name) ||
+            (!Argument.IsEmpty() && Entry.Argument.IsNone()) || Entry.Argument == TEXT("ReturnValue") ||
+            Entry.Argument == TEXT("Self") || Entry.Argument == TEXT("Then") || Entry.Argument == TEXT("Execute"))
+        {
+            Error =
+                FString::Printf(TEXT("Conflicting K2 function or pin: %s.%s(%s)"), *Spec.ManagedName, *Name, *Argument);
+            return false;
+        }
+        Names.Add(Entry.Name);
+        Spec.Functions.Add(MoveTemp(Entry));
+    }
+    return true;
+}
+
 bool ReadLayouts(const FString& Path, FLayoutMap& Layouts, FString& Error)
 {
     FString Source;
@@ -88,6 +131,8 @@ bool ReadLayouts(const FString& Path, FLayoutMap& Layouts, FString& Error)
             FieldNames.Add(Member.Name);
             Spec.Fields.Add(MoveTemp(Member));
         }
+        if (!ReadFunctions(*Item, Spec, FieldNames, Error))
+            return false;
         FString ActorJson;
         FJsonSerializer::Serialize(Item.ToSharedRef(), TJsonWriterFactory<>::Create(&ActorJson));
         Spec.Description = TEXT("{\"actors\":[") + ActorJson + TEXT("]}");
@@ -105,6 +150,20 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
         {
             Error = TEXT("Removing or renaming an Actor requires prepare: ") + Pair.Key;
             return false;
+        }
+        const auto& Next = Proposed.FindChecked(Pair.Key);
+        for (const auto& Old : Pair.Value.Functions)
+        {
+            const auto* Method = Next.Functions.FindByPredicate([&Old](const FUnrealNetFunctionSpec& Entry)
+                                                                { return Entry.Name == Old.Name; });
+            if (!Method || Method->Kind != Old.Kind || Method->Argument != Old.Argument ||
+                Method->bReturnsInt != Old.bReturnsInt)
+            {
+                Error =
+                    TEXT("Cannot remove or change pins of a live C# function. Add a new name and migrate callers: ") +
+                    Pair.Key + TEXT(".") + Old.Name.ToString();
+                return false;
+            }
         }
     }
     for (const auto& Pair : Proposed)

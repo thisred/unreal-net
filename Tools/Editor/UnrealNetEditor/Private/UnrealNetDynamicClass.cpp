@@ -1,4 +1,5 @@
 #include "UnrealNetDynamicClass.h"
+#include "UnrealNetFunctionGraphs.h"
 
 #include "EdGraphSchema_K2.h"
 #include "Engine/BlueprintGeneratedClass.h"
@@ -119,6 +120,18 @@ bool ValidateDerivedNames(const TArray<UClass*>& Types, const FUnrealNetClassSpe
     {
         const UClass* Type = Types[Index];
         const auto* Child = CastChecked<UBlueprint>(Type->ClassGeneratedBy);
+        for (const FUnrealNetFunctionSpec& Method : Spec.Functions)
+        {
+            // Existing overrides are expected. A newly introduced member must not hide a child declaration.
+            if (Types[0]->FindFunctionByName(Method.Name))
+                continue;
+            if (Type->FindPropertyByName(Method.Name) || Type->FindFunctionByName(Method.Name))
+            {
+                Error = TEXT("New C# function conflicts with derived Blueprint member ") + Child->GetPathName() +
+                        TEXT(".") + Method.Name.ToString();
+                return false;
+            }
+        }
         for (const FUnrealNetFieldSpec& Field : Spec.Fields)
         {
             const FProperty* Property = Type->FindPropertyByName(Field.Name);
@@ -196,6 +209,21 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
     TArray<FName> Slots;
     for (const FUnrealNetFieldSpec& Field : Spec.Fields)
         Slots.Add(Field.Name);
+    TArray<FOrbitBlueprintFunction> Functions;
+    for (const FUnrealNetFunctionSpec& Method : Spec.Functions)
+    {
+        auto& Entry = Functions.AddDefaulted_GetRef();
+        Entry.Name = Method.Name;
+        Entry.Argument = Method.Argument;
+        Entry.bReturnsInt = Method.bReturnsInt;
+        Entry.bEvent = Method.Kind != TEXT("Callable");
+        Entry.bDispatch = Method.Kind != TEXT("BlueprintImplementableEvent");
+        if (!Entry.Matches(Class->FindFunctionByName(Entry.Name, EIncludeSuperFlag::ExcludeSuper)))
+        {
+            Error = TEXT("Compiled Blueprint did not emit the expected C# signature for ") + Entry.Name.ToString();
+            return false;
+        }
+    }
     for (UClass* Type : LoadedHierarchy(Class))
     {
         for (UObject* Object : InstancesAndDefaults(Type))
@@ -236,7 +264,7 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
                 else if (Defaults)
                     Property->CopyCompleteValue_InContainer(Object, Defaults);
             }
-            CastChecked<AOrbitBlueprintActor>(Object)->ConfigureScript(Spec.ManagedName, Spec.Schema, Slots);
+            CastChecked<AOrbitBlueprintActor>(Object)->ConfigureScript(Spec.ManagedName, Spec.Schema, Slots, Functions);
         }
         // The managed descriptor is installed after Blueprint compilation has cached the native CDO differences.
         CastChecked<UBlueprintGeneratedClass>(Type)->UpdateCustomPropertyListForPostConstruction();
@@ -352,7 +380,8 @@ bool FUnrealNetDynamicClass::Update(const FUnrealNetClassSpec& Spec, FString& Er
     Pending->Candidate = Spec;
     Pending->OriginalVariables = Blueprint->NewVariables;
     Pending->OriginalInstances = CaptureInstances(Types, Active);
-    return ApplyLayout(Blueprint.Get(), Spec, Pending->OriginalVariables, Pending->OriginalInstances, Error);
+    return UnrealNetFunctions::Sync(Blueprint.Get(), Active, Spec, Error) &&
+           ApplyLayout(Blueprint.Get(), Spec, Pending->OriginalVariables, Pending->OriginalInstances, Error);
 }
 
 void FUnrealNetDynamicClass::Commit()
@@ -369,7 +398,8 @@ bool FUnrealNetDynamicClass::Rollback(FString& Error)
     if (!Pending)
         return true;
     if (Active.Schema &&
-        !ApplyLayout(Blueprint.Get(), Active, Pending->OriginalVariables, Pending->OriginalInstances, Error))
+        (!UnrealNetFunctions::Sync(Blueprint.Get(), Pending->Candidate, Active, Error) ||
+         !ApplyLayout(Blueprint.Get(), Active, Pending->OriginalVariables, Pending->OriginalInstances, Error)))
         return false;
     Pending.Reset();
     return true;

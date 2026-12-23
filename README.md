@@ -23,7 +23,7 @@
 | 预览动态 C# Actor… | 输入 `AMyPickup`，在当前非分区关卡的原点生成并选中一个临时实例 |
 | 创建 C# 派生蓝图… | 输入已经编译的 `AMyPickup`，生成可保存的父蓝图和一份可编辑的 `BP_MyPickup` |
 | 打开 C# 项目 | 用系统关联的 IDE 打开游戏的 `.csproj` |
-| 编译 C# | 停止播放后编译 V1，立即更新动态属性，下次播放运行新版行为 |
+| 编译 C# | 停止播放后编译 V1，更新属性和新增的函数图，下次播放运行新版行为 |
 | 热更新 C# | 播放中保存代码并编译 V2，在当前世界替换业务 DLL |
 | 恢复 C# 原版 | 播放中重新加载最近编译的 V1，保留原生对象和已发生的移动 |
 
@@ -48,7 +48,8 @@ public partial int StackCount { get; set; }
 | 方法体 | PIE 里点「热更新 C#」 |
 | 新增简单 `[UClass]` Actor，增删或改变它的 `int`、`float`、`bool` 属性 | 停止 PIE，点「编译 C#」。支持只读配置和 `BlueprintReadWrite` 读写属性 |
 | 已经由原生头生成的简单 Actor | 若当前关卡没有放置该原生类实例，可以用「编译 C#」更新，`SpawnActor<T>` 在 PIE 中优先使用动态类 |
-| 带反射函数、重写原生伤害、复杂属性的 Actor，组件、枚举、类型删除或改名、绑定范围变化 | 关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`，重新生成原生声明 |
+| 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 在简单 Actor 上使用零个参数或一个 `int`，返回 `void` 或 `int`。停止 PIE 后点「编译 C#」 |
+| 多参数、其他参数或返回类型、`ref/out`、委托、重写原生伤害、复杂属性、组件、枚举、类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
 升级插件或移动 SDK 后先关闭编辑器，重新运行一次 `prepare`。之后可以直接双击 `.uproject`。运行 `prepare` 会刷新原生声明和编辑器基线。
 
@@ -74,7 +75,44 @@ var pickup = world.SpawnActor(type, new FVector(100, 0, 0));
 
 当前已验证 Win64 单人 PIE 和非分区关卡。C# 属性改名或删除后，检查引用旧字段的蓝图节点并重新编译。不要在生成的父蓝图中手写逻辑。打包前会校验父蓝图、配套描述和当前 C# 声明。结构变更需要重新打包，已运行的游戏可以继续热更兼容的行为。
 
-**自动验证**　[测试脚本](Test-Editor.ps1) 会新建隔离工程。运行 `./Test-Editor.ps1` 验证菜单、临时类型、跨会话恢复、蓝图继承和同一进程的属性更新，并检查原生模块和反射头的哈希。查看 `out/Editor-*/SaveMap/index.json` 和 `ReopenMap/index.json` 可核对两个进程的结果。加 `-VerifyShipping` 还会打包并运行该地图，把父子实例的类路径、ID 和计数写入 `Shipping.json`。
+### 不重启编辑器新增蓝图函数和事件
+
+在上面的 `AMyPickup` 类里加入以下成员。保留 `partial`，生成器会补上两种事件的调用代码。
+
+```csharp
+[UFunction]
+public int Grant()
+{
+    int reward = AdjustReward(7);
+    OnReward(reward);
+    return reward;
+}
+
+[UFunction(BlueprintNativeEvent = true)]
+public partial int AdjustReward(int points);
+
+private int AdjustReward_Implementation(int points)
+{
+    return points * GameEntry.Revision;
+}
+
+[UFunction(BlueprintImplementableEvent = true)]
+public partial void OnReward(int amount);
+
+[UFunction]
+public void RecordReward(int amount)
+{
+    ActivationCount = amount;
+}
+```
+
+1. 停止 PIE，点「编译 C#」。在 `BP_MyPickup` 中打开函数的「重写」列表，选择 `AdjustReward`。把父调用的结果加 5 再返回。没有重写时，父蓝图执行 C# 的 `AdjustReward_Implementation`。
+2. 在子蓝图的事件图里添加 `Event On Reward`，将执行引脚和 `Amount` 连接到 `Record Reward`。没有实现时，`BlueprintImplementableEvent` 默认不执行逻辑，返回整数的事件默认返回 0。
+3. 在子蓝图的 `Event BeginPlay` 后调用 `Grant`，编译并保存蓝图。也可以从 C# 调用 `Grant()`。模板中 `GameEntry.Revision` 在原版为 1，补丁版为 2。每次调用子蓝图上的 `Grant`，预期分别得到 12 和 19。
+
+[函数图生成器](Tools/Editor/UnrealNetEditor/Private/UnrealNetFunctionGraphs.cpp) 在父蓝图里生成真正的 K2 函数图。普通方法是可调用的最终函数，两种事件允许子蓝图重写。新增方法会保留已有图的标识，调用时按方法名查找当前 C# 槽位。为保护现有连线，动态更新拒绝删除、重命名或改变函数种类、参数名和签名。需要调整接口时先加一个新名字，迁移子蓝图调用方，保留原入口。方法体仍可在 PIE 中热更。已发布的游戏要新增函数或修改连线需要重新打包。
+
+**自动验证**　运行 [Test-Editor.ps1](Test-Editor.ps1) 会创建隔离工程并检查原生 DLL 和反射头哈希。测试用 `APersistentPickup` 的 `RecordReward` 记录 `amount + 100 * GameEntry.Revision`，并在加入子蓝图重写后再插入 `Acknowledge`，验证函数顺序变化。查看 `out/Editor-*/SaveMap/index.json` 和 `ReopenMap/index.json` 可核对同进程及重开后的调用。运行 `./Test-Editor.ps1 -VerifyShipping` 还会打包该地图，检查父子对象 ID、函数返回值和回调结果，写入 `Shipping.json`。
 
 ### 单独验证 Win64 Shipping
 

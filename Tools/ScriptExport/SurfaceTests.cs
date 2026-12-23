@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
 using Orbit.Bindings;
 using Orbit.Contracts;
 
@@ -51,7 +54,45 @@ internal static partial class SurfaceTests
         VerifyEvents();
         VerifyBufferAndDelegateExports();
         VerifyFunctionFrames();
+        VerifyEditorFunctions();
         Console.WriteLine("PASS  deterministic Actor and component export, invalid properties, signatures, duplicates and missing markers.");
+    }
+
+    private static void VerifyEditorFunctions()
+    {
+        Type[] native = [typeof(AEditorWithDelegate), typeof(AEditorWithFrame), typeof(Game.AMonster)];
+        Type[] scripts = [.. native, typeof(AEditorCalls), typeof(AEditorFields)];
+        var editor = new EditorSchema();
+        Program.Generate(scripts, editor, report: false);
+        string header = Program.Generate(native, report: false);
+        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header)));
+        using var document = JsonDocument.Parse(editor.Serialize(scripts));
+        var actors = document.RootElement.GetProperty("actors");
+        if (document.RootElement.GetProperty("staticHash").GetString() != hash || actors.GetArrayLength() != 2 ||
+            actors[0].GetProperty("nativeName").GetString() != nameof(AEditorCalls))
+        {
+            throw new InvalidDataException("Expected framed calls, delegates and overrides to remain native.");
+        }
+
+        var methods = actors[0].GetProperty("functions").EnumerateArray().Select(method =>
+            (method.GetProperty("name").GetString(), method.GetProperty("kind").GetString(),
+             method.GetProperty("argument").GetString(), method.GetProperty("returnsInt").GetBoolean()));
+        if (!methods.SequenceEqual([
+            ("Apply", "Callable", "Points", true),
+            ("Notify", "BlueprintImplementableEvent", "Count", false),
+            ("Query", "BlueprintNativeEvent", "", true),
+            ("ResetScore", "Callable", "", false)]))
+        {
+            throw new InvalidDataException("Editor function slots or call signatures do not match ScriptBinder.");
+        }
+
+        string schema = new ScriptSurface(typeof(AEditorFields)).Schema.ToString("X16");
+        string legacy = $$"""{"managedName":"Orbit.ScriptExport.AEditorFields","nativeName":"AEditorFields","schema":"{{schema}}","fields":[{"name":"Points","kind":"int32","defaultValue":"42","live":false}]}""";
+        if (actors[1].GetRawText() != legacy)
+        {
+            throw new InvalidDataException("Property-only Actors must retain their previous editor manifest bytes.");
+        }
+        Console.WriteLine("PASS  editor function slots, native exclusions and property-only manifest compatibility.");
     }
 
     private static void VerifyBufferAndDelegateExports()
@@ -131,6 +172,63 @@ internal static partial class SurfaceTests
             return;
         }
         throw new InvalidDataException($"Accepted {types[0].Name} despite expected diagnostic '{expected}'.");
+    }
+}
+
+[UClass]
+public sealed class AEditorCalls : AActor
+{
+    [GeneratedBinding, UFunction(BlueprintNativeEvent = true)]
+    public int Query()
+    {
+        return Query_Implementation();
+    }
+
+    private int Query_Implementation()
+    {
+        return 42;
+    }
+
+    [UFunction]
+    public void ResetScore()
+    {
+    }
+
+    [GeneratedBinding, UFunction(BlueprintImplementableEvent = true)]
+    public void Notify(int count)
+    {
+    }
+
+    [UFunction]
+    public int Apply(int points)
+    {
+        return points;
+    }
+}
+
+[UClass]
+public sealed class AEditorFields : AActor
+{
+    [UProperty(42)]
+    public int Points { get; private set; }
+}
+
+[UClass]
+public sealed class AEditorWithDelegate : AActor
+{
+    [GeneratedBinding, UDelegate]
+    public void Changed(int count)
+    {
+    }
+}
+
+[UClass]
+public sealed class AEditorWithFrame : AActor
+{
+    [UFunction]
+    public int Add(int a, int b)
+    {
+        return a + b;
     }
 }
 

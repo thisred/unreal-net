@@ -102,13 +102,32 @@ int32 CDECL OrbitNative::CallParentDamage(uint64 ActorKey, uint32 ScriptId, floa
     return Actor && Out ? Actor->CallParentDamage(ScriptId, Amount, *Out) : -1;
 }
 
-void AOrbitBlueprintActor::ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots)
+bool FOrbitBlueprintFunction::Matches(const UFunction* Function) const
+{
+    const int32 Count = int32(!Argument.IsNone()) + int32(bReturnsInt);
+    if (!Function || Function->GetFName() != Name || Function->NumParms != Count ||
+        Function->ParmsSize != Count * sizeof(int32) || !Function->HasAnyFunctionFlags(FUNC_BlueprintCallable))
+        return false;
+    if (!Argument.IsNone())
+    {
+        const auto* Input = FindFProperty<FIntProperty>(Function, Argument);
+        if (!Input || !Input->HasAnyPropertyFlags(CPF_Parm) ||
+            Input->HasAnyPropertyFlags(CPF_OutParm | CPF_ReferenceParm))
+            return false;
+    }
+    return bReturnsInt ? CastField<FIntProperty>(Function->GetReturnProperty()) != nullptr
+                       : Function->GetReturnProperty() == nullptr;
+}
+
+void AOrbitBlueprintActor::ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
+                                           const TArray<FOrbitBlueprintFunction>& Functions)
 {
     if (GetClass()->GetSuperClass() == StaticClass())
     {
         ManagedClassName = Name;
         ManagedSchema = Schema;
         ManagedPropertySlots = Slots;
+        ManagedFunctionSlots = Functions;
         SetScriptType(*Name);
     }
     else
@@ -151,6 +170,37 @@ void AOrbitBlueprintActor::PostInitializeComponents()
 {
     Super::PostInitializeComponents();
     SetScriptType(*GetManagedName());
+}
+
+int32 AOrbitBlueprintActor::DispatchManagedFunction(FName Method, int32 Argument)
+{
+    const auto* Defaults = FindScriptDefaults();
+    if (!Defaults || !IsInGameThread())
+        return -1;
+    // A saved graph names a method. Alphabetical C# slot numbers can change when another method is added.
+    const int32 Slot = Defaults->ManagedFunctionSlots.IndexOfByPredicate(
+        [Method](const FOrbitBlueprintFunction& Entry) { return Entry.Name == Method && Entry.bDispatch; });
+    return Slot == INDEX_NONE ? -1 : CallScriptFunction(Slot, Argument);
+}
+
+int32 AOrbitBlueprintActor::InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out)
+{
+    Out = 0;
+    const auto* Defaults = FindScriptDefaults();
+    if (!Defaults || !Defaults->ManagedFunctionSlots.IsValidIndex(Slot) || !IsInGameThread())
+        return -2;
+    const auto& Entry = Defaults->ManagedFunctionSlots[Slot];
+    UFunction* Target = FindFunction(Entry.Name);
+    if (!Entry.bEvent || !Entry.Matches(Target))
+        return -2;
+    // Only the validated scalar ABI reaches this path. Look up the actual override after any reinstancing.
+    int32 Parameters[2] = {};
+    if (!Entry.Argument.IsNone())
+        FindFProperty<FIntProperty>(Target, Entry.Argument)->SetPropertyValue_InContainer(Parameters, Argument);
+    ProcessEvent(Target, Parameters);
+    if (Entry.bReturnsInt)
+        Out = CastFieldChecked<FIntProperty>(Target->GetReturnProperty())->GetPropertyValue_InContainer(Parameters);
+    return 0;
 }
 
 const FProperty* AOrbitBlueprintActor::FindScriptProperty(int32 Slot) const

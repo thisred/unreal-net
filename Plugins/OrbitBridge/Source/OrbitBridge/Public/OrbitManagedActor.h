@@ -38,18 +38,46 @@ class ORBITBRIDGE_API AOrbitManagedActor : public AActor
     TObjectPtr<UOrbitScriptComponent> ScriptBridge;
 };
 
+USTRUCT()
+struct ORBITBRIDGE_API FOrbitBlueprintFunction
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    FName Name;
+
+    UPROPERTY()
+    FName Argument;
+
+    UPROPERTY()
+    bool bReturnsInt = false;
+
+    UPROPERTY()
+    bool bEvent = false;
+
+    UPROPERTY()
+    bool bDispatch = false;
+
+    bool Matches(const UFunction* Function) const;
+};
+
 UCLASS(Abstract, Blueprintable, BlueprintType)
 class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
 {
     GENERATED_BODY()
 
   public:
-    void ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots);
+    void ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
+                         const TArray<FOrbitBlueprintFunction>& Functions);
     const FString& GetManagedName() const;
     uint64 GetManagedSchema() const;
 
+    UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    int32 DispatchManagedFunction(FName Method, int32 Argument);
+
   protected:
     virtual void PostInitializeComponents() override;
+    virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override;
     virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const override;
     virtual int32 WriteScriptValue(int32 Slot, uint32 Bits) override;
 
@@ -65,4 +93,7 @@ class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
 
     UPROPERTY()
     TArray<FName> ManagedPropertySlots;
+
+    UPROPERTY()
+    TArray<FOrbitBlueprintFunction> ManagedFunctionSlots;
 };

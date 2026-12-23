@@ -18,6 +18,20 @@ function Install-UnrealNetRuntime {
     Copy-Item -LiteralPath "$install/LICENSE.txt","$install/ThirdPartyNotices.txt" -Destination "$bin/DotNet" -Force
 }
 
+function Assert-UnrealNetSlots([string] $Kind, $Saved, $Expected, [string[]] $Keys) {
+    if ($Saved -isnot [array] -or $Expected -isnot [array] -or $Saved.Count -ne $Expected.Count) {
+        throw "$Kind slot count or format has changed."
+    }
+    # Property and function positions are binding slots. JSON object key order is irrelevant.
+    for ($i = 0; $i -lt $Expected.Count; $i++) {
+        foreach ($key in $Keys) {
+            if (![object]::Equals($Saved[$i].$key, $Expected[$i].$key)) {
+                throw "$Kind slot $i differs in $key."
+            }
+        }
+    }
+}
+
 function Assert-UnrealNetBlueprints {
     $folder = "$root/Content/UnrealNet/Generated"
     if (!(Test-Path -LiteralPath $folder -PathType Container)) { return }
@@ -42,18 +56,15 @@ function Assert-UnrealNetBlueprints {
             $actor = $saved.actors[0]
             if (![object]::Equals($actor.nativeName, $expected.nativeName) -or
                 ![object]::Equals($actor.managedName, $expected.managedName) -or
-                $actor.schema -isnot [string] -or $actor.schema -notmatch '\A[0-9a-f]{16}\z' -or $actor.schema -ne $expected.schema -or
-                $actor.fields -isnot [array] -or $actor.fields.Count -ne $expected.fields.Count) {
+                $actor.schema -isnot [string] -or $actor.schema -notmatch '\A[0-9a-f]{16}\z' -or $actor.schema -ne $expected.schema) {
                 throw 'The saved Actor type or schema has changed.'
             }
-            # Field positions are binding slots. JSON object key order is irrelevant.
-            for ($i = 0; $i -lt $expected.fields.Count; $i++) {
-                foreach ($key in 'name','kind','defaultValue','live') {
-                    if (![object]::Equals($actor.fields[$i].$key, $expected.fields[$i].$key)) {
-                        throw "Property slot $i differs in $key."
-                    }
-                }
-            }
+            Assert-UnrealNetSlots Property $actor.fields $expected.fields 'name','kind','defaultValue','live'
+            $savedFunctions = @()
+            $expectedFunctions = @()
+            if ($actor.PSObject.Properties['functions']) { $savedFunctions = $actor.functions }
+            if ($expected.PSObject.Properties['functions']) { $expectedFunctions = $expected.functions }
+            Assert-UnrealNetSlots Function $savedFunctions $expectedFunctions 'name','kind','argument','returnsInt'
         } catch {
             throw "Cannot cook $base. $($_.Exception.Message) Compile C# in the editor, save the generated Blueprint again, then rebuild."
         }

@@ -43,6 +43,8 @@ function Copy-UnrealNetSource([string] $SourcePath, [string] $TargetPath) {
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
         if (!(Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
             Copy-Item -LiteralPath $file.FullName -Destination $target -Force
+            # SDK archives carry reproducible timestamps. UBT must see changed inputs as newer than cached objects.
+            [IO.File]::SetLastWriteTimeUtc($target, [DateTime]::UtcNow)
         }
     }
 }

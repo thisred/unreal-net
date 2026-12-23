@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "UnrealNetActions.h"
+#include "UnrealNetFunctionTest.h"
 #include "UnrealNetReflection.h"
 
 #include "Editor.h"
@@ -81,6 +82,7 @@ class FCheckPersistence final : public IAutomationLatentCommand
     {
         Create,
         Compile,
+        InsertMethod,
         Reload,
         BeginPlay,
         Patch,
@@ -160,14 +162,79 @@ class FCheckPersistence final : public IAutomationLatentCommand
 
         FString Code;
         const TCHAR* Begin = TEXT("    public override void BeginPlay()");
-        const FString Replacement = FString(TEXT("    [UProperty(12, BlueprintReadWrite = true)]\n")) +
-                                    TEXT("    public partial int StackCount { get; set; }\n\n") + Begin;
+        const FString Replacement = FString(TEXT(R"CS(    [UProperty(12, BlueprintReadWrite = true)]
+    public partial int StackCount { get; set; }
+
+    [UProperty(0, BlueprintReadWrite = true)]
+    public partial int Granted { get; set; }
+
+    [UProperty(0, BlueprintReadWrite = true)]
+    public partial int LastReward { get; set; }
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial int AdjustReward(int points);
+
+    private int AdjustReward_Implementation(int points)
+    {
+        return points * GameEntry.Revision;
+    }
+
+    [UFunction(BlueprintImplementableEvent = true)]
+    public partial void OnReward(int amount);
+
+    [UFunction]
+    public void RecordReward(int amount)
+    {
+        LastReward = amount + 100 * GameEntry.Revision;
+    }
+
+    [UFunction]
+    public int Grant()
+    {
+        int reward = AdjustReward(7);
+        OnReward(reward);
+        return reward;
+    }
+
+    private void ActivatePickup()
+    {
+        ActivationCount++;
+        Granted = Grant();
+    }
+
+)CS")) + Begin;
         if (!FFileHelper::LoadFileToString(Code, *Source) || !Code.Contains(TEXT("class APersistentPickup : AActor")) ||
+            Code.ReplaceInline(TEXT("ActivationCount++;"), TEXT("ActivatePickup();"), ESearchCase::CaseSensitive) !=
+                2 ||
             Code.ReplaceInline(Begin, *Replacement, ESearchCase::CaseSensitive) != 1 ||
             !FFileHelper::SaveStringToFile(Code, *Source, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
             return Fail(TEXT("Could not add StackCount to the generated C# Actor."));
         return FUnrealNetActions::Start(TEXT("compile")) ? Advance(EStage::Compile)
                                                          : Fail(TEXT("Could not start C# compilation."));
+    }
+
+    bool OverrideAndInsert()
+    {
+        FPickupPair Pair;
+        FString Error;
+        if (!Pair.ResolveTypes() || !UnrealNetFunctionTest::AddOverrides(Pair.Parent, Pair.Child, Error))
+            return Fail(TEXT("Could not add Blueprint overrides: ") + Error);
+        FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Pair.Child);
+        FKismetEditorUtilities::CompileBlueprint(Pair.Child, EBlueprintCompileOptions::SkipSave);
+        if (!Pair.ResolveTypes() || Pair.Child->Status == BS_Error)
+            return Fail(TEXT("Failed to compile child overrides."));
+        // The new method sorts before every existing slot. Parent calls in the child must keep their targets.
+        FString Code;
+        const TCHAR* Before = TEXT("    [UFunction(BlueprintNativeEvent = true)]");
+        const FString Insert = FString(TEXT("    [UFunction]\n    public void Acknowledge()\n    {\n")) +
+                               TEXT("        LastReward = 0;\n    }\n\n") + Before;
+        if (!FFileHelper::LoadFileToString(Code, *Source) ||
+            Code.ReplaceInline(Before, *Insert, ESearchCase::CaseSensitive) != 1 ||
+            !FFileHelper::SaveStringToFile(Code, *Source, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+            return Fail(TEXT("Could not insert a new zero-argument UFunction."));
+        Test.AddInfo(TEXT("Compiled K2 overrides and inserted a new function before the existing slots."));
+        return FUnrealNetActions::Start(TEXT("compile")) ? Advance(EStage::InsertMethod)
+                                                         : Fail(TEXT("Could not start second C# compile."));
     }
 
     bool VerifyMap(UWorld* World)
@@ -213,7 +280,8 @@ class FCheckPersistence final : public IAutomationLatentCommand
             return Fail(TEXT("Failed to save the persistence fixture."));
         Test.AddInfo(FString::Printf(TEXT("PID %u saved persistent C# Actor fixture."),
                                      FPlatformProcess::GetCurrentProcessId()));
-        return true;
+        FStartPIECommand(false).Update();
+        return Advance(EStage::BeginPlay);
     }
 
     bool CheckPlay()
@@ -244,6 +312,18 @@ class FCheckPersistence final : public IAutomationLatentCommand
                                         11 + Step, 37 + Step, Base, Child));
         Test.AddInfo(FString::Printf(TEXT("PIE persistent Actors %u/%u ActivationCount=%d/%d StackCount=12."),
                                      Pair.BaseActor->GetUniqueID(), Pair.DerivedActor->GetUniqueID(), Base, Child));
+        const int32 Revision = Stage == EStage::Patch ? 2 : 1;
+        const int32 BaseGrant = ReadInt(Pair.BaseActor, TEXT("Granted"));
+        const int32 ChildGrant = ReadInt(Pair.DerivedActor, TEXT("Granted"));
+        const int32 Recorded = ReadInt(Pair.DerivedActor, TEXT("LastReward"));
+        if (BaseGrant != Revision * 7 || ChildGrant != BaseGrant + 5 || Recorded != ChildGrant + Revision * 100)
+            return Fail(FString::Printf(TEXT("C# event round trip failed. Granted=%d/%d LastReward=%d"), BaseGrant,
+                                        ChildGrant, Recorded));
+        FString Error;
+        if (!UnrealNetFunctionTest::Verify(Pair.BaseActor, Pair.DerivedActor, Revision, Error))
+            return Fail(Error);
+        Test.AddInfo(FString::Printf(TEXT("UFunction V%d Grant=%d/%d LastReward=%d. Event and parent call passed."),
+                                     Revision, BaseGrant, ChildGrant, Recorded));
         if (Stage == EStage::BeginPlay)
             return FUnrealNetActions::Start(TEXT("patch")) ? Advance(EStage::Patch) : Fail(TEXT("Patch failed."));
         if (Stage == EStage::Patch)
@@ -269,6 +349,8 @@ class FCheckPersistence final : public IAutomationLatentCommand
         if (Stage == EStage::Create)
             return CreateAssets(GEditor->GetEditorWorldContext().World());
         if (Stage == EStage::Compile)
+            return OverrideAndInsert();
+        if (Stage == EStage::InsertMethod)
             return VerifyMap(GEditor->GetEditorWorldContext().World());
         if (Stage == EStage::Reload)
         {

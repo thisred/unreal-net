@@ -41,6 +41,14 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
     if ($TestName -eq $persistent) {
         $action = if ($Phase -eq 'SaveMap') { 'saved' } else { 'verified' }
         if (!($messages -match "PID \d+ $action persistent C# Actor fixture")) { throw "Incomplete $Phase test." }
+        if ($Phase -eq 'SaveMap' -and !($messages -match 'Compiled K2 overrides and inserted a new function')) {
+            throw 'The editor did not compile the new UFunctions and override graphs.'
+        }
+        $calls = @($messages -match '^UFunction V[12] Grant=')
+        if ($calls.Count -ne 3 -or $calls[0] -notlike 'UFunction V1 Grant=7/12 LastReward=112.*' -or
+            $calls[1] -notlike 'UFunction V2 Grant=14/19 LastReward=219.*' -or $calls[2] -ne $calls[0]) {
+            throw 'Expected the complete Blueprint and C# event round trip across V1, V2 and V1.'
+        }
     }
     $messages | Write-Host
 }
@@ -95,17 +103,17 @@ if ($VerifyShipping) {
     $settings = [IO.File]::ReadAllText($ini).Replace('GameDefaultMap=/Engine/Maps/Entry',"GameDefaultMap=$map")
     [IO.File]::WriteAllText($ini,$settings)
     $body = @'
-ActivationCount++;
+Granted = Grant();
         var csv = Path.Combine(Path.GetDirectoryName(typeof(ActorWorld).Assembly.Location)!, "..", "Persistence.csv");
-        File.AppendAllText(csv, $"{Environment.ProcessId},{GameEntry.Revision},{Id},{GetClassPath()},{ActivationCount},{StackCount}\n");
+        File.AppendAllText(csv, $"{Environment.ProcessId},{GameEntry.Revision},{Id},{GetClassPath()},{ActivationCount},{StackCount},{Granted},{LastReward}\n");
 '@
-    [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('ActivationCount++;',$body))
+    [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('Granted = Grant();',$body))
     & $cli build $game -Engine $Engine
     & $cli verify $game
     $trace = "$game/out/Package/Windows/PlayLab/Binaries/Win64/Persistence.csv"
     $report = Get-Content -LiteralPath "$game/out/Verify.json" -Raw | ConvertFrom-Json
     $processId = $report.Steps[0].ProcessId
-    $rows = @(Import-Csv -LiteralPath $trace -Header Process,Version,Actor,Class,Activations,Stack |
+    $rows = @(Import-Csv -LiteralPath $trace -Header Process,Version,Actor,Class,Activations,Stack,Granted,Recorded |
         Where-Object Process -EQ $processId)
     $expected = @{
         '/Game/UnrealNet/Generated/CS_PersistentPickup.CS_PersistentPickup_C' = '12,13,14'
@@ -116,12 +124,16 @@ ActivationCount++;
     }
     foreach ($path in $expected.Keys) {
         $events = @($rows | Where-Object Class -CEQ $path)
+        $child = $path.StartsWith('/Game/UnrealNet/BP_')
+        $grants = if ($child) { '12,19,12' } else { '7,14,7' }
+        $recordings = if ($child) { '112,219,112' } else { '0,0,0' }
         if ($events.Count -ne 3 -or @($events.Actor | Sort-Object -Unique).Count -ne 1 -or
+            ($events.Granted -join ',') -ne $grants -or ($events.Recorded -join ',') -ne $recordings -or
             ($events.Version -join ',') -ne '1,2,1' -or ($events.Stack -join ',') -ne '12,12,12' -or
             ($events.Activations -join ',') -ne $expected[$path]) {
             throw "Unexpected packaged behavior for $path. Inspect $trace."
         }
     }
     $rows | ConvertTo-Json | Set-Content -LiteralPath "$folder/Shipping.json" -Encoding utf8NoBOM
-    Write-Host "PASS: Saved parent and derived Blueprint in Shipping, V1 -> V2 -> V1. $folder/Shipping.json"
+    Write-Host "PASS: Saved parent, derived Blueprint, UFunctions and event overrides in Shipping, V1 -> V2 -> V1. $folder/Shipping.json"
 }

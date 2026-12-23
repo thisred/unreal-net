@@ -26,6 +26,7 @@ bool VerifyLayoutRollback(UWorld& World, FString& Error)
     FUnrealNetDynamicClass Type;
     FUnrealNetClassSpec Initial{TEXT("PlayLab.ARollbackProbe"), TEXT("ARollbackProbe"), 1,
         {{TEXT("Stacks"), TEXT("int32"), TEXT("10"), true}, {TEXT("Weight"), TEXT("float"), TEXT("1.5"), false}}};
+    Initial.Functions.Add({TEXT("ComputeCost"), TEXT("Callable"), TEXT("Quantity"), true});
     if (!Type.Update(Initial, Error))
         return false;
     Type.Commit();
@@ -40,8 +41,12 @@ bool VerifyLayoutRollback(UWorld& World, FString& Error)
     OriginalWeight->SetPropertyValue_InContainer(Actor, 7.25f);
     FUnrealNetClassSpec Candidate{Initial.ManagedName, Initial.NativeName, 2,
         {{TEXT("Weight"), TEXT("int32"), TEXT("5"), true}}};
+    Candidate.Functions = Initial.Functions;
+    Candidate.Functions.Add({TEXT("OnCostChanged"), TEXT("BlueprintImplementableEvent"), NAME_None, true});
     if (!Type.Update(Candidate, Error) || Type.GetClass()->FindPropertyByName(TEXT("Stacks")) ||
-        !FindFProperty<FIntProperty>(Type.GetClass(), TEXT("Weight")) || !Type.Rollback(Error))
+        !Type.GetClass()->FindFunctionByName(TEXT("OnCostChanged")) ||
+        !FindFProperty<FIntProperty>(Type.GetClass(), TEXT("Weight")) || !Type.Rollback(Error) ||
+        Type.GetClass()->FindFunctionByName(TEXT("OnCostChanged")) || !Type.GetClass()->FindFunctionByName(TEXT("ComputeCost")))
         return false;
     TActorIterator<AActor> It(&World, Type.GetClass());
     auto* Stacks = FindFProperty<FIntProperty>(Type.GetClass(), TEXT("Stacks"));
@@ -357,7 +362,7 @@ bool FUnrealNetDynamicActorTest::RunTest(const FString&)
         AddError(TEXT("Failed to roll back a removed and a retyped property: ") + Error);
         return false;
     }
-    AddInfo(TEXT("Layout rollback recovered Stacks=91 and read-only Weight(float)=7.25."));
+    AddInfo(TEXT("Layout rollback recovered Stacks=91, read-only Weight(float)=7.25 and ComputeCost, and removed OnCostChanged."));
     if (!FUnrealNetActions::Start(TEXT("actor"), TEXT("AHotPickup")))
     {
         AddError(TEXT("Failed to start Actor creation."));

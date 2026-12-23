@@ -24,7 +24,7 @@ public partial int StackCount { get; set; }
 
 保存并点「编译 C#」。预览实例应保留 37，新增属性为 12。播放、热更、回退后计数依次为 38、39、40。模板用 `await World.NextFrameAsync()` 在恢复结束后写入属性。也可以用 `world.SpawnActor<AMyPickup>(new FVector(100, 0, 0))` 从 C# 创建实例。错误信息在输出日志的 `LogUnrealNetEditor` 下。
 
-动态更新支持只有 `int`、`float`、`bool` 反射属性的简单 Actor。停止 PIE 后再改变属性。UE 可能重建实例，同名同类型字段保值，改类型或新增使用新默认值，删除或改名丢弃原值。反射函数、复杂属性、类型删除需要重建原生模块，此时关闭编辑器，双击项目内的 `out/OpenEditor.lnk`。
+动态更新支持 `int`、`float`、`bool` 反射属性。停止 PIE 后再改变属性。UE 可能重建实例，同名同类型字段保值，改类型或新增使用新默认值，删除或改名丢弃原值。复杂属性和类型删除需要重新生成原生声明，此时关闭编辑器，双击项目内的 `out/OpenEditor.lnk`。
 
 ## 把 C# Actor 保存到关卡
 
@@ -35,6 +35,35 @@ public partial int StackCount { get; set; }
 3. 改动 C# 属性后点「编译 C#」，再保存子蓝图和关卡。重新打开工程检查实例值。播放中可以继续热更方法体。
 
 请把 `Content/UnrealNet/Generated/CS_MyPickup.uasset` 和同名 `.json`、子蓝图、地图及 C# 源码一起提交。生成的父蓝图由工具维护，手写内容放到子蓝图中。首次安装新版插件需要重新运行一次 `prepare`。
+
+## 新增蓝图函数和事件
+
+在 `AMyPickup` 类中加入以下代码，停止 PIE 并点「编译 C#」。
+
+```csharp
+[UFunction]
+public int Grant(int points)
+{
+    int result = AdjustReward(points);
+    OnReward(result);
+    return result;
+}
+
+[UFunction(BlueprintNativeEvent = true)]
+public partial int AdjustReward(int points);
+
+private int AdjustReward_Implementation(int points)
+{
+    return points * 2;
+}
+
+[UFunction(BlueprintImplementableEvent = true)]
+public partial void OnReward(int amount);
+```
+
+在子蓝图中重写 `AdjustReward`，将父调用的结果加 5 再返回。在事件图中添加 `Event On Reward`，将 `Amount` 传给 `Set Activation Count`。从 `Event BeginPlay` 调用 `Grant(7)`，预期返回 19，计数也会变成 19。保存蓝图和地图。
+
+动态函数支持零个参数或一个 `int`，返回 `int` 或 `void`。可以新增函数，现有函数的签名、引脚名称和种类需要保持稳定。方法体可以在播放中热更。更复杂的接口需要原生生成流程，已经保存的动态蓝图需要单独迁移。
 
 ## 单独验证 Shipping
 
