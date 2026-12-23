@@ -60,6 +60,12 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
             $signals[2] -ne 'Signal V1 Count=0/3 Value=0/1042 Shelf=43/43.') {
             throw 'The saved dispatcher, object references, sparse enums or arrays failed to round-trip.'
         }
+        $properties = @($messages -match '^Properties V[12] ')
+        if (!($messages -match '^FItemStack defaults 0/5, instance overrides 11/37') -or $properties.Count -ne 3 -or
+            $properties[0] -ne 'Properties V1 Reward=12/38.' -or $properties[1] -ne 'Properties V2 Reward=14/40.' -or
+            $properties[2] -ne 'Properties V1 Reward=15/41.') {
+            throw 'Pickup properties or the saved FItemStack did not survive compilation and reload.'
+        }
     }
     $messages | Write-Host
 }
@@ -100,6 +106,7 @@ Invoke-EditorTest 'SaveMap' '-UnrealNetPersistence=Create' $persistent
 $assets = @("$game/Content/UnrealNet/Generated/CS_PersistentPickup.uasset",
     "$game/Content/UnrealNet/Generated/CS_PersistentPickup.json",
     "$game/Content/UnrealNet/Generated/Enums/UE_ELootTier.uasset",
+    "$game/Content/UnrealNet/Generated/Structs/UE_FItemStack.uasset",
     "$game/Content/UnrealNet/BP_PersistentPickup.uasset","$game/Content/UnrealNet/Tests/PersistenceMap.umap")
 $before = (Get-FileHash -LiteralPath $assets).Hash
 Invoke-EditorTest 'ReopenMap' '-UnrealNetPersistence=Reload' $persistent
@@ -117,7 +124,7 @@ if ($VerifyShipping) {
     $body = @'
 Granted = Grant();
         var csv = Path.Combine(Path.GetDirectoryName(typeof(ActorWorld).Assembly.Location)!, "..", "Persistence.csv");
-        File.AppendAllText(csv, $"{Environment.ProcessId},{GameEntry.Revision},{Id},{GetClassPath()},{ActivationCount},{StackCount},{Granted},{LastReward},{ScoreTimesTwo},{LabelObserved},{ExchangeResult},{SignalCount},{SignalValue},{ShelfResult}\n");
+        File.AppendAllText(csv, $"{Environment.ProcessId},{GameEntry.Revision},{Id},{GetClassPath()},{ActivationCount},{StackCount},{Granted},{LastReward},{ScoreTimesTwo},{LabelObserved},{ExchangeResult},{SignalCount},{SignalValue},{ShelfResult},{PropertyResult},{Reward.Count},{(byte)PickupTier}\n");
 '@
     [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('Granted = Grant();',$body))
     & $cli build $game -Engine $Engine
@@ -125,7 +132,9 @@ Granted = Grant();
     $trace = "$game/out/Package/Windows/PlayLab/Binaries/Win64/Persistence.csv"
     $report = Get-Content -LiteralPath "$game/out/Verify.json" -Raw | ConvertFrom-Json
     $processId = $report.Steps[0].ProcessId
-    $rows = @(Import-Csv -LiteralPath $trace -Header Process,Version,Actor,Class,Activations,Stack,Granted,Recorded,ScoreTimesTwo,Label,Exchange,SignalCount,SignalValue,ShelfResult |
+    $columns = @('Process','Version','Actor','Class','Activations','Stack','Granted','Recorded','ScoreTimesTwo',
+        'Label','Exchange','SignalCount','SignalValue','ShelfResult','PropertyResult','RewardCount','PickupTier')
+    $rows = @(Import-Csv -LiteralPath $trace -Header $columns |
         Where-Object Process -EQ $processId)
     $expected = @{
         '/Game/UnrealNet/Generated/CS_PersistentPickup.CS_PersistentPickup_C' = '12,13,14'
@@ -143,11 +152,14 @@ Granted = Grant();
         $labels = if ($child) { '1009,2009,1009' } else { '0,0,0' }
         $signalCounts = if ($child) { '1,2,3' } else { '0,0,0' }
         $signalValues = if ($child) { '1042,2042,1042' } else { '0,0,0' }
+        $rewards = if ($child) { '38,40,41' } else { '12,14,15' }
         if ($events.Count -ne 3 -or @($events.Actor | Sort-Object -Unique).Count -ne 1 -or
             ($events.Granted -join ',') -ne $grants -or ($events.Recorded -join ',') -ne $recordings -or
             ($events.ScoreTimesTwo -join ',') -ne $scores -or ($events.Label -join ',') -ne $labels -or
             ($events.Exchange -join ',') -ne '7,14,7' -or ($events.ShelfResult -join ',') -ne '43,44,43' -or
             ($events.SignalCount -join ',') -ne $signalCounts -or ($events.SignalValue -join ',') -ne $signalValues -or
+            ($events.PropertyResult -join ',') -ne $rewards -or ($events.RewardCount -join ',') -ne $rewards -or
+            ($events.PickupTier -join ',') -ne '7,42,7' -or
             ($events.Version -join ',') -ne '1,2,1' -or ($events.Stack -join ',') -ne '12,12,12' -or
             ($events.Activations -join ',') -ne $expected[$path]) {
             throw "Unexpected packaged behavior for $path. Inspect $trace."

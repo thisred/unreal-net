@@ -3,6 +3,7 @@
 #include "Components/SceneComponent.h"
 #include "OrbitActors.h"
 #include "OrbitCallFrame.h"
+#include "OrbitScriptBuffer.h"
 #include "OrbitScriptComponent.h"
 #include "UObject/UnrealType.h"
 
@@ -129,13 +130,15 @@ bool FOrbitBlueprintFunction::Matches(const UFunction* Function) const
 }
 
 void AOrbitBlueprintActor::ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
-                                           const TArray<FOrbitBlueprintFunction>& Functions)
+                                           const TArray<FOrbitBlueprintFunction>& Functions,
+                                           const TMap<FName, FOrbitBlueprintEnum>& Enums)
 {
     if (GetClass()->GetSuperClass() == StaticClass())
     {
         ManagedClassName = Name;
         ManagedSchema = Schema;
         ManagedPropertySlots = Slots;
+        ManagedPropertyEnums = Enums;
         ManagedFunctionSlots = Functions;
         SetScriptType(*Name);
     }
@@ -228,6 +231,72 @@ const FProperty* AOrbitBlueprintActor::FindScriptProperty(int32 Slot) const
     // Resolve on the declaring class every time. Reinstancing can replace the FProperty objects.
     return FindFProperty<FProperty>(Defaults->GetClass(), Defaults->ManagedPropertySlots[Slot],
                                     EFieldIterationFlags::None);
+}
+
+int32 AOrbitBlueprintActor::TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    if (!IsInGameThread())
+        return -2;
+    const FProperty* Field = FindScriptProperty(Slot);
+    if (!Field || (bWrite && Field->HasAnyPropertyFlags(CPF_BlueprintReadOnly)))
+        return -2;
+    if (Field->IsA<FStrProperty>())
+        return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<FString>(this), Kind, Data, Count, bWrite);
+    if (const auto* Array = CastField<FArrayProperty>(Field))
+    {
+        if (!Array->Inner->IsA<FIntProperty>())
+            return -2;
+        return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<TArray<int32>>(this), Kind, Data, Count,
+                                            bWrite);
+    }
+    if (const auto* Struct = CastField<FStructProperty>(Field))
+    {
+        if (Struct->Struct == TBaseStructure<FVector>::Get())
+            return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<FVector>(this), Kind, Data, Count,
+                                                bWrite);
+        return FOrbitScriptBuffer::TransferStruct(Struct->Struct, Field->ContainerPtrToValuePtr<void>(this), Kind, Data,
+                                                  Count, bWrite);
+    }
+    if (const auto* Object = CastField<FObjectProperty>(Field))
+    {
+        UObject* Current = Object->GetObjectPropertyValue_InContainer(this);
+        if (Object->PropertyClass == AActor::StaticClass())
+        {
+            TObjectPtr<AActor> Actor = Cast<AActor>(Current);
+            const int32 Result = FOrbitScriptBuffer::Transfer(Actor, Kind, Data, Count, bWrite);
+            if (!Result && bWrite)
+                Object->SetObjectPropertyValue_InContainer(this, Actor.Get());
+            return Result;
+        }
+        if (Object->PropertyClass != UObject::StaticClass())
+            return -2;
+        TObjectPtr<UObject> Value = Current;
+        const int32 Result = FOrbitScriptBuffer::Transfer(Value, Kind, Data, Count, bWrite);
+        if (!Result && bWrite)
+            Object->SetObjectPropertyValue_InContainer(this, Value.Get());
+        return Result;
+    }
+    const auto* Byte = CastField<FByteProperty>(Field);
+    if (!Byte || Kind != 5 || Count < 0 || Count > 65536 || (Count && !Data) || (bWrite && Count != 1))
+        return -2;
+    const auto* Defaults = FindScriptDefaults();
+    const auto* Enum = Defaults ? Defaults->ManagedPropertyEnums.Find(Field->GetFName()) : nullptr;
+    if (!Enum || !Enum->Type || Byte->Enum != Enum->Type)
+        return -2;
+    if (bWrite)
+    {
+        const int32 Ordinal = Enum->Values.IndexOfByKey(*static_cast<uint8*>(Data));
+        if (Ordinal == INDEX_NONE)
+            return -4;
+        Byte->SetPropertyValue_InContainer(this, static_cast<uint8>(Ordinal));
+        return 0;
+    }
+    const uint8 Ordinal = Byte->GetPropertyValue_InContainer(this);
+    if (!Enum->Values.IsValidIndex(Ordinal))
+        return -4;
+    if (Count)
+        *static_cast<uint8*>(Data) = Enum->Values[Ordinal];
+    return 1;
 }
 
 int32 AOrbitBlueprintActor::ReadScriptValue(int32 Slot, uint64& Out) const

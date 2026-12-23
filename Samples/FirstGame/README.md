@@ -24,7 +24,7 @@ public partial int StackCount { get; set; }
 
 保存并点「编译 C#」。预览实例应保留 37，新增属性为 12。播放、热更、回退后计数依次为 38、39、40。模板用 `await World.NextFrameAsync()` 在恢复结束后写入属性。也可以用 `world.SpawnActor<AMyPickup>(new FVector(100, 0, 0))` 从 C# 创建实例。错误信息在输出日志的 `LogUnrealNetEditor` 下。
 
-动态更新支持 `int`、`float`、`bool` 反射属性。停止 PIE 后再改变属性。UE 可能重建实例，同名同类型字段保值，改类型或新增使用新默认值，删除或改名丢弃原值。复杂属性和类型删除需要重新生成原生声明，此时关闭编辑器，双击项目内的 `out/OpenEditor.lnk`。
+动态属性支持 `int`、`float`、`bool`。使用无参的 `[UProperty(BlueprintReadWrite = true)]` 和 `partial` 还可以声明 `string`、`FVector`、`int[]`、`AActor?`、`UObject?`、字节枚举和自定义结构体。停止 PIE 后再改变属性。UE 可能重建实例，同名同类型字段保值，改类型或新增使用新默认值，删除或改名丢弃原值。删除 Actor 类型或改动原生组件需要关闭编辑器，双击项目内的 `out/OpenEditor.lnk` 重新生成原生声明。
 
 ## 把 C# Actor 保存到关卡
 
@@ -35,6 +35,40 @@ public partial int StackCount { get; set; }
 3. 改动 C# 属性后点「编译 C#」，再保存子蓝图和关卡。重新打开工程检查实例值。播放中可以继续热更方法体。
 
 请把 `Content/UnrealNet/Generated/CS_MyPickup.uasset` 和同名 `.json`、子蓝图、地图及 C# 源码一起提交。生成的父蓝图由工具维护，手写内容放到子蓝图中。首次安装新版插件需要重新运行一次 `prepare`。
+
+## 给拾取物加一组奖励属性
+
+在 `AMyPickup.cs` 中，把结构体写到 Actor 类外。公开类型名以 `F` 开头，成员用带 `[UProperty]` 的公开自动属性。
+
+```csharp
+[UStruct]
+public struct FItemStack
+{
+    [UProperty] public int Count { get; set; }
+    [UProperty] public float Weight { get; set; }
+    [UProperty] public bool IsRare { get; set; }
+}
+```
+
+把下面的属性和方法放在 `AMyPickup` 类内。停止 PIE，点「编译 C#」，选中实例，在细节面板展开 `Reward`。给 `Count` 设置不同的值，播放时在蓝图中调用 `AddItem`，每个实例各自加一。
+
+```csharp
+[UProperty(BlueprintReadWrite = true)]
+public partial FItemStack Reward { get; set; }
+
+[UFunction]
+public int AddItem()
+{
+    var reward = Reward;
+    reward.Count++;
+    Reward = reward;
+    return Reward.Count;
+}
+```
+
+结构体和数组读出的是副本，修改后要整体赋回。结构体支持 `int`、`float`、`bool`、`string`、`FVector`、`int[]`，字符串和数组用非空引用类型声明，写入 `default` 时这两类成员会读回空串和空数组。单个结构体编码后最多 65,536 字节。暂未支持嵌套结构、对象或枚举成员，以及自定义结构体作为函数参数或返回值。
+
+创建派生蓝图时，将生成的 `Content/UnrealNet/Generated/Structs/UE_FItemStack.uasset` 一起提交。已经持久化的结构体如需改变成员，请使用新的结构体名并迁移数据。
 
 ## 新增蓝图函数和事件
 

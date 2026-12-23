@@ -12,6 +12,7 @@ internal sealed record ScriptProperty(PropertyInfo Property, string Name, string
     internal bool Live { get; init; }
     internal bool Buffered { get; init; }
     internal ScriptEnum? Enumeration { get; init; }
+    internal ScriptStruct? Structure { get; init; }
 }
 
 internal sealed record ScriptEnum(Type Type, (string Name, byte Value)[] Entries);
@@ -48,6 +49,7 @@ internal sealed partial class ScriptSurface
     internal List<ScriptProperty> Properties { get; } = [];
     internal List<MethodInfo> Functions { get; } = [];
     internal Dictionary<Type, ScriptEnum> Enumerations { get; } = [];
+    internal Dictionary<Type, ScriptStruct> Structures { get; } = [];
 
     internal ScriptSurface(Type type)
     {
@@ -155,6 +157,14 @@ internal sealed partial class ScriptSurface
                 Enumerations.TryAdd(enumeration.Type, enumeration);
                 AppendEnum(shape, enumeration);
             }
+            if (field.Structure is { } structure)
+            {
+                Structures.TryAdd(structure.Type, structure);
+                foreach (var member in structure.Fields)
+                {
+                    shape.Append(':').Append(member.Name).Append('=').Append(member.Type);
+                }
+            }
         }
         var nullability = new NullabilityInfoContext();
         foreach (var function in Functions)
@@ -259,6 +269,19 @@ internal sealed partial class ScriptSurface
             if (type == typeof(AActor))
             {
                 return new(p, p.Name, "TObjectPtr<AActor>", "nullptr") { Buffered = true };
+            }
+            if (type == typeof(UObject))
+            {
+                var nullability = new NullabilityInfoContext().Create(p);
+                if (nullability.ReadState != NullabilityState.Nullable || nullability.WriteState != NullabilityState.Nullable)
+                {
+                    throw new InvalidDataException($"Expected UObject? on {p.DeclaringType?.Name}.{p.Name}.");
+                }
+                return new(p, p.Name, "TObjectPtr<UObject>", "nullptr") { Buffered = true };
+            }
+            if (type.IsDefined(typeof(UStructAttribute), false))
+            {
+                return new(p, p.Name, type.Name, "") { Buffered = true, Structure = DescribeStruct(type) };
             }
         }
         if (value?.GetType() == p.PropertyType)

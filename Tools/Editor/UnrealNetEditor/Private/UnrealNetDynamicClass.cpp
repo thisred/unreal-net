@@ -1,6 +1,10 @@
 #include "UnrealNetDynamicClass.h"
 #include "UnrealNetFunctionGraphs.h"
 #include "UnrealNetEnums.h"
+#include "UnrealNetFrameGraphs.h"
+#include "UnrealNetStructs.h"
+#include "Misc/TVariant.h"
+#include "UObject/StructOnScope.h"
 
 #include "EdGraphSchema_K2.h"
 #include "Engine/BlueprintGeneratedClass.h"
@@ -14,6 +18,11 @@
 
 namespace
 {
+bool IsScalar(const FString& Kind)
+{
+    return Kind == TEXT("int32") || Kind == TEXT("float") || Kind == TEXT("bool");
+}
+
 FBPVariableDescription DescribeVariable(const FUnrealNetFieldSpec& Field, const FBPVariableDescription* Previous)
 {
     FBPVariableDescription Variable;
@@ -25,30 +34,106 @@ FBPVariableDescription DescribeVariable(const FUnrealNetFieldSpec& Field, const 
     {
         Variable.PropertyFlags |= CPF_BlueprintReadOnly;
     }
-    if (Field.Kind == TEXT("float"))
+    if (UScriptStruct* Struct = UnrealNetStructs::Find(Field.Kind))
     {
-        Variable.VarType.PinCategory = UEdGraphSchema_K2::PC_Real;
-        Variable.VarType.PinSubCategory = UEdGraphSchema_K2::PC_Float;
+        Variable.VarType.PinCategory = UEdGraphSchema_K2::PC_Struct;
+        Variable.VarType.PinSubCategoryObject = Struct;
     }
     else
     {
-        Variable.VarType.PinCategory =
-            Field.Kind == TEXT("int32") ? UEdGraphSchema_K2::PC_Int : UEdGraphSchema_K2::PC_Boolean;
+        FString Type = Field.Kind;
+        if (Type == TEXT("TObjectPtr<AActor>"))
+            Type = TEXT("AActor*");
+        else if (Type == TEXT("TObjectPtr<UObject>"))
+            Type = TEXT("UObject*");
+        UnrealNetFrames::PinType(Type, false, Variable.VarType);
     }
     Variable.VarGuid = Previous && Previous->VarType == Variable.VarType ? Previous->VarGuid : FGuid::NewGuid();
-    Variable.DefaultValue = Field.DefaultValue;
+    if (IsScalar(Field.Kind))
+        Variable.DefaultValue = Field.DefaultValue;
     return Variable;
 }
 
 bool MatchesKind(const FProperty* Property, const FString& Kind)
 {
-    return Property && ((Kind == TEXT("int32") && Property->IsA<FIntProperty>()) ||
-                        (Kind == TEXT("float") && Property->IsA<FFloatProperty>()) ||
-                        (Kind == TEXT("bool") && Property->IsA<FBoolProperty>()));
+    if (!Property || Property->ArrayDim != 1)
+        return false;
+    if (const auto* Struct = CastField<FStructProperty>(Property))
+        return Struct->Struct ==
+               (Kind == TEXT("FVector") ? TBaseStructure<FVector>::Get() : UnrealNetStructs::Find(Kind));
+    if (const auto* Byte = CastField<FByteProperty>(Property))
+        return Byte->Enum && Byte->Enum == UnrealNetEnums::Find(Kind);
+    if (const auto* Array = CastField<FArrayProperty>(Property))
+        return Kind == TEXT("TArray<int32>") && Array->Inner->IsA<FIntProperty>();
+    if (const auto* Object = CastField<FObjectProperty>(Property))
+        return (Kind == TEXT("TObjectPtr<AActor>") && Object->PropertyClass == AActor::StaticClass()) ||
+               (Kind == TEXT("TObjectPtr<UObject>") && Object->PropertyClass == UObject::StaticClass());
+    return (Kind == TEXT("int32") && Property->IsA<FIntProperty>()) ||
+           (Kind == TEXT("float") && Property->IsA<FFloatProperty>()) ||
+           (Kind == TEXT("bool") && Property->IsA<FBoolProperty>()) ||
+           (Kind == TEXT("FString") && Property->IsA<FStrProperty>());
 }
 
 // UE may convert numeric values on a type change. Only carry exactly compatible fields across the reinstance.
-using FValues = TMap<FName, TPair<FName, uint32>>;
+struct FStoredField
+{
+    FName Kind;
+    TVariant<uint32, FString, TArray<int32>, FSoftObjectPath, TSharedPtr<FStructOnScope>> Value;
+
+    void Capture(const FProperty* Field, UObject* Object)
+    {
+        if (const auto* Struct = CastField<FStructProperty>(Field))
+        {
+            auto Copy = MakeShared<FStructOnScope>(Struct->Struct.Get());
+            Struct->Struct->CopyScriptStruct(Copy->GetStructMemory(), Field->ContainerPtrToValuePtr<void>(Object));
+            Value.Set<TSharedPtr<FStructOnScope>>(Copy);
+        }
+        else if (const auto* Reference = CastField<FObjectProperty>(Field))
+            Value.Set<FSoftObjectPath>(FSoftObjectPath(Reference->GetObjectPropertyValue_InContainer(Object)));
+        else if (Field->IsA<FArrayProperty>())
+            Value.Set<TArray<int32>>(*Field->ContainerPtrToValuePtr<TArray<int32>>(Object));
+        else if (Field->IsA<FStrProperty>())
+            Value.Set<FString>(*Field->ContainerPtrToValuePtr<FString>(Object));
+        else if (const auto* Bool = CastField<FBoolProperty>(Field))
+            Value.Set<uint32>(Bool->GetPropertyValue_InContainer(Object) ? 1u : 0u);
+        else if (const auto* Byte = CastField<FByteProperty>(Field))
+            Value.Set<uint32>(Byte->GetPropertyValue_InContainer(Object));
+        else
+            Field->GetSingleValue_InContainer(Object, &Value.Get<uint32>(), 0);
+    }
+
+    bool Restore(const FProperty* Field, UObject* Object) const
+    {
+        if (const auto* Struct = CastField<FStructProperty>(Field))
+        {
+            const auto& Copy = Value.Get<TSharedPtr<FStructOnScope>>();
+            if (Copy->GetStruct() != Struct->Struct)
+                return false;
+            Struct->Struct->CopyScriptStruct(Field->ContainerPtrToValuePtr<void>(Object), Copy->GetStructMemory());
+        }
+        else if (const auto* Reference = CastField<FObjectProperty>(Field))
+        {
+            // A referenced level Actor may itself have been replaced by Kismet.
+            const auto& Path = Value.Get<FSoftObjectPath>();
+            UObject* Target = Path.ResolveObject();
+            if (!Path.IsNull() && (!IsValid(Target) || !Target->IsA(Reference->PropertyClass)))
+                return false;
+            Reference->SetObjectPropertyValue_InContainer(Object, Target);
+        }
+        else if (Field->IsA<FArrayProperty>())
+            *Field->ContainerPtrToValuePtr<TArray<int32>>(Object) = Value.Get<TArray<int32>>();
+        else if (Field->IsA<FStrProperty>())
+            *Field->ContainerPtrToValuePtr<FString>(Object) = Value.Get<FString>();
+        else if (const auto* Bool = CastField<FBoolProperty>(Field))
+            Bool->SetPropertyValue_InContainer(Object, Value.Get<uint32>() != 0);
+        else if (const auto* Byte = CastField<FByteProperty>(Field))
+            Byte->SetPropertyValue_InContainer(Object, static_cast<uint8>(Value.Get<uint32>()));
+        else
+            Field->SetSingleValue_InContainer(Object, &Value.Get<uint32>(), 0);
+        return true;
+    }
+};
+using FValues = TMap<FName, FStoredField>;
 struct FInstanceValues
 {
     FValues Managed;
@@ -201,11 +286,9 @@ FPreviewState CaptureInstances(const TArray<UClass*>& Types, const FUnrealNetCla
                 if (!MatchesKind(Property, Field.Kind) ||
                     (bDefaults && Property->Identical_InContainer(Object, Type->GetSuperClass()->GetDefaultObject())))
                     continue;
-                uint32& Bits = Saved.Add(Field.Name, TPair<FName, uint32>(FName(*Field.Kind), 0u)).Value;
-                if (const auto* Bool = CastField<FBoolProperty>(Property))
-                    Bits = Bool->GetPropertyValue_InContainer(Object) ? 1u : 0u;
-                else
-                    Property->GetSingleValue_InContainer(Object, &Bits, 0);
+                auto& Entry = Saved.Add(Field.Name);
+                Entry.Kind = FName(*Field.Kind);
+                Entry.Capture(Property, Object);
             }
         }
     }
@@ -229,6 +312,14 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
             break;
         }
     };
+    TMap<FName, FOrbitBlueprintEnum> Enums;
+    for (const auto& Field : Spec.Fields)
+    {
+        FOrbitBlueprintEnum Enum;
+        ResolveEnum(Field.Kind, Enum);
+        if (Enum.Type)
+            Enums.Add(Field.Name, MoveTemp(Enum));
+    }
     TArray<FOrbitBlueprintFunction> Functions;
     for (const FUnrealNetFunctionSpec& Method : Spec.Functions)
     {
@@ -280,26 +371,24 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
             {
                 const FProperty* Property = Class->FindPropertyByName(Field.Name);
                 const auto* Entry = Saved ? Saved->Find(Field.Name) : nullptr;
-                const uint32* Bits = Entry && Entry->Key == FName(*Field.Kind) ? &Entry->Value : nullptr;
-                if (!MatchesKind(Property, Field.Kind) ||
-                    (!Bits && !Defaults &&
+                const bool bRestore = Entry && Entry->Kind == FName(*Field.Kind);
+                if (!MatchesKind(Property, Field.Kind) || (bRestore && !Entry->Restore(Property, Object)) ||
+                    (!bRestore && !Defaults && IsScalar(Field.Kind) &&
                      !Property->ImportText_InContainer(*Field.DefaultValue, Object, Object, PPF_None)))
                 {
                     Error =
                         FString::Printf(TEXT("Failed to initialize %s.%s"), *Spec.NativeName, *Field.Name.ToString());
                     return false;
                 }
-                if (Bits)
-                {
-                    if (const auto* Bool = CastField<FBoolProperty>(Property))
-                        Bool->SetPropertyValue_InContainer(Object, *Bits != 0);
-                    else
-                        Property->SetSingleValue_InContainer(Object, Bits, 0);
-                }
-                else if (Defaults)
+                if (bRestore)
+                    continue;
+                if (Defaults)
                     Property->CopyCompleteValue_InContainer(Object, Defaults);
+                else if (!IsScalar(Field.Kind))
+                    Property->ClearValue_InContainer(Object);
             }
-            CastChecked<AOrbitBlueprintActor>(Object)->ConfigureScript(Spec.ManagedName, Spec.Schema, Slots, Functions);
+            CastChecked<AOrbitBlueprintActor>(Object)->ConfigureScript(Spec.ManagedName, Spec.Schema, Slots, Functions,
+                                                                       Enums);
         }
         // The managed descriptor is installed after Blueprint compilation has cached the native CDO differences.
         CastChecked<UBlueprintGeneratedClass>(Type)->UpdateCustomPropertyListForPostConstruction();

@@ -354,6 +354,26 @@ int32 FOrbitScriptBuffer::Transfer(TArray<int32>& Value, int32 Kind, void* Data,
     return 0;
 }
 
+int32 FOrbitScriptBuffer::Transfer(TObjectPtr<UObject>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    if (Kind != 9 || !ValidBuffer(Data, Count) || (bWrite && Count != 1))
+        return -2;
+    uint64 Key = 0;
+    if (!bWrite)
+    {
+        UObject* Object = Value.Get();
+        if (IsValid(Object) && OrbitNative::TrackObject(Object, &Key) != 0)
+            return -3;
+        return CopyElements(&Key, 1, Data, Count);
+    }
+    FMemory::Memcpy(&Key, Data, sizeof(Key));
+    UObject* Object = Key ? OrbitNative::ResolveTrackedObject(Key) : nullptr;
+    if (Key && !Object)
+        return -1;
+    Value = Object;
+    return 0;
+}
+
 int32 FOrbitScriptBuffer::Transfer(TObjectPtr<AActor>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
 {
     if (Kind != 4 || !ValidBuffer(Data, Count) || (bWrite && Count != 1))

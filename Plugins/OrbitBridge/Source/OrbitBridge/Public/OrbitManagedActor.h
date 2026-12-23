@@ -84,7 +84,8 @@ class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
 
   public:
     void ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
-                         const TArray<FOrbitBlueprintFunction>& Functions);
+                         const TArray<FOrbitBlueprintFunction>& Functions,
+                         const TMap<FName, FOrbitBlueprintEnum>& Enums);
     const FString& GetManagedName() const;
     uint64 GetManagedSchema() const;
 
@@ -97,6 +98,7 @@ class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
 
   protected:
     virtual void PostInitializeComponents() override;
+    virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite) override;
     virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override;
     virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) override;
     virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const override;
@@ -116,6 +118,9 @@ class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
 
     UPROPERTY()
     TArray<FName> ManagedPropertySlots;
+
+    UPROPERTY()
+    TMap<FName, FOrbitBlueprintEnum> ManagedPropertyEnums;
 
     UPROPERTY()
     TArray<FOrbitBlueprintFunction> ManagedFunctionSlots;

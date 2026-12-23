@@ -44,7 +44,7 @@ internal static class Program
             var scripts = types.Where(t =>
                 t.IsDefined(typeof(OrbitScriptAttribute), false) || t.IsAssignableTo(typeof(ActorScript)) ||
                 t.IsDefined(typeof(UClassAttribute), false) || t.IsAssignableTo(typeof(AActor)) ||
-                t.IsDefined(typeof(UEnumAttribute), false)).ToArray();
+                t.IsDefined(typeof(UEnumAttribute), false) || t.IsDefined(typeof(UStructAttribute), false)).ToArray();
             var editor = args[0] == "--assembly" ? new EditorSchema() : null;
             string output = Generate(scripts, editor);
             if (editor != null)
@@ -103,11 +103,17 @@ internal static class Program
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "OrbitManagedActor", "OrbitScriptComponent" };
         var entries = new List<(Type Type, string Name, ScriptSurface Surface)>();
         var enums = new Dictionary<Type, ScriptEnum>();
+        var structs = new Dictionary<Type, ScriptStruct>();
         foreach (var type in types.OrderBy(t => t.FullName, StringComparer.Ordinal))
         {
             if (type.IsEnum)
             {
                 enums.TryAdd(type, ScriptSurface.DescribeEnum(type));
+                continue;
+            }
+            if (type.IsDefined(typeof(UStructAttribute), false))
+            {
+                structs.TryAdd(type, ScriptSurface.DescribeStruct(type));
                 continue;
             }
             var surface = new ScriptSurface(type);
@@ -130,9 +136,13 @@ internal static class Program
             {
                 enums.TryAdd(enumeration.Type, enumeration);
             }
+            foreach (var structure in surface.Structures.Values)
+            {
+                structs.TryAdd(structure.Type, structure);
+            }
             entries.Add((type, name, surface));
         }
-        if (entries.Count != 0 || enums.Count != 0)
+        if (entries.Count != 0 || enums.Count != 0 || structs.Count != 0)
         {
             code.AppendLine("#include \"OrbitScriptTypes.generated.h\"");
         }
@@ -151,6 +161,14 @@ internal static class Program
                 code.AppendLine(FormattableString.Invariant($"    {entry.Name} = {entry.Value},"));
             }
             code.AppendLine("};");
+        }
+        foreach (var structure in structs.Values.OrderBy(s => s.Type.Name, StringComparer.Ordinal))
+        {
+            if (!names.Add(structure.Type.Name[1..]))
+            {
+                throw new InvalidDataException($"Duplicate generated UE struct {structure.Type.Name}.");
+            }
+            EmitStruct(code, structure);
         }
         foreach (var (type, name, surface) in entries)
         {
@@ -186,6 +204,30 @@ internal static class Program
     private static string DelegateName(string owner, MethodInfo method)
     {
         return $"FOrbit{owner[1..]}_{method.Name}";
+    }
+
+    private static void EmitStruct(StringBuilder code, ScriptStruct structure)
+    {
+        code.AppendLine();
+        code.AppendLine("USTRUCT(BlueprintType)");
+        code.AppendLine($"struct ORBITBRIDGE_API {structure.Type.Name}");
+        code.AppendLine("{");
+        code.AppendLine("    GENERATED_BODY()");
+        foreach (var field in structure.Fields)
+        {
+            string init = field.Type switch
+            {
+                "int32" => " = 0",
+                "float" => " = 0.0f",
+                "bool" => " = false",
+                "FVector" => " = FVector::ZeroVector",
+                _ => ""
+            };
+            code.AppendLine();
+            code.AppendLine($"    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = \"Orbit|{structure.Type.Name}\")");
+            code.AppendLine($"    {field.Type} {field.Name}{init};");
+        }
+        code.AppendLine("};");
     }
 
     private static void Emit(StringBuilder code, Type type, string name, ScriptSurface surface)
@@ -300,8 +342,10 @@ internal static class Program
             code.AppendLine("        {");
             foreach (int index in bufferSlots)
             {
-                string field = surface.Properties[index].Name;
-                code.AppendLine($"        case {index}: return FOrbitScriptBuffer::Transfer(this->{field}, Kind, Data, Count, bWrite);");
+                var field = surface.Properties[index];
+                string transfer = field.Structure == null ? $"Transfer(this->{field.Name}" :
+                    $"TransferStruct({field.NativeType}::StaticStruct(), &this->{field.Name}";
+                code.AppendLine($"        case {index}: return FOrbitScriptBuffer::{transfer}, Kind, Data, Count, bWrite);");
             }
             code.AppendLine("        default: return -2;");
             code.AppendLine("        }");

@@ -166,6 +166,25 @@ public readonly unsafe struct ScriptValue
         WriteBuffer(ScriptValueKind.Object, &key, 1);
     }
 
+    internal byte[] ReadStruct()
+    {
+        int length = ReadBuffer(ScriptValueKind.Struct, null, 0);
+        var bytes = new byte[length];
+        fixed (byte* data = bytes)
+        {
+            ReadExact(ScriptValueKind.Struct, data, length);
+        }
+        return bytes;
+    }
+
+    internal void WriteStruct(ReadOnlySpan<byte> bytes)
+    {
+        fixed (byte* data = bytes)
+        {
+            WriteBuffer(ScriptValueKind.Struct, data, bytes.Length);
+        }
+    }
+
     public byte ReadEnumByte()
     {
         byte value;

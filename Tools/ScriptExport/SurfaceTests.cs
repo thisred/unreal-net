@@ -55,6 +55,7 @@ internal static partial class SurfaceTests
         VerifyBufferAndDelegateExports();
         VerifyFunctionFrames();
         VerifyEditorFunctions();
+        VerifyStructProperties();
         Console.WriteLine("PASS  deterministic Actor and component export, invalid properties, signatures, duplicates and missing markers.");
     }
 

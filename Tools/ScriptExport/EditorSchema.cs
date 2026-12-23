@@ -15,7 +15,7 @@ internal sealed class EditorSchema
     internal void IncludeActor(Type type, ScriptSurface surface)
     {
         if (surface.IsActor && !surface.OverridesDamage &&
-            surface.Properties.All(p => p.NativeType is "int32" or "float" or "bool"))
+            surface.Properties.All(p => p.Buffered || p.NativeType is "int32" or "float" or "bool"))
         {
             _actors.Add(type, surface);
         }
@@ -53,8 +53,9 @@ internal sealed class EditorSchema
 
     internal string Serialize(IEnumerable<Type> scripts)
     {
-        // Native scripts pull in the enums they use. A new editor-only enum must not invalidate the native header.
-        string header = Program.Generate(scripts.Where(type => !type.IsEnum && !_actors.ContainsKey(type)), report: false);
+        // Native scripts pull in their own enums and structs. Editor-only declarations must not invalidate the native header.
+        string header = Program.Generate(scripts.Where(type => !type.IsEnum && !type.IsDefined(typeof(UStructAttribute), false)
+            && !_actors.ContainsKey(type)), report: false);
         string staticHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header)));
         var actors = _actors.OrderBy(pair => pair.Key.FullName, StringComparer.Ordinal).Select(pair => new
         {
@@ -66,6 +67,12 @@ internal sealed class EditorSchema
                 {
                     name = e.Type.Name,
                     entries = e.Entries.Select(item => new { name = item.Name, value = item.Value })
+                }),
+            structs = pair.Value.Structures.Count == 0 ? null :
+                pair.Value.Structures.Values.OrderBy(s => s.Type.Name, StringComparer.Ordinal).Select(s => new
+                {
+                    name = s.Type.Name,
+                    fields = s.Fields.Select(field => new { name = field.Name, type = field.Type })
                 }),
             // ScriptBinder uses these sequences as ABI slots, including read-only properties and events.
             fields = pair.Value.Properties.Select(property => new

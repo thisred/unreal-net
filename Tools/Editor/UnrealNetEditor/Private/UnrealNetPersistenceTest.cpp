@@ -3,6 +3,7 @@
 #include "UnrealNetActions.h"
 #include "UnrealNetFrameTest.h"
 #include "UnrealNetFunctionTest.h"
+#include "UnrealNetPropertyTest.h"
 #include "UnrealNetReflection.h"
 #include "UnrealNetSignalTest.h"
 
@@ -373,6 +374,7 @@ class FCheckPersistence final : public IAutomationLatentCommand
     private void ActivatePickup()
     {
         ActivationCount++;
+        PropertyResult = CheckProperties();
         ScoreTimesTwo = (int)(2 * ScaleScore(2.5f, true));
         OnLabel("拾取✓", new FVector(11, 22, 33), true);
         ExchangeResult = CheckExchange();
@@ -392,6 +394,7 @@ class FCheckPersistence final : public IAutomationLatentCommand
             Code.ReplaceInline(TEXT("            ActivationCount++;"), TEXT("            ActivatePickup();"),
                                ESearchCase::CaseSensitive) != 1 ||
             Code.ReplaceInline(Begin, *Replacement, ESearchCase::CaseSensitive) != 1 ||
+            !UnrealNetPropertyTest::ExtendSource(Code) ||
             !FFileHelper::SaveStringToFile(Code, *Source, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
             return Fail(TEXT("Could not extend the generated C# Actor."));
         return FUnrealNetActions::Start(TEXT("compile")) ? Advance(EStage::Compile)
@@ -410,6 +413,9 @@ class FCheckPersistence final : public IAutomationLatentCommand
         FKismetEditorUtilities::CompileBlueprint(Pair.Child, EBlueprintCompileOptions::SkipSave);
         if (!Pair.ResolveTypes() || Pair.Child->Status == BS_Error)
             return Fail(TEXT("Failed to compile child overrides."));
+        if (!Pair.ResolveActors(GEditor->GetEditorWorldContext().World()) ||
+            !UnrealNetPropertyTest::SetOverrides(Pair.Child, Pair.BaseActor, Pair.DerivedActor, Error))
+            return Fail(TEXT("Cannot initialize property overrides. ") + Error);
         // The new method sorts before every existing slot. Parent calls in the child must keep their targets.
         FString Code;
         const TCHAR* Before = TEXT("    private void ActivatePickup()");
@@ -429,6 +435,11 @@ class FCheckPersistence final : public IAutomationLatentCommand
         FPickupPair Pair;
         if (!Pair.ResolveActors(World))
             return Fail(TEXT("Missing class, mismatched inheritance or missing/duplicate level Actors."));
+        FString Error;
+        if (!UnrealNetPropertyTest::Verify(Pair.BaseActor, Pair.DerivedActor, 0, Error))
+            return Fail(Error);
+        Test.AddInfo(
+            TEXT("FItemStack defaults 0/5, instance overrides 11/37 and editable pickup properties verified."));
         UObject* Objects[] = {Pair.Parent->GetDefaultObject(), Pair.Child->GeneratedClass->GetDefaultObject(),
                               Pair.BaseActor, Pair.DerivedActor};
         const int32 Expected[] = {0, 17, 11, 37};
@@ -538,6 +549,11 @@ class FCheckPersistence final : public IAutomationLatentCommand
         if (!UnrealNetSignalTest::Verify(Pair.BaseActor, Pair.DerivedActor, Revision, Error))
             return Fail(Error);
         Test.AddInfo(SignalSummary);
+        if (!UnrealNetPropertyTest::Verify(Pair.BaseActor, Pair.DerivedActor, Step, Error))
+            return Fail(Error);
+        Test.AddInfo(FString::Printf(TEXT("Properties V%d Reward=%d/%d."), Revision,
+                                     ReadInt(Pair.BaseActor, TEXT("PropertyResult")),
+                                     ReadInt(Pair.DerivedActor, TEXT("PropertyResult"))));
         Test.AddInfo(FString::Printf(TEXT("UFunction V%d Grant=%d/%d LastReward=%d. Event and parent call passed."),
                                      Revision, BaseGrant, ChildGrant, Recorded));
         if (Stage == EStage::BeginPlay)

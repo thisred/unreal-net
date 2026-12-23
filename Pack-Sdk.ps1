@@ -24,12 +24,14 @@ $files = [ordered]@{
         'Private/UnrealNetFrameGraphs.h','Private/UnrealNetFrameGraphs.cpp',
         'Private/UnrealNetDelegateGraphs.h','Private/UnrealNetDelegateGraphs.cpp',
         'Private/UnrealNetEnums.h','Private/UnrealNetEnums.cpp',
+        'Private/UnrealNetStructs.h','Private/UnrealNetStructs.cpp',
+        'Private/UnrealNetPropertyTest.h','Private/UnrealNetPropertyTest.cpp',
         'Private/UnrealNetSignalTest.h','Private/UnrealNetSignalTest.cpp',
         'Private/UnrealNetFunctionTest.h','Private/UnrealNetFunctionTest.cpp',
         'Private/UnrealNetFrameTest.h','Private/UnrealNetFrameTest.cpp'
     )
     'Tools/UhtExport' = @('UhtExport.csproj','OrbitExport.cs')
-    'Tools/BehaviorGenerator' = @('Orbit.BehaviorGenerator.csproj','BehaviorGenerator.cs','BehaviorGenerator.Calls.cs')
+    'Tools/BehaviorGenerator' = @('Orbit.BehaviorGenerator.csproj','BehaviorGenerator.cs','BehaviorGenerator.Calls.cs','BehaviorGenerator.Structs.cs')
     'Tools/Generator' = @(
         'Orbit.Generator.csproj','Program.cs','Api.json','ActorEmitter.cs','ArrayEmitter.cs','ComponentCatalog.cs',
         'ComponentQueryEmitter.cs','CoverageReport.cs','CoverageReport.html','DirectEmitter.cs','EnumCatalog.cs',
@@ -40,11 +42,11 @@ $files = [ordered]@{
     'Managed/Bindings' = @(
         'Orbit.Bindings.csproj','AActor.cs','ActorBehavior.cs','ActorClass.cs','ActorWorld.cs','AssetLoading.cs',
         'ComponentLifetime.cs','ComponentQuery.cs','FRotator.cs','FTransform.cs','FVector.cs','MaterialValues.cs',
-        'ScriptAccess.cs','ScriptBuffer.cs','ScriptFrame.cs','ScriptValue.cs','StatefulActor.cs','UActorComponent.cs',
+        'ScriptAccess.cs','ScriptBuffer.cs','ScriptFrame.cs','ScriptStruct.cs','ScriptValue.cs','StatefulActor.cs','UActorComponent.cs',
         'UObject.cs','UPrimitiveComponent.cs','USceneComponent.cs','WidgetHandle.cs','WorldArrays.cs','WorldTime.cs'
     )
     'Managed/Contracts' = @(
-        'Orbit.Contracts.csproj','ActorScript.cs','IGameEntry.cs','ScriptAttributes.cs','ScriptSurface.cs','ScriptSurface.Functions.cs'
+        'Orbit.Contracts.csproj','ActorScript.cs','IGameEntry.cs','ScriptAttributes.cs','ScriptSurface.cs','ScriptSurface.Functions.cs','ScriptSurface.Structs.cs'
     )
     'Managed/Host' = @(
         'Orbit.Host.csproj','ActorScripts.cs','DevelopmentReload.cs','Entry.cs','GameModule.cs','ScriptBinder.cs','WorldSession.cs'
@@ -53,7 +55,7 @@ $files = [ordered]@{
     $runtime = @('OrbitBridge.Build.cs')
     "$runtime/Private" = @(
         'OrbitActors.cpp','OrbitActors.h','OrbitBridge.cpp','OrbitClick.h','OrbitHost.cpp','OrbitHost.h',
-        'OrbitManagedActor.cpp','OrbitScriptComponent.cpp','OrbitWorldArrays.h','OrbitBlueprintCalls.cpp'
+        'OrbitManagedActor.cpp','OrbitScriptComponent.cpp','OrbitWorldArrays.h','OrbitBlueprintCalls.cpp','OrbitStructBuffer.cpp'
     )
     "$runtime/Public" = @(
         'OrbitBridge.h','OrbitCallFrame.h','OrbitComponentReference.h','OrbitManagedActor.h','OrbitBlueprintCalls.h',

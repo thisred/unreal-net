@@ -58,25 +58,36 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         string suffix;
         if (member is IPropertySymbol property)
         {
-            string? accessor = Accessor(property.Type, property: true);
-            if (!Flag(attribute, "BlueprintReadWrite") || accessor == null ||
+            string? accessor = Accessor(property.Type);
+            bool structure = property.Type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UStructAttribute");
+            if (!Flag(attribute, "BlueprintReadWrite") || accessor == null && !structure ||
                 property.GetMethod?.DeclaredAccessibility != Accessibility.Public ||
                 property.SetMethod is not { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false })
             {
-                Error(context, member, "Expected a public partial BlueprintReadWrite property with get and set. Supported types are int, float, bool, string, int[], FVector, AActor? and byte enums marked [UEnum].");
+                Error(context, member, "Expected a public partial BlueprintReadWrite property with get and set. Supported types are int, float, bool, string, int[], FVector, AActor?, UObject?, [UEnum] and [UStruct].");
                 return;
             }
             suffix = "Property";
-            string declaration = TypeName(property.Type);
-            string cast = accessor == "EnumByte" ? $"({declaration})" : "";
-            string assigned = accessor == "EnumByte" ? "(byte)value" : "value";
-            source = $$"""
-                public partial {{declaration}} {{name}}
-                    {
-                        get { return {{cast}}this.Read{{accessor}}(nameof({{name}})); }
-                        set { this.Write{{accessor}}(nameof({{name}}), {{assigned}}); }
-                    }
-                """;
+            if (structure)
+            {
+                if (!TryEmitStructProperty(property, context, out source))
+                {
+                    return;
+                }
+            }
+            else
+            {
+                string declaration = TypeName(property.Type);
+                string cast = accessor == "EnumByte" ? $"({declaration})" : "";
+                string assigned = accessor == "EnumByte" ? "(byte)value" : "value";
+                source = $$"""
+                    public partial {{declaration}} {{name}}
+                        {
+                            get { return {{cast}}this.Read{{accessor}}(nameof({{name}})); }
+                            set { this.Write{{accessor}}(nameof({{name}}), {{assigned}}); }
+                        }
+                    """;
+            }
         }
         else
         {
@@ -100,14 +111,14 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             """);
     }
 
-    private static string? Accessor(ITypeSymbol type, bool property = false)
+    private static string? Accessor(ITypeSymbol type)
     {
         if (type.NullableAnnotation == NullableAnnotation.Annotated)
         {
             return type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString() switch
             {
                 "Orbit.Bindings.AActor" => "ActorReference",
-                "Orbit.Bindings.UObject" when !property => "ObjectReference",
+                "Orbit.Bindings.UObject" => "ObjectReference",
                 _ => null
             };
         }

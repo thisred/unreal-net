@@ -36,6 +36,14 @@ struct FUnrealNetEnumSpec
     bool operator==(const FUnrealNetEnumSpec&) const = default;
 };
 
+struct FUnrealNetStructSpec
+{
+    FString Name;
+    TArray<TPair<FString, FString>> Fields;
+
+    bool operator==(const FUnrealNetStructSpec&) const = default;
+};
+
 struct FUnrealNetClassSpec
 {
     FString ManagedName;
@@ -45,4 +53,5 @@ struct FUnrealNetClassSpec
     FString Description = {};
     TArray<FUnrealNetFunctionSpec> Functions = {};
     TArray<FUnrealNetEnumSpec> Enums = {};
+    TArray<FUnrealNetStructSpec> Structs = {};
 };

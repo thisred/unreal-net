@@ -10,6 +10,11 @@ public sealed class UEnumAttribute : Attribute
 {
 }
 
+[AttributeUsage(AttributeTargets.Struct)]
+public sealed class UStructAttribute : Attribute
+{
+}
+
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class OrbitScriptAttribute : Attribute
 {

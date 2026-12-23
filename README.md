@@ -46,11 +46,11 @@ public partial int StackCount { get; set; }
 | 改动 | 所需操作 |
 |---|---|
 | 方法体 | PIE 里点「热更新 C#」 |
-| 新增简单 `[UClass]` Actor，增删或改变它的 `int`、`float`、`bool` 属性 | 停止 PIE，点「编译 C#」。支持只读配置和 `BlueprintReadWrite` 读写属性 |
+| 新增简单 `[UClass]` Actor，增删或改变反射属性 | 停止 PIE，点「编译 C#」。数值、布尔支持只读配置和实时读写。字符串、向量、整数数组、对象引用、字节枚举和自定义结构体支持实时读写 |
 | 已经由原生头生成的简单 Actor | 若当前关卡没有放置该原生类实例，可以用「编译 C#」更新，`SpawnActor<T>` 在 PIE 中优先使用动态类 |
 | 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor 上可使用 0 到 16 个参数，包括对象引用、字节枚举和整数数组，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
 | 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
-| 重写原生伤害、复杂属性、组件、类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
+| 重写原生伤害、组件、Actor 类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
 升级插件或移动 SDK 后先关闭编辑器，重新运行一次 `prepare`。之后可以直接双击 `.uproject`。运行 `prepare` 会刷新原生声明和编辑器基线。
 
@@ -64,6 +64,7 @@ public partial int StackCount { get; set; }
 |---|---|
 | `Managed/AMyPickup.cs` | 在 C# 中维护属性声明和行为 |
 | `Content/UnrealNet/Generated/CS_MyPickup.uasset` 和同名 `.json` | 插件生成并同步父类及属性描述。保留名称和路径，将两个文件一并纳入版本管理 |
+| `Content/UnrealNet/Generated/Enums/` 和 `Structs/` | 将引用到的枚举和结构体资产与父蓝图一同保存，声明在 C# 中维护 |
 | `Content/UnrealNet/BP_MyPickup.uasset` | 自己编辑的子蓝图。创建操作会拒绝覆盖现有同名资产 |
 | 关卡 `.umap` | 在 UE 里保存摆放位置和实例覆盖值 |
 
@@ -75,6 +76,42 @@ var pickup = world.SpawnActor(type, new FVector(100, 0, 0));
 ```
 
 当前已验证 Win64 单人 PIE 和非分区关卡。C# 属性改名或删除后，检查引用旧字段的蓝图节点并重新编译。不要在生成的父蓝图中手写逻辑。打包前会校验父蓝图、配套描述和当前 C# 声明。结构变更需要重新打包，已运行的游戏可以继续热更兼容的行为。
+
+### 在编辑器里新增自定义 USTRUCT 属性
+
+在 `AMyPickup.cs` 中，把结构体写到 Actor 类外。公开类型名以 `F` 开头，成员用带 `[UProperty]` 的公开自动属性。
+
+```csharp
+[UStruct]
+public struct FItemStack
+{
+    [UProperty] public int Count { get; set; }
+    [UProperty] public float Weight { get; set; }
+    [UProperty] public bool IsRare { get; set; }
+}
+```
+
+把下面的属性和方法放在 `AMyPickup` 类内。停止 PIE，点「编译 C#」，选中实例，在细节面板展开 `Reward`。给 `Count` 设置不同的值，播放时在蓝图中调用 `AddItem`，每个实例各自加一。
+
+```csharp
+[UProperty(BlueprintReadWrite = true)]
+public partial FItemStack Reward { get; set; }
+
+[UFunction]
+public int AddItem()
+{
+    var reward = Reward;
+    reward.Count++;
+    Reward = reward;
+    return Reward.Count;
+}
+```
+
+结构体和数组读出的是副本，修改后要整体赋回。结构体支持 `int`、`float`、`bool`、`string`、`FVector`、`int[]`，字符串和数组用非空引用类型声明，写入 `default` 时这两类成员会读回空串和空数组。单个结构体编码后最多 65,536 字节。暂未支持嵌套结构、对象或枚举成员，以及自定义结构体作为函数参数或返回值。
+
+创建派生蓝图时，将生成的 `Content/UnrealNet/Generated/Structs/UE_FItemStack.uasset` 一起提交。已经持久化的结构体如需改变成员，请使用新的结构体名并迁移数据。
+
+编辑器用 [UUserDefinedStruct](Tools/Editor/UnrealNetEditor/Private/UnrealNetStructs.cpp) 提供可展开的蓝图属性。`prepare` 为原生类生成 `USTRUCT(BlueprintType)`。两种路径共用[按成员传输的读写协议](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitStructBuffer.cpp)，UE 完整校验后才替换实例值。C# 构造函数里的初始化值不会成为蓝图默认值。
 
 ### 不重启编辑器新增蓝图函数和事件
 
@@ -139,7 +176,7 @@ public string Collect(string label, float scale, bool enabled, FVector origin, r
 | `out T` | 独立输出，可以与输入、引用参数交错声明 |
 | 返回值 | 可以返回任一受支持的参数类型，`void` 没有返回引脚。返回值不占用 16 个参数的名额 |
 
-两种蓝图事件使用同样的签名。带 `ref`、`out` 或返回值时，在子蓝图的「重写」列表中实现函数。纯输入且无返回值时也可以添加事件节点。C# 调用 `BlueprintNativeEvent` 时会先进入子蓝图，子蓝图可以用「调用父函数」执行 C# 的 `_Implementation`。显式 `in` 修饰符和同名重载不受支持。动态属性仍限于 `int`、`float`、`bool`。
+两种蓝图事件使用同样的签名。带 `ref`、`out` 或返回值时，在子蓝图的「重写」列表中实现函数。纯输入且无返回值时也可以添加事件节点。C# 调用 `BlueprintNativeEvent` 时会先进入子蓝图，子蓝图可以用「调用父函数」执行 C# 的 `_Implementation`。显式 `in` 修饰符和同名重载不受支持。
 
 [多参数函数图](Tools/Editor/UnrealNetEditor/Private/UnrealNetFrameGraphs.cpp) 会自动打包输入并读取结果。[运行时](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitBlueprintCalls.cpp) 通过名字匹配 K2 属性，再按 C# 声明的原始位置传参。这样即使 UE 将输出引脚排到最后，也能正确写回。已有简单整数函数沿用旧图和描述格式。
 
@@ -181,7 +218,7 @@ public void AnnounceLoot()
 | `[UEnum]` 字节枚举 | [编辑器](Tools/Editor/UnrealNetEditor/Private/UnrealNetEnums.cpp) 生成独立的蓝图枚举。UE 重载时使用连续序号，绑定把蓝图的 0、1、2 映射回 C# 的 0、7、42。蓝图应按枚举成员分支，避免直接把序号当成业务数值 |
 | `int[]` | UE 的 `TArray<int32>`，允许空数组，最多 65,536 项，不能传 null。普通参数按值复制，`ref/out` 显式写回 |
 
-普通函数、原生事件和蓝图实现事件都能使用这些类型。动态多播委托用 `public partial void`，不支持 `ref/out`。动态属性的范围仍为 `int`、`float` 和 `bool`。已发布的枚举定义和委托签名受保护，需要调整时请新增类型或入口并迁移连线。
+普通函数、原生事件和蓝图实现事件都能使用这些类型。动态多播委托用 `public partial void`，不支持 `ref/out`。已发布的枚举定义和委托签名受保护，需要调整时请新增类型或入口并迁移连线。
 
 #### 自动验证
 
@@ -194,6 +231,8 @@ public void AnnounceLoot()
 | `GetOffset`、`Exchange` 和 `Decorate` | C# 调蓝图，校验无参向量返回、交错的引用和输出、仅有引用参数的子蓝图父调用。全部值正确时记录 7 → 14 → 7 |
 | `EchoObject`、`ExchangeLoot` 和 `GetItems` | PIE 里额外检查通用对象代理和空引用。在 PIE 与 Shipping 核对关卡和 Actor 引用、稀疏枚举、空数组、整数边界和引用参数。父子 `ShelfResult` 都应为 43 → 44 → 43 |
 | `LootSignal` → `CaptureSignal` | [子蓝图](Tools/Editor/UnrealNetEditor/Private/UnrealNetSignalTest.cpp) 在 BeginPlay 绑定一次，累计收到 1 → 2 → 3 次回调，`SignalValue` 为 1042 → 2042 → 1042，未绑定的父实例始终为 0 |
+| [`FItemStack` 和 `Reward`](Tools/Editor/UnrealNetEditor/Private/UnrealNetPropertyTest.cpp) | 父子默认值 0 和 5，地图覆盖值 11 和 37。重开地图后在 PIE 和 Shipping 依次读取 `Reward.Count`，父实例为 12 → 14 → 15，子实例为 38 → 40 → 41 |
+| `PickupSource`、`PickupAsset` 和 `PickupTier` | 两个对象属性从自身和关卡切换为空引用，再恢复。枚举原始值依次为 7 → 42 → 7。同步校验中文字符串、向量和整数数组 |
 
 ### 单独验证 Win64 Shipping
 
@@ -434,9 +473,11 @@ public partial void LootChanged(int total);
 | `FVector` | `FVector` | 三个有限的双精度数 |
 | `int[]` | `TArray<int32>` | getter 返回副本，修改后要赋回属性 |
 | `AActor?` | `TObjectPtr<AActor>` | 通过当前世界的登记句柄转换，空引用或已销毁的对象读为 `null`，未登记的有效对象会报错 |
+| `UObject?` | `TObjectPtr<UObject>` | 可读写通过当前世界校验的对象代理和空引用。C# 代理不持有 UE 强引用 |
 | 标记 `[UEnum]` 的枚举 | `UENUM(BlueprintType)` | 公开、E 开头、底层为 `byte`，必须含零值，拒绝别名和 255 |
+| 标记 `[UStruct]` 的结构体 | `USTRUCT(BlueprintType)` 或蓝图结构体 | 按值读写，修改副本后赋回属性 |
 
-以上五种属性使用无参的 `[UProperty(BlueprintReadWrite = true)]`。字符串最多 65,536 个 UTF-16 代码单元，整数数组最多 65,536 项。枚举成员名和数值都参与接口校验。改枚举、字段类型或委托签名要重建原生包。实时属性中的对象引用限于已登记的 Actor。[引擎方法返回的材质代理](#从-c-读写网格材质)可以在 C# 中使用，暂时无法声明为蓝图实时属性。
+以上属性使用无参的 `[UProperty(BlueprintReadWrite = true)]`。独立的字符串属性最多 65,536 个 UTF-16 代码单元，整数数组最多 65,536 项。枚举成员名和数值、结构体成员名和类型都参与接口校验。修改反射结构或委托签名后要重新打包。具体材质等子类可通过 `UObject?` 属性传递，暂不支持在属性上声明具体代理子类。
 
 `[UDelegate]` 会导出 `BlueprintAssignable` 动态多播委托，C# 用方法调用触发广播，UE 或蓝图负责订阅。委托最多支持 8 个输入参数，返回 `void`，不接受 `ref` 或 `out`。此处的实包测试用 UE 的 `AddDynamic` 绑定监听器，验证字段类型、委托标记、参数和广播次数。
 

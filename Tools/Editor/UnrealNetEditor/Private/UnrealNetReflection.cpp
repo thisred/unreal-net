@@ -14,6 +14,7 @@
 #include "UnrealNetDynamicActor.h"
 #include "UnrealNetDynamicClass.h"
 #include "UnrealNetEnums.h"
+#include "UnrealNetStructs.h"
 
 namespace
 {
@@ -57,6 +58,50 @@ bool ReadEnums(const FJsonObject& Actor, FUnrealNetClassSpec& Spec)
         }
     }
     return true;
+}
+
+bool ReadStructs(const FJsonObject& Actor, FUnrealNetClassSpec& Spec)
+{
+    if (!Actor.HasField(TEXT("structs")))
+        return true;
+    const TArray<TSharedPtr<FJsonValue>>* Structs = nullptr;
+    if (!Actor.TryGetArrayField(TEXT("structs"), Structs))
+        return false;
+    TSet<FName> Names;
+    for (const auto& Value : *Structs)
+    {
+        const TSharedPtr<FJsonObject>* Object = nullptr;
+        const TArray<TSharedPtr<FJsonValue>>* Fields = nullptr;
+        auto& Struct = Spec.Structs.AddDefaulted_GetRef();
+        if (!Value->TryGetObject(Object) || !(*Object)->TryGetStringField(TEXT("name"), Struct.Name) ||
+            Struct.Name.Len() >= NAME_SIZE - 128 || Names.Contains(FName(*Struct.Name)) ||
+            !(*Object)->TryGetArrayField(TEXT("fields"), Fields) || Fields->IsEmpty())
+            return false;
+        Names.Add(FName(*Struct.Name));
+        for (const auto& Field : *Fields)
+        {
+            FString Name, Type;
+            if (!Field->TryGetObject(Object) || !(*Object)->TryGetStringField(TEXT("name"), Name) ||
+                Name.Len() >= NAME_SIZE - 128 || !(*Object)->TryGetStringField(TEXT("type"), Type) ||
+                (Type != TEXT("int32") && Type != TEXT("float") && Type != TEXT("bool") && Type != TEXT("FVector") &&
+                 Type != TEXT("FString") && Type != TEXT("TArray<int32>")))
+                return false;
+            Struct.Fields.Emplace(Name, Type);
+        }
+    }
+    return true;
+}
+
+bool IsPropertyType(const FUnrealNetFieldSpec& Field, const FUnrealNetClassSpec& Spec)
+{
+    const FString& Type = Field.Kind;
+    if (Type == TEXT("int32") || Type == TEXT("bool") || Type == TEXT("float"))
+        return true;
+    return Field.bLive &&
+           (Type == TEXT("TObjectPtr<AActor>") || Type == TEXT("TObjectPtr<UObject>") || Type == TEXT("FString") ||
+            Type == TEXT("FVector") || Type == TEXT("TArray<int32>") ||
+            Spec.Enums.ContainsByPredicate([&Type](const auto& Enum) { return Enum.Name == Type; }) ||
+            Spec.Structs.ContainsByPredicate([&Type](const auto& Struct) { return Struct.Name == Type; }));
 }
 
 bool IsFrameType(const FString& Type, const FUnrealNetClassSpec& Spec)
@@ -181,9 +226,9 @@ bool ReadLayouts(const FString& Path, FLayoutMap& Layouts, FString& Error)
         }
         Names.Add(FName(*Spec.NativeName));
         Spec.Schema = FCString::Strtoui64(*Hash, nullptr, 16);
-        if (!ReadEnums(*Item, Spec))
+        if (!ReadEnums(*Item, Spec) || !ReadStructs(*Item, Spec))
         {
-            Error = TEXT("Invalid C# enum list on ") + Spec.ManagedName;
+            Error = TEXT("Invalid C# enum or struct list on ") + Spec.ManagedName;
             return false;
         }
         TSet<FName> FieldNames;
@@ -195,8 +240,7 @@ bool ReadLayouts(const FString& Path, FLayoutMap& Layouts, FString& Error)
             if (!Field.IsValid() || !Field->TryGetStringField(TEXT("name"), Name) || Name.Len() >= NAME_SIZE ||
                 !Field->TryGetStringField(TEXT("kind"), Member.Kind) ||
                 !Field->TryGetStringField(TEXT("defaultValue"), Member.DefaultValue) ||
-                !Field->TryGetBoolField(TEXT("live"), Member.bLive) ||
-                (Member.Kind != TEXT("int32") && Member.Kind != TEXT("bool") && Member.Kind != TEXT("float")))
+                !Field->TryGetBoolField(TEXT("live"), Member.bLive) || !IsPropertyType(Member, Spec))
             {
                 Error = TEXT("Unsupported field on ") + Spec.ManagedName;
                 return false;
@@ -238,6 +282,14 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
             if (!Next.Enums.Contains(Enum))
             {
                 Error = TEXT("Cannot change a published C# enum. Introduce a new name: ") + Enum.Name;
+                return false;
+            }
+        }
+        for (const auto& Struct : Pair.Value.Structs)
+        {
+            if (!Next.Structs.Contains(Struct))
+            {
+                Error = TEXT("Cannot change a published C# struct. Introduce a new name: ") + Struct.Name;
                 return false;
             }
         }
@@ -310,6 +362,12 @@ bool LoadParents(const FLayoutMap& Proposed, FString& Error)
     return true;
 }
 
+bool EnsureTypes(const FUnrealNetClassSpec& Spec, bool bPersistent, FUnrealNetAssetWrites& Writes, FString& Error)
+{
+    return UnrealNetEnums::Ensure(Spec, bPersistent, Writes, Error) &&
+           UnrealNetStructs::Ensure(Spec, bPersistent, Writes, Error);
+}
+
 bool ApplyLayouts(const FLayoutMap& Proposed, TSet<FString>& Created, FUnrealNetAssetWrites& Writes, FString& Error)
 {
     for (const auto& Pair : Proposed)
@@ -317,7 +375,7 @@ bool ApplyLayouts(const FLayoutMap& Proposed, TSet<FString>& Created, FUnrealNet
         const FUnrealNetClassSpec* Previous = ActiveLayouts.Find(Pair.Key);
         if (Previous && Previous->Schema == Pair.Value.Schema)
         {
-            if (DynamicClasses.Contains(Pair.Key) && !UnrealNetEnums::Ensure(Pair.Value, false, Writes, Error))
+            if (DynamicClasses.Contains(Pair.Key) && !EnsureTypes(Pair.Value, false, Writes, Error))
                 return false;
             continue;
         }
@@ -331,7 +389,7 @@ bool ApplyLayouts(const FLayoutMap& Proposed, TSet<FString>& Created, FUnrealNet
         const bool bPersistent = Asset && Asset->GetOutermost() != GetTransientPackage();
         if (bPersistent && !Writes.Prepare(Asset, Pair.Value, Error))
             return false;
-        if (!UnrealNetEnums::Ensure(Pair.Value, bPersistent, Writes, Error) || !Dynamic->Update(Pair.Value, Error) ||
+        if (!EnsureTypes(Pair.Value, bPersistent, Writes, Error) || !Dynamic->Update(Pair.Value, Error) ||
             (bPersistent && !Writes.Save(Asset, &Pair.Value, Error)))
             return false;
     }
@@ -398,6 +456,7 @@ void FUnrealNetReflection::Shutdown()
     FOrbitBridge::EditorActorResolver().Unbind();
     DynamicClasses.Empty();
     UnrealNetEnums::Reset();
+    UnrealNetStructs::Reset();
     ActiveLayouts.Empty();
     NativeLayouts.Empty();
 }
@@ -483,7 +542,7 @@ bool FUnrealNetReflection::Persist(const FString& ActorName, FString& Error)
                 Error = TEXT("A generated C# description already exists for ") + ParentPath;
                 return false;
             }
-            if (!UnrealNetEnums::Ensure(Spec, true, Writes, Error))
+            if (!EnsureTypes(Spec, true, Writes, Error))
                 return false;
             UBlueprint* Asset = UnrealNetAssets::Create(ParentPath, AOrbitBlueprintActor::StaticClass(), Error);
             if (!Asset)

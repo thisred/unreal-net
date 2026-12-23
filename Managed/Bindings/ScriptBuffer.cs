@@ -11,7 +11,8 @@ internal enum ScriptValueKind
     Int32 = 6,
     Single = 7,
     Boolean = 8,
-    Object = 9
+    Object = 9,
+    Struct = 10
 }
 
 internal sealed unsafe partial class ScriptAccess
@@ -86,6 +87,26 @@ public abstract partial class ActorBehavior
     protected void WriteActorReference(string name, AActor? value)
     {
         new ScriptValue(Native, name).WriteActorReference(value);
+    }
+
+    protected UObject? ReadObjectReference(string name)
+    {
+        return new ScriptValue(Native, name).ReadObjectReference();
+    }
+
+    protected void WriteObjectReference(string name, UObject? value)
+    {
+        new ScriptValue(Native, name).WriteObjectReference(value);
+    }
+
+    protected ScriptStructReader ReadScriptStruct(string name)
+    {
+        return new ScriptStructReader(new ScriptValue(Native, name).ReadStruct());
+    }
+
+    protected void WriteScriptStruct(string name, ScriptStructWriter writer)
+    {
+        new ScriptValue(Native, name).WriteStruct(writer.Bytes);
     }
 
     protected byte ReadEnumByte(string name)
