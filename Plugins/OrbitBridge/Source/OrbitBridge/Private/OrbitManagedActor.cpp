@@ -2,6 +2,7 @@
 
 #include "Components/SceneComponent.h"
 #include "OrbitActors.h"
+#include "OrbitCallFrame.h"
 #include "OrbitScriptComponent.h"
 #include "UObject/UnrealType.h"
 
@@ -27,6 +28,12 @@ int32 AOrbitManagedActor::CallScriptFunction(int32 Index, int32 Value)
 int32 AOrbitManagedActor::CallScriptFrame(int32 Index, FOrbitCallFrame& Frame)
 {
     return IsValid(ScriptBridge) ? ScriptBridge->CallScriptFrame(Index, Frame) : -1;
+}
+
+void AOrbitManagedActor::PreserveScriptFailure(int32 Error)
+{
+    if (IsValid(ScriptBridge) && ScriptBridge->ActiveFrame)
+        ScriptBridge->ActiveFrame->PreserveFailure(Error);
 }
 
 int32 AOrbitManagedActor::ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const
@@ -104,6 +111,8 @@ int32 CDECL OrbitNative::CallParentDamage(uint64 ActorKey, uint32 ScriptId, floa
 
 bool FOrbitBlueprintFunction::Matches(const UFunction* Function) const
 {
+    if (!Result.IsNone())
+        return MatchesFrame(Function);
     const int32 Count = int32(!Argument.IsNone()) + int32(bReturnsInt);
     if (!Function || Function->GetFName() != Name || Function->NumParms != Count ||
         Function->ParmsSize != Count * sizeof(int32) || !Function->HasAnyFunctionFlags(FUNC_BlueprintCallable))
@@ -179,7 +188,8 @@ int32 AOrbitBlueprintActor::DispatchManagedFunction(FName Method, int32 Argument
         return -1;
     // A saved graph names a method. Alphabetical C# slot numbers can change when another method is added.
     const int32 Slot = Defaults->ManagedFunctionSlots.IndexOfByPredicate(
-        [Method](const FOrbitBlueprintFunction& Entry) { return Entry.Name == Method && Entry.bDispatch; });
+        [Method](const FOrbitBlueprintFunction& Entry)
+        { return Entry.Name == Method && Entry.bDispatch && Entry.Result.IsNone(); });
     return Slot == INDEX_NONE ? -1 : CallScriptFunction(Slot, Argument);
 }
 
@@ -191,7 +201,7 @@ int32 AOrbitBlueprintActor::InvokeScriptEvent(int32 Slot, int32 Argument, int32&
         return -2;
     const auto& Entry = Defaults->ManagedFunctionSlots[Slot];
     UFunction* Target = FindFunction(Entry.Name);
-    if (!Entry.bEvent || !Entry.Matches(Target))
+    if (!Entry.bEvent || !Entry.Result.IsNone() || !Entry.Matches(Target))
         return -2;
     // Only the validated scalar ABI reaches this path. Look up the actual override after any reinstancing.
     int32 Parameters[2] = {};

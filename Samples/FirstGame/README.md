@@ -63,7 +63,24 @@ public partial void OnReward(int amount);
 
 在子蓝图中重写 `AdjustReward`，将父调用的结果加 5 再返回。在事件图中添加 `Event On Reward`，将 `Amount` 传给 `Set Activation Count`。从 `Event BeginPlay` 调用 `Grant(7)`，预期返回 19，计数也会变成 19。保存蓝图和地图。
 
-动态函数支持零个参数或一个 `int`，返回 `int` 或 `void`。可以新增函数，现有函数的签名、引脚名称和种类需要保持稳定。方法体可以在播放中热更。更复杂的接口需要原生生成流程，已经保存的动态蓝图需要单独迁移。
+动态函数和两种蓝图事件都支持 0 到 16 个参数。可以混用 `int`、`float`、`bool`、`string`、`FVector`，可以返回其中一种或 `void`。以下方法可以直接加入同一个 Actor。
+
+```csharp
+[UFunction]
+public string Collect(string label, float scale, bool enabled, FVector origin, ref int count, out FVector target)
+{
+    if (enabled)
+    {
+        count += GameEntry.Revision;
+    }
+    target = new FVector(origin.X + scale, origin.Y, origin.Z);
+    return label + "#" + count;
+}
+```
+
+停止 PIE，点「编译 C#」，在子蓝图里调用 `Collect`。将 `Count` 引用输入连接到蓝图整数变量，`Target` 和 `Return Value` 从输出引脚读取。以 `Count = 2`、`Enabled = true`、`Label = 宝箱`、`Scale = 1.5` 和零向量为例，原版会把变量改成 3，返回 `宝箱#3`，目标为 `(1.5, 0, 0)`。
+
+可新增函数，已有函数的种类、参数顺序、引脚名称、方向和类型都要保持稳定。方法体可以在播放中热更。数组、枚举、对象参数和委托需要原生生成流程，已保存的动态蓝图需要单独迁移。
 
 ## 单独验证 Shipping
 

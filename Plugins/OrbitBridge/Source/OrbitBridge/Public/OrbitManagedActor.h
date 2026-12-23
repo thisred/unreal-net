@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "OrbitBlueprintCalls.h"
 #include "OrbitComponentReference.h"
 #include "OrbitManagedActor.generated.h"
 
@@ -21,6 +22,7 @@ class ORBITBRIDGE_API AOrbitManagedActor : public AActor
     void SetScriptType(const TCHAR* ManagedType);
     int32 CallScriptFunction(int32 Index, int32 Value);
     int32 CallScriptFrame(int32 Index, FOrbitCallFrame& Frame);
+    void PreserveScriptFailure(int32 Error);
     int32 ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const;
     virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const;
     virtual int32 WriteScriptValue(int32 Slot, uint32 Bits);
@@ -58,7 +60,14 @@ struct ORBITBRIDGE_API FOrbitBlueprintFunction
     UPROPERTY()
     bool bDispatch = false;
 
+    UPROPERTY()
+    FName Result;
+
+    UPROPERTY()
+    TArray<FOrbitBlueprintParameter> Parameters;
+
     bool Matches(const UFunction* Function) const;
+    bool MatchesFrame(const UFunction* Function) const;
 };
 
 UCLASS(Abstract, Blueprintable, BlueprintType)
@@ -75,14 +84,20 @@ class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
     UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
     int32 DispatchManagedFunction(FName Method, int32 Argument);
 
+    UFUNCTION(BlueprintCallable, Category = "C#",
+              meta = (BlueprintInternalUseOnly = "true", AutoCreateRefTerm = "Inputs"))
+    FOrbitBlueprintPacket DispatchManagedFrame(FName Method, const TArray<FOrbitBlueprintValue>& Inputs);
+
   protected:
     virtual void PostInitializeComponents() override;
     virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override;
+    virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) override;
     virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const override;
     virtual int32 WriteScriptValue(int32 Slot, uint32 Bits) override;
 
   private:
     const AOrbitBlueprintActor* FindScriptDefaults() const;
+    bool TryDispatchFrame(FName Method, const TArray<FOrbitBlueprintValue>& Inputs, FOrbitBlueprintPacket& Packet);
     const FProperty* FindScriptProperty(int32 Slot) const;
 
     UPROPERTY()

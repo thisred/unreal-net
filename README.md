@@ -48,8 +48,8 @@ public partial int StackCount { get; set; }
 | 方法体 | PIE 里点「热更新 C#」 |
 | 新增简单 `[UClass]` Actor，增删或改变它的 `int`、`float`、`bool` 属性 | 停止 PIE，点「编译 C#」。支持只读配置和 `BlueprintReadWrite` 读写属性 |
 | 已经由原生头生成的简单 Actor | 若当前关卡没有放置该原生类实例，可以用「编译 C#」更新，`SpawnActor<T>` 在 PIE 中优先使用动态类 |
-| 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 在简单 Actor 上使用零个参数或一个 `int`，返回 `void` 或 `int`。停止 PIE 后点「编译 C#」 |
-| 多参数、其他参数或返回类型、`ref/out`、委托、重写原生伤害、复杂属性、组件、枚举、类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
+| 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor 上可以使用 0 到 16 个参数，支持 `int`、`float`、`bool`、`string`、`FVector` 和 `ref/out`。停止 PIE 后点「编译 C#」 |
+| 数组、枚举或 Actor 引用参数及返回值、委托、重写原生伤害、复杂属性、组件、类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
 升级插件或移动 SDK 后先关闭编辑器，重新运行一次 `prepare`。之后可以直接双击 `.uproject`。运行 `prepare` 会刷新原生声明和编辑器基线。
 
@@ -112,7 +112,45 @@ public void RecordReward(int amount)
 
 [函数图生成器](Tools/Editor/UnrealNetEditor/Private/UnrealNetFunctionGraphs.cpp) 在父蓝图里生成真正的 K2 函数图。普通方法是可调用的最终函数，两种事件允许子蓝图重写。新增方法会保留已有图的标识，调用时按方法名查找当前 C# 槽位。为保护现有连线，动态更新拒绝删除、重命名或改变函数种类、参数名和签名。需要调整接口时先加一个新名字，迁移子蓝图调用方，保留原入口。方法体仍可在 PIE 中热更。已发布的游戏要新增函数或修改连线需要重新打包。
 
-**自动验证**　运行 [Test-Editor.ps1](Test-Editor.ps1) 会创建隔离工程并检查原生 DLL 和反射头哈希。测试用 `APersistentPickup` 的 `RecordReward` 记录 `amount + 100 * GameEntry.Revision`，并在加入子蓝图重写后再插入 `Acknowledge`，验证函数顺序变化。查看 `out/Editor-*/SaveMap/index.json` 和 `ReopenMap/index.json` 可核对同进程及重开后的调用。运行 `./Test-Editor.ps1 -VerifyShipping` 还会打包该地图，检查父子对象 ID、函数返回值和回调结果，写入 `Shipping.json`。
+#### 传递多个参数和写回变量
+
+在 `AMyPickup` 中加入这个方法。模板已经导入 `Orbit.Bindings`，其中定义了双精度的 `FVector`。
+
+```csharp
+[UFunction]
+public string Collect(string label, float scale, bool enabled, FVector origin, ref int count, out FVector target)
+{
+    if (enabled)
+    {
+        count += GameEntry.Revision;
+    }
+    target = new FVector(origin.X + scale, origin.Y, origin.Z);
+    return label + "#" + count;
+}
+```
+
+停止 PIE 并点「编译 C#」。在子蓝图里添加 `Collect` 节点，把一个整数变量接到菱形的 `Count` 引脚，再把 `Return Value` 接到 `Print String`。令 `Label` 为「宝箱」、`Scale` 为 1.5、`Enabled` 为真、`Origin` 为零向量、初始计数为 2。原版第一次执行会把变量改成 3，输出 `宝箱#3` 和 `(1.5, 0, 0)`。
+
+| C# 声明 | 蓝图用法 |
+|---|---|
+| 普通参数 | 按类型生成输入引脚。`string` 对应 UE 的 String，`float` 对应单精度，`FVector` 对应 Vector |
+| `ref T` | 引用输入，需要连接可写变量。调用结束后直接读这个变量 |
+| `out T` | 独立输出，可以与输入、引用参数交错声明 |
+| 返回值 | 支持同样的五种类型，`void` 没有返回引脚。返回值不占用 16 个参数的名额 |
+
+两种蓝图事件使用同样的签名。带 `ref`、`out` 或返回值时，在子蓝图的「重写」列表中实现函数。纯输入且无返回值时也可以添加事件节点。C# 调用 `BlueprintNativeEvent` 时会先进入子蓝图，子蓝图可以用「调用父函数」执行 C# 的 `_Implementation`。显式 `in` 修饰符和同名重载不受支持。动态属性仍限于 `int`、`float`、`bool`。
+
+[多参数函数图](Tools/Editor/UnrealNetEditor/Private/UnrealNetFrameGraphs.cpp) 会自动打包输入并读取结果。[运行时](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitBlueprintCalls.cpp) 通过名字匹配 K2 属性，再按 C# 声明的原始位置传参。这样即使 UE 将输出引脚排到最后，也能正确写回。已有简单整数函数沿用旧图和描述格式。
+
+#### 自动验证
+
+运行 [Test-Editor.ps1](Test-Editor.ps1) 会创建隔离工程并检查原生 DLL 和反射头哈希。测试在子蓝图重写后再插入 `Acknowledge`，验证函数顺序变化。查看 `out/Editor-*/SaveMap/index.json` 和 `ReopenMap/index.json` 可核对保存地图和重开后的调用。运行 `./Test-Editor.ps1 -VerifyShipping` 还会打包该地图，将同进程 V1 → V2 → V1 的结果写入 `Shipping.json`。
+
+| [拾取示例](Tools/Editor/UnrealNetEditor/Private/UnrealNetPersistenceTest.cpp) | 验证内容 |
+|---|---|
+| `Mix` | PIE 中通过 UE 反射调用十参数 C# 方法，检查中英文和表情、双精度坐标、字符串返回、两个 `ref` 和三个 `out` |
+| `ScaleScore` 和 `OnLabel` | 子蓝图把父函数的结果加 0.5，并把字符串、向量和布尔值传回 C#。子类 `ScoreTimesTwo` 应为 11 → 21 → 11 |
+| `GetOffset`、`Exchange` 和 `Decorate` | C# 调蓝图，校验无参向量返回、交错的引用和输出、仅有引用参数的子蓝图父调用。全部值正确时记录 7 → 14 → 7 |
 
 ### 单独验证 Win64 Shipping
 

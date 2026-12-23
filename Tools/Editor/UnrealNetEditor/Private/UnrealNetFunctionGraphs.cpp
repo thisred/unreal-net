@@ -9,6 +9,7 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "OrbitManagedActor.h"
 #include "UnrealNetClassSpec.h"
+#include "UnrealNetFrameGraphs.h"
 
 namespace UnrealNetFunctions
 {
@@ -24,6 +25,15 @@ bool HasFunction(const FUnrealNetClassSpec& Spec, FName Name)
 FGuid GraphId(const FUnrealNetClassSpec& Owner, const FUnrealNetFunctionSpec& Fn)
 {
     // Scope ownership to the declaration. Schema hashes and dispatch slots change when unrelated members are added.
+    if (!Fn.Result.IsEmpty())
+    {
+        FString Signature = FString::Printf(TEXT("UnrealNet/Function/v2/%s/%s/%s/%s"), *Owner.ManagedName,
+                                            *Fn.Name.ToString().ToLower(), *Fn.Kind, *Fn.Result);
+        for (const FUnrealNetParameterSpec& Param : Fn.Parameters)
+            Signature +=
+                FString::Printf(TEXT("/%s/%s/%s"), *Param.Name.ToString().ToLower(), *Param.Type, *Param.Direction);
+        return FGuid::NewDeterministicGuid(Signature);
+    }
     const FString Identity =
         FString::Printf(TEXT("UnrealNet/Function/v1/%s/%s/%s/%s/%d"), *Owner.ManagedName, *Fn.Name.ToString().ToLower(),
                         *Fn.Kind, *Fn.Argument.ToString().ToLower(), Fn.bReturnsInt ? 1 : 0);
@@ -69,24 +79,8 @@ UK2Node_CallFunction* AddDispatch(UEdGraph* Graph, UK2Node_FunctionEntry* Entry,
     return Call;
 }
 
-bool AddGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const FUnrealNetFunctionSpec& Fn)
+bool AddScalarBody(UEdGraph* Graph, UK2Node_FunctionEntry* Entry, const FUnrealNetFunctionSpec& Fn)
 {
-    UEdGraph* Graph =
-        FBlueprintEditorUtils::CreateNewGraph(Blueprint, Fn.Name, UEdGraph::StaticClass(), K2::StaticClass());
-    if (!Graph)
-        return false;
-    Graph->GraphGuid = GraphId(Owner, Fn);
-    // Register first so rollback can identify even an incomplete graph. AddFunctionGraph would compile immediately.
-    Blueprint->FunctionGraphs.Add(Graph);
-    FBlueprintEditorUtils::CreateFunctionGraph<UClass>(Blueprint, Graph, true, nullptr);
-    TArray<UK2Node_FunctionEntry*> Entries;
-    Graph->GetNodesOfClass(Entries);
-    if (Entries.Num() != 1)
-        return false;
-    UK2Node_FunctionEntry* Entry = Entries[0];
-    Entry->MetaData.Category = FText::FromString(TEXT("C#"));
-    if (Fn.Kind == TEXT("Callable"))
-        Entry->AddExtraFlags(FUNC_Final);
     FEdGraphPinType Integer;
     Integer.PinCategory = K2::PC_Int;
     if (!Fn.Argument.IsNone())
@@ -121,6 +115,31 @@ bool AddGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const FUn
                  !Connect(Call, K2::PN_ReturnValue, Result, K2::PN_ReturnValue))
             return false;
     }
+    return true;
+}
+
+bool AddGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const FUnrealNetFunctionSpec& Fn)
+{
+    UEdGraph* Graph =
+        FBlueprintEditorUtils::CreateNewGraph(Blueprint, Fn.Name, UEdGraph::StaticClass(), K2::StaticClass());
+    if (!Graph)
+        return false;
+    Graph->GraphGuid = GraphId(Owner, Fn);
+    // Register first so rollback can identify even an incomplete graph. AddFunctionGraph would compile immediately.
+    Blueprint->FunctionGraphs.Add(Graph);
+    FBlueprintEditorUtils::CreateFunctionGraph<UClass>(Blueprint, Graph, true, nullptr);
+    TArray<UK2Node_FunctionEntry*> Entries;
+    Graph->GetNodesOfClass(Entries);
+    if (Entries.Num() != 1)
+        return false;
+    UK2Node_FunctionEntry* Entry = Entries[0];
+    Entry->MetaData.Category = FText::FromString(TEXT("C#"));
+    if (Fn.Kind == TEXT("Callable"))
+        Entry->AddExtraFlags(FUNC_Final);
+    const bool bBuilt =
+        Fn.Result.IsEmpty() ? AddScalarBody(Graph, Entry, Fn) : UnrealNetFrames::Build(*Graph, Entry, Fn);
+    if (!bBuilt)
+        return false;
     Graph->bEditable = false;
     Graph->bAllowDeletion = false;
     Graph->bAllowRenaming = false;

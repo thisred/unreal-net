@@ -60,30 +60,29 @@ internal static partial class SurfaceTests
 
     private static void VerifyEditorFunctions()
     {
-        Type[] native = [typeof(AEditorWithDelegate), typeof(AEditorWithFrame), typeof(Game.AMonster)];
-        Type[] scripts = [.. native, typeof(AEditorCalls), typeof(AEditorFields)];
+        Type[] native = [typeof(AEditorWithDelegate), typeof(AEditorWithArray), typeof(AEditorWithEnum),
+            typeof(AEditorWithObject), typeof(Game.AMonster)];
+        Type[] scripts = [.. native, typeof(AEditorCalls), typeof(AEditorFields), typeof(AEditorWithFrame)];
         var editor = new EditorSchema();
         Program.Generate(scripts, editor, report: false);
         string header = Program.Generate(native, report: false);
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header)));
         using var document = JsonDocument.Parse(editor.Serialize(scripts));
         var actors = document.RootElement.GetProperty("actors");
-        if (document.RootElement.GetProperty("staticHash").GetString() != hash || actors.GetArrayLength() != 2 ||
-            actors[0].GetProperty("nativeName").GetString() != nameof(AEditorCalls))
+        if (document.RootElement.GetProperty("staticHash").GetString() != hash || actors.GetArrayLength() != 3 ||
+            actors[0].GetProperty("nativeName").GetString() != nameof(AEditorCalls) ||
+            actors[2].GetProperty("nativeName").GetString() != nameof(AEditorWithFrame))
         {
-            throw new InvalidDataException("Expected framed calls, delegates and overrides to remain native.");
+            throw new InvalidDataException("Expected array, enum and object calls, delegates and overrides to remain native.");
         }
 
-        var methods = actors[0].GetProperty("functions").EnumerateArray().Select(method =>
-            (method.GetProperty("name").GetString(), method.GetProperty("kind").GetString(),
-             method.GetProperty("argument").GetString(), method.GetProperty("returnsInt").GetBoolean()));
-        if (!methods.SequenceEqual([
-            ("Apply", "Callable", "Points", true),
-            ("Notify", "BlueprintImplementableEvent", "Count", false),
-            ("Query", "BlueprintNativeEvent", "", true),
-            ("ResetScore", "Callable", "", false)]))
+        const string scalar = """[{"name":"Apply","kind":"Callable","argument":"Points","returnsInt":true},""" +
+            """{"name":"Notify","kind":"BlueprintImplementableEvent","argument":"Count","returnsInt":false},""" +
+            """{"name":"Query","kind":"BlueprintNativeEvent","argument":"","returnsInt":true},""" +
+            """{"name":"ResetScore","kind":"Callable","argument":"","returnsInt":false}]""";
+        if (actors[0].GetProperty("functions").GetRawText() != scalar)
         {
-            throw new InvalidDataException("Editor function slots or call signatures do not match ScriptBinder.");
+            throw new InvalidDataException("Scalar functions must retain their previous editor manifest bytes.");
         }
 
         string schema = new ScriptSurface(typeof(AEditorFields)).Schema.ToString("X16");
@@ -92,7 +91,45 @@ internal static partial class SurfaceTests
         {
             throw new InvalidDataException("Property-only Actors must retain their previous editor manifest bytes.");
         }
-        Console.WriteLine("PASS  editor function slots, native exclusions and property-only manifest compatibility.");
+        VerifyEditorFrames(actors[2].GetProperty("functions"));
+        Console.WriteLine("PASS  mixed editor function slots, native exclusions and previous manifest compatibility.");
+    }
+
+    private static void VerifyEditorFrames(JsonElement functions)
+    {
+        var methods = functions.EnumerateArray().Select(method =>
+            (method.GetProperty("name").GetString(), method.GetProperty("kind").GetString(),
+                method.TryGetProperty("result", out var result) ? result.GetString() : null));
+        if (!methods.SequenceEqual([
+            ("Add", "Callable", "int32"),
+            ("CanContinue", "Callable", "bool"),
+            ("Current", "BlueprintImplementableEvent", "FVector"),
+            ("Describe", "BlueprintNativeEvent", "FString"),
+            ("Increment", "Callable", null),
+            ("Measure", "Callable", "float"),
+            ("ResetValues", "Callable", "void")]) ||
+            functions[0].GetProperty("parameters").GetArrayLength() != 2 ||
+            functions[1].GetProperty("parameters")[0].GetProperty("direction").GetString() != "ref" ||
+            functions[2].GetProperty("parameters").GetArrayLength() != 0 ||
+            functions[4].GetProperty("argument").GetString() != "Count" ||
+            functions[5].GetProperty("parameters").GetArrayLength() != 16 ||
+            functions[6].GetProperty("parameters")[0].GetProperty("direction").GetString() != "out")
+        {
+            throw new InvalidDataException("Unexpected scalar/frame slot order, result or parameter list.");
+        }
+
+        var parameters = functions[3].GetProperty("parameters").EnumerateArray().Select(parameter =>
+            (parameter.GetProperty("name").GetString(), parameter.GetProperty("type").GetString(),
+                parameter.GetProperty("direction").GetString()));
+        if (!parameters.SequenceEqual([
+            ("Target", "FVector", "in"),
+            ("Weight", "float", "in"),
+            ("Active", "bool", "ref"),
+            ("Message", "FString", "out"),
+            ("Amount", "int32", "in")]))
+        {
+            throw new InvalidDataException("Editor function parameters must match the declared signature in order.");
+        }
     }
 
     private static void VerifyBufferAndDelegateExports()
@@ -229,6 +266,77 @@ public sealed class AEditorWithFrame : AActor
     public int Add(int a, int b)
     {
         return a + b;
+    }
+
+    [UFunction]
+    public bool CanContinue(ref int count)
+    {
+        return count > 0;
+    }
+
+    [GeneratedBinding, UFunction(BlueprintImplementableEvent = true)]
+    public FVector Current()
+    {
+        return default;
+    }
+
+    [GeneratedBinding, UFunction(BlueprintNativeEvent = true)]
+    public string Describe(FVector target, float weight, ref bool active, out string message, int amount)
+    {
+        return Describe_Implementation(target, weight, ref active, out message, amount);
+    }
+
+    private string Describe_Implementation(FVector target, float weight, ref bool active, out string message, int amount)
+    {
+        message = "";
+        return message;
+    }
+
+    [UFunction]
+    public int Increment(int count)
+    {
+        return count + 1;
+    }
+
+    [UFunction]
+    public float Measure(float a, int b, int c, int d, int e, int f, int g, int h,
+        int i, int j, int k, int l, int m, int n, int o, int p)
+    {
+        return a;
+    }
+
+    [UFunction]
+    public void ResetValues(out float total)
+    {
+        total = 0;
+    }
+}
+
+[UClass]
+public sealed class AEditorWithArray : AActor
+{
+    [UFunction]
+    public int[] ReadItems()
+    {
+        return [];
+    }
+}
+
+[UClass]
+public sealed class AEditorWithEnum : AActor
+{
+    [UFunction]
+    public void UpdateMode(ref EProbeMode mode)
+    {
+    }
+}
+
+[UClass]
+public sealed class AEditorWithObject : AActor
+{
+    [UFunction]
+    public void AttachTarget(AActor? target)
+    {
     }
 }
 

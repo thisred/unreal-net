@@ -49,6 +49,11 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
             $calls[1] -notlike 'UFunction V2 Grant=14/19 LastReward=219.*' -or $calls[2] -ne $calls[0]) {
             throw 'Expected the complete Blueprint and C# event round trip across V1, V2 and V1.'
         }
+        $typed = @($messages -match '^Typed V[12] ')
+        if ($typed.Count -ne 3 -or $typed[0] -ne 'Typed V1 ScoreTimesTwo=10/11 Label=1009 Exchange=7/7.' -or
+            $typed[1] -ne 'Typed V2 ScoreTimesTwo=20/21 Label=2009 Exchange=14/14.' -or $typed[2] -ne $typed[0]) {
+            throw 'Missing typed Blueprint calls, event overrides or ref/out results.'
+        }
     }
     $messages | Write-Host
 }
@@ -105,7 +110,7 @@ if ($VerifyShipping) {
     $body = @'
 Granted = Grant();
         var csv = Path.Combine(Path.GetDirectoryName(typeof(ActorWorld).Assembly.Location)!, "..", "Persistence.csv");
-        File.AppendAllText(csv, $"{Environment.ProcessId},{GameEntry.Revision},{Id},{GetClassPath()},{ActivationCount},{StackCount},{Granted},{LastReward}\n");
+        File.AppendAllText(csv, $"{Environment.ProcessId},{GameEntry.Revision},{Id},{GetClassPath()},{ActivationCount},{StackCount},{Granted},{LastReward},{ScoreTimesTwo},{LabelObserved},{ExchangeResult}\n");
 '@
     [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('Granted = Grant();',$body))
     & $cli build $game -Engine $Engine
@@ -113,7 +118,7 @@ Granted = Grant();
     $trace = "$game/out/Package/Windows/PlayLab/Binaries/Win64/Persistence.csv"
     $report = Get-Content -LiteralPath "$game/out/Verify.json" -Raw | ConvertFrom-Json
     $processId = $report.Steps[0].ProcessId
-    $rows = @(Import-Csv -LiteralPath $trace -Header Process,Version,Actor,Class,Activations,Stack,Granted,Recorded |
+    $rows = @(Import-Csv -LiteralPath $trace -Header Process,Version,Actor,Class,Activations,Stack,Granted,Recorded,ScoreTimesTwo,Label,Exchange |
         Where-Object Process -EQ $processId)
     $expected = @{
         '/Game/UnrealNet/Generated/CS_PersistentPickup.CS_PersistentPickup_C' = '12,13,14'
@@ -127,8 +132,12 @@ Granted = Grant();
         $child = $path.StartsWith('/Game/UnrealNet/BP_')
         $grants = if ($child) { '12,19,12' } else { '7,14,7' }
         $recordings = if ($child) { '112,219,112' } else { '0,0,0' }
+        $scores = if ($child) { '11,21,11' } else { '10,20,10' }
+        $labels = if ($child) { '1009,2009,1009' } else { '0,0,0' }
         if ($events.Count -ne 3 -or @($events.Actor | Sort-Object -Unique).Count -ne 1 -or
             ($events.Granted -join ',') -ne $grants -or ($events.Recorded -join ',') -ne $recordings -or
+            ($events.ScoreTimesTwo -join ',') -ne $scores -or ($events.Label -join ',') -ne $labels -or
+            ($events.Exchange -join ',') -ne '7,14,7' -or
             ($events.Version -join ',') -ne '1,2,1' -or ($events.Stack -join ',') -ne '12,12,12' -or
             ($events.Activations -join ',') -ne $expected[$path]) {
             throw "Unexpected packaged behavior for $path. Inspect $trace."

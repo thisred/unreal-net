@@ -21,7 +21,9 @@ $files = [ordered]@{
         'Private/UnrealNetDynamicClass.h','Private/UnrealNetDynamicClass.cpp','Private/UnrealNetDynamicTest.cpp',
         'Private/UnrealNetReflection.h','Private/UnrealNetReflection.cpp','Private/UnrealNetPersistenceTest.cpp',
         'Private/UnrealNetFunctionGraphs.h','Private/UnrealNetFunctionGraphs.cpp',
-        'Private/UnrealNetFunctionTest.h','Private/UnrealNetFunctionTest.cpp'
+        'Private/UnrealNetFrameGraphs.h','Private/UnrealNetFrameGraphs.cpp',
+        'Private/UnrealNetFunctionTest.h','Private/UnrealNetFunctionTest.cpp',
+        'Private/UnrealNetFrameTest.h','Private/UnrealNetFrameTest.cpp'
     )
     'Tools/UhtExport' = @('UhtExport.csproj','OrbitExport.cs')
     'Tools/BehaviorGenerator' = @('Orbit.BehaviorGenerator.csproj','BehaviorGenerator.cs','BehaviorGenerator.Calls.cs')
@@ -48,10 +50,10 @@ $files = [ordered]@{
     $runtime = @('OrbitBridge.Build.cs')
     "$runtime/Private" = @(
         'OrbitActors.cpp','OrbitActors.h','OrbitBridge.cpp','OrbitClick.h','OrbitHost.cpp','OrbitHost.h',
-        'OrbitManagedActor.cpp','OrbitScriptComponent.cpp','OrbitWorldArrays.h'
+        'OrbitManagedActor.cpp','OrbitScriptComponent.cpp','OrbitWorldArrays.h','OrbitBlueprintCalls.cpp'
     )
     "$runtime/Public" = @(
-        'OrbitBridge.h','OrbitCallFrame.h','OrbitComponentReference.h','OrbitManagedActor.h',
+        'OrbitBridge.h','OrbitCallFrame.h','OrbitComponentReference.h','OrbitManagedActor.h','OrbitBlueprintCalls.h',
         'OrbitScriptBuffer.h','OrbitScriptComponent.h','OrbitWorldSubsystem.h'
     )
     $sample = @(

@@ -9,12 +9,23 @@ struct FUnrealNetFieldSpec
     bool bLive = false;
 };
 
+struct FUnrealNetParameterSpec
+{
+    FName Name;
+    FString Type;
+    FString Direction;
+
+    bool operator==(const FUnrealNetParameterSpec&) const = default;
+};
+
 struct FUnrealNetFunctionSpec
 {
     FName Name;
     FString Kind;
     FName Argument;
     bool bReturnsInt = false;
+    FString Result = {};
+    TArray<FUnrealNetParameterSpec> Parameters = {};
 };
 
 struct FUnrealNetClassSpec

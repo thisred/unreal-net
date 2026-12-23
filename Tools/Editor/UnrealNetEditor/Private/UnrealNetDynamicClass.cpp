@@ -218,6 +218,14 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
         Entry.bReturnsInt = Method.bReturnsInt;
         Entry.bEvent = Method.Kind != TEXT("Callable");
         Entry.bDispatch = Method.Kind != TEXT("BlueprintImplementableEvent");
+        Entry.Result = FName(*Method.Result);
+        for (const auto& Param : Method.Parameters)
+        {
+            auto& Pin = Entry.Parameters.AddDefaulted_GetRef();
+            Pin.Name = Param.Name;
+            Pin.Type = FName(*Param.Type);
+            Pin.Direction = FName(*Param.Direction);
+        }
         if (!Entry.Matches(Class->FindFunctionByName(Entry.Name, EIncludeSuperFlag::ExcludeSuper)))
         {
             Error = TEXT("Compiled Blueprint did not emit the expected C# signature for ") + Entry.Name.ToString();

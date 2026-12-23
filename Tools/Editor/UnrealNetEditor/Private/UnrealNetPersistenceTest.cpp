@@ -1,6 +1,7 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "UnrealNetActions.h"
+#include "UnrealNetFrameTest.h"
 #include "UnrealNetFunctionTest.h"
 #include "UnrealNetReflection.h"
 
@@ -171,6 +172,90 @@ class FCheckPersistence final : public IAutomationLatentCommand
     [UProperty(0, BlueprintReadWrite = true)]
     public partial int LastReward { get; set; }
 
+    [UProperty(0, BlueprintReadWrite = true)]
+    public partial int ScoreTimesTwo { get; set; }
+
+    [UProperty(0, BlueprintReadWrite = true)]
+    public partial int LabelObserved { get; set; }
+
+    [UProperty(0, BlueprintReadWrite = true)]
+    public partial int ExchangeResult { get; set; }
+
+    [UFunction]
+    public string Mix(int points, float scale, bool enabled, string label, FVector position,
+        ref int counter, ref string caption, out float ratio, out bool accepted, out FVector destination)
+    {
+        counter += points * GameEntry.Revision;
+        caption += "|" + label;
+        ratio = scale * GameEntry.Revision;
+        accepted = enabled;
+        destination = new FVector(position.X + 1, position.Y + 2, position.Z + 3);
+        return label + "#" + counter;
+    }
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial float ScaleScore(float amount, bool doubled);
+
+    private float ScaleScore_Implementation(float amount, bool doubled)
+    {
+        return amount * (doubled ? 2 : 1) * GameEntry.Revision;
+    }
+
+    [UFunction(BlueprintImplementableEvent = true)]
+    public partial void OnLabel(string text, FVector location, bool enabled);
+
+    [UFunction]
+    public void CaptureLabel(string text, FVector location, bool enabled)
+    {
+        LabelObserved = text == "拾取✓" && location == new FVector(11, 22, 33) && enabled
+            ? GameEntry.Revision * 1000 + 9 : -1;
+    }
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial FVector GetOffset();
+
+    private FVector GetOffset_Implementation()
+    {
+        return new FVector(16777217.125, -2.25, GameEntry.Revision);
+    }
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial bool Exchange(string label, out int count, ref float amount, ref bool active,
+        out string message, ref FVector position);
+
+    private bool Exchange_Implementation(string label, out int count, ref float amount, ref bool active,
+        out string message, ref FVector position)
+    {
+        count = 7 * GameEntry.Revision;
+        amount += 1.25f * GameEntry.Revision;
+        active = !active;
+        message = label + "|" + count;
+        position = new FVector(position.X + 0.5, position.Y, position.Z + 1);
+        return true;
+    }
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial void Decorate(ref int value, ref string caption);
+
+    private void Decorate_Implementation(ref int value, ref string caption)
+    {
+        value += GameEntry.Revision;
+        caption += "!";
+    }
+
+    private int CheckExchange()
+    {
+        float amount = -0.5f;
+        bool active = false;
+        FVector position = GetOffset();
+        bool success = Exchange("拾取✓", out int count, ref amount, ref active, out string message, ref position);
+        int value = count;
+        Decorate(ref value, ref message);
+        return success && count == 7 * GameEntry.Revision && amount == -0.5f + 1.25f * GameEntry.Revision &&
+            active && value == count + GameEntry.Revision && message == "拾取✓|" + count + "!" &&
+            position == new FVector(16777217.625, -2.25, GameEntry.Revision + 1) ? count : -1;
+    }
+
     [UFunction(BlueprintNativeEvent = true)]
     public partial int AdjustReward(int points);
 
@@ -199,6 +284,9 @@ class FCheckPersistence final : public IAutomationLatentCommand
     private void ActivatePickup()
     {
         ActivationCount++;
+        ScoreTimesTwo = (int)(2 * ScaleScore(2.5f, true));
+        OnLabel("拾取✓", new FVector(11, 22, 33), true);
+        ExchangeResult = CheckExchange();
         Granted = Grant();
     }
 
@@ -217,7 +305,8 @@ class FCheckPersistence final : public IAutomationLatentCommand
     {
         FPickupPair Pair;
         FString Error;
-        if (!Pair.ResolveTypes() || !UnrealNetFunctionTest::AddOverrides(Pair.Parent, Pair.Child, Error))
+        if (!Pair.ResolveTypes() || !UnrealNetFunctionTest::AddOverrides(Pair.Parent, Pair.Child, Error) ||
+            !UnrealNetFrameTest::AddOverrides(Pair.Parent, Pair.Child, Error))
             return Fail(TEXT("Could not add Blueprint overrides: ") + Error);
         FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Pair.Child);
         FKismetEditorUtilities::CompileBlueprint(Pair.Child, EBlueprintCompileOptions::SkipSave);
@@ -225,7 +314,7 @@ class FCheckPersistence final : public IAutomationLatentCommand
             return Fail(TEXT("Failed to compile child overrides."));
         // The new method sorts before every existing slot. Parent calls in the child must keep their targets.
         FString Code;
-        const TCHAR* Before = TEXT("    [UFunction(BlueprintNativeEvent = true)]");
+        const TCHAR* Before = TEXT("    private void ActivatePickup()");
         const FString Insert = FString(TEXT("    [UFunction]\n    public void Acknowledge()\n    {\n")) +
                                TEXT("        LastReward = 0;\n    }\n\n") + Before;
         if (!FFileHelper::LoadFileToString(Code, *Source) ||
@@ -320,8 +409,22 @@ class FCheckPersistence final : public IAutomationLatentCommand
             return Fail(FString::Printf(TEXT("C# event round trip failed. Granted=%d/%d LastReward=%d"), BaseGrant,
                                         ChildGrant, Recorded));
         FString Error;
-        if (!UnrealNetFunctionTest::Verify(Pair.BaseActor, Pair.DerivedActor, Revision, Error))
+        if (!UnrealNetFunctionTest::Verify(Pair.BaseActor, Pair.DerivedActor, Revision, Error) ||
+            !UnrealNetFrameTest::Verify(Pair.BaseActor, Pair.DerivedActor, Revision, Error))
             return Fail(Error);
+        const int32 ParentScore = ReadInt(Pair.BaseActor, TEXT("ScoreTimesTwo"));
+        const int32 ChildScore = ReadInt(Pair.DerivedActor, TEXT("ScoreTimesTwo"));
+        const int32 Label = ReadInt(Pair.DerivedActor, TEXT("LabelObserved"));
+        const int32 ParentExchange = ReadInt(Pair.BaseActor, TEXT("ExchangeResult"));
+        const int32 ChildExchange = ReadInt(Pair.DerivedActor, TEXT("ExchangeResult"));
+        const FString Summary =
+            FString::Printf(TEXT("Typed V%d ScoreTimesTwo=%d/%d Label=%d Exchange=%d/%d."), Revision, ParentScore,
+                            ChildScore, Label, ParentExchange, ChildExchange);
+        if (ParentScore != 10 * Revision || ChildScore != ParentScore + 1 || Label != Revision * 1000 + 9 ||
+            ReadInt(Pair.BaseActor, TEXT("LabelObserved")) != 0 || ParentExchange != 7 * Revision ||
+            ChildExchange != ParentExchange)
+            return Fail(Summary);
+        Test.AddInfo(Summary);
         Test.AddInfo(FString::Printf(TEXT("UFunction V%d Grant=%d/%d LastReward=%d. Event and parent call passed."),
                                      Revision, BaseGrant, ChildGrant, Recorded));
         if (Stage == EStage::BeginPlay)

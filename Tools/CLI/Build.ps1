@@ -18,14 +18,23 @@ function Install-UnrealNetRuntime {
     Copy-Item -LiteralPath "$install/LICENSE.txt","$install/ThirdPartyNotices.txt" -Destination "$bin/DotNet" -Force
 }
 
-function Assert-UnrealNetSlots([string] $Kind, $Saved, $Expected, [string[]] $Keys) {
+function Assert-UnrealNetSlots([string] $Kind, $Saved, $Expected) {
     if ($Saved -isnot [array] -or $Expected -isnot [array] -or $Saved.Count -ne $Expected.Count) {
         throw "$Kind slot count or format has changed."
     }
-    # Property and function positions are binding slots. JSON object key order is irrelevant.
+    # Compare the exporter's keys, preserving property, function and parameter order.
     for ($i = 0; $i -lt $Expected.Count; $i++) {
-        foreach ($key in $Keys) {
-            if (![object]::Equals($Saved[$i].$key, $Expected[$i].$key)) {
+        $actual = $Saved[$i]
+        $expectedSlot = $Expected[$i]
+        if ($actual -isnot [pscustomobject] -or $expectedSlot -isnot [pscustomobject] -or
+            @($actual.PSObject.Properties).Count -ne @($expectedSlot.PSObject.Properties).Count) {
+            throw "$Kind slot $i has a different format."
+        }
+        foreach ($member in $expectedSlot.PSObject.Properties) {
+            $key = $member.Name
+            if ($key -ceq 'parameters') {
+                Assert-UnrealNetSlots "$Kind slot $i parameter" $actual.$key $member.Value
+            } elseif (![object]::Equals($actual.$key, $member.Value)) {
                 throw "$Kind slot $i differs in $key."
             }
         }
@@ -59,12 +68,12 @@ function Assert-UnrealNetBlueprints {
                 $actor.schema -isnot [string] -or $actor.schema -notmatch '\A[0-9a-f]{16}\z' -or $actor.schema -ne $expected.schema) {
                 throw 'The saved Actor type or schema has changed.'
             }
-            Assert-UnrealNetSlots Property $actor.fields $expected.fields 'name','kind','defaultValue','live'
+            Assert-UnrealNetSlots Property $actor.fields $expected.fields
             $savedFunctions = @()
             $expectedFunctions = @()
             if ($actor.PSObject.Properties['functions']) { $savedFunctions = $actor.functions }
             if ($expected.PSObject.Properties['functions']) { $expectedFunctions = $expected.functions }
-            Assert-UnrealNetSlots Function $savedFunctions $expectedFunctions 'name','kind','argument','returnsInt'
+            Assert-UnrealNetSlots Function $savedFunctions $expectedFunctions
         } catch {
             throw "Cannot cook $base. $($_.Exception.Message) Compile C# in the editor, save the generated Blueprint again, then rebuild."
         }
