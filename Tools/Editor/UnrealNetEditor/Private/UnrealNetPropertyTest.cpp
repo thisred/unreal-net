@@ -11,6 +11,7 @@
 #include "K2Node_Event.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "StructUtils/UserDefinedStruct.h"
+#include "UnrealNetInventoryTest.h"
 #include "UnrealNetStructArrayTest.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
@@ -208,7 +209,9 @@ public struct FItemStack
 
     private void ActivatePickup())CS");
     return Source.ReplaceInline(TEXT("[UClass]"), Declaration, ESearchCase::CaseSensitive) == 1 &&
-           Source.ReplaceInline(TEXT("    private void ActivatePickup()"), Properties, ESearchCase::CaseSensitive) == 1;
+           Source.ReplaceInline(TEXT("    private void ActivatePickup()"), Properties, ESearchCase::CaseSensitive) ==
+               1 &&
+           UnrealNetInventoryTest::ExtendSource(Source);
 }
 
 namespace
@@ -238,8 +241,56 @@ bool Editable(const FProperty* Property)
                                           CPF_Transient);
 }
 
+struct FCollections
+{
+    const FMapProperty* Counts;
+    const FSetProperty* Flags;
+
+    bool Valid() const
+    {
+        return Editable(Counts) && Editable(Flags) && Counts->KeyProp->IsA<FIntProperty>() &&
+               Counts->ValueProp->IsA<FIntProperty>() && Flags->ElementProp->IsA<FIntProperty>();
+    }
+
+    template <typename T>
+    void Set(T* Container, int32 N) const
+    {
+        FScriptMapHelper Map(Counts, Counts->ContainerPtrToValuePtr<void>(Container));
+        FScriptSetHelper SetValues(Flags, Flags->ContainerPtrToValuePtr<void>(Container));
+        Map.EmptyValues();
+        SetValues.EmptyElements();
+        const int32 Key = -7, Other = 42, Negative = -N, Max = MAX_int32;
+        Map.AddPair(&Key, &N);
+        Map.AddPair(&Other, &Negative);
+        SetValues.AddElement(&N);
+        SetValues.AddElement(&Key);
+        SetValues.AddElement(&Max);
+    }
+
+    template <typename T>
+    bool Matches(T* Container, int32 N) const
+    {
+        FScriptMapHelper Map(Counts, Counts->ContainerPtrToValuePtr<void>(Container));
+        FScriptSetHelper SetValues(Flags, Flags->ContainerPtrToValuePtr<void>(Container));
+        const int32 Key = -7, Other = 42, Max = MAX_int32;
+        const auto* A = Map.FindValueFromHash(&Key);
+        const auto* B = Map.FindValueFromHash(&Other);
+        const auto* Value = CastFieldChecked<FIntProperty>(Counts->ValueProp);
+        return Map.Num() == 2 && A && B && Value->GetPropertyValue(A) == N && Value->GetPropertyValue(B) == -N &&
+               SetValues.Num() == 3 && SetValues.FindElementIndex(&N) != INDEX_NONE &&
+               SetValues.FindElementIndex(&Key) != INDEX_NONE && SetValues.FindElementIndex(&Max) != INDEX_NONE;
+    }
+};
+
 struct FProperties
 {
+    const FStructProperty* Inventory;
+    const FStructProperty* Current;
+    const FByteProperty* TierField;
+    const FObjectProperty* Asset;
+    const FObjectProperty* Source;
+    FCollections Nested;
+    FCollections Independent;
     const FStructProperty* Reward;
     const FArrayProperty* Backpack;
     const FStrProperty* PickupLabel;
@@ -290,6 +341,30 @@ struct FProperties
         PickupSource = FindFProperty<FObjectProperty>(Parent, TEXT("PickupSource"));
         PickupAsset = FindFProperty<FObjectProperty>(Parent, TEXT("PickupAsset"));
         PickupTier = FindFProperty<FByteProperty>(Parent, TEXT("PickupTier"));
+        Inventory = FindFProperty<FStructProperty>(Parent, TEXT("StoredInventory"));
+        if (!Editable(Inventory) || !Inventory->Struct || !Inventory->Struct->IsA<UUserDefinedStruct>() ||
+            Inventory->Struct->GetPathName() !=
+                TEXT("/Game/UnrealNet/Generated/Structs/UE_FInventoryState.UE_FInventoryState"))
+        {
+            Error = TEXT("Expected a saved UE_FInventoryState property.");
+            return false;
+        }
+        const UScriptStruct* State = Inventory->Struct;
+        Current = Member<FStructProperty>(State, TEXT("Current"));
+        TierField = Member<FByteProperty>(State, TEXT("Tier"));
+        Source = Member<FObjectProperty>(State, TEXT("Source"));
+        Asset = Member<FObjectProperty>(State, TEXT("Asset"));
+        Nested = {Member<FMapProperty>(State, TEXT("Counts")), Member<FSetProperty>(State, TEXT("Flags"))};
+        Independent = {FindFProperty<FMapProperty>(Parent, TEXT("ItemCounts")),
+                       FindFProperty<FSetProperty>(Parent, TEXT("ItemFlags"))};
+        if (!Editable(Current) || Current->Struct != Struct || !Editable(TierField) || !PickupTier ||
+            TierField->Enum != PickupTier->Enum || !Editable(Asset) || Asset->PropertyClass != UObject::StaticClass() ||
+            !Editable(Source) || Source->PropertyClass != AActor::StaticClass() || !Nested.Valid() ||
+            !Independent.Valid())
+        {
+            Error = TEXT("Missing or invalid inventory struct, enum, reference, map or set.");
+            return false;
+        }
         Result = FindFProperty<FIntProperty>(Parent, TEXT("PropertyResult"));
         if (!Editable(Reward) || !Editable(Count) || !Editable(Weight) || !Editable(IsRare) || !Editable(Label) ||
             !Editable(Offset) || !Editable(Ids) || !Editable(PickupLabel) || !Editable(PickupOffset) ||
@@ -334,6 +409,11 @@ struct FProperties
         Bag.Resize(2);
         SetStack(Bag.GetRawPtr(0), Seed);
         SetStack(Bag.GetRawPtr(1), -Seed);
+        uint8* State = Inventory->ContainerPtrToValuePtr<uint8>(Actor);
+        SetStack(Current->ContainerPtrToValuePtr<uint8>(State), 100 + Seed);
+        TierField->SetPropertyValue_InContainer(State, 2);
+        Nested.Set(State, Seed);
+        Independent.Set(Actor, Seed + 10);
         PickupLabel->SetPropertyValue_InContainer(Actor, FString::Printf(TEXT("背包📦%d"), Seed));
         *PickupOffset->ContainerPtrToValuePtr<FVector>(Actor) = FVector(16777217.125, Seed, -2.5);
         *PickupIds->ContainerPtrToValuePtr<TArray<int32>>(Actor) = {-Seed, 0, 42};
@@ -345,6 +425,16 @@ struct FProperties
         const uint8* Stack = Reward->ContainerPtrToValuePtr<uint8>(Actor);
         const bool bLinked = Step == 1 || Step == 3;
         const uint8 Tier = PickupTier->GetPropertyValue_InContainer(Actor);
+        const uint8* State = Inventory->ContainerPtrToValuePtr<uint8>(Actor);
+        if (!MatchesStack(Current->ContainerPtrToValuePtr<uint8>(State), 100 + Expected) ||
+            TierField->GetPropertyValue_InContainer(State) != (bLinked ? 1 : 2) ||
+            Source->GetObjectPropertyValue_InContainer(State) != (bLinked ? Actor : nullptr) ||
+            Asset->GetObjectPropertyValue_InContainer(State) != (bLinked ? Actor->GetLevel() : nullptr) ||
+            !Nested.Matches(State, Expected) || !Independent.Matches(Actor, Expected + 10))
+        {
+            Error = FString::Printf(TEXT("%s lost inventory data at step %d."), *Actor->GetName(), Step);
+            return false;
+        }
         if (!MatchesStack(Stack, Expected))
         {
             Error = FString::Printf(TEXT("%s lost FItemStack data at step %d, expected count %d, got %d."),
@@ -417,17 +507,17 @@ struct FProperties
         return true;
     }
 };
-} // namespace
 
-bool AddStackEvent(UClass* Parent, UBlueprint* Child, FString& Error)
+bool ForwardEvent(UClass* Parent, UBlueprint* Child, FName Name, FName TargetName, int32 Y, const TArray<FName>& Pins,
+                  FString& Error)
 {
-    const FName Name(TEXT("OnStacks"));
     UEdGraph* Graph = FBlueprintEditorUtils::FindEventGraph(Child);
-    UFunction* Capture = Parent->FindFunctionByName(TEXT("CaptureStacks"));
+    UFunction* Capture = Parent->FindFunctionByName(TargetName);
     if (!Graph || !Capture || !K2::FunctionCanBePlacedAsEvent(Parent->FindFunctionByName(Name)) ||
         FBlueprintEditorUtils::FindOverrideForFunction(Child, Parent, Name))
     {
-        Error = TEXT("Expected a new OnStacks event, CaptureStacks and a child event graph.");
+        Error = FString::Printf(TEXT("Expected a new %s event, %s and a child event graph."), *Name.ToString(),
+                                *TargetName.ToString());
         return false;
     }
     Child->Modify();
@@ -436,7 +526,7 @@ bool AddStackEvent(UClass* Parent, UBlueprint* Child, FString& Error)
     UK2Node_Event* Event = Source.CreateNode();
     Event->EventReference.SetExternalMember(Name, Parent);
     Event->bOverrideFunction = true;
-    Event->NodePosY = 2544;
+    Event->NodePosY = Y;
     Source.Finalize();
     FGraphNodeCreator<UK2Node_CallFunction> Target(*Graph);
     UK2Node_CallFunction* Handler = Target.CreateNode();
@@ -444,14 +534,29 @@ bool AddStackEvent(UClass* Parent, UBlueprint* Child, FString& Error)
     Handler->NodePosX = 448;
     Handler->NodePosY = Event->NodePosY;
     Target.Finalize();
-    if (!Connect(Event, K2::PN_Then, Handler, K2::PN_Execute) ||
-        !Connect(Event, TEXT("Sample"), Handler, TEXT("Sample")) ||
-        !Connect(Event, TEXT("Batch"), Handler, TEXT("Batch")))
+    if (!Connect(Event, K2::PN_Then, Handler, K2::PN_Execute))
     {
-        Error = TEXT("Could not forward OnStacks(Sample, Batch) to CaptureStacks.");
+        Error = TEXT("Could not connect the execution pin for ") + Name.ToString();
         return false;
     }
+    for (const FName Pin : Pins)
+    {
+        if (!Connect(Event, Pin, Handler, Pin))
+        {
+            Error = FString::Printf(TEXT("Could not forward %s.%s."), *Name.ToString(), *Pin.ToString());
+            return false;
+        }
+    }
     return true;
+}
+} // namespace
+
+bool AddStackEvent(UClass* Parent, UBlueprint* Child, FString& Error)
+{
+    return ForwardEvent(Parent, Child, TEXT("OnStacks"), TEXT("CaptureStacks"), 2544, {TEXT("Sample"), TEXT("Batch")},
+                        Error) &&
+           ForwardEvent(Parent, Child, TEXT("OnInventory"), TEXT("CaptureInventory"), 2944,
+                        {TEXT("Payload"), TEXT("Totals"), TEXT("Codes")}, Error);
 }
 
 bool SetOverrides(UBlueprint* Child, AActor* BaseActor, AActor* ChildActor, FString& Error)

@@ -73,8 +73,8 @@ bool Build(UBlueprint& Blueprint, UK2Node_FunctionEntry* Entry, const FUnrealNet
         FEdGraphPinType Type;
         if (Param.Direction != TEXT("in") || !UnrealNetFrames::PinType(Param.Type, false, Type))
             return false;
-        // K2 always passes arrays by reference. A multicast event cannot write a value back to the caller.
-        if (Type.IsArray())
+        // A multicast event cannot write a container reference back to the caller.
+        if (Type.IsContainer())
         {
             Type.bIsReference = true;
             Type.bIsConst = true;

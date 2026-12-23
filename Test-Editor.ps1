@@ -72,6 +72,12 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
             $stacks[2] -ne 'Stacks V1 Result=1015/1041 Observed=141.') {
             throw 'FItemStack or FItemStack[] failed a function round trip or Blueprint event.'
         }
+        $inventory = @($messages -match '^Inventory V[12] ')
+        if ($inventory.Count -ne 3 -or $inventory[0] -ne 'Inventory V1 Current=112/138 Observed=1138.' -or
+            $inventory[1] -ne 'Inventory V2 Current=114/140 Observed=2140.' -or
+            $inventory[2] -ne 'Inventory V1 Current=115/141 Observed=1141.') {
+            throw 'The nested inventory, map or set did not survive a round trip.'
+        }
     }
     $messages | Write-Host
 }
@@ -113,6 +119,7 @@ $assets = @("$game/Content/UnrealNet/Generated/CS_PersistentPickup.uasset",
     "$game/Content/UnrealNet/Generated/CS_PersistentPickup.json",
     "$game/Content/UnrealNet/Generated/Enums/UE_ELootTier.uasset",
     "$game/Content/UnrealNet/Generated/Structs/UE_FItemStack.uasset",
+    "$game/Content/UnrealNet/Generated/Structs/UE_FInventoryState.uasset",
     "$game/Content/UnrealNet/BP_PersistentPickup.uasset","$game/Content/UnrealNet/Tests/PersistenceMap.umap")
 $before = (Get-FileHash -LiteralPath $assets).Hash
 Invoke-EditorTest 'ReopenMap' '-UnrealNetPersistence=Reload' $persistent
@@ -132,7 +139,8 @@ Granted = Grant();
         var csv = Path.Combine(Path.GetDirectoryName(typeof(ActorWorld).Assembly.Location)!, "..", "Persistence.csv");
         File.AppendAllText(csv, $"{Environment.ProcessId},{GameEntry.Revision},{Id},{GetClassPath()},{ActivationCount},{StackCount}," +
             $"{Granted},{LastReward},{ScoreTimesTwo},{LabelObserved},{ExchangeResult},{SignalCount},{SignalValue},{ShelfResult}," +
-            $"{PropertyResult},{Reward.Count},{(byte)PickupTier},{Backpack.Length},{StackResult},{StackObserved}\n");
+            $"{PropertyResult},{Reward.Count},{(byte)PickupTier},{Backpack.Length},{StackResult},{StackObserved}," +
+            $"{InventoryResult},{StoredInventory.Current.Count},{InventoryObserved}\n");
 '@
     [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('Granted = Grant();',$body))
     & $cli build $game -Engine $Engine
@@ -142,7 +150,7 @@ Granted = Grant();
     $processId = $report.Steps[0].ProcessId
     $columns = @('Process','Version','Actor','Class','Activations','Stack','Granted','Recorded','ScoreTimesTwo',
         'Label','Exchange','SignalCount','SignalValue','ShelfResult','PropertyResult','RewardCount','PickupTier',
-        'BackpackLength','StackResult','StackObserved')
+        'BackpackLength','StackResult','StackObserved','InventoryResult','InventoryCount','InventoryObserved')
     $rows = @(Import-Csv -LiteralPath $trace -Header $columns |
         Where-Object Process -EQ $processId)
     $expected = @{
@@ -164,6 +172,8 @@ Granted = Grant();
         $rewards = if ($child) { '38,40,41' } else { '12,14,15' }
         $stackResults = if ($child) { '1038,2040,1041' } else { '1012,2014,1015' }
         $stackEvents = if ($child) { '138,240,141' } else { '0,0,0' }
+        $state = if ($child) { '138,140,141' } else { '112,114,115' }
+        $inventoryEvents = if ($child) { '1138,2140,1141' } else { '0,0,0' }
         if ($events.Count -ne 3 -or @($events.Actor | Sort-Object -Unique).Count -ne 1 -or
             ($events.Granted -join ',') -ne $grants -or ($events.Recorded -join ',') -ne $recordings -or
             ($events.ScoreTimesTwo -join ',') -ne $scores -or ($events.Label -join ',') -ne $labels -or
@@ -172,6 +182,8 @@ Granted = Grant();
             ($events.PropertyResult -join ',') -ne $rewards -or ($events.RewardCount -join ',') -ne $rewards -or
             ($events.PickupTier -join ',') -ne '7,42,7' -or ($events.BackpackLength -join ',') -ne '3,2,3' -or
             ($events.StackResult -join ',') -ne $stackResults -or ($events.StackObserved -join ',') -ne $stackEvents -or
+            ($events.InventoryResult -join ',') -ne $state -or ($events.InventoryCount -join ',') -ne $state -or
+            ($events.InventoryObserved -join ',') -ne $inventoryEvents -or
             ($events.Version -join ',') -ne '1,2,1' -or ($events.Stack -join ',') -ne '12,12,12' -or
             ($events.Activations -join ',') -ne $expected[$path]) {
             throw "Unexpected packaged behavior for $path. Inspect $trace."

@@ -262,6 +262,14 @@ internal sealed partial class ScriptSurface
             {
                 return new(p, p.Name, "TArray<int32>", "") { Buffered = true };
             }
+            if (type == typeof(Dictionary<int, int>) || type == typeof(HashSet<int>))
+            {
+                if (new NullabilityInfoContext().Create(p).ReadState == NullabilityState.Nullable)
+                {
+                    throw new InvalidDataException($"Expected a non-null collection on {p.DeclaringType?.Name}.{p.Name}.");
+                }
+                return new(p, p.Name, NativeType(type), "") { Buffered = true };
+            }
             if (type == typeof(AActor))
             {
                 return new(p, p.Name, "TObjectPtr<AActor>", "nullptr") { Buffered = true };

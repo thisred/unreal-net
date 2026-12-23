@@ -146,6 +146,14 @@ internal static class Program
         {
             code.AppendLine("#include \"OrbitScriptTypes.generated.h\"");
         }
+        var ordered = ScriptSurface.OrderedStructures(structs.Values);
+        foreach (var field in ordered.SelectMany(s => s.Fields))
+        {
+            if (field.Enumeration is { } enumeration)
+            {
+                enums.TryAdd(enumeration.Type, enumeration);
+            }
+        }
         foreach (var enumeration in enums.Values.OrderBy(e => e.Type.Name, StringComparer.Ordinal))
         {
             if (!names.Add(enumeration.Type.Name))
@@ -162,7 +170,7 @@ internal static class Program
             }
             code.AppendLine("};");
         }
-        foreach (var structure in structs.Values.OrderBy(s => s.Type.Name, StringComparer.Ordinal))
+        foreach (var structure in ordered)
         {
             if (!names.Add(structure.Type.Name[1..]))
             {
@@ -221,6 +229,8 @@ internal static class Program
                 "float" => " = 0.0f",
                 "bool" => " = false",
                 "FVector" => " = FVector::ZeroVector",
+                "TObjectPtr<UObject>" or "TObjectPtr<AActor>" => " = nullptr",
+                _ when field.Enumeration is { } e => $" = {e.Type.Name}::{e.Entries[0].Name}",
                 _ => ""
             };
             code.AppendLine();

@@ -426,6 +426,16 @@ bool FOrbitCallFrame::Put(int32 Index, const TArray<int32>& Value)
     return Value.Num() <= MaxScriptElements && Store(Index, Value);
 }
 
+bool FOrbitCallFrame::Put(int32 Index, const TMap<int32, int32>& Value)
+{
+    return Value.Num() <= (MaxScriptElements - 4) / 8 && Store(Index, Value);
+}
+
+bool FOrbitCallFrame::Put(int32 Index, const TSet<int32>& Value)
+{
+    return Value.Num() <= (MaxScriptElements - 4) / 4 && Store(Index, Value);
+}
+
 bool FOrbitCallFrame::Put(int32 Index, AActor* Value)
 {
     const uint64 Key = Value ? OrbitNative::FindActorKey(Value) : 0;
@@ -549,11 +559,11 @@ int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count
 {
     if (Error)
         return Error;
-    if (static_cast<uint32>(Index) >= UE_ARRAY_COUNT(Slots) || !ValidBuffer(Data, Count) || Kind < 1 || Kind > 11)
+    if (static_cast<uint32>(Index) >= UE_ARRAY_COUNT(Slots) || !ValidBuffer(Data, Count) || Kind < 1 || Kind > 13)
         return -2;
     FValue& Slot = Slots[Index];
     const bool bEmpty = Slot.IsType<FEmptyVariantState>();
-    if (Kind >= 10)
+    if (Kind == 10 || Kind == 11)
     {
         const bool bArray = Kind == 11;
         auto* Previous = Slot.TryGet<FStructValue>();
@@ -569,7 +579,7 @@ int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count
         Slot.Set<FStructValue>(MoveTemp(Value));
         return 0;
     }
-    if (bEmpty ? !bWrite : Slot.GetIndex() != static_cast<SIZE_T>(Kind))
+    if (bEmpty ? !bWrite : Slot.GetIndex() != static_cast<SIZE_T>(Kind >= 12 ? Kind - 1 : Kind))
         return -2;
 
     auto Buffer = [&]<typename T>() {
@@ -586,6 +596,10 @@ int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count
         return Buffer.operator()<FVector>();
     if (Kind == 3)
         return Buffer.operator()<TArray<int32>>();
+    if (Kind == 12)
+        return Buffer.operator()<TMap<int32, int32>>();
+    if (Kind == 13)
+        return Buffer.operator()<TSet<int32>>();
 
     if (bWrite && Count != 1)
         return -2;

@@ -66,7 +66,7 @@ public int AddItem()
 }
 ```
 
-结构体和数组读出的是副本，修改后要整体赋回。结构体成员支持 `int`、`float`、`bool`、`string`、`FVector`、`int[]`。字符串和数组用非空引用类型声明，结构体写入 `default` 时这两类成员会读回空串和空数组。暂未支持嵌套结构、对象或枚举成员。
+结构体和数组读出的是副本，修改后要整体赋回。基本成员类型包括 `int`、`float`、`bool`、`string`、`FVector`、`int[]`。字符串和数组用非空引用类型声明，结构体写入 `default` 时这两类成员会读回空串和空数组。嵌套和集合用法见下文。
 
 ### 让蓝图交换两组道具
 
@@ -93,6 +93,53 @@ public FItemStack[] SwapItems(FItemStack[] incoming, ref FItemStack equipped, ou
 `FItemStack` 和 `FItemStack[]` 都可以作为普通函数、蓝图原生事件和蓝图实现事件的输入、返回值、`ref` 和 `out`。蓝图里的 `ref` 需要连接可写变量，`out` 是独立输出引脚。数组对应 `TArray<FItemStack>`，清空请赋 `[]`，不要传 `null`。单个结构体或整个结构体数组编码后最多 65,536 字节，包含数组长度和每项的长度。
 
 创建派生蓝图时，将生成的 `Content/UnrealNet/Generated/Structs/UE_FItemStack.uasset` 一起提交。已经持久化的结构体如需改变成员，请使用新的结构体名并迁移数据。
+
+### 背包中的嵌套结构体和集合
+
+在前面的 `FItemStack` 同级声明以下两个类型。把装备实例、品质、来源和数量放在同一份状态里。
+
+```csharp
+[UEnum]
+public enum EItemGrade : byte { Common = 0, Rare = 7, Epic = 42 }
+
+[UStruct]
+public struct FInventoryState
+{
+    public FInventoryState() { }
+
+    [UProperty] public FItemStack Current { get; set; }
+    [UProperty] public EItemGrade Grade { get; set; }
+    [UProperty] public AActor? Source { get; set; }
+    [UProperty] public UObject? Asset { get; set; }
+    [UProperty] public Dictionary<int, int> Counts { get; set; } = [];
+    [UProperty] public HashSet<int> Flags { get; set; } = [];
+}
+```
+
+在 Actor 中声明实时属性，记录一次拾取。停止 PIE 后点「编译 C#」，展开 `Inventory`，给两个实例设置不同的数量。播放时从蓝图调用 `CollectItem`，检查各自的数量和标记。
+
+```csharp
+[UProperty(BlueprintReadWrite = true)]
+public partial FInventoryState Inventory { get; set; }
+
+[UFunction]
+public int CollectItem(int itemId)
+{
+    var state = Inventory;
+    state.Counts.TryGetValue(itemId, out int old);
+    state.Counts[itemId] = old + 1;
+    state.Flags.Add(itemId);
+    state.Grade = EItemGrade.Rare;
+    state.Source = this;
+    state.Asset = GetLevel();
+    Inventory = state;
+    return state.Counts[itemId];
+}
+```
+
+`Dictionary<int, int>` 对应 `TMap<int32, int32>`，`HashSet<int>` 对应 `TSet<int32>`。两者可以单独做实时属性、函数和蓝图事件的输入、返回值、`ref/out`。只支持这两种整数组合。清空集合赋 `[]`，传给多播委托的字典需要用结构体包装。
+
+结构体可以直接包含另一结构体，根算第一层，最多 16 层。支持标记 `[UEnum]` 的字节枚举、`AActor?` 和 `UObject?`，对象代理沿用当前世界的有效性检查。每个独立集合或整个结构体编码后最多 65,536 字节。独立字典最多 8,191 对，独立集合最多 16,383 项。不要依赖迭代顺序。将依赖的结构体和枚举资产一起纳入版本管理。
 
 ## 新增蓝图函数和事件
 

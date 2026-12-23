@@ -242,6 +242,20 @@ int32 AOrbitBlueprintActor::TransferScriptValue(int32 Slot, int32 Kind, void* Da
         return -2;
     if (Field->IsA<FStrProperty>())
         return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<FString>(this), Kind, Data, Count, bWrite);
+    if (const auto* Map = CastField<FMapProperty>(Field))
+    {
+        if (!Map->KeyProp->IsA<FIntProperty>() || !Map->ValueProp->IsA<FIntProperty>())
+            return -2;
+        return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<TMap<int32, int32>>(this), Kind, Data, Count,
+                                            bWrite);
+    }
+    if (const auto* Set = CastField<FSetProperty>(Field))
+    {
+        if (!Set->ElementProp->IsA<FIntProperty>())
+            return -2;
+        return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<TSet<int32>>(this), Kind, Data, Count,
+                                            bWrite);
+    }
     if (const auto* Array = CastField<FArrayProperty>(Field))
     {
         if (const auto* Inner = CastField<FStructProperty>(Array->Inner))

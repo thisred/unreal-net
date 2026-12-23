@@ -54,10 +54,14 @@ public sealed partial class BehaviorGenerator
                 member.GetMethod?.DeclaredAccessibility != Accessibility.Public ||
                 member.SetMethod is not { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false } ||
                 attributes.Length != 1 || attributes[0].ConstructorArguments.Length != 0 ||
-                accessor is not ("Int32" or "Single" or "Boolean" or "String" or "LiveVector" or "IntArray"))
+                accessor == null || accessor.StartsWith("StructArray<", StringComparison.Ordinal))
             {
-                Error(context, member, $"Expected [UProperty] public get/set on {type.Name}.{member.Name} with type int, float, bool, string, FVector or int[].");
+                Error(context, member, $"Expected [UProperty] public get/set on {type.Name}.{member.Name} with a supported UE member type.");
                 return;
+            }
+            if (accessor == "EnumByte")
+            {
+                accessor = $"Enum<{TypeName(member.Type)}>";
             }
             string field = Escape(member.Name);
             reads.AppendLine($"        result.{field} = reader.Read{accessor}();");

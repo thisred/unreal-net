@@ -69,7 +69,7 @@ internal sealed class EditorSchema
                     entries = e.Entries.Select(item => new { name = item.Name, value = item.Value })
                 }),
             structs = pair.Value.Structures.Count == 0 ? null :
-                pair.Value.Structures.Values.OrderBy(s => s.Type.Name, StringComparer.Ordinal).Select(s => new
+                ScriptSurface.OrderedStructures(pair.Value.Structures.Values).Select(s => new
                 {
                     name = s.Type.Name,
                     fields = s.Fields.Select(field => new { name = field.Name, type = field.Type })

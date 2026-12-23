@@ -1,7 +1,7 @@
 namespace Orbit.Bindings;
 
 /// <summary>A generated binding reads or writes one typed value within a synchronous call.</summary>
-public readonly unsafe struct ScriptValue
+public readonly unsafe partial struct ScriptValue
 {
     private readonly ScriptAccess _access;
     private readonly string? _name;
@@ -145,11 +145,7 @@ public readonly unsafe struct ScriptValue
 
     public void WriteActorReference(AActor? value)
     {
-        ulong key = value?.Id.Key ?? 0;
-        if (value != null && key == 0)
-        {
-            throw new ArgumentException("The actor has no UE identity.", Name);
-        }
+        ulong key = _access.GetActorKey(value);
         WriteBuffer(ScriptValueKind.Actor, &key, 1);
     }
 
@@ -168,25 +164,25 @@ public readonly unsafe struct ScriptValue
 
     public T ReadStruct<T, TCodec>() where T : struct where TCodec : IScriptStructCodec<T>
     {
-        return ScriptStructReader.Decode<T, TCodec>(ReadStruct());
+        return ScriptStructReader.Decode<T, TCodec>(ReadStruct(), _access);
     }
 
     public void WriteStruct<T, TCodec>(T value) where T : struct where TCodec : IScriptStructCodec<T>
     {
-        var writer = new ScriptStructWriter();
+        var writer = new ScriptStructWriter(_access);
         TCodec.Write(writer, value);
         WriteStruct(writer.Bytes);
     }
 
     public T[] ReadStructArray<T, TCodec>() where T : struct where TCodec : IScriptStructCodec<T>
     {
-        return ScriptStructReader.DecodeArray<T, TCodec>(ReadStruct(ScriptValueKind.StructArray));
+        return ScriptStructReader.DecodeArray<T, TCodec>(ReadStruct(ScriptValueKind.StructArray), _access);
     }
 
     public void WriteStructArray<T, TCodec>(T[] value) where T : struct where TCodec : IScriptStructCodec<T>
     {
         ArgumentNullException.ThrowIfNull(value);
-        var writer = new ScriptStructWriter();
+        var writer = new ScriptStructWriter(_access);
         writer.WriteArray<T, TCodec>(value);
         WriteStruct(writer.Bytes, ScriptValueKind.StructArray);
     }

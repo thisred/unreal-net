@@ -13,6 +13,8 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     bool Put(int32 Index, const FString& Value);
     bool Put(int32 Index, const FVector& Value);
     bool Put(int32 Index, const TArray<int32>& Value);
+    bool Put(int32 Index, const TMap<int32, int32>& Value);
+    bool Put(int32 Index, const TSet<int32>& Value);
     bool Put(int32 Index, AActor* Value);
     bool Put(int32 Index, UObject* Value);
     bool PutMappedEnum(int32 Index, uint8 Byte);
@@ -116,9 +118,9 @@ struct ORBITBRIDGE_API FOrbitCallFrame
 
     const FStructValue* FindStruct(int32 Index, UScriptStruct* Type, bool bArray) const;
 
-    // Kinds 10 and 11 share the last slot variant. Earlier indices match ScriptValueKind.
+    // Kinds 10 and 11 share the struct variant. Later kinds map to variant index (kind - 1).
     using FValue = TVariant<FEmptyVariantState, FString, FVector, TArray<int32>, uint64, FEnumValue, int32, float, bool,
-                            FObjectValue, FStructValue>;
+                            FObjectValue, FStructValue, TMap<int32, int32>, TSet<int32>>;
     FValue Slots[17];
     int32 Error = 0;
 

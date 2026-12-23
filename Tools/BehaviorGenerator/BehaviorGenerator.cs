@@ -67,7 +67,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
                 property.GetMethod?.DeclaredAccessibility != Accessibility.Public ||
                 property.SetMethod is not { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false })
             {
-                Error(context, member, "Expected a public partial BlueprintReadWrite property with get and set. Supported types are int, float, bool, string, int[], FVector, AActor?, UObject?, [UEnum], [UStruct] or a non-null [UStruct] array.");
+                Error(context, member, "Expected a public partial BlueprintReadWrite property with get and set. Supported types include int, float, bool, string, int[], Dictionary<int,int>, HashSet<int>, FVector, AActor?, UObject?, [UEnum], [UStruct] or a non-null [UStruct] array.");
                 return;
             }
             suffix = "Property";
@@ -130,6 +130,8 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             SpecialType.System_Single => "Single",
             SpecialType.System_Boolean => "Boolean",
             SpecialType.System_String => "String",
+            _ when type.ToDisplayString() == "System.Collections.Generic.Dictionary<int, int>" => "IntMap",
+            _ when type.ToDisplayString() == "System.Collections.Generic.HashSet<int>" => "IntSet",
             _ when type.ToDisplayString() == "Orbit.Bindings.FVector" => "LiveVector",
             _ => StructAccessor(type)
         };

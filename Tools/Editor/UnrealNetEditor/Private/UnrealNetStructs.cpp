@@ -1,5 +1,6 @@
 #include "UnrealNetStructs.h"
 
+#include "GameFramework/Actor.h"
 #include "Kismet2/StructureEditorUtils.h"
 #include "Misc/PackageName.h"
 #include "StructUtils/UserDefinedStruct.h"
@@ -8,6 +9,7 @@
 #include "UObject/UnrealType.h"
 #include "UnrealNetClassSpec.h"
 #include "UnrealNetDynamicActor.h"
+#include "UnrealNetEnums.h"
 #include "UnrealNetFrameGraphs.h"
 #include "UserDefinedStructure/UserDefinedStructEditorData.h"
 
@@ -35,7 +37,8 @@ bool IsIdentifier(const FString& Name)
 
 bool Describe(const FUnrealNetStructSpec& Spec, FString& Signature)
 {
-    if (!IsIdentifier(Spec.Name) || Spec.Name.Len() < 2 || Spec.Name[0] != TEXT('F') || Spec.Fields.IsEmpty())
+    if (!IsIdentifier(Spec.Name) || Spec.Name.Len() < 2 || Spec.Name[0] != TEXT('F') || Spec.Fields.IsEmpty() ||
+        Spec.Name == TEXT("FVector") || Spec.Name == TEXT("FString"))
         return false;
     Signature = TEXT("UnrealNet/Struct/v1/") + Spec.Name;
     TSet<FName> Names;
@@ -44,13 +47,76 @@ bool Describe(const FUnrealNetStructSpec& Spec, FString& Signature)
     {
         const FString& Type = Field.Value;
         if (!IsIdentifier(Field.Key) || Names.Contains(FName(*Field.Key)) ||
-            Previous.Compare(Field.Key, ESearchCase::CaseSensitive) >= 0 ||
-            (Type != TEXT("int32") && Type != TEXT("float") && Type != TEXT("bool") && Type != TEXT("FVector") &&
-             Type != TEXT("FString") && Type != TEXT("TArray<int32>")))
+            Previous.Compare(Field.Key, ESearchCase::CaseSensitive) >= 0)
             return false;
         Names.Add(FName(*Field.Key));
         Previous = Field.Key;
         Signature += TEXT("/") + Field.Key + TEXT("=") + Type;
+    }
+    return true;
+}
+
+bool BuildOrder(const FUnrealNetClassSpec& Spec, TArray<int32>& Order, FString& Error)
+{
+    // Validate the entire graph before creating assets. The same struct may occur along paths of different depths.
+    const int32 Count = Spec.Structs.Num();
+    TArray<int32> Remaining;
+    TArray<int32> Depth;
+    TArray<TArray<int32>> Users;
+    Remaining.Init(0, Count);
+    Depth.Init(1, Count);
+    Users.SetNum(Count);
+    for (int32 Index = 0; Index < Count; ++Index)
+    {
+        const auto& Struct = Spec.Structs[Index];
+        FString Signature;
+        if (!Describe(Struct, Signature))
+        {
+            Error = TEXT("Invalid C# struct description: ") + Struct.Name;
+            return false;
+        }
+        for (const auto& Member : Struct.Fields)
+        {
+            const FString& Type = Member.Value;
+            if (Type == TEXT("int32") || Type == TEXT("float") || Type == TEXT("bool") || Type == TEXT("FVector") ||
+                Type == TEXT("FString") || Type == TEXT("TArray<int32>") || Type == TEXT("TMap<int32,int32>") ||
+                Type == TEXT("TSet<int32>") || Type == TEXT("TObjectPtr<AActor>") ||
+                Type == TEXT("TObjectPtr<UObject>") ||
+                Spec.Enums.ContainsByPredicate([&Type](const auto& Enum)
+                                               { return Enum.Name.Equals(Type, ESearchCase::CaseSensitive); }))
+                continue;
+            const int32 Inner = Spec.Structs.IndexOfByPredicate(
+                [&Type](const auto& Other) { return Other.Name.Equals(Type, ESearchCase::CaseSensitive); });
+            if (Inner == INDEX_NONE)
+            {
+                Error = FString::Printf(TEXT("Unsupported type %s in %s.%s"), *Type, *Struct.Name, *Member.Key);
+                return false;
+            }
+            Users[Inner].Add(Index);
+            ++Remaining[Index];
+        }
+        if (!Remaining[Index])
+            Order.Add(Index);
+    }
+    for (int32 Next = 0; Next < Order.Num(); ++Next)
+    {
+        const int32 Inner = Order[Next];
+        for (int32 Outer : Users[Inner])
+        {
+            Depth[Outer] = FMath::Max(Depth[Outer], Depth[Inner] + 1);
+            if (Depth[Outer] > 16)
+            {
+                Error = TEXT("C# struct nesting exceeds 16 levels: ") + Spec.Structs[Outer].Name;
+                return false;
+            }
+            if (--Remaining[Outer] == 0)
+                Order.Add(Outer);
+        }
+    }
+    if (Order.Num() != Count)
+    {
+        Error = TEXT("Circular C# struct dependency on ") + Spec.ManagedName;
+        return false;
     }
     return true;
 }
@@ -75,24 +141,6 @@ void Stamp(UUserDefinedStruct* Struct, const FString& Name, const FString& Signa
     Struct->SetMetaData(SignatureKey, *Signature);
 }
 
-bool HasType(const FProperty* Property, const FString& Type)
-{
-    if (Type == TEXT("FVector"))
-    {
-        const auto* Vector = CastField<FStructProperty>(Property);
-        return Vector && Vector->Struct == TBaseStructure<FVector>::Get();
-    }
-    if (Type == TEXT("TArray<int32>"))
-    {
-        const auto* Array = CastField<FArrayProperty>(Property);
-        return Array && Array->Inner && Array->Inner->IsA<FIntProperty>();
-    }
-    return (Type == TEXT("int32") && Property->IsA<FIntProperty>()) ||
-           (Type == TEXT("float") && Property->IsA<FFloatProperty>()) ||
-           (Type == TEXT("bool") && Property->IsA<FBoolProperty>()) ||
-           (Type == TEXT("FString") && Property->IsA<FStrProperty>());
-}
-
 bool Matches(const UUserDefinedStruct* Struct, const FUnrealNetStructSpec& Spec, const FString& Signature)
 {
     if (!IsValid(Struct) || Struct->Status != UDSS_UpToDate || Struct->Guid != FGuid::NewDeterministicGuid(Signature) ||
@@ -115,7 +163,7 @@ bool Matches(const UUserDefinedStruct* Struct, const FUnrealNetStructSpec& Spec,
             Var.bDontEditOnInstance || Var.VarGuid != Id ||
             !Var.FriendlyName.Equals(Field.Key, ESearchCase::CaseSensitive) ||
             !Var.VarName.ToString().Equals(MemberName(Field.Key, Index, Id), ESearchCase::CaseSensitive) ||
-            It->GetFName() != Var.VarName || It->ArrayDim != 1 || !HasType(*It, Field.Value) ||
+            It->GetFName() != Var.VarName || !MatchesProperty(*It, Field.Value) ||
             !It->HasAllPropertyFlags(CPF_Edit | CPF_BlueprintVisible) ||
             It->HasAnyPropertyFlags(CPF_BlueprintReadOnly | CPF_EditConst | CPF_DisableEditOnInstance | CPF_Transient))
             return false;
@@ -196,6 +244,7 @@ bool EnsureOne(const FUnrealNetStructSpec& Spec, bool bPersistent, FUnrealNetAss
         return true;
 
     // Existing preview pins and the saved parent must reference the very same struct.
+    const FSoftObjectPath Previous(Struct);
     UPackage* Outer = CreatePackage(*Package);
     if (!Outer || !Struct->Rename(*AssetName, Outer, REN_DoNotDirty | REN_DontCreateRedirectors | REN_NonTransactional))
     {
@@ -204,6 +253,7 @@ bool EnsureOne(const FUnrealNetStructSpec& Spec, bool bPersistent, FUnrealNetAss
     }
     Struct->ClearFlags(RF_Transient);
     Struct->SetFlags(RF_Public | RF_Standalone);
+    RefreshPreviewReferences(Previous, Struct);
     auto* Data = CastChecked<UUserDefinedStructEditorData>(Struct->EditorData);
     Data->ClearFlags(RF_Transient);
     Data->ReinitializeDefaultInstance();
@@ -235,11 +285,66 @@ UScriptStruct* Find(const FString& Name)
                : nullptr;
 }
 
+bool Validate(const FUnrealNetClassSpec& Spec, FString& Error)
+{
+    TArray<int32> Order;
+    return BuildOrder(Spec, Order, Error);
+}
+
+bool MatchesProperty(const FProperty* Property, const FString& Type)
+{
+    if (!Property || Property->ArrayDim != 1)
+        return false;
+    if (const auto* Struct = CastField<FStructProperty>(Property))
+        return Struct->Struct &&
+               Struct->Struct == (Type == TEXT("FVector") ? TBaseStructure<FVector>::Get() : Find(Type));
+    if (const auto* Byte = CastField<FByteProperty>(Property))
+        return Byte->Enum && Byte->Enum == UnrealNetEnums::Find(Type);
+    if (const auto* Array = CastField<FArrayProperty>(Property))
+    {
+        if (Type == TEXT("TArray<int32>"))
+            return Array->Inner && Array->Inner->IsA<FIntProperty>();
+        const auto* Item = CastField<FStructProperty>(Array->Inner);
+        const FString Element = ElementName(Type);
+        return Item && Item->Struct && Element != Type && Item->Struct == Find(Element);
+    }
+    if (const auto* Map = CastField<FMapProperty>(Property))
+        return Type == TEXT("TMap<int32,int32>") && Map->KeyProp && Map->KeyProp->IsA<FIntProperty>() &&
+               Map->ValueProp && Map->ValueProp->IsA<FIntProperty>();
+    if (const auto* Set = CastField<FSetProperty>(Property))
+        return Type == TEXT("TSet<int32>") && Set->ElementProp && Set->ElementProp->IsA<FIntProperty>();
+    if (const auto* Object = CastField<FObjectProperty>(Property))
+        return (Type == TEXT("TObjectPtr<AActor>") && Object->PropertyClass == AActor::StaticClass()) ||
+               (Type == TEXT("TObjectPtr<UObject>") && Object->PropertyClass == UObject::StaticClass());
+    return (Type == TEXT("int32") && Property->IsA<FIntProperty>()) ||
+           (Type == TEXT("float") && Property->IsA<FFloatProperty>()) ||
+           (Type == TEXT("bool") && Property->IsA<FBoolProperty>()) ||
+           (Type == TEXT("FString") && Property->IsA<FStrProperty>());
+}
+
+void RefreshPreviewReferences(const FSoftObjectPath& Previous, UObject* Asset)
+{
+    // FStructVariableDescription stores a soft type path. Promoting an enum or nested struct leaves no redirector.
+    for (const auto& Pair : CreatedStructs)
+    {
+        UUserDefinedStruct* Struct = Pair.Value.Get();
+        if (!IsValid(Struct) || !Struct->HasAnyFlags(RF_Transient))
+            continue;
+        auto* Data = CastChecked<UUserDefinedStructEditorData>(Struct->EditorData);
+        for (auto& Var : Data->VariablesDescriptions)
+            if (Var.SubCategoryObject.ToSoftObjectPath() == Previous)
+                Var.SubCategoryObject = Asset;
+    }
+}
+
 bool Ensure(const FUnrealNetClassSpec& Spec, bool bPersistent, FUnrealNetAssetWrites& Writes, FString& Error)
 {
     check(IsInGameThread());
-    for (const FUnrealNetStructSpec& Struct : Spec.Structs)
-        if (!EnsureOne(Struct, bPersistent, Writes, Error))
+    TArray<int32> Order;
+    if (!BuildOrder(Spec, Order, Error))
+        return false;
+    for (int32 Index : Order)
+        if (!EnsureOne(Spec.Structs[Index], bPersistent, Writes, Error))
             return false;
     return true;
 }

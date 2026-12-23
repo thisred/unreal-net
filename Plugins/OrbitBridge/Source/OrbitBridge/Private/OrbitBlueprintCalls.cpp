@@ -18,6 +18,8 @@ const FName VoidType(TEXT("void"));
 const FName ActorType(TEXT("AActor*"));
 const FName ObjectType(TEXT("UObject*"));
 const FName ArrayType(TEXT("TArray<int32>"));
+const FName MapType(TEXT("TMap<int32,int32>"));
+const FName SetType(TEXT("TSet<int32>"));
 const FName EnumType(TEXT("Enum"));
 const FName In(TEXT("in"));
 const FName Out(TEXT("out"));
@@ -50,6 +52,16 @@ bool HasType(const FProperty* Property, FName Type, const FOrbitBlueprintEnum& E
         const auto* Byte = CastField<FByteProperty>(Property);
         return Byte && Byte->Enum == Enum.Type;
     }
+    if (Type == MapType)
+    {
+        const auto* Map = CastField<FMapProperty>(Property);
+        return Map && Map->KeyProp->IsA<FIntProperty>() && Map->ValueProp->IsA<FIntProperty>();
+    }
+    if (Type == SetType)
+    {
+        const auto* Set = CastField<FSetProperty>(Property);
+        return Set && Set->ElementProp->IsA<FIntProperty>();
+    }
     if (Type == ArrayType)
     {
         const auto* Array = CastField<FArrayProperty>(Property);
@@ -77,7 +89,8 @@ bool HasDirection(const FProperty* Property, FName Direction)
         Property->PropertyFlags & (CPF_ReferenceParm | CPF_OutParm | CPF_ReturnParm | CPF_ConstParm);
     if (Direction == In)
         return Flags == CPF_None || Flags == CPF_ConstParm || Flags == (CPF_ConstParm | CPF_ReferenceParm) ||
-               (Property->IsA<FArrayProperty>() && Flags == (CPF_ConstParm | CPF_ReferenceParm | CPF_OutParm));
+               ((Property->IsA<FArrayProperty>() || Property->IsA<FMapProperty>() || Property->IsA<FSetProperty>()) &&
+                Flags == (CPF_ConstParm | CPF_ReferenceParm | CPF_OutParm));
     if (Direction == Ref)
         return Flags == (CPF_ReferenceParm | CPF_OutParm);
     return Direction == Out && Flags == CPF_OutParm;
@@ -100,6 +113,10 @@ bool WriteInput(const FOrbitCallFrame& Frame, int32 Index, const FProperty* Prop
                                Property->ContainerPtrToValuePtr<void>(Data));
     if (Property->IsA<FArrayProperty>())
         return Frame.Get(Index, *Property->ContainerPtrToValuePtr<TArray<int32>>(Data));
+    if (Property->IsA<FMapProperty>())
+        return Frame.Get(Index, *Property->ContainerPtrToValuePtr<TMap<int32, int32>>(Data));
+    if (Property->IsA<FSetProperty>())
+        return Frame.Get(Index, *Property->ContainerPtrToValuePtr<TSet<int32>>(Data));
     if (const auto* Object = CastField<FObjectProperty>(Property))
     {
         AActor* Actor = nullptr;
@@ -137,6 +154,10 @@ bool ReadOutput(FOrbitCallFrame& Frame, int32 Index, const FProperty* Property, 
                                Property->ContainerPtrToValuePtr<void>(Data));
     if (Property->IsA<FArrayProperty>())
         return Frame.Put(Index, *Property->ContainerPtrToValuePtr<TArray<int32>>(Data));
+    if (Property->IsA<FMapProperty>())
+        return Frame.Put(Index, *Property->ContainerPtrToValuePtr<TMap<int32, int32>>(Data));
+    if (Property->IsA<FSetProperty>())
+        return Frame.Put(Index, *Property->ContainerPtrToValuePtr<TSet<int32>>(Data));
     if (const auto* Object = CastField<FObjectProperty>(Property))
     {
         UObject* Value = Object->GetObjectPropertyValue_InContainer(Data);
@@ -333,6 +354,10 @@ bool FOrbitBlueprintValue::Put(FOrbitCallFrame& Frame, int32 Index, const FOrbit
         return Frame.Put(Index, Actor.Get());
     if (Kind == OrbitBlueprint::ArrayType)
         return Frame.Put(Index, Array);
+    if (Kind == OrbitBlueprint::MapType)
+        return Frame.Put(Index, Map);
+    if (Kind == OrbitBlueprint::SetType)
+        return Frame.Put(Index, Set);
     if (Kind == OrbitBlueprint::IntType)
         return Frame.Put(Index, Integer);
     if (Kind == OrbitBlueprint::FloatType)
@@ -380,6 +405,10 @@ bool FOrbitBlueprintValue::Get(const FOrbitCallFrame& Frame, int32 Index, FName 
     }
     if (Kind == OrbitBlueprint::ArrayType)
         return Frame.Get(Index, Array);
+    if (Kind == OrbitBlueprint::MapType)
+        return Frame.Get(Index, Map);
+    if (Kind == OrbitBlueprint::SetType)
+        return Frame.Get(Index, Set);
     if (Kind == OrbitBlueprint::IntType)
         return Frame.Get(Index, Integer);
     if (Kind == OrbitBlueprint::FloatType)
@@ -643,6 +672,46 @@ void UOrbitBlueprintCalls::AssignArray(TArray<int32>& Target, const FOrbitBluepr
 {
     if (const auto* Value = Packet.Find(Index, OrbitBlueprint::ArrayType))
         Target = Value->Array;
+}
+
+FOrbitBlueprintValue UOrbitBlueprintCalls::PackMap(const TMap<int32, int32>& Value)
+{
+    FOrbitBlueprintValue Input;
+    Input.Kind = OrbitBlueprint::MapType;
+    Input.Map = Value;
+    return Input;
+}
+
+TMap<int32, int32> UOrbitBlueprintCalls::ReadMap(const FOrbitBlueprintPacket& Packet, int32 Index)
+{
+    const auto* Value = Packet.Find(Index, OrbitBlueprint::MapType);
+    return Value ? Value->Map : TMap<int32, int32>();
+}
+
+void UOrbitBlueprintCalls::AssignMap(TMap<int32, int32>& Target, const FOrbitBlueprintPacket& Packet, int32 Index)
+{
+    if (const auto* Value = Packet.Find(Index, OrbitBlueprint::MapType))
+        Target = Value->Map;
+}
+
+FOrbitBlueprintValue UOrbitBlueprintCalls::PackSet(const TSet<int32>& Value)
+{
+    FOrbitBlueprintValue Input;
+    Input.Kind = OrbitBlueprint::SetType;
+    Input.Set = Value;
+    return Input;
+}
+
+TSet<int32> UOrbitBlueprintCalls::ReadSet(const FOrbitBlueprintPacket& Packet, int32 Index)
+{
+    const auto* Value = Packet.Find(Index, OrbitBlueprint::SetType);
+    return Value ? Value->Set : TSet<int32>();
+}
+
+void UOrbitBlueprintCalls::AssignSet(TSet<int32>& Target, const FOrbitBlueprintPacket& Packet, int32 Index)
+{
+    if (const auto* Value = Packet.Find(Index, OrbitBlueprint::SetType))
+        Target = Value->Set;
 }
 
 FOrbitBlueprintValue UOrbitBlueprintCalls::PackEnum(uint8 Value)

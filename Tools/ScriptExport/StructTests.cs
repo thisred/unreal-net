@@ -40,7 +40,7 @@ internal static partial class SurfaceTests
         }
         Reject("only [UProperty]", typeof(FHiddenData));
         Reject("auto-property", typeof(FPrivateSetter));
-        Reject("Unsupported [UStruct]", typeof(FNestedValue));
+        VerifyNestedProperties();
         VerifyStructCalls();
         Reject("non-null struct array", typeof(ANullableStackArray));
         Reject("non-null struct array", typeof(ANullableStackResult));
@@ -77,6 +77,41 @@ internal static partial class SurfaceTests
         {
             throw new InvalidDataException("Expected an editor struct definition for both function-only and array-only Actors.");
         }
+    }
+
+    private static void VerifyNestedProperties()
+    {
+        Type[] scripts = [typeof(ANestedReward)];
+        var editor = new EditorSchema();
+        string header = Program.Generate(scripts, editor, report: false);
+        if (header != Program.Generate([.. scripts, typeof(FNestedValue), typeof(FRewardSource), typeof(EProbeMode)], report: false) ||
+            !header.Contains("EProbeMode Mode = EProbeMode::Idle;") ||
+            !header.Contains("TObjectPtr<AActor> Target = nullptr;") ||
+            !header.Contains("TObjectPtr<UObject> Asset = nullptr;") ||
+            !header.Contains("TMap<int32,int32> Prices;") || !header.Contains("TSet<int32> Slots;") ||
+            !header.Contains("TSet<int32> Exchange(const TSet<int32>& Ids, UPARAM(ref) TMap<int32,int32>& Values, TSet<int32>& Previous);") ||
+            !header.Contains("TMap<int32,int32> Lookup(const FNestedValue& Value);") ||
+            !header.Contains("FOrbitScriptBuffer::Transfer(this->Costs, Kind, Data, Count, bWrite)") ||
+            header.IndexOf("struct ORBITBRIDGE_API FRewardSource", StringComparison.Ordinal) >=
+                header.IndexOf("struct ORBITBRIDGE_API FNestedValue", StringComparison.Ordinal))
+        {
+            throw new InvalidDataException("Invalid nested UE type order, collection or object export.");
+        }
+        using var document = JsonDocument.Parse(editor.Serialize(scripts));
+        var actor = document.RootElement.GetProperty("actors")[0];
+        var structs = actor.GetProperty("structs");
+        if (structs.GetArrayLength() != 3 || structs[2].GetProperty("name").GetString() != "FNestedValue" ||
+            actor.GetProperty("enums")[0].GetProperty("entries")[1].GetProperty("value").GetInt32() != 7 ||
+            actor.GetProperty("fields")[1].GetProperty("kind").GetString() != "TMap<int32,int32>" ||
+            actor.GetProperty("functions")[0].GetProperty("result").GetString() != "TSet<int32>" ||
+            actor.GetProperty("functions")[1].GetProperty("result").GetString() != "TMap<int32,int32>")
+        {
+            throw new InvalidDataException("Missing dynamic struct dependencies or collection declarations.");
+        }
+        Reject("Unsupported [UStruct]", typeof(FNestedArray));
+        Reject("non-null collection", typeof(ANullableMap));
+        Reject("Wrap maps", typeof(AMapDelegate));
+        Reject("Unsupported Blueprint argument", typeof(ABadSet));
     }
 }
 
@@ -121,7 +156,84 @@ public struct FPrivateSetter
 [UStruct]
 public struct FNestedValue
 {
+    public FNestedValue()
+    {
+    }
+
+    [UProperty] public Dictionary<int, int> Prices { get; set; } = [];
+    [UProperty] public HashSet<int> Slots { get; set; } = [];
+    [UProperty] public FRewardSource Source { get; set; }
     [UProperty] public FItemStack Reward { get; set; }
+}
+
+[UStruct]
+public struct FRewardSource
+{
+    [UProperty] public EProbeMode Mode { get; set; }
+    [UProperty] public UObject? Asset { get; set; }
+    [UProperty] public AActor? Target { get; set; }
+}
+
+[UStruct]
+public struct FNestedArray
+{
+    [UProperty] public FItemStack[] Rewards { get; set; }
+}
+
+[UClass]
+public sealed class ANestedReward : AActor
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)]
+    public FNestedValue Bundle { get; set; }
+
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)]
+    public Dictionary<int, int> Costs { get; set; } = [];
+
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)]
+    public HashSet<int> Inventory { get; set; } = [];
+
+    [GeneratedBinding, UFunction(BlueprintNativeEvent = true)]
+    public HashSet<int> Exchange(HashSet<int> ids, ref Dictionary<int, int> values, out HashSet<int> previous)
+    {
+        return Exchange_Implementation(ids, ref values, out previous);
+    }
+
+    private HashSet<int> Exchange_Implementation(HashSet<int> ids, ref Dictionary<int, int> values, out HashSet<int> previous)
+    {
+        previous = [.. values.Keys];
+        return ids;
+    }
+
+    [GeneratedBinding, UFunction(BlueprintImplementableEvent = true)]
+    public Dictionary<int, int> Lookup(FNestedValue value)
+    {
+        return [];
+    }
+}
+
+[UClass]
+public sealed class ANullableMap : AActor
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)]
+    public Dictionary<int, int>? Prices { get; set; }
+}
+
+[UClass]
+public sealed class AMapDelegate : AActor
+{
+    [GeneratedBinding, UDelegate]
+    public void Changed(Dictionary<int, int> values)
+    {
+    }
+}
+
+[UClass]
+public sealed class ABadSet : AActor
+{
+    [UFunction]
+    public void UpdateSet(HashSet<float> ids)
+    {
+    }
 }
 
 [UClass]

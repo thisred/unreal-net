@@ -83,9 +83,7 @@ bool ReadStructs(const FJsonObject& Actor, FUnrealNetClassSpec& Spec)
         {
             FString Name, Type;
             if (!Field->TryGetObject(Object) || !(*Object)->TryGetStringField(TEXT("name"), Name) ||
-                Name.Len() >= NAME_SIZE - 128 || !(*Object)->TryGetStringField(TEXT("type"), Type) ||
-                (Type != TEXT("int32") && Type != TEXT("float") && Type != TEXT("bool") && Type != TEXT("FVector") &&
-                 Type != TEXT("FString") && Type != TEXT("TArray<int32>")))
+                Name.Len() >= NAME_SIZE - 128 || !(*Object)->TryGetStringField(TEXT("type"), Type))
                 return false;
             Struct.Fields.Emplace(Name, Type);
         }
@@ -107,6 +105,7 @@ bool IsPropertyType(const FUnrealNetFieldSpec& Field, const FUnrealNetClassSpec&
         return true;
     return Field.bLive && (Type == TEXT("TObjectPtr<AActor>") || Type == TEXT("TObjectPtr<UObject>") ||
                            Type == TEXT("FString") || Type == TEXT("FVector") || Type == TEXT("TArray<int32>") ||
+                           Type == TEXT("TMap<int32,int32>") || Type == TEXT("TSet<int32>") ||
                            Spec.Enums.ContainsByPredicate([&Type](const auto& Enum) { return Enum.Name == Type; }) ||
                            IsManagedStruct(Type, Spec));
 }
@@ -115,7 +114,8 @@ bool IsFrameType(const FString& Type, const FUnrealNetClassSpec& Spec)
 {
     return Type == TEXT("int32") || Type == TEXT("float") || Type == TEXT("bool") || Type == TEXT("FString") ||
            Type == TEXT("FVector") || Type == TEXT("TArray<int32>") || Type == TEXT("AActor*") ||
-           Type == TEXT("UObject*") || IsManagedStruct(Type, Spec) ||
+           Type == TEXT("TMap<int32,int32>") || Type == TEXT("TSet<int32>") || Type == TEXT("UObject*") ||
+           IsManagedStruct(Type, Spec) ||
            Spec.Enums.ContainsByPredicate([&Type](const auto& Enum) { return Enum.Name == Type; });
 }
 
@@ -238,6 +238,8 @@ bool ReadLayouts(const FString& Path, FLayoutMap& Layouts, FString& Error)
             Error = TEXT("Invalid C# enum or struct list on ") + Spec.ManagedName;
             return false;
         }
+        if (!UnrealNetStructs::Validate(Spec, Error))
+            return false;
         TSet<FName> FieldNames;
         for (const auto& Value : *Fields)
         {
@@ -571,7 +573,7 @@ bool FUnrealNetReflection::Persist(const FString& ActorName, FString& Error)
         }
         return true;
     }
-    Error = TEXT("请先编译只有 int、float、bool 反射属性的 C# Actor，并输入完整类名，例如 AMyPickup。");
+    Error = TEXT("请先编译 C# Actor，并输入完整类名，例如 AMyPickup。");
     return false;
 }
 

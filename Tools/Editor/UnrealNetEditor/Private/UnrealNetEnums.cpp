@@ -6,6 +6,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "UnrealNetClassSpec.h"
 #include "UnrealNetDynamicActor.h"
+#include "UnrealNetStructs.h"
 
 namespace UnrealNetEnums
 {
@@ -137,6 +138,7 @@ bool EnsureOne(const FUnrealNetEnumSpec& Spec, bool bPersistent, FUnrealNetAsset
         return true;
 
     // Promote the same object so existing preview pins and the persisted Blueprint agree on enum identity.
+    const FSoftObjectPath Previous(Enum);
     UPackage* Outer = CreatePackage(*Package);
     if (!Outer || !Enum->Rename(*AssetName, Outer, REN_DoNotDirty | REN_DontCreateRedirectors | REN_NonTransactional))
     {
@@ -145,6 +147,7 @@ bool EnsureOne(const FUnrealNetEnumSpec& Spec, bool bPersistent, FUnrealNetAsset
     }
     Enum->ClearFlags(RF_Transient);
     Enum->SetFlags(RF_Public | RF_Standalone);
+    UnrealNetStructs::RefreshPreviewReferences(Previous, Enum);
     Stamp(Enum, Spec.Name, Signature);
     return Writes.Save(Enum, nullptr, Error);
 }

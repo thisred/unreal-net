@@ -7,8 +7,45 @@
 
 namespace UnrealNetStructArrayTest
 {
+inline bool CheckInventory(AActor* Actor)
+{
+    const auto* Field = FindFProperty<FStructProperty>(Actor->GetClass(), TEXT("StoredInventory"));
+    if (!Field || !Field->Struct)
+        return false;
+    void* Value = Field->ContainerPtrToValuePtr<void>(Actor);
+    TArray<uint8> Original;
+    if (!FOrbitScriptBuffer::EncodeStruct(Field->Struct, false, Value, Original) || Original.Num() < 24 ||
+        Original[9] != 12 || Original.Last(1) != 5)
+        return false;
+
+    // The last field is Tier. An invalid ordinal must also roll back a change to the first map entry.
+    TArray<uint8> Bad = Original;
+    Bad[18] ^= 1;
+    Bad.Last() = MAX_uint8;
+    TArray<uint8> After;
+    if (FOrbitScriptBuffer::DecodeStruct(Field->Struct, false, Bad, Value) ||
+        !FOrbitScriptBuffer::EncodeStruct(Field->Struct, false, Value, After) || After != Original)
+        return false;
+
+    TMap<int32, int32> Counts{{7, 12}};
+    TSet<int32> Flags{7};
+    int32 DuplicateKeys[]{2, 1, 10, 1, 20};
+    int32 Descending[]{2, 9, -4};
+    int32 Truncated[]{MAX_int32, 1};
+    return FOrbitScriptBuffer::Transfer(Counts, 12, DuplicateKeys, sizeof(DuplicateKeys), true) < 0 &&
+           FOrbitScriptBuffer::Transfer(Flags, 13, Descending, sizeof(Descending), true) < 0 &&
+           FOrbitScriptBuffer::Transfer(Counts, 12, Truncated, sizeof(Truncated), true) < 0 &&
+           FOrbitScriptBuffer::Transfer(Flags, 13, Truncated, sizeof(Truncated), true) < 0 && Counts.Num() == 1 &&
+           Counts.FindRef(7) == 12 && Flags.Num() == 1 && Flags.Contains(7);
+}
+
 inline bool Check(AActor* Actor, FString& Error)
 {
+    if (!CheckInventory(Actor))
+    {
+        Error = TEXT("Invalid inventory data was accepted or modified a live value.");
+        return false;
+    }
     const auto* Array = FindFProperty<FArrayProperty>(Actor->GetClass(), TEXT("Backpack"));
     const auto* Item = Array ? CastField<FStructProperty>(Array->Inner) : nullptr;
     UScriptStruct* Type = Item ? Item->Struct.Get() : nullptr;

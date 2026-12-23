@@ -30,6 +30,8 @@ internal sealed partial class ScriptSurface
         if (type == typeof(bool)) return "bool";
         if (type == typeof(string)) return "FString";
         if (type == typeof(int[])) return "TArray<int32>";
+        if (type == typeof(Dictionary<int, int>)) return "TMap<int32,int32>";
+        if (type == typeof(HashSet<int>)) return "TSet<int32>";
         if (type == typeof(FVector)) return "FVector";
         if (type == typeof(AActor)) return "AActor*";
         if (type == typeof(UObject)) return "UObject*";
@@ -55,6 +57,10 @@ internal sealed partial class ScriptSurface
         foreach (var p in parameters)
         {
             string name = ParameterName(p);
+            if (multicast && p.ParameterType == typeof(Dictionary<int, int>))
+            {
+                throw new InvalidDataException($"Wrap maps in a [UStruct] for Blueprint delegate {method.Name}.");
+            }
             if (!IsEnumIdentifier(name) || !names.Add(name) || !multicast &&
                 Properties.Any(field => field.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
             {
@@ -112,7 +118,7 @@ internal sealed partial class ScriptSurface
             bool nullable = nullability.Create(p).ReadState == NullabilityState.Nullable;
             if (nullable != (type == typeof(AActor) || type == typeof(UObject)))
             {
-                throw new InvalidDataException($"Expected string, int[], AActor? or UObject? on {p.Member.Name}.");
+                throw new InvalidDataException($"Expected string, non-null collections, AActor? or UObject? on {p.Member.Name}.");
             }
         }
     }

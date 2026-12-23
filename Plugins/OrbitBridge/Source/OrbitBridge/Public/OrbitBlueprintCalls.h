@@ -76,6 +76,12 @@ struct ORBITBRIDGE_API FOrbitBlueprintValue
     TArray<int32> Array;
 
     UPROPERTY()
+    TMap<int32, int32> Map;
+
+    UPROPERTY()
+    TSet<int32> Set;
+
+    UPROPERTY()
     uint8 Byte = 0;
 
     UPROPERTY()
@@ -192,6 +198,24 @@ class ORBITBRIDGE_API UOrbitBlueprintCalls : public UBlueprintFunctionLibrary
 
     UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
     static void AssignArray(UPARAM(ref) TArray<int32>& Target, const FOrbitBlueprintPacket& Packet, int32 Index);
+
+    UFUNCTION(BlueprintPure, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static FOrbitBlueprintValue PackMap(const TMap<int32, int32>& Value);
+
+    UFUNCTION(BlueprintPure, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static TMap<int32, int32> ReadMap(const FOrbitBlueprintPacket& Packet, int32 Index);
+
+    UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static void AssignMap(UPARAM(ref) TMap<int32, int32>& Target, const FOrbitBlueprintPacket& Packet, int32 Index);
+
+    UFUNCTION(BlueprintPure, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static FOrbitBlueprintValue PackSet(const TSet<int32>& Value);
+
+    UFUNCTION(BlueprintPure, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static TSet<int32> ReadSet(const FOrbitBlueprintPacket& Packet, int32 Index);
+
+    UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    static void AssignSet(UPARAM(ref) TSet<int32>& Target, const FOrbitBlueprintPacket& Packet, int32 Index);
 
     UFUNCTION(BlueprintPure, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
     static FOrbitBlueprintValue PackEnum(uint8 Value);

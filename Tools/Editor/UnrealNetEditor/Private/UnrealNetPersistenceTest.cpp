@@ -376,6 +376,7 @@ class FCheckPersistence final : public IAutomationLatentCommand
         ActivationCount++;
         PropertyResult = CheckProperties();
         StackResult = CheckStacks();
+        InventoryResult = CheckInventory();
         ScoreTimesTwo = (int)(2 * ScaleScore(2.5f, true));
         OnLabel("拾取✓", new FVector(11, 22, 33), true);
         ExchangeResult = CheckExchange();
@@ -567,6 +568,16 @@ class FCheckPersistence final : public IAutomationLatentCommand
             Observed != 100 * Revision + ReadInt(Pair.DerivedActor, TEXT("PropertyResult")))
             return Fail(StackSummary);
         Test.AddInfo(StackSummary);
+        const int32 BaseState = ReadInt(Pair.BaseActor, TEXT("InventoryResult"));
+        const int32 ChildState = ReadInt(Pair.DerivedActor, TEXT("InventoryResult"));
+        const int32 Captured = ReadInt(Pair.DerivedActor, TEXT("InventoryObserved"));
+        const FString StateSummary = FString::Printf(TEXT("Inventory V%d Current=%d/%d Observed=%d."), Revision,
+                                                     BaseState, ChildState, Captured);
+        if (BaseState != 100 + ReadInt(Pair.BaseActor, TEXT("PropertyResult")) ||
+            ChildState != 100 + ReadInt(Pair.DerivedActor, TEXT("PropertyResult")) ||
+            ReadInt(Pair.BaseActor, TEXT("InventoryObserved")) != 0 || Captured != 1000 * Revision + ChildState)
+            return Fail(StateSummary);
+        Test.AddInfo(StateSummary);
         Test.AddInfo(FString::Printf(TEXT("UFunction V%d Grant=%d/%d LastReward=%d. Event and parent call passed."),
                                      Revision, BaseGrant, ChildGrant, Recorded));
         if (Stage == EStage::BeginPlay)

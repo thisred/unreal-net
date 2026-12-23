@@ -26,6 +26,7 @@ $files = [ordered]@{
         'Private/UnrealNetEnums.h','Private/UnrealNetEnums.cpp',
         'Private/UnrealNetStructs.h','Private/UnrealNetStructs.cpp',
         'Private/UnrealNetPropertyTest.h','Private/UnrealNetPropertyTest.cpp','Private/UnrealNetStructArrayTest.h',
+        'Private/UnrealNetInventoryTest.h',
         'Private/UnrealNetSignalTest.h','Private/UnrealNetSignalTest.cpp',
         'Private/UnrealNetFunctionTest.h','Private/UnrealNetFunctionTest.cpp',
         'Private/UnrealNetFrameTest.h','Private/UnrealNetFrameTest.cpp'
@@ -42,7 +43,7 @@ $files = [ordered]@{
     'Managed/Bindings' = @(
         'Orbit.Bindings.csproj','AActor.cs','ActorBehavior.cs','ActorClass.cs','ActorWorld.cs','AssetLoading.cs',
         'ComponentLifetime.cs','ComponentQuery.cs','FRotator.cs','FTransform.cs','FVector.cs','MaterialValues.cs',
-        'ScriptAccess.cs','ScriptBuffer.cs','ScriptFrame.cs','ScriptStruct.cs','ScriptValue.cs','StatefulActor.cs','UActorComponent.cs',
+        'ScriptAccess.cs','ScriptBuffer.cs','ScriptCollections.cs','ScriptFrame.cs','ScriptStruct.cs','ScriptValue.cs','StatefulActor.cs','UActorComponent.cs',
         'UObject.cs','UPrimitiveComponent.cs','USceneComponent.cs','WidgetHandle.cs','WorldArrays.cs','WorldTime.cs'
     )
     'Managed/Contracts' = @(

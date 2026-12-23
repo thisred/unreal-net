@@ -5,7 +5,9 @@ using Orbit.Bindings;
 
 namespace Orbit.Contracts;
 
-internal sealed record ScriptStruct(Type Type, (string Name, string Type)[] Fields);
+internal sealed record ScriptStructField(string Name, string Type, ScriptStruct? Structure, ScriptEnum? Enumeration);
+
+internal sealed record ScriptStruct(Type Type, ScriptStructField[] Fields, int Depth);
 
 internal sealed partial class ScriptSurface
 {
@@ -25,11 +27,65 @@ internal sealed partial class ScriptSurface
         foreach (var member in structure.Fields)
         {
             shape.Append(':').Append(member.Name).Append('=').Append(member.Type);
+            if (member.Structure is { } nested)
+            {
+                shape.Append('{');
+                AppendStruct(shape, nested);
+                shape.Append('}');
+            }
+            if (member.Enumeration is { } enumeration)
+            {
+                Enumerations.TryAdd(enumeration.Type, enumeration);
+                shape.Append('[');
+                AppendEnum(shape, enumeration);
+                shape.Append(']');
+            }
+        }
+    }
+
+    internal static List<ScriptStruct> OrderedStructures(IEnumerable<ScriptStruct> structures)
+    {
+        var ordered = new List<ScriptStruct>();
+        var visited = new HashSet<Type>();
+        foreach (var structure in structures.OrderBy(s => s.Type.Name, StringComparer.Ordinal))
+        {
+            Visit(structure);
+        }
+        return ordered;
+
+        void Visit(ScriptStruct structure)
+        {
+            if (!visited.Add(structure.Type))
+            {
+                return;
+            }
+            foreach (var member in structure.Fields)
+            {
+                if (member.Structure != null)
+                {
+                    Visit(member.Structure);
+                }
+            }
+            ordered.Add(structure);
         }
     }
 
     internal static ScriptStruct DescribeStruct(Type type)
     {
+        return DescribeStruct(type, [], []);
+    }
+
+    private static ScriptStruct DescribeStruct(Type type, HashSet<Type> ancestors, Dictionary<Type, ScriptStruct> cache)
+    {
+        const int maxDepth = 16;
+        if (cache.TryGetValue(type, out var existing) && ancestors.Count + existing.Depth <= maxDepth)
+        {
+            return existing;
+        }
+        if (existing != null || ancestors.Count >= maxDepth || !ancestors.Add(type))
+        {
+            throw new InvalidDataException($"A [UStruct] must be acyclic and at most {maxDepth} levels deep: {type}.");
+        }
         if (!type.IsDefined(typeof(UStructAttribute), false) || !type.IsValueType || type.IsEnum ||
             !type.IsPublic || type.IsGenericType || type.IsByRefLike || type.IsExplicitLayout ||
             type.Name.Length < 2 || type.Name[0] != 'F' || !IsEnumIdentifier(type.Name) ||
@@ -47,7 +103,8 @@ internal sealed partial class ScriptSurface
             throw new InvalidDataException($"Expected only [UProperty] instance data on {type.Name}.");
         }
 
-        var fields = new (string Name, string Type)[members.Length];
+        var fields = new ScriptStructField[members.Length];
+        int depth = 1;
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "StaticStruct", "GENERATED_BODY", type.Name };
         var nullability = new NullabilityInfoContext();
         for (int i = 0; i < members.Length; i++)
@@ -66,14 +123,27 @@ internal sealed partial class ScriptSurface
             }
             CheckName(names, member.Name);
             var value = member.PropertyType;
-            if (value != typeof(int) && value != typeof(float) && value != typeof(bool) &&
-                value != typeof(string) && value != typeof(FVector) && value != typeof(int[]) ||
-                value.IsClass && nullability.Create(member).ReadState == NullabilityState.Nullable)
+            bool reference = value == typeof(UObject) || value == typeof(AActor);
+            bool supported = reference || value.IsEnum || value.IsDefined(typeof(UStructAttribute), false) ||
+                value == typeof(int) || value == typeof(float) || value == typeof(bool) ||
+                value == typeof(string) || value == typeof(FVector) || value == typeof(int[]) ||
+                value == typeof(Dictionary<int, int>) || value == typeof(HashSet<int>);
+            if (!supported || value.IsClass && (nullability.Create(member).ReadState == NullabilityState.Nullable) != reference)
             {
                 throw new InvalidDataException($"Unsupported [UStruct] member type on {type.Name}.{member.Name}.");
             }
-            fields[i] = (member.Name, NativeType(value));
+            ScriptStruct? nested = null;
+            if (value.IsDefined(typeof(UStructAttribute), false))
+            {
+                nested = DescribeStruct(value, ancestors, cache);
+                depth = Math.Max(depth, nested.Depth + 1);
+            }
+            fields[i] = new ScriptStructField(member.Name, reference ? $"TObjectPtr<{value.Name}>" : NativeType(value),
+                nested, value.IsEnum ? DescribeEnum(value) : null);
         }
-        return new(type, fields);
+        ancestors.Remove(type);
+        var result = new ScriptStruct(type, fields, depth);
+        cache.Add(type, result);
+        return result;
     }
 }

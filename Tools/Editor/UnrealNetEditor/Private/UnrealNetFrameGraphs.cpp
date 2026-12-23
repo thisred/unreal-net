@@ -49,6 +49,13 @@ struct FFrameType
         {
             Pin.ContainerType = EPinContainerType::Array;
         }
+        else if (TypeName == TEXT("TMap<int32,int32>"))
+        {
+            Pin.ContainerType = EPinContainerType::Map;
+            Pin.PinValueType.TerminalCategory = K2::PC_Int;
+        }
+        else if (TypeName == TEXT("TSet<int32>"))
+            Pin.ContainerType = EPinContainerType::Set;
         else if (Category == K2::PC_Struct)
             Pin.PinSubCategoryObject = TBaseStructure<FVector>::Get();
         return Pin;
@@ -57,11 +64,16 @@ struct FFrameType
 
 const FFrameType* FindType(const FString& Name)
 {
-    static const FFrameType Types[] = {
-        {TEXT("int32"), TEXT("Int"), K2::PC_Int},           {TEXT("float"), TEXT("Float"), K2::PC_Real},
-        {TEXT("bool"), TEXT("Bool"), K2::PC_Boolean},       {TEXT("FString"), TEXT("String"), K2::PC_String},
-        {TEXT("AActor*"), TEXT("Actor"), K2::PC_Object},    {TEXT("UObject*"), TEXT("Object"), K2::PC_Object},
-        {TEXT("TArray<int32>"), TEXT("Array"), K2::PC_Int}, {TEXT("FVector"), TEXT("Vector"), K2::PC_Struct}};
+    static const FFrameType Types[] = {{TEXT("int32"), TEXT("Int"), K2::PC_Int},
+                                       {TEXT("float"), TEXT("Float"), K2::PC_Real},
+                                       {TEXT("bool"), TEXT("Bool"), K2::PC_Boolean},
+                                       {TEXT("FString"), TEXT("String"), K2::PC_String},
+                                       {TEXT("AActor*"), TEXT("Actor"), K2::PC_Object},
+                                       {TEXT("UObject*"), TEXT("Object"), K2::PC_Object},
+                                       {TEXT("TMap<int32,int32>"), TEXT("Map"), K2::PC_Int},
+                                       {TEXT("TSet<int32>"), TEXT("Set"), K2::PC_Int},
+                                       {TEXT("TArray<int32>"), TEXT("Array"), K2::PC_Int},
+                                       {TEXT("FVector"), TEXT("Vector"), K2::PC_Struct}};
     for (const FFrameType& Type : Types)
         if (Name == Type.Name)
             return &Type;
@@ -162,6 +174,10 @@ bool AddOutput(UEdGraph& Graph, UK2Node_CallFunction* Dispatch, UK2Node_Function
 
 bool PinType(const FString& Name, bool bRef, FEdGraphPinType& Out)
 {
+    if (Name == TEXT("TObjectPtr<AActor>"))
+        return PinType(TEXT("AActor*"), bRef, Out);
+    if (Name == TEXT("TObjectPtr<UObject>"))
+        return PinType(TEXT("UObject*"), bRef, Out);
     const FFrameType* Type = FindType(Name);
     if (!Type)
         return false;
@@ -189,7 +205,7 @@ bool Build(UEdGraph& Graph, UK2Node_FunctionEntry* Entry, const FUnrealNetFuncti
         if (Param.Direction == TEXT("ref") && Fn.Kind != TEXT("Callable"))
             Entry->MetaData.SetMetaData(FBlueprintMetadata::MD_ForceAsFunction, FString(TEXT("true")));
         FEdGraphPinType PinType = Type->PinType(Param.Type, Param.Direction == TEXT("ref"));
-        if (PinType.IsArray() && Param.Direction == TEXT("in"))
+        if (PinType.IsContainer() && Param.Direction == TEXT("in"))
         {
             PinType.bIsReference = true;
             PinType.bIsConst = true;

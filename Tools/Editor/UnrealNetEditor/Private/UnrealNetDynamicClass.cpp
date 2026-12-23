@@ -5,7 +5,6 @@
 #include "UnrealNetStructs.h"
 #include "Misc/TVariant.h"
 #include "StructUtils/InstancedStruct.h"
-#include "UObject/StructOnScope.h"
 
 #include "EdGraphSchema_K2.h"
 #include "Engine/BlueprintGeneratedClass.h"
@@ -35,59 +34,65 @@ FBPVariableDescription DescribeVariable(const FUnrealNetFieldSpec& Field, const 
     {
         Variable.PropertyFlags |= CPF_BlueprintReadOnly;
     }
-    FString Type = Field.Kind;
-    if (Type == TEXT("TObjectPtr<AActor>"))
-        Type = TEXT("AActor*");
-    else if (Type == TEXT("TObjectPtr<UObject>"))
-        Type = TEXT("UObject*");
-    UnrealNetFrames::PinType(Type, false, Variable.VarType);
+    UnrealNetFrames::PinType(Field.Kind, false, Variable.VarType);
     Variable.VarGuid = Previous && Previous->VarType == Variable.VarType ? Previous->VarGuid : FGuid::NewGuid();
     if (IsScalar(Field.Kind))
         Variable.DefaultValue = Field.DefaultValue;
     return Variable;
 }
 
-bool MatchesKind(const FProperty* Property, const FString& Kind)
+struct FStoredStruct
 {
-    if (!Property || Property->ArrayDim != 1)
-        return false;
-    if (const auto* Struct = CastField<FStructProperty>(Property))
-        return Struct->Struct ==
-               (Kind == TEXT("FVector") ? TBaseStructure<FVector>::Get() : UnrealNetStructs::Find(Kind));
-    if (const auto* Byte = CastField<FByteProperty>(Property))
-        return Byte->Enum && Byte->Enum == UnrealNetEnums::Find(Kind);
-    if (const auto* Array = CastField<FArrayProperty>(Property))
+    FInstancedStruct Data;
+    TArray<FSoftObjectPath> References;
+
+    FStoredStruct(const UScriptStruct* Type, const uint8* Source)
     {
-        if (Kind == TEXT("TArray<int32>"))
-            return Array->Inner && Array->Inner->IsA<FIntProperty>();
-        const auto* Item = CastField<FStructProperty>(Array->Inner);
-        const FString Element = UnrealNetStructs::ElementName(Kind);
-        return Item && Item->Struct && Element != Kind && Item->Struct == UnrealNetStructs::Find(Element);
+        Data.InitializeAs(Type, Source);
+        // A copied struct may reference actors that Kismet is about to replace, including through nested members.
+        for (TPropertyValueIterator<FObjectProperty> It(Type, Data.GetMutableMemory()); It; ++It)
+        {
+            References.Emplace(It.Key()->GetObjectPropertyValue(It.Value()));
+            It.Key()->SetObjectPropertyValue(const_cast<void*>(It.Value()), nullptr);
+        }
     }
-    if (const auto* Object = CastField<FObjectProperty>(Property))
-        return (Kind == TEXT("TObjectPtr<AActor>") && Object->PropertyClass == AActor::StaticClass()) ||
-               (Kind == TEXT("TObjectPtr<UObject>") && Object->PropertyClass == UObject::StaticClass());
-    return (Kind == TEXT("int32") && Property->IsA<FIntProperty>()) ||
-           (Kind == TEXT("float") && Property->IsA<FFloatProperty>()) ||
-           (Kind == TEXT("bool") && Property->IsA<FBoolProperty>()) ||
-           (Kind == TEXT("FString") && Property->IsA<FStrProperty>());
-}
+
+    bool Restore(const UScriptStruct* Type, void* Target) const
+    {
+        if (Data.GetScriptStruct() != Type)
+            return false;
+        Type->CopyScriptStruct(Target, Data.GetMemory());
+        int32 Index = 0;
+        for (TPropertyValueIterator<FObjectProperty> It(Type, Target); It; ++It)
+        {
+            if (!References.IsValidIndex(Index))
+                return false;
+            const auto& Path = References[Index++];
+            UObject* Object = Path.ResolveObject();
+            if (!Path.IsNull() && (!IsValid(Object) || !Object->IsA(It.Key()->PropertyClass)))
+                return false;
+            It.Key()->SetObjectPropertyValue(const_cast<void*>(It.Value()), Object);
+        }
+        return Index == References.Num();
+    }
+};
 
 // UE may convert numeric values on a type change. Only carry exactly compatible fields across the reinstance.
 struct FStoredField
 {
     FName Kind;
-    TVariant<uint32, FString, TArray<int32>, FSoftObjectPath, TSharedPtr<FStructOnScope>, TArray<FInstancedStruct>>
+    TVariant<uint32, FString, TArray<int32>, TMap<int32, int32>, TSet<int32>, FSoftObjectPath, FStoredStruct,
+             TArray<FStoredStruct>>
         Value;
 
     void Capture(const FProperty* Field, UObject* Object)
     {
         if (const auto* Struct = CastField<FStructProperty>(Field))
-        {
-            auto Copy = MakeShared<FStructOnScope>(Struct->Struct.Get());
-            Struct->Struct->CopyScriptStruct(Copy->GetStructMemory(), Field->ContainerPtrToValuePtr<void>(Object));
-            Value.Set<TSharedPtr<FStructOnScope>>(Copy);
-        }
+            Value.Emplace<FStoredStruct>(Struct->Struct.Get(), Field->ContainerPtrToValuePtr<uint8>(Object));
+        else if (Field->IsA<FMapProperty>())
+            Value.Set<TMap<int32, int32>>(*Field->ContainerPtrToValuePtr<TMap<int32, int32>>(Object));
+        else if (Field->IsA<FSetProperty>())
+            Value.Set<TSet<int32>>(*Field->ContainerPtrToValuePtr<TSet<int32>>(Object));
         else if (const auto* Reference = CastField<FObjectProperty>(Field))
             Value.Set<FSoftObjectPath>(FSoftObjectPath(Reference->GetObjectPropertyValue_InContainer(Object)));
         else if (const auto* Array = CastField<FArrayProperty>(Field))
@@ -96,11 +101,11 @@ struct FStoredField
             {
                 // Reinstancing destroys the old FArrayProperty. Own each element, including nested strings and arrays.
                 FScriptArrayHelper Source(Array, Array->ContainerPtrToValuePtr<void>(Object));
-                TArray<FInstancedStruct> Copies;
+                TArray<FStoredStruct> Copies;
                 Copies.Reserve(Source.Num());
                 for (int32 Index = 0; Index < Source.Num(); ++Index)
-                    Copies.AddDefaulted_GetRef().InitializeAs(Item->Struct.Get(), Source.GetRawPtr(Index));
-                Value.Set<TArray<FInstancedStruct>>(MoveTemp(Copies));
+                    Copies.Emplace(Item->Struct.Get(), Source.GetRawPtr(Index));
+                Value.Set<TArray<FStoredStruct>>(MoveTemp(Copies));
             }
             else
                 Value.Set<TArray<int32>>(*Field->ContainerPtrToValuePtr<TArray<int32>>(Object));
@@ -118,12 +123,12 @@ struct FStoredField
     bool Restore(const FProperty* Field, UObject* Object) const
     {
         if (const auto* Struct = CastField<FStructProperty>(Field))
-        {
-            const auto& Copy = Value.Get<TSharedPtr<FStructOnScope>>();
-            if (Copy->GetStruct() != Struct->Struct)
-                return false;
-            Struct->Struct->CopyScriptStruct(Field->ContainerPtrToValuePtr<void>(Object), Copy->GetStructMemory());
-        }
+            return Value.Get<FStoredStruct>().Restore(Struct->Struct.Get(),
+                                                      Field->ContainerPtrToValuePtr<void>(Object));
+        else if (Field->IsA<FMapProperty>())
+            *Field->ContainerPtrToValuePtr<TMap<int32, int32>>(Object) = Value.Get<TMap<int32, int32>>();
+        else if (Field->IsA<FSetProperty>())
+            *Field->ContainerPtrToValuePtr<TSet<int32>>(Object) = Value.Get<TSet<int32>>();
         else if (const auto* Reference = CastField<FObjectProperty>(Field))
         {
             // A referenced level Actor may itself have been replaced by Kismet.
@@ -137,14 +142,12 @@ struct FStoredField
         {
             if (const auto* Item = CastField<FStructProperty>(Array->Inner))
             {
-                const auto& Copies = Value.Get<TArray<FInstancedStruct>>();
-                for (const auto& Copy : Copies)
-                    if (Copy.GetScriptStruct() != Item->Struct)
-                        return false;
+                const auto& Copies = Value.Get<TArray<FStoredStruct>>();
                 FScriptArrayHelper Target(Array, Array->ContainerPtrToValuePtr<void>(Object));
                 Target.Resize(Copies.Num());
                 for (int32 Index = 0; Index < Copies.Num(); ++Index)
-                    Item->Struct->CopyScriptStruct(Target.GetRawPtr(Index), Copies[Index].GetMemory());
+                    if (!Copies[Index].Restore(Item->Struct.Get(), Target.GetRawPtr(Index)))
+                        return false;
             }
             else
                 *Field->ContainerPtrToValuePtr<TArray<int32>>(Object) = Value.Get<TArray<int32>>();
@@ -310,7 +313,7 @@ FPreviewState CaptureInstances(const TArray<UClass*>& Types, const FUnrealNetCla
             for (const FUnrealNetFieldSpec& Field : Spec.Fields)
             {
                 const FProperty* Property = Types[0]->FindPropertyByName(Field.Name);
-                if (!MatchesKind(Property, Field.Kind) ||
+                if (!UnrealNetStructs::MatchesProperty(Property, Field.Kind) ||
                     (bDefaults && Property->Identical_InContainer(Object, Type->GetSuperClass()->GetDefaultObject())))
                     continue;
                 auto& Entry = Saved.Add(Field.Name);
@@ -401,7 +404,8 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
                 const FProperty* Property = Class->FindPropertyByName(Field.Name);
                 const auto* Entry = Saved ? Saved->Find(Field.Name) : nullptr;
                 const bool bRestore = Entry && Entry->Kind == FName(*Field.Kind);
-                if (!MatchesKind(Property, Field.Kind) || (bRestore && !Entry->Restore(Property, Object)) ||
+                if (!UnrealNetStructs::MatchesProperty(Property, Field.Kind) ||
+                    (bRestore && !Entry->Restore(Property, Object)) ||
                     (!bRestore && !Defaults && IsScalar(Field.Kind) &&
                      !Property->ImportText_InContainer(*Field.DefaultValue, Object, Object, PPF_None)))
                 {

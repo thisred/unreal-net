@@ -13,7 +13,9 @@ internal enum ScriptValueKind
     Boolean = 8,
     Object = 9,
     Struct = 10,
-    StructArray = 11
+    StructArray = 11,
+    IntMap = 12,
+    IntSet = 13
 }
 
 internal sealed unsafe partial class ScriptAccess
@@ -32,6 +34,15 @@ internal sealed unsafe partial class ScriptAccess
     internal AActor? ResolveActor(ulong key)
     {
         return key == 0 ? null : world.FindActor(new ActorId(key));
+    }
+
+    internal ulong GetActorKey(AActor? value)
+    {
+        if (value != null && (value.Id.Key == 0 || !ReferenceEquals(value.World, world)))
+        {
+            throw new ArgumentException("Expected an actor in the same UE world.", nameof(value));
+        }
+        return value?.Id.Key ?? 0;
     }
 
     internal UObject? ResolveObject(ulong key)
@@ -122,7 +133,7 @@ public abstract partial class ActorBehavior
 
     protected ScriptStructReader ReadScriptStruct(string name)
     {
-        return new ScriptStructReader(new ScriptValue(Native, name).ReadStruct());
+        return new ScriptStructReader(new ScriptValue(Native, name).ReadStruct(), Native);
     }
 
     protected void WriteScriptStruct(string name, ScriptStructWriter writer)

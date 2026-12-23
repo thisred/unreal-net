@@ -8,6 +8,12 @@ file static class StructText
     internal static readonly UnicodeEncoding Utf16 = new(bigEndian: false, byteOrderMark: false, throwOnInvalidBytes: true);
 }
 
+// UE user-defined enums store the ordinal, even when the managed enum has gaps.
+file static class StructEnum<T> where T : struct, Enum
+{
+    internal static readonly T[] Values = Enum.GetValues<T>();
+}
+
 /// <summary>The generator emits one codec per [UStruct] shared by live properties and call frames.</summary>
 public interface IScriptStructCodec<T> where T : struct
 {
@@ -16,26 +22,28 @@ public interface IScriptStructCodec<T> where T : struct
 }
 
 /// <summary>Generated code consumes members in ordinal name order, never in native memory layout order.</summary>
-public ref struct ScriptStructReader
+public ref partial struct ScriptStructReader
 {
     private ReadOnlySpan<byte> _remaining;
+    private readonly ScriptAccess _access;
 
-    internal ScriptStructReader(ReadOnlySpan<byte> bytes)
+    internal ScriptStructReader(ReadOnlySpan<byte> bytes, ScriptAccess access)
     {
         _remaining = bytes;
+        _access = access;
     }
 
-    internal static T Decode<T, TCodec>(ReadOnlySpan<byte> bytes) where T : struct where TCodec : IScriptStructCodec<T>
+    internal static T Decode<T, TCodec>(ReadOnlySpan<byte> bytes, ScriptAccess access) where T : struct where TCodec : IScriptStructCodec<T>
     {
-        var reader = new ScriptStructReader(bytes);
+        var reader = new ScriptStructReader(bytes, access);
         var value = TCodec.Read(ref reader);
         reader.EnsureComplete();
         return value;
     }
 
-    internal static T[] DecodeArray<T, TCodec>(ReadOnlySpan<byte> bytes) where T : struct where TCodec : IScriptStructCodec<T>
+    internal static T[] DecodeArray<T, TCodec>(ReadOnlySpan<byte> bytes, ScriptAccess access) where T : struct where TCodec : IScriptStructCodec<T>
     {
-        int count = ReadLength(ref bytes);
+        int count = ReadRawInt32(ref bytes);
         // Each non-empty element needs a length header and at least one tagged boolean.
         if ((uint)count > bytes.Length / (sizeof(int) + 2))
         {
@@ -44,12 +52,12 @@ public ref struct ScriptStructReader
         var values = new T[count];
         for (int i = 0; i < count; i++)
         {
-            int length = ReadLength(ref bytes);
+            int length = ReadRawInt32(ref bytes);
             if ((uint)length > bytes.Length)
             {
                 throw new InvalidDataException("Invalid UE struct element length.");
             }
-            values[i] = Decode<T, TCodec>(bytes[..length]);
+            values[i] = Decode<T, TCodec>(bytes[..length], access);
             bytes = bytes[length..];
         }
         if (!bytes.IsEmpty)
@@ -59,11 +67,11 @@ public ref struct ScriptStructReader
         return values;
     }
 
-    private static int ReadLength(ref ReadOnlySpan<byte> bytes)
+    private static int ReadRawInt32(ref ReadOnlySpan<byte> bytes)
     {
         if (!BinaryPrimitives.TryReadInt32LittleEndian(bytes, out int length))
         {
-            throw new InvalidDataException("Truncated UE struct array.");
+            throw new InvalidDataException("Truncated UE packet.");
         }
         bytes = bytes[sizeof(int)..];
         return length;
@@ -98,6 +106,29 @@ public ref struct ScriptStructReader
         var bytes = _remaining[..(count * stride)];
         _remaining = _remaining[bytes.Length..];
         return bytes;
+    }
+
+    public T ReadStruct<T, TCodec>() where T : struct where TCodec : IScriptStructCodec<T>
+    {
+        Take(ScriptValueKind.Struct, 0);
+        return TCodec.Read(ref this);
+    }
+
+    public T ReadEnum<T>() where T : struct, Enum
+    {
+        int index = Take(ScriptValueKind.Enum, 1)[0];
+        var values = StructEnum<T>.Values;
+        return index < values.Length ? values[index] : throw new InvalidDataException($"Invalid {typeof(T).Name} ordinal.");
+    }
+
+    public UObject? ReadObjectReference()
+    {
+        return _access.ResolveObject(BinaryPrimitives.ReadUInt64LittleEndian(Take(ScriptValueKind.Object, sizeof(ulong))));
+    }
+
+    public AActor? ReadActorReference()
+    {
+        return _access.ResolveActor(BinaryPrimitives.ReadUInt64LittleEndian(Take(ScriptValueKind.Actor, sizeof(ulong))));
     }
 
     public int ReadInt32()
@@ -150,10 +181,20 @@ public ref struct ScriptStructReader
 }
 
 /// <summary>Builds one bounded, little-endian UE struct value before writing the live property.</summary>
-public sealed class ScriptStructWriter
+public sealed partial class ScriptStructWriter
 {
     private byte[] _buffer = new byte[64];
     private int _length;
+    private readonly ScriptAccess? _access;
+
+    public ScriptStructWriter()
+    {
+    }
+
+    internal ScriptStructWriter(ScriptAccess access)
+    {
+        _access = access;
+    }
 
     internal ReadOnlySpan<byte> Bytes
     {
@@ -201,6 +242,34 @@ public sealed class ScriptStructWriter
         var bytes = Append(kind, sizeof(int) + count * stride);
         BinaryPrimitives.WriteInt32LittleEndian(bytes, count);
         return bytes[sizeof(int)..];
+    }
+
+    public void WriteStruct<T, TCodec>(T value) where T : struct where TCodec : IScriptStructCodec<T>
+    {
+        Append(ScriptValueKind.Struct, 0);
+        TCodec.Write(this, value);
+    }
+
+    public void WriteEnum<T>(T value) where T : struct, Enum
+    {
+        int index = Array.IndexOf(StructEnum<T>.Values, value);
+        if ((uint)index >= byte.MaxValue)
+        {
+            throw new ArgumentOutOfRangeException(nameof(value), $"Invalid {typeof(T).Name} value.");
+        }
+        Append(ScriptValueKind.Enum, 1)[0] = (byte)index;
+    }
+
+    public void WriteObjectReference(UObject? value)
+    {
+        var access = _access ?? throw new InvalidOperationException("An object reference requires a bound UE world.");
+        BinaryPrimitives.WriteUInt64LittleEndian(Append(ScriptValueKind.Object, sizeof(ulong)), access.GetObjectKey(value));
+    }
+
+    public void WriteActorReference(AActor? value)
+    {
+        var access = _access ?? throw new InvalidOperationException("An actor reference requires a bound UE world.");
+        BinaryPrimitives.WriteUInt64LittleEndian(Append(ScriptValueKind.Actor, sizeof(ulong)), access.GetActorKey(value));
     }
 
     public void WriteInt32(int value)

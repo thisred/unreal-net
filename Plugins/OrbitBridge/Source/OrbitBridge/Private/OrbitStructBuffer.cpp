@@ -1,5 +1,7 @@
 #include "OrbitScriptBuffer.h"
 
+#include "GameFramework/Actor.h"
+#include "UObject/EnumProperty.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
@@ -71,7 +73,81 @@ class FOrbitStructTransfer
         return Bytes(Values.GetData(), Length * sizeof(int32));
     }
 
-    bool TransferField(const FProperty* Field, uint8* Address)
+    bool TransferEnum(const UEnum* Enum, const FNumericProperty* Number, void* Address)
+    {
+        if (!Enum || !Number || !Number->IsA<FByteProperty>() || !Tag(5))
+            return false;
+        // UHT keeps sparse byte values while Blueprint enums are renumbered. Both are emitted in ascending order.
+        const int32 Index = Source ? 0 : Enum->GetIndexByValue(Number->GetUnsignedIntPropertyValue(Address));
+        if (Index < 0 || Index >= MAX_uint8)
+            return false;
+        uint8 Ordinal = static_cast<uint8>(Index);
+        if (!Bytes(&Ordinal, 1) || Ordinal >= Enum->NumEnums() - 1)
+            return false;
+        const int64 Raw = Enum->GetValueByIndex(Ordinal);
+        if (Raw < 0 || Raw >= MAX_uint8)
+            return false;
+        if (Source)
+            Number->SetIntPropertyValue(Address, static_cast<uint64>(Raw));
+        return true;
+    }
+
+    template <typename T>
+    bool TransferReference(const FObjectProperty* Field, uint8* Address, uint8 Kind)
+    {
+        TObjectPtr<T> Object = Source ? nullptr : Cast<T>(Field->GetObjectPropertyValue_InContainer(Address));
+        uint64 Key = 0;
+        if (!Tag(Kind))
+            return false;
+        if (!Source)
+            return FOrbitScriptBuffer::Transfer(Object, Kind, &Key, 1, false) == 1 && Bytes(&Key, sizeof(Key));
+        if (!Bytes(&Key, sizeof(Key)) || FOrbitScriptBuffer::Transfer(Object, Kind, &Key, 1, true) != 0)
+            return false;
+        Field->SetObjectPropertyValue_InContainer(Address, Object.Get());
+        return true;
+    }
+
+    template <typename T>
+    bool Collection(T& Value)
+    {
+        constexpr bool bMap = std::is_same_v<T, TMap<int32, int32>>;
+        constexpr int32 Stride = bMap ? 8 : 4;
+        int32 Count = Source ? 0 : Value.Num();
+        if (!Bytes(&Count, sizeof(Count)) || Count < 0 || Count > Remaining / Stride)
+            return false;
+        TArray<int32> Keys;
+        if (Source)
+            Value.Reserve(Count);
+        else
+        {
+            if constexpr (bMap)
+                Value.GenerateKeyArray(Keys);
+            else
+                Keys = Value.Array();
+            Keys.Sort();
+        }
+        int32 Previous = 0;
+        for (int32 Index = 0; Index < Count; ++Index)
+        {
+            int32 Key = Source ? 0 : Keys[Index];
+            if (!Bytes(&Key, sizeof(Key)) || (Index && Key <= Previous))
+                return false;
+            Previous = Key;
+            if constexpr (bMap)
+            {
+                int32 Item = Source ? 0 : Value.FindChecked(Key);
+                if (!Bytes(&Item, sizeof(Item)))
+                    return false;
+                if (Source)
+                    Value.Add(Key, Item);
+            }
+            else if (Source)
+                Value.Add(Key);
+        }
+        return true;
+    }
+
+    bool TransferField(const FProperty* Field, uint8* Address, int32 Depth)
     {
         if (Field->ArrayDim != 1)
             return false;
@@ -93,28 +169,62 @@ class FOrbitStructTransfer
         }
         if (Field->IsA<FStrProperty>())
             return TransferString(*Field->ContainerPtrToValuePtr<FString>(Address));
+        if (const auto* Enum = CastField<FEnumProperty>(Field))
+            return TransferEnum(Enum->GetEnum(), Enum->GetUnderlyingProperty(),
+                                Field->ContainerPtrToValuePtr<void>(Address));
+        if (const auto* Byte = CastField<FByteProperty>(Field))
+            return TransferEnum(Byte->Enum, Byte, Field->ContainerPtrToValuePtr<void>(Address));
+        if (const auto* Object = CastField<FObjectProperty>(Field))
+        {
+            if (Object->PropertyClass == AActor::StaticClass())
+                return TransferReference<AActor>(Object, Address, 4);
+            return Object->PropertyClass == UObject::StaticClass() && TransferReference<UObject>(Object, Address, 9);
+        }
+        if (const auto* Map = CastField<FMapProperty>(Field))
+            return Map->KeyProp->IsA<FIntProperty>() && Map->ValueProp->IsA<FIntProperty>() && Tag(12) &&
+                   Collection(*Field->ContainerPtrToValuePtr<TMap<int32, int32>>(Address));
+        if (const auto* Set = CastField<FSetProperty>(Field))
+            return Set->ElementProp->IsA<FIntProperty>() && Tag(13) &&
+                   Collection(*Field->ContainerPtrToValuePtr<TSet<int32>>(Address));
         if (const auto* Array = CastField<FArrayProperty>(Field))
             return Array->Inner->IsA<FIntProperty>() &&
                    TransferArray(*Field->ContainerPtrToValuePtr<TArray<int32>>(Address));
         const auto* Struct = CastField<FStructProperty>(Field);
-        if (!Struct || Struct->Struct != TBaseStructure<FVector>::Get())
+        if (!Struct || !Struct->Struct)
             return false;
+        if (Struct->Struct != TBaseStructure<FVector>::Get())
+        {
+            if (Depth >= 16 || !Tag(10))
+                return false;
+            const auto Nested = Describe(Struct->Struct);
+            return TransferMembers(Nested, Field->ContainerPtrToValuePtr<uint8>(Address), Depth + 1);
+        }
         auto& V = *Field->ContainerPtrToValuePtr<FVector>(Address);
         return Tag(2) && Bytes(&V.X, sizeof(double)) && Bytes(&V.Y, sizeof(double)) && Bytes(&V.Z, sizeof(double)) &&
                !V.ContainsNaN();
     }
 
-    TArray<FOrbitMember, TInlineAllocator<8>> Members;
+    using FMembers = TArray<FOrbitMember, TInlineAllocator<8>>;
 
-    bool TransferMembers(uint8* Address)
+    static FMembers Describe(UScriptStruct* Type)
     {
-        for (const auto& Member : Members)
-            if (!TransferField(Member.Field, Address))
-                return false;
-        return true;
+        FMembers Members;
+        for (TFieldIterator<FProperty> It(Type); It; ++It)
+            Members.Add({Type->GetAuthoredNameForField(*It), *It});
+        Members.Sort([](const FOrbitMember& Left, const FOrbitMember& Right)
+                     { return Left.Name.Compare(Right.Name, ESearchCase::CaseSensitive) < 0; });
+        return Members;
     }
 
-    bool TransferElements(UScriptStruct* Type, FScriptArray* Array)
+    bool TransferMembers(const FMembers& Members, uint8* Address, int32 Depth = 1)
+    {
+        for (const auto& Member : Members)
+            if (!TransferField(Member.Field, Address, Depth))
+                return false;
+        return !Members.IsEmpty();
+    }
+
+    bool TransferElements(UScriptStruct* Type, FScriptArray* Array, const FMembers& Members)
     {
         const int32 Stride = Type->GetStructureSize();
         const uint32 Alignment = Type->GetMinAlignment();
@@ -143,7 +253,7 @@ class FOrbitStructTransfer
                 break;
             }
             const int32 Before = Remaining;
-            if (!TransferMembers(Data + Index * Stride) || (Source && Length != Before - Remaining))
+            if (!TransferMembers(Members, Data + Index * Stride) || (Source && Length != Before - Remaining))
             {
                 bValid = false;
                 break;
@@ -174,22 +284,37 @@ class FOrbitStructTransfer
 
     bool Run(UScriptStruct* Type, bool bArray, void* Address)
     {
-        for (TFieldIterator<FProperty> It(Type); It; ++It)
-            Members.Add({Type->GetAuthoredNameForField(*It), *It});
+        const auto Members = Describe(Type);
         if (Members.IsEmpty())
             return false;
-        Members.Sort([](const FOrbitMember& Left, const FOrbitMember& Right)
-                     { return Left.Name.Compare(Right.Name, ESearchCase::CaseSensitive) < 0; });
         if (bArray)
-            return TransferElements(Type, static_cast<FScriptArray*>(Address));
+            return TransferElements(Type, static_cast<FScriptArray*>(Address), Members);
         if (!Source)
-            return TransferMembers(static_cast<uint8*>(Address));
+            return TransferMembers(Members, static_cast<uint8*>(Address));
         FStructOnScope Pending(Type);
-        if (!TransferMembers(Pending.GetStructMemory()) || Remaining)
+        if (!TransferMembers(Members, Pending.GetStructMemory()) || Remaining)
             return false;
         if (Address)
             Type->CopyScriptStruct(Address, Pending.GetStructMemory());
         return true;
+    }
+
+    template <typename T>
+    int32 RunCollection(T& Value, void* Data, int32 Capacity)
+    {
+        if (Source)
+        {
+            T Pending;
+            if (!Collection(Pending) || Remaining)
+                return -4;
+            Value = MoveTemp(Pending);
+            return 0;
+        }
+        if (!Collection(Value))
+            return -4;
+        if (Encoded.Num() <= Capacity)
+            FMemory::Memcpy(Data, Encoded.GetData(), Encoded.Num());
+        return Encoded.Num();
     }
 
     TArray<uint8> TakeBytes()
@@ -197,6 +322,15 @@ class FOrbitStructTransfer
         return MoveTemp(Encoded);
     }
 };
+
+template <typename T>
+int32 TransferCollection(T& Value, void* Data, int32 Count, bool bWrite)
+{
+    if (Count < 0 || Count > MaxStructBytes || (Count && !Data) || (bWrite && !Count))
+        return -2;
+    FOrbitStructTransfer Transfer(bWrite ? Data : nullptr, bWrite ? Count : MaxStructBytes);
+    return Transfer.RunCollection(Value, Data, Count);
+}
 
 int32 TransferValue(UScriptStruct* Type, void* Address, bool bArray, void* Data, int32 Count, bool bWrite)
 {
@@ -212,6 +346,16 @@ int32 TransferValue(UScriptStruct* Type, void* Address, bool bArray, void* Data,
         FMemory::Memcpy(Data, Encoded.GetData(), Encoded.Num());
     return Encoded.Num();
 }
+}
+
+int32 FOrbitScriptBuffer::Transfer(TMap<int32, int32>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    return Kind == 12 ? TransferCollection(Value, Data, Count, bWrite) : -2;
+}
+
+int32 FOrbitScriptBuffer::Transfer(TSet<int32>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    return Kind == 13 ? TransferCollection(Value, Data, Count, bWrite) : -2;
 }
 
 bool FOrbitScriptBuffer::EncodeStruct(UScriptStruct* Type, bool bArray, const void* Value, TArray<uint8>& Bytes)
