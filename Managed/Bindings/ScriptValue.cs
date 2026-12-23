@@ -171,7 +171,7 @@ public readonly unsafe partial struct ScriptValue
 
     public void WriteStruct<T, TCodec>(T value) where T : struct where TCodec : IScriptStructCodec<T>
     {
-        WritePacket(ScriptValueKind.Struct, value, static (writer, item) => TCodec.Write(writer, item));
+        WritePacket(ScriptValueKind.Struct, value, static (writer, item) => writer.WriteStructBody<T, TCodec>(item));
     }
 
     public T[] ReadStructArray<T, TCodec>() where T : struct where TCodec : IScriptStructCodec<T>
@@ -214,7 +214,7 @@ public readonly unsafe partial struct ScriptValue
 
     private void WritePacket<T>(ScriptValueKind kind, T value, Action<ScriptStructWriter, T> encode)
     {
-        var writer = new ScriptStructWriter(_access);
+        var writer = ScriptStructWriter.Borrow(_access);
         try
         {
             encode(writer, value);

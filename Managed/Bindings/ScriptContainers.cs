@@ -32,7 +32,7 @@ public readonly partial struct ScriptValue
     public void WriteContainer<T, TCodec>(T value) where T : class where TCodec : IScriptElement<T>
     {
         ArgumentNullException.ThrowIfNull(value);
-        WritePacket(ScriptValueKind.Container, value, static (writer, items) => TCodec.Write(writer, items));
+        WritePacket(ScriptValueKind.Container, value, static (writer, items) => writer.WriteElement<T, TCodec>(items));
     }
 }
 
@@ -56,6 +56,15 @@ public sealed partial class ScriptStructWriter
             WriteContainerCount(0);
             return;
         }
+        WriteElement<T, TCodec>(value);
+    }
+
+    internal void WriteElement<T, TCodec>(T value) where TCodec : IScriptElement<T>
+    {
+        if (!TCodec.SupportsWriterReuse)
+        {
+            DisableReuse();
+        }
         TCodec.Write(this, value);
     }
 
@@ -68,6 +77,9 @@ public sealed partial class ScriptStructWriter
 /// <summary>Typed codecs selected by generated call sites. Elements carry their own struct member tags.</summary>
 public interface IScriptElement<T>
 {
+    /// <summary>Opt in only when Write never retains or shares the writer, including on failure.</summary>
+    static virtual bool SupportsWriterReuse { get { return false; } }
+
     static abstract T Read(ref ScriptStructReader reader);
     static abstract void Write(ScriptStructWriter writer, T value);
 }
@@ -146,6 +158,8 @@ public static class ScriptContainers
     public readonly struct Map<TKey, TValue, TKeyCodec, TValueCodec> : IScriptElement<Dictionary<TKey, TValue>>
         where TKey : notnull where TKeyCodec : IScriptElement<TKey> where TValueCodec : IScriptElement<TValue>
     {
+        public static bool SupportsWriterReuse { get { return true; } }
+
         public static Dictionary<TKey, TValue> Read(ref ScriptStructReader reader)
         {
             int count = reader.ReadCount(5);
@@ -173,14 +187,16 @@ public static class ScriptContainers
                 {
                     throw new ArgumentException("Duplicate UE map key.", nameof(value));
                 }
-                TKeyCodec.Write(writer, entry.Key);
-                TValueCodec.Write(writer, entry.Value);
+                writer.WriteElement<TKey, TKeyCodec>(entry.Key);
+                writer.WriteElement<TValue, TValueCodec>(entry.Value);
             }
         }
     }
 
     public readonly struct Set<T, TCodec> : IScriptElement<HashSet<T>> where TCodec : IScriptElement<T>
     {
+        public static bool SupportsWriterReuse { get { return true; } }
+
         public static HashSet<T> Read(ref ScriptStructReader reader)
         {
             int count = reader.ReadCount(2);
@@ -206,13 +222,15 @@ public static class ScriptContainers
                 {
                     throw new ArgumentException("Duplicate UE set element.", nameof(value));
                 }
-                TCodec.Write(writer, item);
+                writer.WriteElement<T, TCodec>(item);
             }
         }
     }
 
     public readonly struct References<T, TCodec> : IScriptElement<T[]> where TCodec : IScriptElement<T>
     {
+        public static bool SupportsWriterReuse { get { return true; } }
+
         public static T[] Read(ref ScriptStructReader reader)
         {
             var result = new T[reader.ReadCount(1 + sizeof(ulong))];
@@ -228,13 +246,15 @@ public static class ScriptContainers
             writer.WriteContainerCount(value.Length);
             foreach (var item in value)
             {
-                TCodec.Write(writer, item);
+                writer.WriteElement<T, TCodec>(item);
             }
         }
     }
 
     public readonly struct Integer : IScriptElement<int>
     {
+        public static bool SupportsWriterReuse { get { return true; } }
+
         public static int Read(ref ScriptStructReader reader)
         {
             return reader.ReadInt32();
@@ -248,6 +268,8 @@ public static class ScriptContainers
 
     public readonly struct Text : IScriptElement<string>
     {
+        public static bool SupportsWriterReuse { get { return true; } }
+
         public static string Read(ref ScriptStructReader reader)
         {
             return reader.ReadString();
@@ -262,6 +284,8 @@ public static class ScriptContainers
 
     public readonly struct Enumeration<T> : IScriptElement<T> where T : struct, Enum
     {
+        public static bool SupportsWriterReuse { get { return true; } }
+
         public static T Read(ref ScriptStructReader reader)
         {
             return reader.ReadEnum<T>();
@@ -275,6 +299,8 @@ public static class ScriptContainers
 
     public readonly struct ObjectReference : IScriptElement<UObject?>
     {
+        public static bool SupportsWriterReuse { get { return true; } }
+
         public static UObject? Read(ref ScriptStructReader reader)
         {
             return reader.ReadObjectReference();
@@ -288,6 +314,8 @@ public static class ScriptContainers
 
     public readonly struct ActorReference : IScriptElement<AActor?>
     {
+        public static bool SupportsWriterReuse { get { return true; } }
+
         public static AActor? Read(ref ScriptStructReader reader)
         {
             return reader.ReadActorReference();
@@ -301,6 +329,8 @@ public static class ScriptContainers
 
     public readonly struct Structure<T, TCodec> : IScriptElement<T> where T : struct where TCodec : IScriptStructCodec<T>
     {
+        public static bool SupportsWriterReuse { get { return true; } }
+
         public static T Read(ref ScriptStructReader reader)
         {
             return reader.ReadStruct<T, TCodec>();

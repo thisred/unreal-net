@@ -261,14 +261,14 @@ public readonly struct LivePath
         where TKeyCodec : IScriptElement<TKey> where TValueCodec : IScriptElement<TValue>
     {
         using var request = Begin();
-        TKeyCodec.Write(request.Writer, key);
+        request.Writer.WriteElement<TKey, TKeyCodec>(key);
         return request.TryRead<TValue, TValueCodec>(ElementOp.Get, out value);
     }
 
     internal bool Apply<T, TCodec>(ElementOp op, T item) where TCodec : IScriptElement<T>
     {
         using var request = Begin();
-        TCodec.Write(request.Writer, item);
+        request.Writer.WriteElement<T, TCodec>(item);
         return request.Apply(op);
     }
 
@@ -276,8 +276,8 @@ public readonly struct LivePath
         where TKeyCodec : IScriptElement<TKey> where TValueCodec : IScriptElement<TValue>
     {
         using var request = Begin();
-        TKeyCodec.Write(request.Writer, key);
-        TValueCodec.Write(request.Writer, value);
+        request.Writer.WriteElement<TKey, TKeyCodec>(key);
+        request.Writer.WriteElement<TValue, TValueCodec>(value);
         return request.Apply(op);
     }
 
@@ -354,7 +354,7 @@ public sealed partial class ScriptStructWriter
             {
                 parent.Write(writer);
                 writer.Reserve(1)[0] = 2;
-                TKeyCodec.Write(writer, key);
+                writer.WriteElement<TKey, TKeyCodec>(key);
             }
         }
 
@@ -400,7 +400,7 @@ public sealed partial class ScriptStructWriter
             _name = name;
             _lifetime = lifetime;
             _kind = path.Depth == 0 ? ScriptValueKind.Element : ScriptValueKind.NestedElement;
-            Writer = new ScriptStructWriter(access);
+            Writer = Borrow(access);
             Writer.Reserve(HeaderSize);
             if (path.Depth != 0)
             {

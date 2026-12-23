@@ -75,6 +75,8 @@ public sealed partial class BehaviorGenerator
             [global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]
             public readonly struct __OrbitCodec_{{type.Name}} : global::Orbit.Bindings.IScriptStructCodec<{{declaration}}>
             {
+                public static bool SupportsWriterReuse { get { return true; } }
+
                 public static {{declaration}} Read(ref global::Orbit.Bindings.ScriptStructReader reader)
                 {
                     var result = default({{declaration}});

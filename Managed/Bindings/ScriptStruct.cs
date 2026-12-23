@@ -18,6 +18,9 @@ file static class StructEnum<T> where T : struct, Enum
 /// <summary>The generator emits one codec per [UStruct] shared by live properties and call frames.</summary>
 public interface IScriptStructCodec<T> where T : struct
 {
+    /// <summary>Opt in only when Write never retains or shares the writer, including on failure.</summary>
+    static virtual bool SupportsWriterReuse { get { return false; } }
+
     static abstract T Read(ref ScriptStructReader reader);
     static abstract void Write(ScriptStructWriter writer, T value);
 }
@@ -194,6 +197,9 @@ public ref partial struct ScriptStructReader
 /// <summary>Builds one bounded, little-endian UE struct value before writing the live property.</summary>
 public sealed partial class ScriptStructWriter
 {
+    [ThreadStatic] private static ScriptStructWriter? s_cached;
+    private const int Inactive = -1;
+
     private byte[] _buffer;
     private int _length;
     private ScriptAccess? _access;
@@ -204,17 +210,41 @@ public sealed partial class ScriptStructWriter
         _buffer = new byte[64];
     }
 
-    internal ScriptStructWriter(ScriptAccess access)
+    private ScriptStructWriter(int threadId)
     {
-        _threadId = Environment.CurrentManagedThreadId;
-        _access = access;
+        _threadId = threadId;
         _buffer = ArrayPool<byte>.Shared.Rent(ActorBehavior.MaxPropertyElements);
     }
 
-    // A custom codec may keep the writer. The borrowed storage belongs only to this synchronous call.
+    internal static ScriptStructWriter Borrow(ScriptAccess access)
+    {
+        var writer = s_cached;
+        if (writer == null)
+        {
+            s_cached = writer = new ScriptStructWriter(Environment.CurrentManagedThreadId);
+        }
+        else if (writer._length != Inactive)
+        {
+            // Reentrant calls must not overwrite the outer request or its response.
+            writer = new ScriptStructWriter(Environment.CurrentManagedThreadId);
+        }
+        writer._length = 0;
+        writer._access = access;
+        return writer;
+    }
+
+    // A custom codec can retain the writer even if it throws. Never reactivate an escaped instance.
+    private void DisableReuse()
+    {
+        if (s_cached == this)
+        {
+            s_cached = null;
+        }
+    }
+
     private void CheckAccess()
     {
-        ObjectDisposedException.ThrowIf(_buffer.Length == 0, this);
+        ObjectDisposedException.ThrowIf(_length == Inactive, this);
         if (_threadId != 0 && _threadId != Environment.CurrentManagedThreadId)
         {
             throw new InvalidOperationException("A borrowed UE writer is only valid on its calling thread.");
@@ -223,12 +253,15 @@ public sealed partial class ScriptStructWriter
 
     internal void Release()
     {
-        var buffer = _buffer;
-        _buffer = [];
         _access = null;
-        buffer.AsSpan(0, _length).Clear();
-        _length = 0;
-        ArrayPool<byte>.Shared.Return(buffer);
+        _buffer.AsSpan(0, _length).Clear();
+        _length = Inactive;
+        if (s_cached != this)
+        {
+            var buffer = _buffer;
+            _buffer = [];
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     internal ReadOnlySpan<byte> Bytes
@@ -253,7 +286,7 @@ public sealed partial class ScriptStructWriter
         {
             int offset = _length;
             Reserve(sizeof(int));
-            TCodec.Write(this, value);
+            WriteStructBody<T, TCodec>(value);
             // Growing the buffer can relocate it, so patch the length by index only after encoding.
             BinaryPrimitives.WriteInt32LittleEndian(_buffer.AsSpan(offset), _length - offset - sizeof(int));
         }
@@ -295,6 +328,15 @@ public sealed partial class ScriptStructWriter
     public void WriteStruct<T, TCodec>(T value) where T : struct where TCodec : IScriptStructCodec<T>
     {
         Append(ScriptValueKind.Struct, 0);
+        WriteStructBody<T, TCodec>(value);
+    }
+
+    internal void WriteStructBody<T, TCodec>(T value) where T : struct where TCodec : IScriptStructCodec<T>
+    {
+        if (!TCodec.SupportsWriterReuse)
+        {
+            DisableReuse();
+        }
         TCodec.Write(this, value);
     }
 

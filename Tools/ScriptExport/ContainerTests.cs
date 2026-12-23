@@ -136,27 +136,105 @@ internal static partial class SurfaceTests
         }
     }
 
+    private readonly struct ThrowingElement : IScriptElement<int>
+    {
+        public static int Read(ref ScriptStructReader reader)
+        {
+            throw new NotSupportedException();
+        }
+
+        public static void Write(ScriptStructWriter writer, int value)
+        {
+            writer.WriteInt32(value);
+            throw new InterruptedWrite(writer);
+        }
+    }
+
+    private sealed record WriterProbe(ScriptStructWriter Retained, bool Nested = false);
+
+    private sealed class ProbeComplete : Exception
+    {
+    }
+
+    private readonly struct ReentrantCodec : IScriptElement<WriterProbe>
+    {
+        public static bool SupportsWriterReuse
+        {
+            get { return true; }
+        }
+
+        public static WriterProbe Read(ref ScriptStructReader reader)
+        {
+            throw new NotSupportedException();
+        }
+
+        public static void Write(ScriptStructWriter writer, WriterProbe probe)
+        {
+            VerifyReleased(probe.Retained);
+            writer.WriteInt32(1);
+            if (!probe.Nested)
+            {
+                RunWriterProbe(probe with { Nested = true });
+                writer.WriteInt32(2);
+                VerifyReleased(probe.Retained);
+            }
+            // Stop before default(ScriptValue) crosses into the native host.
+            throw new ProbeComplete();
+        }
+    }
+
+    private static void RunWriterProbe(WriterProbe probe)
+    {
+        try
+        {
+            default(ScriptValue).WriteContainer<WriterProbe, ReentrantCodec>(probe);
+        }
+        catch (ProbeComplete)
+        {
+            return;
+        }
+        throw new InvalidDataException("The nested writer probe did not complete.");
+    }
+
+    private static void VerifyReleased(ScriptStructWriter writer)
+    {
+        try
+        {
+            writer.WriteInt32(8);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+        throw new InvalidDataException("A codec retained access to a returned UE buffer.");
+    }
+
+    private static void VerifyRetainedWriter(Action write)
+    {
+        try
+        {
+            write();
+        }
+        catch (InterruptedWrite error)
+        {
+            VerifyReleased(error.Writer);
+            var probe = new WriterProbe(error.Writer);
+            RunWriterProbe(probe);
+            RunWriterProbe(probe);
+            VerifyReleased(error.Writer);
+            return;
+        }
+        throw new InvalidDataException("The custom codec did not interrupt the write.");
+    }
+
     private static void VerifyWriterLifetime()
     {
         var owned = new ScriptStructWriter();
         owned.WriteString(new string('x', 100));
-        try
-        {
-            default(ScriptValue).WriteStructArray<FItemStack, ThrowingCodec>([default]);
-        }
-        catch (InterruptedWrite error)
-        {
-            owned.WriteInt32(7);
-            try
-            {
-                error.Writer.WriteInt32(8);
-            }
-            catch (ObjectDisposedException)
-            {
-                return;
-            }
-        }
-        throw new InvalidDataException("A codec retained access to a returned UE buffer.");
+        VerifyRetainedWriter(() => default(ScriptValue).WriteStructArray<FItemStack, ThrowingCodec>([default]));
+        VerifyRetainedWriter(() =>
+            default(ScriptValue).WriteContainer<HashSet<int>, ScriptContainers.Set<int, ThrowingElement>>([42]));
+        owned.WriteInt32(7);
     }
 }
 

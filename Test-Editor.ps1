@@ -258,6 +258,10 @@ Granted = Grant();
                             Bytes = @($group | ForEach-Object { [double]$_.ManagedBytesPerOp } | Sort-Object)[4]
                         }
                     }
+                    # A returned FItemStack owns its decoded string and int array. The other Live paths need neither.
+                    if ($case -notin 'MapRead','ArrayRead' -and $values[1].Bytes -ne 0) {
+                        throw "Unexpected Live allocation in $suite $case ($size items): $($values[1].Bytes) B/op. Check the binding and codec versions."
+                    }
                     [pscustomobject]@{
                         Scenario = $case
                         Items = $size
