@@ -133,6 +133,33 @@ function Assert-OrbitActor($Row, [int] $Percent, [int] $Count, [int] $Version,
     }
 }
 
+function Assert-OrbitRuntimeComponents($Row, $Previous, [int] $Version, [Collections.Generic.HashSet[string]] $Identities) {
+    foreach ($flag in 'BoxCount', 'CameraCount', 'BoxRegistered', 'CameraRegistered', 'BoxOnRoot', 'CameraOnBox') {
+        if ($Row.$flag -cne '1') { throw "Step $($Row.Step) expected $flag=1, got $($Row.$flag)." }
+    }
+    foreach ($name in 'Box', 'Camera') {
+        $id = $name + 'Id'
+        $serial = $name + 'Serial'
+        $identity = "$($Row.$id)/$($Row.$serial)"
+        if ([int]$Row.$id -le 0 -or [int]$Row.$serial -le 0) {
+            throw "Step $($Row.Step) invalid $name component ID/serial $identity."
+        }
+        if ($null -eq $Previous) {
+            if (!$Identities.Add($identity)) { throw "Step $($Row.Step) reused $name $identity on a new actor." }
+        } elseif ($Row.$id -cne $Previous.$id -or $Row.$serial -cne $Previous.$serial) {
+            throw "Step $($Row.Step) replaced $name on the same actor with $identity."
+        }
+    }
+    $side, $height, $fov = if ($Version -eq 2) { 12, 10, 95 } else { 6, 5, 75 }
+    $expected = @{ ExtentX = $side; ExtentY = $side; ExtentZ = $height; FieldOfView = $fov }
+    foreach ($field in $expected.Keys) {
+        $actual = [double]::Parse($Row.$field, [Globalization.CultureInfo]::InvariantCulture)
+        if ($actual -ne $expected[$field]) {
+            throw "Step $($Row.Step) expected $field=$($expected[$field]) for V$Version, got $actual."
+        }
+    }
+}
+
 function Assert-OrbitSettings($Row, [double] $MeshZ) {
     $limit, $scale = if ([int]$Row.Step -ge 25) { 240, 2 } else { 120, 1 }
     $height = [int][Math]::Round($MeshZ * 100.0)
@@ -225,19 +252,22 @@ function Assert-OrbitComponentQueries($Queries, $Events, $Lifetime) {
         $sample = $Queries[$i]
         $reload = $live[$i].Event -ceq 'Reload'
         if ($sample.Actor -cne $live[$i].Actor -or $reload -ne ($sample.Event -ceq 'reused') -or
-            $sample.All -cne '3' -or $sample.Scenes -cne '2') {
+            $sample.All -cne '5' -or $sample.Scenes -cne '4') {
             throw "Unexpected component owner, type counts or reload at sample $i. $sample"
         }
         $tags = $sample.Tagged, $sample.TaggedScripts, $sample.TaggedMeshes
         if ($reload) {
             $previous = $Queries[$i - 1]
             if (($tags -join ',') -cne '2,1,1' -or $sample.Actor -cne $previous.Actor -or
-                $sample.Script -cne $previous.Script -or $sample.Mesh -cne $previous.Mesh) {
+                $sample.Script -cne $previous.Script -or $sample.Mesh -cne $previous.Mesh -or
+                $sample.Box -cne $previous.Box -or $sample.Camera -cne $previous.Camera -or
+                $sample.TemporaryBox -or $sample.TemporaryCamera) {
                 throw "Component identity or tag filters changed on reload at sample $i. $sample"
             }
         } else {
             if (($tags -join ',') -cne '0,0,0') { throw "Unexpected tags on a fresh target at sample $i. $sample" }
-            foreach ($key in $sample.Actor, $sample.Script, $sample.Mesh) {
+            foreach ($key in $sample.Actor, $sample.Script, $sample.Mesh, $sample.Box, $sample.Camera,
+                $sample.TemporaryBox, $sample.TemporaryCamera) {
                 if ([uint64]$key -eq 0 -or !$seen.Add([uint64]$key)) {
                     throw "Invalid or reused world key at sample $i. $sample"
                 }
@@ -246,7 +276,7 @@ function Assert-OrbitComponentQueries($Queries, $Events, $Lifetime) {
     }
 }
 
-function Assert-OrbitExternalScripts($Frames, $Events) {
+function Assert-OrbitExternalScripts($Frames, $Events, $RuntimeIdentities) {
     if ($Frames.Count -ne 7 -or ($Frames.Step -join ',') -ne '11,12,13,14,15,16,29' -or
         ($Frames.Charge -join ',') -ne '3,6,9,15,21,24,6') {
         throw 'UE-spawned actor did not receive independent events across reloads.'
@@ -255,6 +285,9 @@ function Assert-OrbitExternalScripts($Frames, $Events) {
     for ($i = 0; $i -lt 7; $i++) {
         $frame = $Frames[$i]
         $null = Assert-OrbitSettings -Row $frame -MeshZ 0
+        $prior = if ($i -notin 0, 6) { $Frames[$i - 1] }
+        $version = if ($frame.Step -in '14', '15') { 2 } else { 1 }
+        Assert-OrbitRuntimeComponents $frame $prior $version $RuntimeIdentities
         if ($i -eq 6) { $previous = 0 }
         if ($frame.ScriptType -cne 'Orbit.Game.ScanTargetScript' -or [int]$frame.ScriptId -le 0 -or
             [int]$frame.ScriptSerial -le 0 -or [int]$frame.ScriptTicks -le $previous -or
@@ -272,12 +305,14 @@ function Assert-OrbitExternalScripts($Frames, $Events) {
 
 $scriptColumns = 'ScriptType', 'ScriptId', 'ScriptSerial', 'Charge', 'ScriptTicks',
     'MaxCharge', 'ChargeScale', 'CanCharge', 'SignalSource', 'ScriptLimit', 'ScriptHeight'
+$runtimeColumns = 'BoxCount', 'CameraCount', 'BoxId', 'BoxSerial', 'CameraId', 'CameraSerial',
+    'BoxRegistered', 'CameraRegistered', 'BoxOnRoot', 'CameraOnBox', 'ExtentX', 'ExtentY', 'ExtentZ', 'FieldOfView'
 $columns = 'Pid', 'PanelId', 'ScanId', 'ResetId', 'SwapId', 'SignalId', 'PercentId', 'CountId', 'Result', 'Signal',
     'ScanEnabled', 'PercentLabel', 'CountLabel', 'Headline', 'Status', 'Sector', 'ScanLabel', 'ResetLabel',
     'ModuleLabel', 'SwapLabel', 'ActorCount', 'ActorId', 'ActorSerial', 'ActorX', 'ActorY', 'ActorZ',
     'Blueprint', 'Component', 'Mesh', 'ComponentId', 'ComponentSerial', 'Visible', 'MeshX', 'MeshY', 'MeshZ',
     'ScaleX', 'ScaleY', 'ScaleZ'
-$columns += $scriptColumns
+$columns += $scriptColumns + $runtimeColumns
 $rejectionAction, $rejectionException, $rejectionLog = if ($TestSchemaMismatch) {
     'SchemaMismatch', 'InvalidDataException', 'schema-mismatch.log'
 } else {
@@ -319,6 +354,7 @@ $cases = @(
 $rows = [Collections.Generic.List[object]]::new()
 $actorIdentities = [Collections.Generic.List[string]]::new()
 $componentIdentities = [Collections.Generic.List[string]]::new()
+$runtimeIdentities = [Collections.Generic.HashSet[string]]::new()
 $scriptIdentities = [Collections.Generic.List[string]]::new()
 $oldProbe = $env:ORBIT_PROBE
 try {
@@ -398,6 +434,8 @@ try {
         Assert-OrbitActor -Row $row -Percent $percent -Count $count -Version $version `
             -Identities $actorIdentities -Components $componentIdentities
         Assert-OrbitScriptFrame -Row $row -Previous $rows[$step - 1] -Version $version -Identities $scriptIdentities
+        $prior = if ($action -notin 'Boot', 'Reset') { $rows[$step - 1] }
+        Assert-OrbitRuntimeComponents $row $prior $version $runtimeIdentities
 
         $headline, $swapLabel, $gain = if ($version -eq 1) {
             'Deep space scan', 'Load V2 patch', 12
@@ -436,6 +474,10 @@ try {
     $rows | Export-Csv -LiteralPath "$evidence\frames.csv"
 }
 
+$nativeComponents = @(Get-Content -LiteralPath "$evidence\native-components.txt")
+if (($nativeComponents -join ',') -cne 'UCameraComponent,UBoxComponent,UChildActorComponent,UStaticMeshComponent,USceneComponent') {
+    throw "Incomplete target point component lifecycle test: $nativeComponents"
+}
 $automatic = @(Get-Content -LiteralPath "$evidence\automatic.txt")
 if (($automatic -join ',') -cne 'transform,viewpoint,hierarchy,primitive') {
     throw "Missing checks for automatically generated methods: $automatic"
@@ -481,13 +523,14 @@ $scriptEvents = @(Import-Csv -LiteralPath "$evidence\scripts.csv")
 $starts = @($scriptEvents | Where-Object Event -eq BeginPlay)
 if ($starts.Count -ne 6 -or @($starts.Actor | Sort-Object -Unique).Count -ne 6) { throw 'Expected six distinct script owners.' }
 $externalOwners = $starts[2].Actor, $starts[5].Actor
-$external = @(Import-Csv -LiteralPath "$evidence\external.csv" -Header (@('Step') + $scriptColumns))
-Assert-OrbitExternalScripts $external @($scriptEvents | Where-Object Actor -In $externalOwners)
+$external = @(Import-Csv -LiteralPath "$evidence\external.csv" -Header (@('Step') + $scriptColumns + $runtimeColumns))
+Assert-OrbitExternalScripts $external @($scriptEvents | Where-Object Actor -In $externalOwners) $runtimeIdentities
 $targetEvents = @($scriptEvents | Where-Object Actor -NotIn $externalOwners)
 Assert-OrbitScriptEvents $rows $targetEvents
 $queries = @(Import-Csv -LiteralPath "$evidence\component-queries.csv")
 Assert-OrbitComponentQueries $queries $targetEvents $lifetime
-if ((Get-Content -LiteralPath "$evidence\external.txt" -Raw) -cne 'alive,detached') { throw 'External owner was not detached safely.' }
+$cleanup = Get-Content -LiteralPath "$evidence\external.txt" -Raw
+if ($cleanup -cne 'alive,detached,cleaned') { throw 'External owner or runtime component cleanup failed.' }
 $unloads = @(Import-Csv -LiteralPath "$evidence\unloads.csv" -Header 'Switches', 'Collected')
 $swapCount = @($rows | Where-Object Action -eq Swap).Count
 if ($unloads.Count -ne $swapCount) { throw "Expected $swapCount unload probes, found $($unloads.Count)." }
@@ -526,6 +569,9 @@ if ($PublishPatch) {
     ActorIdentities = $actorIdentities
     ComponentChecks = $componentChecks
     ComponentQueries = $queries
+    RuntimeComponentIdentities = $runtimeIdentities
+    NativeComponents = $nativeComponents
+    ExternalCleanup = $cleanup
     TypedChecks = $typed
     MaterialSwaps = $materials
     ExpiredMaterials = $expiredMaterials.Count

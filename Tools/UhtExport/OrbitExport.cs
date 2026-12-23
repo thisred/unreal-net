@@ -22,7 +22,11 @@ public static class OrbitExport
     private sealed record Component(string Name, string Parent);
 
     private static readonly string[] WidgetClasses = ["UButton", "UProgressBar", "UTextBlock"];
-    private static readonly string[] WorldClasses = ["AActor", "UActorComponent", "USceneComponent", "UPrimitiveComponent", "UMaterialInstanceDynamic"];
+    private static readonly string[] WorldClasses =
+    [
+        "AActor", "UActorComponent", "USceneComponent", "UPrimitiveComponent", "UBoxComponent", "UCameraComponent",
+        "UMaterialInstanceDynamic"
+    ];
     private static readonly string[] ComponentLeaves = ["UStaticMeshComponent", "UChildActorComponent", "UCameraComponent", "UBoxComponent"];
 
     [UhtExporter(Name = "OrbitSurface", ModuleName = "Orbit", Description = "Export Orbit's UMG, world bindings and component hierarchy")]

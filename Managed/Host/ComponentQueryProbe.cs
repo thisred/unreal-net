@@ -7,9 +7,9 @@ namespace Orbit.Host;
 internal static class ComponentQueryProbe
 {
     private const string Tag = "Orbit.Probe.Components";
-    private sealed record Snapshot(AActor Owner, UActorComponent Script);
+    private sealed record Snapshot(AActor Owner, UActorComponent Script, UBoxComponent Box, UCameraComponent Camera);
 
-    // Hold the script proxy across reload and GC while its mesh is still part of this probe.
+    // Hold these proxies across reload and GC while their mesh is still part of this probe.
     private static readonly ConditionalWeakTable<USceneComponent, Snapshot> Snapshots = new();
 
     internal static void Verify(string evidence, AActor actor, USceneComponent mesh, USceneComponent? previous = null,
@@ -25,17 +25,19 @@ internal static class ComponentQueryProbe
             mesh is not UStaticMeshComponent || mesh.GetName() != "SignalMesh" ||
             actor.GetComponent<UOrbitScriptComponent>() is not UOrbitScanTargetScriptComponent script ||
             script.GetName() != "ManagedScript" || !script.IsValid() || !ReferenceEquals(script.GetOwner(), actor) ||
-            !Same(all, root, mesh, script) || !Same(scenes, root, mesh) ||
-            !Same(actor.GetComponents<UPrimitiveComponent>(), mesh) || !Same(actor.GetComponents<UMeshComponent>(), mesh) ||
+            actor.GetComponent<UBoxComponent>() is not { } box || actor.GetComponent<UCameraComponent>() is not { } camera ||
+            !Same(all, root, mesh, script, box, camera) || !Same(scenes, root, mesh, box, camera) ||
+            !Same(actor.GetComponents<UPrimitiveComponent>(), mesh, box) || !Same(actor.GetComponents<UMeshComponent>(), mesh) ||
             !ReferenceEquals(actor.GetComponent<UOrbitScanTargetScriptComponent>(), script) ||
             !ReferenceEquals(actor.GetComponentByClass(scriptType), script) ||
             !ReferenceEquals(actor.GetComponentByClass(meshType), mesh) ||
             !Same(actor.GetComponentsByClass(scriptType), script) ||
-            !Same(actor.GetComponentsByClass(TSubclassOf<UActorComponent>.Of<UActorComponent>()), root, mesh, script))
+            !Same(actor.GetComponentsByClass(TSubclassOf<UActorComponent>.Of<UActorComponent>()), root, mesh, script, box, camera))
         {
             throw new InvalidOperationException($"Component query mismatch on {actor.Id.Key}, found {all.Length} components and {scenes.Length} scene components.");
         }
 
+        ComponentLifetimeProbe.VerifyPair(actor, root, box, camera);
         bool switched = ReferenceEquals(previous, mesh);
         var tagged = actor.GetComponentsByTag<UActorComponent>(Tag);
         var scripts = actor.GetComponentsByTag(scriptType, Tag);
@@ -55,7 +57,8 @@ internal static class ComponentQueryProbe
             action = "bindings";
             VerifyArguments(actor);
             VerifyInterval(script);
-            File.WriteAllText(path, "Event,Actor,Script,Mesh,All,Scenes,Tagged,TaggedScripts,TaggedMeshes\n");
+            ComponentLifetimeProbe.VerifyRestrictions(actor, mesh, script);
+            File.WriteAllText(path, "Event,Actor,Script,Mesh,All,Scenes,Tagged,TaggedScripts,TaggedMeshes,Box,Camera,TemporaryBox,TemporaryCamera\n");
         }
         else if (!Snapshots.TryGetValue(previous, out var prior))
         {
@@ -64,23 +67,28 @@ internal static class ComponentQueryProbe
         else if (switched)
         {
             action = "reused";
-            if (!ReferenceEquals(prior.Owner, actor) || !ReferenceEquals(prior.Script, script))
+            if (!ReferenceEquals(prior.Owner, actor) || !ReferenceEquals(prior.Script, script) ||
+                !ReferenceEquals(prior.Box, box) || !ReferenceEquals(prior.Camera, camera))
             {
-                throw new InvalidOperationException("Hot reload replaced the script component proxy.");
+                throw new InvalidOperationException("Hot reload replaced a script, box or camera proxy.");
             }
         }
         else
         {
             action = alreadyExpired ? "native-expired" : "expired";
             VerifyExpired(prior);
+            ComponentLifetimeProbe.VerifyExpired(actor, prior.Box, prior.Camera);
             Snapshots.Remove(previous);
         }
+        ulong? temporaryBox = null;
+        ulong? temporaryCamera = null;
         if (!switched)
         {
-            Snapshots.Add(mesh, new(actor, script));
+            (temporaryBox, temporaryCamera) = ComponentLifetimeProbe.VerifyCreation(actor, root, box, camera);
+            Snapshots.Add(mesh, new(actor, script, box, camera));
         }
         File.AppendAllText(path, FormattableString.Invariant(
-            $"{action},{actor.Id.Key},{script.NativeKey},{mesh.NativeKey},{all.Length},{scenes.Length},{tagged.Length},{scripts.Length},{meshes.Length}\n"));
+            $"{action},{actor.Id.Key},{script.NativeKey},{mesh.NativeKey},{all.Length},{scenes.Length},{tagged.Length},{scripts.Length},{meshes.Length},{box.NativeKey},{camera.NativeKey},{temporaryBox},{temporaryCamera}\n"));
     }
 
     private static bool Same(UActorComponent[] actual, params UActorComponent[] expected)
@@ -136,5 +144,6 @@ internal static class ComponentQueryProbe
         Expect<ObjectDisposedException>(() => previous.Script.GetComponentTickInterval());
         Expect<ObjectDisposedException>(() => previous.Owner.GetComponent<UOrbitScriptComponent>());
         Expect<ObjectDisposedException>(() => previous.Owner.GetComponents<UActorComponent>());
+        Expect<ObjectDisposedException>(() => previous.Owner.AddComponent<UBoxComponent>());
     }
 }

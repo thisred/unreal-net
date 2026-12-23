@@ -24,7 +24,32 @@ public sealed class ScanTargetScript : ActorScript<ScanScriptState>
         {
             throw new InvalidOperationException("Invalid scan target settings.");
         }
-        State.Playing = true;
+        var volume = Owner.AddComponent<UBoxComponent>();
+        UCameraComponent? camera = null;
+        try
+        {
+            camera = Owner.AddComponent<UCameraComponent>();
+            if (!camera.AttachTo(volume))
+            {
+                throw new InvalidOperationException("Could not attach the scan camera to the volume.");
+            }
+            ConfigureSensor(volume, camera);
+            State.Volume = volume.Id;
+            State.Camera = camera.Id;
+            State.Playing = true;
+        }
+        catch
+        {
+            if (camera != null && camera.IsValid())
+            {
+                camera.DestroyComponent();
+            }
+            if (volume.IsValid())
+            {
+                volume.DestroyComponent();
+            }
+            throw;
+        }
     }
 
     public override void Tick(float deltaSeconds)
@@ -39,7 +64,20 @@ public sealed class ScanTargetScript : ActorScript<ScanScriptState>
         {
             throw new InvalidOperationException("A scan script requires a live target on reload.");
         }
+        var volume = Owner.FindComponent<UBoxComponent>(State.Volume);
+        var camera = Owner.FindComponent<UCameraComponent>(State.Camera);
+        if (volume == null || camera == null || !ReferenceEquals(camera.GetAttachParent(), volume))
+        {
+            throw new InvalidOperationException("The original scan volume or camera is missing.");
+        }
+        ConfigureSensor(volume, camera);
         State.Reloads++;
+    }
+
+    private static void ConfigureSensor(UBoxComponent volume, UCameraComponent camera)
+    {
+        volume.SetBoxExtent(ScanRules.ScanExtent);
+        camera.SetFieldOfView(ScanRules.FieldOfView);
     }
 
     [OrbitFunction]

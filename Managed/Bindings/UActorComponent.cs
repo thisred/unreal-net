@@ -24,7 +24,7 @@ public unsafe partial class UActorComponent
 
     public bool IsValid()
     {
-        return _world.IsConnected && ReadBool(ActorWorld.ComponentIsValidSlot);
+        return _world.IsComponentValid(_key);
     }
 
     public string GetName()

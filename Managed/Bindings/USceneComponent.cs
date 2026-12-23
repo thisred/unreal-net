@@ -6,6 +6,12 @@ public unsafe partial class USceneComponent : UActorComponent
     {
     }
 
+    /// <summary>Reparent without welding bodies. By default the local transform is kept.</summary>
+    public bool AttachTo(USceneComponent parent, EAttachmentRule rule = EAttachmentRule.KeepRelative, string socketName = "")
+    {
+        return AttachToComponent(parent, socketName, rule, rule, rule, false);
+    }
+
     private protected void Move(int slot, FVector position, bool teleport)
     {
         position.Validate();

@@ -13,6 +13,7 @@ internal static class ActorProbe
 
         var point = new FVector(1048576.03125, -42.75, 8.5);
         var test = world.SpawnTargetPoint(point);
+        ComponentLifetimeProbe.VerifyNativeActor(evidence, test, target);
         AutomaticBindingProbe.VerifyActor(evidence, test);
         var scale = new FVector(1.25, 2, 0.125);
         test.SetActorScale3D(scale);

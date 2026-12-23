@@ -1,9 +1,14 @@
 #include "OrbitActors.h"
 
+#include "Camera/CameraComponent.h"
 #include "Components/ActorComponent.h"
+#include "Components/BoxComponent.h"
+#include "Components/ChildActorComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/BlueprintGeneratedClass.h"
+#include "Engine/CollisionProfile.h"
 #include "Engine/Level.h"
 #include "Engine/TargetPoint.h"
 #include "Engine/World.h"
@@ -33,6 +38,7 @@ struct FTrackedComponent
 {
     TWeakObjectPtr<UActorComponent> Component;
     uint64 ActorKey;
+    bool bRuntime = false;
 };
 
 // All world object types share one sequence. The lower half of the slot range belongs to widgets.
@@ -157,8 +163,8 @@ void UnmountActors()
 
     // Destroy can re-enter game code. Invalidate every handle before the first callback.
     auto Retired = MoveTemp(Actors);
+    auto RetiredComponents = MoveTemp(TrackedComponents);
     ActorKeys.Reset();
-    TrackedComponents.Reset();
     TrackedObjects.Reset();
     ObjectKeys.Reset();
     NextObjectSweep = 64;
@@ -180,6 +186,17 @@ void UnmountActors()
                     Script->DetachActor(Pair.Key);
             }
         }
+    }
+    for (const auto& Pair : RetiredComponents)
+    {
+        const FTrackedComponent& Ref = Pair.Value;
+        if (!Ref.bRuntime)
+            continue;
+        const FTrackedActor* Owner = Retired.Find(Ref.ActorKey);
+        UActorComponent* Component = Ref.Component.Get();
+        if (Owner && !Owner->bOwned && Component && !Component->IsBeingDestroyed() &&
+            InCurrentWorld(World, Owner->Actor.Get()) && Component->GetOwner() == Owner->Actor.Get())
+            Component->DestroyComponent();
     }
     for (const auto& Pair : Retired)
     {
@@ -550,6 +567,73 @@ int32 TrackActorComponent(UActorComponent* Component, uint64* Out)
 int32 TrackSceneComponent(USceneComponent* Component, uint64* Out)
 {
     return TrackActorComponent(Component, Out);
+}
+
+int32 AddRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, uint64* Out)
+{
+    if (!IsInGameThread() || !Out)
+        return -2;
+    *Out = 0;
+    AActor* Actor = ResolveActor(ActorKey);
+    if (!Actor)
+        return -1;
+    // Queryable classes include abstract bases and script classes whose lifecycle belongs to the host.
+    if (ComponentClass != USceneComponent::StaticClass() && ComponentClass != UBoxComponent::StaticClass() &&
+        ComponentClass != UCameraComponent::StaticClass() && ComponentClass != UStaticMeshComponent::StaticClass() &&
+        ComponentClass != UChildActorComponent::StaticClass())
+        return -3;
+    USceneComponent* Root = Actor->GetRootComponent();
+    if (!IsValid(Root) || Root->IsBeingDestroyed() || !Root->IsRegistered())
+        return -2;
+
+    USceneComponent* Component = NewObject<USceneComponent>(Actor, ComponentClass, NAME_None, RF_Transient);
+    Actor->AddInstanceComponent(Component);
+    Component->SetMobility(EComponentMobility::Movable);
+    if (UPrimitiveComponent* Primitive = Cast<UPrimitiveComponent>(Component))
+    {
+        Primitive->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName, false);
+        Primitive->SetGenerateOverlapEvents(false);
+    }
+    if (Component->IsA<UCameraComponent>())
+        Component->SetAutoActivate(false);
+    Component->SetupAttachment(Root);
+    Component->RegisterComponent();
+
+    // Registration can run BeginPlay, including queries that already assigned this component a key.
+    if (!IsValid(Component) || Component->IsBeingDestroyed())
+        return -1;
+    const bool bOwnerAlive = ResolveActor(ActorKey) == Actor && Component->GetOwner() == Actor;
+    if (bOwnerAlive && Component->IsRegistered() && Component->GetAttachParent() == Root &&
+        FindOrTrackComponent(ActorKey, Component, Out) == 0)
+    {
+        TrackedComponents.FindChecked(*Out).bRuntime = true;
+        return 0;
+    }
+    Component->DestroyComponent();
+    return bOwnerAlive ? -2 : -1;
+}
+
+int32 CDECL DestroyComponent(uint64 Key)
+{
+    UActorComponent* Component = ResolveActorComponent(Key);
+    if (!Component)
+        return -1;
+    const FTrackedComponent& Ref = TrackedComponents.FindChecked(Key);
+    if (!Ref.bRuntime)
+        return -3;
+    USceneComponent* Scene = CastChecked<USceneComponent>(Component);
+    if (Scene == Scene->GetOwner()->GetRootComponent())
+        return -4;
+    for (const USceneComponent* Child : Scene->GetAttachChildren())
+    {
+        // The editor camera's frustum and preview mesh are destroyed by the component itself.
+        if (IsValid(Child) && !Child->IsEditorOnly())
+            return -4;
+    }
+    Actors.FindChecked(Ref.ActorKey).Components.RemoveSingleSwap(Key);
+    TrackedComponents.Remove(Key);
+    Scene->DestroyComponent();
+    return 0;
 }
 
 int32 CDECL FindSceneComponent(uint64 ActorKey, const TCHAR* Name, int32 Length, uint64* Out)

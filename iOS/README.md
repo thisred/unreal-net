@@ -1,6 +1,6 @@
 # Orbit 在 iOS 上的运行方式
 
-当前接口指纹为 `929557CB4CC9B00A`。旧版本应用需要重新生成绑定并构建。当前版本通过了生成器的 UIKit 函数表隔离测试。两轮 UIKit 模拟器测试各完成 4 次换版，旧上下文全部回收，应用目录内 211 个文件的哈希保持不变。其中一轮使用了 Win64 实包测试生成的同一份 V2 业务 DLL，已核对 SHA-256。
+当前接口指纹为 `AA938F89A106F6B6`。旧版本应用需要重新生成绑定并构建。当前版本通过了生成器的 UIKit 函数表隔离测试。两轮 UIKit 模拟器测试各完成 4 次换版，旧上下文全部回收，应用目录内 211 个文件的哈希保持不变。其中一轮使用了 Win64 实包测试生成的同一份 V2 业务 DLL，已核对 SHA-256。
 
 | 目标 | 最近一次验证 |
 |---|---|
@@ -12,7 +12,7 @@
 ## 复用的部分
 
 - UE 和验证程序都由原生程序作为进程入口。[OrbitAppleRuntime.mm](../Plugins/OrbitBridge/Source/OrbitBridge/Private/IOS/OrbitAppleRuntime.mm) 在进程内启动 CoreCLR 一次，解析框架 R2R 映像并取得 [Entry.Dispatch](../Managed/Host/Entry.cs) 的函数指针。没有启动第二个进程。主包内的 .NET 基础库使用运行时包的 R2R 映像，外部业务 DLL 为纯 IL。运行时包不包含在源码压缩包里。
-- [生成器](../Tools/Generator/NativeEmitter.cs) 根据同一份 UHT 数据生成 UE 函数表、[验证程序的表](Probe/OrbitTable.inc) 和 C# 代理。两端都检查接口指纹和函数数量。UE 和 [UIKit 适配器](Probe/Controls.mm) 共享 13 个控件和 13 个控件调用槽位。UE 额外提供 101 个 Actor 方法、217 个组件方法、8 个动态材质方法和 23 个固定入口。自动生成的方法及其跳过原因见[绑定报告](../out/Bindings/index.html)。UIKit 中 `view.World` 为 `null`，扫描只更新界面，模拟器测试不覆盖 Actor、蓝图、泛型组件查询或动态材质。原生控件、触摸命中和绘制在两个程序中有差异。
+- [生成器](../Tools/Generator/NativeEmitter.cs) 根据同一份 UHT 数据生成 UE 函数表、[验证程序的表](Probe/OrbitTable.inc) 和 C# 代理。两端都检查接口指纹和函数数量。UE 和 [UIKit 适配器](Probe/Controls.mm) 共享 13 个控件和 13 个控件调用槽位。UE 额外提供 101 个 Actor 方法、241 个组件方法、8 个动态材质方法和 25 个固定入口。自动生成的方法及其跳过原因见[绑定报告](../out/Bindings/index.html)。UIKit 中 `view.World` 为 `null`，扫描只更新界面，模拟器测试不覆盖 Actor、蓝图、运行时组件创建、查询、销毁或动态材质。原生控件、触摸命中和绘制在两个程序中有差异。
 - [ScanScreen.cs](../Managed/Game/ScanScreen.cs) 无平台分支。共享状态保存在宿主中，[GameModule.cs](../Managed/Host/GameModule.cs) 把两个同名程序集装进各自的可回收 AssemblyLoadContext。每次替换整个业务 DLL。旧模块释放、拒绝坏补丁、事件解绑和同步读回均复用同一套逻辑。
 
 ## 在 Apple Silicon Mac 上复验
@@ -63,7 +63,7 @@ bash iOS/build-probe.sh ios-arm64
 
 ## 用 UE 构建
 
-本版的独立编译使用 Windows 安装的 UE 5.7.4 iOS 组件中的真机头文件、项目已有的 Win64 UHT 生成文件，以及按 iOS 平台调整过的编译参数。在 Mac 直接用 clang 编译包含世界子系统、生成的 Actor、脚本组件及其反射代码在内的 23 个翻译单元后，使用 ld -r 与 UMG、Slate、SlateCore、Core、CoreUObject、Engine、InputCore、PhysicsCore 和 ApplicationCore 的 iOS Shipping 目标文件部分链接。项目最初引用的 986 个外部符号中有 56 个仍待解析，待解析的符号集合与前一版相同。这项检查不能覆盖 UnrealBuildTool 生成的工程、资源烘焙、签名和启动。
+本版的独立编译使用 Windows 安装的 UE 5.7.4 iOS 组件中的真机头文件、项目已有的 Win64 UHT 生成文件，以及按 iOS 平台调整过的编译参数。在 Mac 直接用 clang 编译包含世界子系统、生成的 Actor、脚本组件及其反射代码在内的 23 个翻译单元后，使用 ld -r 与 UMG、Slate、SlateCore、Core、CoreUObject、Engine、InputCore、PhysicsCore 和 ApplicationCore 的 iOS Shipping 目标文件部分链接。项目最初引用的 991 个外部符号中有 56 个仍待解析，待解析的符号集合与前一版相同。这项检查不能覆盖 UnrealBuildTool 生成的工程、资源烘焙、签名和启动。
 
 1. 在 Mac 的 [Epic Games Launcher](https://dev.epicgames.com/documentation/en-us/unreal-engine/install-unreal-engine?application_version=5.7) 安装 UE 5.7.4，安装选项勾选 iOS。只在 Windows 补装该组件无法代替 Mac 版 UnrealEditor 的本地烘焙。
 2. 查看 Engine/Config/Apple/Apple_SDK.json。本次 UE 5.7.4 安装声明的 Xcode 上限为 26.9.0。可从 [Apple 开发者下载页](https://developer.apple.com/download/all/?q=Xcode) 并行安装兼容的 Xcode 26.x，完成首次启动并装好匹配的 Metal 工具链。保留默认的 Xcode 27.3。下面的示例路径要换成实际安装目录。

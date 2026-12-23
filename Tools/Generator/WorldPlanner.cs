@@ -7,28 +7,44 @@ internal sealed record BindingPlan(WorldBinding[] Bindings, CoverageRow[] Covera
 
 internal static class WorldPlanner
 {
-    private static readonly Dictionary<string, string> Proxies = new(StringComparer.Ordinal)
+    private static readonly HashSet<string> Proxies = new(StringComparer.Ordinal)
     {
-        ["AActor"] = "AActor",
-        ["USceneComponent"] = "USceneComponent",
-        ["UActorComponent"] = "UActorComponent",
-        ["UPrimitiveComponent"] = "UPrimitiveComponent",
-        ["UMaterialInstanceDynamic"] = "UMaterialInstanceDynamic"
+        "AActor", "UActorComponent", "USceneComponent", "UPrimitiveComponent", "UBoxComponent", "UCameraComponent",
+        "UMaterialInstanceDynamic"
     };
 
     internal static bool IsWorld(Method method)
     {
-        return Proxies.ContainsKey(method.Owner);
+        return Proxies.Contains(method.Owner);
     }
 
-    internal static BindingPlan Create(IEnumerable<Method> methods, IEnumerable<Method> required, string[] owners, EnumCatalog enums)
+    internal static BindingPlan Create(IEnumerable<Method> methods, IEnumerable<Method> required, string[] owners,
+        EnumCatalog enums, ComponentDefinition[] componentTypes)
     {
+        var ancestry = new Dictionary<string, string[]>(StringComparer.Ordinal)
+        {
+            ["AActor"] = ["AActor"],
+            ["UMaterialInstanceDynamic"] = ["UMaterialInstanceDynamic"],
+            ["UObject"] = []
+        };
+        foreach (var type in componentTypes)
+        {
+            ancestry[type.Name] = [type.Name, .. ancestry[type.Parent]];
+        }
+        foreach (string proxy in Proxies)
+        {
+            if (!ancestry.ContainsKey(proxy))
+            {
+                throw new InvalidDataException($"Missing component proxy {proxy}. Run Export-Uht.ps1.");
+            }
+        }
+
         var enabled = new HashSet<string>(StringComparer.Ordinal);
-        var candidates = methods.Where(IsWorld).OrderBy(m => m.Key, StringComparer.Ordinal)
+        var candidates = methods.Where(IsWorld).OrderBy(m => ancestry[m.Owner].Length).ThenBy(m => m.Key, StringComparer.Ordinal)
             .ThenBy(Signature, StringComparer.Ordinal).ToArray();
         foreach (string owner in owners)
         {
-            if (!Proxies.ContainsKey(owner) || !enabled.Add(owner) || !candidates.Any(m => m.Owner == owner))
+            if (!Proxies.Contains(owner) || !enabled.Add(owner) || !candidates.Any(m => m.Owner == owner))
             {
                 throw new InvalidDataException($"Unknown, missing or repeated automatic owner {owner}. Run Export-Uht.ps1.");
             }
@@ -41,16 +57,19 @@ internal static class WorldPlanner
         var names = new HashSet<string>(StringComparer.Ordinal)
         {
             "AActor.GetRootComponent", "AActor.IsValid", "AActor.Destroy", "AActor.GetClassPath",
-            "AActor.FindSceneComponent", "AActor.TakeDamage", "AActor.Id", "USceneComponent.IsValid", "USceneComponent.NativeKey",
-            "USceneComponent.GetName"
+            "AActor.FindSceneComponent", "AActor.TakeDamage", "AActor.Id", "AActor.AddComponent", "AActor.FindComponent",
+            "UActorComponent.IsValid", "UActorComponent.NativeKey", "UActorComponent.GetName", "UActorComponent.Id",
+            "UActorComponent.DestroyComponent", "USceneComponent.AttachTo"
         };
+        // A pinned derived method can precede its base. Siblings may still declare the same name.
+        var related = Proxies.ToDictionary(proxy => proxy, proxy => Proxies.Where(other =>
+            ancestry[proxy].Contains(other) || ancestry[other].Contains(proxy)).ToArray());
 
         // The required API keeps its declared order. Discovery must be independent of UHT iteration order.
         foreach (var method in pinned.Concat(candidates.Where(m => !keys.Contains(m.Key))))
         {
             bool explicitBinding = keys.Contains(method.Key);
-            string proxy = Proxies[method.Owner];
-            string collisionKey = proxy is "UPrimitiveComponent" or "UActorComponent" ? "USceneComponent" : proxy;
+            string proxy = method.Owner;
             int slot = ActorEmitter.Adapters.Length + bindings.Count;
             string? reason = Policy(method, enabled, ambiguous, explicitBinding);
             var code = reason == null ? ActorEmitter.TryConvert(method, slot, enums) : null;
@@ -61,9 +80,13 @@ internal static class WorldPlanner
             if (reason == null)
             {
                 string name = code!.Declaration.Split('(')[0].Split(' ')[^1];
-                if (!names.Add(collisionKey + "." + name))
+                if (related[proxy].Any(owner => names.Contains(owner + "." + name)))
                 {
                     reason = "与代理已有成员同名 · " + name;
+                }
+                else
+                {
+                    names.Add(proxy + "." + name);
                 }
             }
             if (reason != null)

@@ -61,14 +61,15 @@ internal static class Program
         }
 
         var enums = new EnumCatalog(all.Enums ?? throw new InvalidDataException("Missing UE enum metadata. Run Export-Uht.ps1."));
-        var plan = WorldPlanner.Create(all.Methods, selected.Where(WorldPlanner.IsWorld), auto ?? [], enums);
+        var componentTypes = ComponentCatalog.Order(all.Components ??
+            throw new InvalidDataException("Missing UE component metadata. Run Export-Uht.ps1."));
+        var plan = WorldPlanner.Create(all.Methods, selected.Where(WorldPlanner.IsWorld), auto ?? [], enums, componentTypes);
         var world = plan.Bindings;
         var model = all with
         {
             Methods = selected.Where(m => !WorldPlanner.IsWorld(m)).ToArray(),
             Enums = enums.UsedBy(world),
-            Components = ComponentCatalog.Order(all.Components ??
-                throw new InvalidDataException("Missing UE component metadata. Run Export-Uht.ps1."))
+            Components = componentTypes
         };
         int actors = world.Count(m => m.Method.Owner == "AActor");
         int materials = world.Count(m => m.Method.Owner == "UMaterialInstanceDynamic");

@@ -12,6 +12,8 @@ internal static class ScanRules
     internal const string TargetClass = "/Game/Orbit/Blueprints/BP_ScanTarget.BP_ScanTarget_C";
     internal const double MeshHeight = 0;
     internal const double MeshScale = 1;
+    internal const float FieldOfView = 75;
+    internal static readonly Orbit.Bindings.FVector ScanExtent = new(6, 6, 5);
 
     internal static int Advance(int signal)
     {

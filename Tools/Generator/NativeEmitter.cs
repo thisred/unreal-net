@@ -70,6 +70,8 @@ internal static class NativeEmitter
             code.AppendLine($"    case {i + 1}: return {components[i].Name}::StaticClass();");
         }
         code.AppendLine("    default: return nullptr;\n    }\n}");
+        code.AppendLine("static int32 CDECL AddComponent(uint64 Key, uint16 Kind, uint64* Out)\n{");
+        code.AppendLine("    return AddRuntimeComponent(Key, ResolveComponentClass(Kind), Out);\n}");
         code.AppendLine("static int32 CDECL ComponentKind(uint64 Key, uint16* Out)\n{");
         code.AppendLine("    UActorComponent* Component = ResolveActorComponent(Key);");
         code.AppendLine("    if (!Component) return -1;");

@@ -10,7 +10,7 @@ internal static class ActorEmitter
         "LoadActorClass", "SpawnActor", "FindSceneComponent", "ComponentIsValid", "GetActorClassPath", "SetScriptSink",
         "ReadScriptValue", "WriteScriptValue", "InvokeScriptEvent", "CallParentDamage", "TransferScriptValue",
         "NewScriptFrame", "DeleteScriptFrame", "TransferScriptArgument", "InvokeScriptFrame", "ComponentKind",
-        "ObjectKind", "GetObjectName", "LoadMaterial", "GetComponentName"
+        "ObjectKind", "GetObjectName", "LoadMaterial", "GetComponentName", "AddComponent", "DestroyComponent"
     ];
 
     internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body,
@@ -26,9 +26,10 @@ internal static class ActorEmitter
             {
                 "AActor" => "ResolveActor(Key)",
                 "UActorComponent" => "ResolveActorComponent(Key)",
+                "USceneComponent" => "ResolveSceneComponent(Key)",
                 "UPrimitiveComponent" => "ResolvePrimitiveComponent(Key)",
                 "UMaterialInstanceDynamic" => "Cast<UMaterialInstanceDynamic>(ResolveTrackedObject(Key))",
-                _ => "ResolveSceneComponent(Key)"
+                _ => $"Cast<{method.Owner}>(ResolveActorComponent(Key))"
             };
             string arguments = conversion.Parameters.Length == 0 ? "" : ", " + conversion.Parameters;
             code.AppendLine($"static int32 CDECL {method.Owner}_{method.Name}(uint64 Key{arguments})");
@@ -76,6 +77,10 @@ internal static class ActorEmitter
         if (method.Owner == "UMaterialInstanceDynamic")
         {
             return DirectEmitter.TryConvert(method, slot, enums);
+        }
+        if (method.Owner == "UBoxComponent" && method.Name == "SetBoxExtent")
+        {
+            return method.Result == "void" && method.Args is ["FVector", "bool"] ? SetBoxExtent(slot) : null;
         }
         var (owner, name, result, args) = method;
         string managed = name.StartsWith("K2_", StringComparison.Ordinal) ? name[3..] : name;
@@ -136,6 +141,19 @@ internal static class ActorEmitter
             _ => MotionEmitter.TryConvert(method, slot) ?? ArrayEmitter.TryConvert(method, slot) ??
                 DirectEmitter.TryConvert(method, slot, enums)
         };
+    }
+
+    private static Conversion SetBoxExtent(int slot)
+    {
+        return new("const FOrbitVector* Extent, uint8 UpdateOverlaps",
+            "if (!Extent || !FMath::IsFinite(Extent->X) || !FMath::IsFinite(Extent->Y) || !FMath::IsFinite(Extent->Z) ||\n" +
+            "        Extent->X < 0 || Extent->Y < 0 || Extent->Z < 0) return -2;\n" +
+            "    Target->SetBoxExtent(ToVector(*Extent), UpdateOverlaps != 0);",
+            "void SetBoxExtent(FVector extent, bool updateOverlaps = true)",
+            "extent.Validate();\n" +
+            "        if (extent.X < 0 || extent.Y < 0 || extent.Z < 0) throw new ArgumentOutOfRangeException(nameof(extent));\n" +
+            $"        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, int>)_world.Function({slot});\n" +
+            "        Check(call(_key, &extent, updateOverlaps ? (byte)1 : (byte)0));");
     }
 
     private static Conversion ReadNumber(string name, string result, string key, int slot)

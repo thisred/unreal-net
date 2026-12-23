@@ -37,6 +37,8 @@ summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#fact
 #materials i{display:block;height:14px;border-radius:4px;margin:6px 0 8px;border:1px solid #ffffff45}
 #materials small{color:inherit;font-size:12px;overflow-wrap:anywhere}
 #materials button.on{outline:2px solid #67efdc;outline-offset:2px}
+#sensor:not([hidden]){display:flex;gap:18px;align-items:center;flex-wrap:wrap;background:#091827;border:1px solid #2a455f;border-radius:10px;margin:12px 0;padding:10px 14px;font-variant-numeric:tabular-nums}
+#sensor svg{width:130px;flex:none}#sensor b{font-size:17px;color:#8cfae7}#sensor small{overflow-wrap:anywhere}
 </style>
 <header><span>ORBIT &nbsp; / &nbsp; WIN64 SHIPPING</span><span>UE 5.7 &nbsp; · &nbsp; CORECLR 11</span></header>
 <h1 id="heading">在同一块 UMG 面板上切换 C# 业务代码</h1>
@@ -61,6 +63,16 @@ summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#fact
 <div><small>UE 创建的目标 · 累计能量</small><b id="external"></b></div>
 </div>
 <div id="settings" hidden></div>
+<div id="sensor" hidden>
+<svg viewBox="0 0 140 92" role="img" aria-label="按 UE 读数绘制的盒体俯视图和相机视角">
+<path d="M2 46H138 M44 4V88" stroke="#25415a" stroke-dasharray="3 4"/>
+<path id="cone" stroke="#d1adff" fill="#a66eff" fill-opacity=".24"/>
+<rect id="volume" stroke="#66f1db" stroke-width="1.6" fill="#66f1db" fill-opacity=".12"/>
+<circle cx="44" cy="46" r="3" fill="#e8f7ff"/></svg>
+<div><small>盒体半尺寸 XYZ（厘米）</small><b id="extent"></b><small id="boxId"></small></div>
+<div><small>相机视野角</small><b id="fov"></b><small id="cameraId"></small></div>
+<div><small>UE 实测挂接关系</small><b id="attachment"></b><small>俯视图仅示意参数，未切换玩家视角</small></div>
+</div>
 <img src="15.png" id="preview" width="1280" style="height:auto;aspect-ratio:16/9" alt="实际 UE 窗口截图">
 <div class="bar"><button id="prev">上一步</button><input id="step" aria-label="选择测试步骤" type="range" min="0" max="23" value="15"><button id="next">下一步</button></div>
 <div id="status"></div>
@@ -69,11 +81,12 @@ summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#fact
 <p id="facts"></p>
 <section class="card" id="queryPanel" hidden>
 <b>组件查询与热更前后的对象身份</b>
-<p>点步骤回看实测画面。蓝图上有根节点、网格和脚本，只有前两者属于场景组件。测试给网格和脚本加上同一标签，按类型分别查询。换版时三个句柄保持不变，重建时全部更换。</p>
+<p id="queryNote">点步骤回看实测画面。蓝图上有根节点、网格和脚本，只有前两者属于场景组件。测试给网格和脚本加上同一标签，按类型分别查询。换版时三个句柄保持不变，重建时全部更换。</p>
 <div class="tab"><table>
-<thead><tr><th>步骤</th><th>操作</th><th>Actor 句柄</th><th>脚本句柄</th><th>网格句柄</th><th>全部 / 场景</th><th>标签命中 · 总数 / 脚本 / 网格</th></tr></thead>
+<thead><tr id="queryColumns"><th>步骤</th><th>操作</th><th>Actor 句柄</th><th>脚本句柄</th><th>网格句柄</th><th>全部 / 场景</th><th>标签命中 · 总数 / 脚本 / 网格</th></tr></thead>
 <tbody id="queries"></tbody></table></div>
 <a href="component-queries.csv">组件查询原始读数</a>
+<span id="nativeProof" hidden>　<a href="native-components.txt">原生目标点的组件销毁顺序</a>　<a href="external.txt">借用对象的清理结果</a></span>
 </section>
 <section id="materialPanel" class="card" hidden>
 <b>SignalMesh 的材质换版</b>
@@ -101,6 +114,7 @@ const hasActors=Array.isArray(report.ActorIdentities);
 const hasComponents=Array.isArray(report.ComponentIdentities);
 const hasScripts=Array.isArray(report.ExternalFrames);
 const hasSettings=first.MaxCharge!=null;
+const hasSensor=first.FieldOfView!=null;
 const schemaMismatch=report.RejectedScriptCase==="SchemaMismatch";
 const componentId=f=>f.ComponentId+"/"+f.ComponentSerial;
 const blueprint=f=>f.Blueprint.split(".")[0].split("/").at(-1);
@@ -112,6 +126,7 @@ if(hasActors){
  if(hasComponents)labels.push("蓝图","网格","组件 ID / 序号","可见","缩放","组件高度（cm）");
  if(hasScripts)labels.push("脚本组件","Tick","能量");
  if(hasSettings)labels.push("允许充能","倍率","蓝图上限","C# 上限","绑定组件","C# 高度（cm）");
+ if(hasSensor)labels.push("盒体 ID / 序号","相机 ID / 序号","半尺寸（cm）","视野角");
  for(const label of labels){
   const th=document.createElement("th");th.textContent=label;el("columns").append(th);
  }
@@ -149,6 +164,7 @@ for(const f of frames){
  if(hasComponents)values.push(blueprint(f),f.Mesh,componentId(f),+f.Visible?"是":"否",Number(f.ScaleX),Number(f.MeshZ));
  if(hasScripts)values.push(f.ScriptId+"/"+f.ScriptSerial,f.ScriptTicks,f.Charge);
  if(hasSettings)values.push(+f.CanCharge?"是":"否",Number(f.ChargeScale),f.MaxCharge,f.ScriptLimit,f.SignalSource,f.ScriptHeight/100);
+ if(hasSensor)values.push(f.BoxId+"/"+f.BoxSerial,f.CameraId+"/"+f.CameraSerial,[f.ExtentX,f.ExtentY,f.ExtentZ].map(Number).join(" × "),Number(f.FieldOfView)+"°");
  for(const value of values){
  const td=document.createElement("td");td.textContent=value;tr.append(td)}
  el("rows").append(tr)
@@ -157,6 +173,16 @@ const range=el("step");range.max=frames.length-1;
 const querySteps=[];
 if(Array.isArray(report.ComponentQueries)){
  el("queryPanel").hidden=false;
+ if(hasSensor){
+  el("queryNote").textContent="C# 在蓝图的三个组件之外添加盒体和相机。点击步骤，对比六次换版保留的句柄与三次重置后新分配的句柄。临时组件只用于验证主动销毁。";
+  if(report.NativeComponents?.length===5&&report.ExternalCleanup==="alive,detached,cleaned"){
+   el("nativeProof").hidden=false;
+   el("queryNote").textContent+="另在原生目标点上创建并销毁了五种组件。世界会话结束后，UE 创建的目标保留了原脚本和网格，动态组件已移除。";
+  }
+  for(const title of ["盒体句柄","相机句柄","临时盒体 / 相机"]){
+   const th=document.createElement("th");th.textContent=title;el("queryColumns").append(th);
+  }
+ }
  const events={bindings:"启动","native-expired":"UE 销毁后重建",expired:"C# 销毁后重建",reused:"换版复用"};
  frames.forEach((f,index)=>{
   if(!["Boot","Reset","Swap"].includes(f.Action))return;
@@ -164,7 +190,9 @@ if(Array.isArray(report.ComponentQueries)){
   const row=document.createElement("tr"),firstCell=document.createElement("td"),button=document.createElement("button");
   button.textContent=f.Step+" · "+f.ModuleLabel.slice(-2);
   button.onclick=()=>show(index);firstCell.append(button);row.append(firstCell);
-  for(const value of [events[q.Event],q.Actor,q.Script,q.Mesh,q.All+" / "+q.Scenes,[q.Tagged,q.TaggedScripts,q.TaggedMeshes].join(" / ")]){
+  const cells=[events[q.Event],q.Actor,q.Script,q.Mesh,q.All+" / "+q.Scenes,[q.Tagged,q.TaggedScripts,q.TaggedMeshes].join(" / ")];
+  if(hasSensor)cells.push(q.Box,q.Camera,q.TemporaryBox?q.TemporaryBox+" / "+q.TemporaryCamera:"—");
+  for(const value of cells){
    const cell=document.createElement("td");cell.textContent=value;row.append(cell);
   }
   el("queries").append(row);querySteps.push({row,index});
@@ -191,6 +219,19 @@ function show(i){
  for(const item of querySteps)item.row.classList.toggle("current",item.index===i);
  for(const item of materialSteps)item.button.classList.toggle("on",item.index===i);
  const f=frames[i];range.value=i;el("preview").src=String(i).padStart(2,"0")+".png";
+ if(hasSensor){
+  el("sensor").hidden=false;
+  const angle=Number(f.FieldOfView),half=angle*Math.PI/360;
+  const x=44+54*Math.cos(half),y=54*Math.sin(half);
+  el("cone").setAttribute("d","M44 46 L"+x+" "+(46-y)+" A54 54 0 0 1 "+x+" "+(46+y)+" Z");
+  const w=f.ExtentX*2.75,h=f.ExtentY*2.75;
+  for(const [k,v] of Object.entries({x:44-w,y:46-h,width:2*w,height:2*h}))el("volume").setAttribute(k,v);
+  el("extent").textContent=[f.ExtentX,f.ExtentY,f.ExtentZ].map(Number).join(" × ");
+  el("fov").textContent=angle+"°";
+  el("boxId").textContent="UE "+f.BoxId+" / "+f.BoxSerial;
+  el("cameraId").textContent="UE "+f.CameraId+" / "+f.CameraSerial;
+  el("attachment").textContent=+f.BoxOnRoot&&+f.CameraOnBox&&+f.BoxRegistered&&+f.CameraRegistered?"根节点 → 盒体 → 相机":"挂接或注册异常";
+ }
  el("status").textContent=(i+1)+" / "+frames.length+"　"+names[f.Action]+"　"+f.Headline+"　"+f.PercentLabel+"　"+f.Status;
  if(hasActors){
   const state=f.Action==="Boot"?"已创建":f.Action==="Reset"?"已重建":f.Action==="Scan"?"已移动":"对象和位置保持不变";

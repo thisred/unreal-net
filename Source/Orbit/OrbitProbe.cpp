@@ -1,6 +1,8 @@
 #include "OrbitPanel.h"
 #include "OrbitWorldSubsystem.h"
 
+#include "Camera/CameraComponent.h"
+#include "Components/BoxComponent.h"
 #include "Components/Button.h"
 #include "Components/ProgressBar.h"
 #include "Components/StaticMeshComponent.h"
@@ -177,6 +179,30 @@ FString ReadScriptFields(AActor* Target)
     return FString::Printf(TEXT(",%s,%u,%d,%d,%d%s,%d,%d"), *Type, Id, Serial, Charge, Ticks, *Settings, Limit, Height);
 }
 
+FString ReadRuntimeComponentFields(AActor* Target)
+{
+    TInlineComponentArray<UBoxComponent*> Boxes;
+    TInlineComponentArray<UCameraComponent*> Cameras;
+    if (IsValid(Target))
+    {
+        Target->GetComponents(Boxes);
+        Target->GetComponents(Cameras);
+    }
+    const UBoxComponent* Box = Boxes.Num() == 1 && IsValid(Boxes[0]) ? Boxes[0] : nullptr;
+    const UCameraComponent* Camera = Cameras.Num() == 1 && IsValid(Cameras[0]) ? Cameras[0] : nullptr;
+    const uint32 BoxId = Box ? Box->GetUniqueID() : 0;
+    const uint32 CameraId = Camera ? Camera->GetUniqueID() : 0;
+    const int32 BoxSerial = Box ? GUObjectArray.GetSerialNumber(static_cast<int32>(BoxId)) : 0;
+    const int32 CameraSerial = Camera ? GUObjectArray.GetSerialNumber(static_cast<int32>(CameraId)) : 0;
+    const bool bBoxOnRoot = Box && Target->GetRootComponent() && Box->GetAttachParent() == Target->GetRootComponent();
+    const bool bCameraOnBox = Camera && Box && Camera->GetAttachParent() == Box;
+    const FVector Extent = Box ? Box->GetUnscaledBoxExtent() : FVector::ZeroVector;
+    return FString::Printf(TEXT(",%d,%d,%u,%d,%u,%d,%d,%d,%d,%d,%.9f,%.9f,%.9f,%.9f"), Boxes.Num(), Cameras.Num(),
+                           BoxId, BoxSerial, CameraId, CameraSerial, Box && Box->IsRegistered() ? 1 : 0,
+                           Camera && Camera->IsRegistered() ? 1 : 0, bBoxOnRoot ? 1 : 0, bCameraOnBox ? 1 : 0,
+                           Extent.X, Extent.Y, Extent.Z, Camera ? static_cast<double>(Camera->FieldOfView) : 0.);
+}
+
 FString ReadActorFields(UWorld* World)
 {
     const auto Targets = FindManagedTargets(World);
@@ -198,6 +224,7 @@ FString ReadActorFields(UWorld* World)
                         *GetNameSafe(Mesh ? Mesh->GetStaticMesh() : nullptr), MeshId, MeshSerial,
                         Mesh && Mesh->IsVisible() ? 1 : 0, Center.X, Center.Y, Center.Z, Scale.X, Scale.Y, Scale.Z);
     Fields += ReadScriptFields(Target);
+    Fields += ReadRuntimeComponentFields(Target);
     return Fields;
 }
 } // namespace
@@ -218,14 +245,26 @@ void UOrbitPanel::RunProbe()
             const bool bMounted = MountId && FindManagedTargets(GetWorld()).Num() == 1;
             FOrbitBridge::Unmount(MountId);
             MountId = 0;
+            AActor* Borrowed = ExternalProbe.Get();
+            const TWeakObjectPtr<UBoxComponent> Box =
+                Borrowed ? Borrowed->FindComponentByClass<UBoxComponent>() : nullptr;
+            const TWeakObjectPtr<UCameraComponent> Camera =
+                Borrowed ? Borrowed->FindComponentByClass<UCameraComponent>() : nullptr;
+            const TWeakObjectPtr<UStaticMeshComponent> Mesh =
+                Borrowed ? Borrowed->FindComponentByClass<UStaticMeshComponent>() : nullptr;
+            const TWeakObjectPtr<UOrbitScriptComponent> Script =
+                Borrowed ? Borrowed->FindComponentByClass<UOrbitScriptComponent>() : nullptr;
+            const bool bHadBoth = Box.IsValid() && Box->IsRegistered() && Camera.IsValid() && Camera->IsRegistered();
             if (auto* Session = GetWorld()->GetSubsystem<UOrbitWorldSubsystem>())
                 Session->Stop();
             if (AActor* External = ExternalProbe.Get())
             {
-                auto* Script = External->FindComponentByClass<UOrbitScriptComponent>();
-                if (IsValid(Script) && Script->SendScriptEvent(TEXT("Charge"), 3) < 0)
+                if (bHadBoth && !Box.IsValid() && !Camera.IsValid() &&
+                    !External->FindComponentByClass<UBoxComponent>() && !External->FindComponentByClass<UCameraComponent>() &&
+                    Mesh.IsValid() && Mesh->IsRegistered() && Script.IsValid() && Script->IsRegistered() &&
+                    Script->SendScriptEvent(TEXT("Charge"), 3) < 0)
                 {
-                    FFileHelper::SaveStringToFile(TEXT("alive,detached"), *(ProbeDir / TEXT("external.txt")),
+                    FFileHelper::SaveStringToFile(TEXT("alive,detached,cleaned"), *(ProbeDir / TEXT("external.txt")),
                                                   FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
                 }
                 External->Destroy();
@@ -303,7 +342,8 @@ void UOrbitPanel::RunProbe()
     Record += ReadActorFields(GetWorld());
     if ((Index >= 11 && Index <= 16) || Index == 29)
     {
-        const FString External = FString::FromInt(Index) + ReadScriptFields(ExternalProbe.Get()) + TEXT("\n");
+        const FString External = FString::FromInt(Index) + ReadScriptFields(ExternalProbe.Get()) +
+                                 ReadRuntimeComponentFields(ExternalProbe.Get()) + TEXT("\n");
         FFileHelper::SaveStringToFile(External, *(ProbeDir / TEXT("external.csv")),
                                       FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(),
                                       FILEWRITE_Append);

@@ -12,6 +12,8 @@ function Assert-EnumBindings($Model, $Managed, $Native, $PostUpdate) {
         ECollisionResponse = 'ECR_Ignore=0,ECR_Overlap=1,ECR_Block=2'
         ENetRole = 'ROLE_None=0,ROLE_SimulatedProxy=1,ROLE_AutonomousProxy=2,ROLE_Authority=3'
         EPhysicsReplicationMode = 'Default=0,PredictiveInterpolation=1,Resimulation=2'
+        'ECameraProjectionMode::Type' = 'Perspective=0,Orthographic=1'
+        EAspectRatioAxisConstraint = 'AspectRatio_MaintainYFOV=0,AspectRatio_MaintainXFOV=1,AspectRatio_MajorAxisFOV=2'
     }
     foreach ($type in $expected.Keys) {
         $definition = @($Model.enums | Where-Object type -CEQ $type)
@@ -74,8 +76,19 @@ function Assert-ComponentBindings($Model, $Managed, $Native, $Probe, $Report) {
         }
     }
     if (($parents.Keys | Where-Object { !$depths.ContainsKey($_) }) -or !$Native.Contains('else *Out = 1;') -or
-        !$Native.Contains('default: return nullptr;') -or $Probe -cmatch 'ComponentKind|GetComponentName|ResolveComponentClass') {
+        !$Native.Contains('default: return nullptr;') -or $Probe -cmatch 'ComponentKind|GetComponentName|ResolveComponentClass|AddComponent|DestroyComponent') {
         throw 'Incomplete component hierarchy, invalid fallback or UE component resolver in UIKit.'
+    }
+    foreach ($type in 'UBoxComponent', 'UCameraComponent') {
+        if (!$Native.Contains("$type* Target = Cast<$type>(ResolveActorComponent(Key));")) {
+            throw "Native calls on $type must check the concrete UE component type."
+        }
+    }
+    if (!$Native.Contains('AddRuntimeComponent(Key, ResolveComponentClass(Kind), Out)') -or
+        !$Native.Contains('Target->SetBoxExtent(ToVector(*Extent), UpdateOverlaps != 0);') -or
+        !$Native.Contains('Extent->X < 0 || Extent->Y < 0 || Extent->Z < 0') -or
+        !$Managed.Contains('extent.Validate();') -or !$Managed.Contains('extent.X < 0 || extent.Y < 0 || extent.Z < 0')) {
+        throw 'Missing typed component creation, native box sizing or extent validation.'
     }
 
     $queries = @{
@@ -163,6 +176,11 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
     $automatic = @($report.methods | Where-Object status -CEQ 'automatic' | ForEach-Object { "$($_.owner) $($_.declaration)" })
     foreach ($expected in 'AActor FTransform GetTransform()', 'USceneComponent FTransform GetRelativeTransform()',
         'UActorComponent void SetComponentTickEnabled(bool enabled)', 'UPrimitiveComponent float GetMass()',
+        'UBoxComponent FVector GetScaledBoxExtent()', 'UBoxComponent FVector GetUnscaledBoxExtent()',
+        'UBoxComponent void SetBoxExtent(FVector extent, bool updateOverlaps = true)',
+        'UCameraComponent void SetFieldOfView(float inFieldOfView)',
+        'UCameraComponent void SetProjectionMode(ECameraProjectionMode inProjectionMode)',
+        'UCameraComponent void SetAspectRatioAxisConstraint(EAspectRatioAxisConstraint inAspectRatioAxisConstraint)',
         'AActor ENetRole GetLocalRole()', 'AActor void SetPhysicsReplicationMode(EPhysicsReplicationMode replicationMode)',
         'UPrimitiveComponent ECollisionEnabled GetCollisionEnabled()', 'UPrimitiveComponent void SetCollisionEnabled(ECollisionEnabled newType)',
         'USceneComponent FTransform GetSocketTransform(string inSocketName, ERelativeTransformSpace transformSpace)',
@@ -181,7 +199,7 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         'UMaterialInstanceDynamic FLinearColor GetVectorParameterValue(string parameterName)') {
         if ($expected -cnotin $automatic) { throw "Missing automatic binding $expected." }
     }
-    foreach ($expected in 'ObjectKind', 'GetObjectName', 'LoadMaterial', 'ComponentKind', 'GetComponentName') {
+    foreach ($expected in 'ObjectKind', 'GetObjectName', 'LoadMaterial', 'ComponentKind', 'GetComponentName', 'AddComponent', 'DestroyComponent') {
         $adapter = [regex]::Match($managed, "internal const int $($expected)Slot = (\d+);")
         if (!$adapter.Success -or $slots[$ui.Count + [int]$adapter.Groups[1].Value] -cne $expected) {
             throw "Missing or mismatched adapter $expected."
@@ -283,7 +301,7 @@ public sealed partial class ARejected : AActor
     if ($LASTEXITCODE) { throw 'Could not generate a newly discovered component proxy.' }
     $changed = Assert-WorldCoverage $base $model $spec $files
     if ($changed.schema -ceq $baseline.schema) { throw 'Component catalog changed without changing the interface hash.' }
-    foreach ($case in 'missing', 'duplicate', 'missingParent', 'wrongBase', 'cycle', 'badIdentifier') {
+    foreach ($case in 'missing', 'duplicate', 'missingParent', 'wrongBase', 'cycle', 'badIdentifier', 'missingOwner') {
         $model = Get-Content -Raw -LiteralPath $surface | ConvertFrom-Json
         $mesh = $model.components | Where-Object name -CEQ 'UMeshComponent'
         switch ($case) {
@@ -293,6 +311,7 @@ public sealed partial class ARejected : AActor
             'wrongBase'     { ($model.components | Where-Object name -CEQ 'UPrimitiveComponent').parent = 'UActorComponent' }
             'cycle'         { $mesh.parent = 'UStaticMeshComponent' }
             'badIdentifier' { $mesh.name = 'Invalid-Component' }
+            'missingOwner'  { $model.components = @($model.components | Where-Object name -CNE 'UCameraComponent') }
         }
         $model | ConvertTo-Json -Depth 8 | Set-Content "$base/$surface"
         $details = & dotnet $tool $base 2>&1 | Out-String
@@ -339,10 +358,15 @@ public sealed partial class ARejected : AActor
     $second = $first.PSObject.Copy()
     $second.args = @('bool')
     $second.parameterNames = @('bEnabled')
-    $conflict = $template.PSObject.Copy()
-    $conflict.owner = 'UPrimitiveComponent'
-    $conflict.name = 'GetName'
-    $model.methods += @($added, $unsupported, $first, $second, $conflict)
+    $conflicts = @('UPrimitiveComponent.GetName', 'UBoxComponent.GetMass', 'UCameraComponent.AttachTo',
+        'UCameraComponent.DestroyComponent', 'UBoxComponent.Id', 'AActor.FindComponent')
+    $siblings = @('UBoxComponent.GetSyntheticSize', 'UCameraComponent.GetSyntheticSize')
+    foreach ($key in $conflicts + $siblings) {
+        $item = $template.PSObject.Copy()
+        $item.owner, $item.name = $key.Split('.')
+        $model.methods += $item
+    }
+    $model.methods += @($added, $unsupported, $first, $second)
     $model | ConvertTo-Json -Depth 8 | Set-Content "$base/$surface"
     & dotnet $tool $base
     if ($LASTEXITCODE) { throw 'Automatic discovery failed on new or unsupported signatures.' }
@@ -350,9 +374,11 @@ public sealed partial class ARejected : AActor
     $generated = @($changed.methods | Where-Object name -CEQ $added.name)
     $skipped = @($changed.methods | Where-Object name -CEQ $unsupported.name)
     $overloaded = @($changed.methods | Where-Object name -CEQ $first.name)
-    $reserved = @($changed.methods | Where-Object { $_.owner -ceq $conflict.owner -and $_.name -ceq $conflict.name })
-    if ($reserved.Count -ne 1 -or $reserved[0].status -cne 'skipped' -or $reserved[0].reason -notmatch '同名') {
-        throw 'A generated child method shadowed UActorComponent.GetName.'
+    $reserved = @($changed.methods | Where-Object { "$($_.owner).$($_.name)" -cin $conflicts })
+    $independent = @($changed.methods | Where-Object { "$($_.owner).$($_.name)" -cin $siblings -and $_.status -ceq 'automatic' })
+    if ($reserved.Count -ne $conflicts.Count -or ($reserved | Where-Object { $_.status -cne 'skipped' -or $_.reason -notmatch '同名' }) -or
+        $independent.Count -ne $siblings.Count) {
+        throw 'Inherited methods must not collide, and sibling components may use the same method name.'
     }
     if ($changed.schema -ceq $baseline.schema -or $generated.Count -ne 1 -or $generated[0].status -cne 'automatic' -or
         $generated[0].declaration -cne 'FVector GetSyntheticScale()' -or
@@ -388,7 +414,7 @@ public sealed partial class ARejected : AActor
         @{ Owner = 'AActor'; Add = 'GetActorRelativeScale3D'; Unsupported = 'GetComponentsByInterface'; Move = 'K2_SetActorLocation' },
         @{ Owner = 'USceneComponent'; Add = 'GetComponentVelocity'; Unsupported = 'GetPhysicsVolume'; Move = 'K2_SetRelativeLocation' }
     )
-    $ueOnly = 'AActor_|UActorComponent_|UPrimitiveComponent_|USceneComponent_|UMaterialInstanceDynamic_|SpawnTargetPoint|ActorIsValid|DestroyActor|LoadActorClass|SpawnActor|FindSceneComponent|ComponentIsValid|GetActorClassPath|SetScriptSink|ReadScriptValue|WriteScriptValue|InvokeScriptEvent|CallParentDamage|TransferScriptValue|NewScriptFrame|DeleteScriptFrame|TransferScriptArgument|InvokeScriptFrame|ComponentKind|GetComponentName|ResolveComponentClass|ObjectKind|GetObjectName|LoadMaterial'
+    $ueOnly = 'AActor_|UActorComponent_|UPrimitiveComponent_|USceneComponent_|UCameraComponent_|UBoxComponent_|UMaterialInstanceDynamic_|SpawnTargetPoint|ActorIsValid|DestroyActor|LoadActorClass|SpawnActor|FindSceneComponent|ComponentIsValid|GetActorClassPath|SetScriptSink|ReadScriptValue|WriteScriptValue|InvokeScriptEvent|CallParentDamage|TransferScriptValue|NewScriptFrame|DeleteScriptFrame|TransferScriptArgument|InvokeScriptFrame|ComponentKind|GetComponentName|ResolveComponentClass|ObjectKind|GetObjectName|LoadMaterial|AddComponent|DestroyComponent'
     foreach ($case in $cases) {
         $owner = $case.Owner
         $getter = $case.Add
