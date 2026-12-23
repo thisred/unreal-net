@@ -77,12 +77,13 @@ internal static class ActorProbe
             throw new InvalidOperationException("A destroyed actor is still reachable.");
         }
         Expect<ObjectDisposedException>(() => expired.GetActorLocation());
+        Expect<ObjectDisposedException>(() => expired.GetClassPath());
         Expect<ObjectDisposedException>(() => expired.SetActorLocation(default));
         Expect<ObjectDisposedException>(() => live.GetDistanceTo(expired));
         Expect<ObjectDisposedException>(expired.Destroy);
     }
 
-    private static void Expect<T>(Action operation) where T : Exception
+    internal static void Expect<T>(Action operation) where T : Exception
     {
         try
         {

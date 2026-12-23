@@ -6,11 +6,13 @@ namespace Orbit.Game;
 public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
 {
     private const uint Amber = 0xFFBD72;
+    private ActorClass? _targetClass;
     public int Version { get; } = ScanRules.Version;
     public ulong BindingSchema { get; } = OrbitPanel.Schema;
 
     public void Open()
     {
+        _targetClass = view.World?.LoadActorClass(ScanRules.TargetClass);
         view.Scan.OnClicked += Scan;
         view.Reset.OnClicked += Reset;
         Refresh();
@@ -25,11 +27,18 @@ public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
 
     private void Reset()
     {
-        if (state.Target is { } target && target.IsValid())
+        if (view.World is { } world)
         {
-            target.Destroy();
+            try
+            {
+                ReplaceTarget(world, new FVector(0.125, 0, 123.75));
+            }
+            catch (InvalidOperationException)
+            {
+                view.Status.SetText("Reset failed. Check the target Blueprint.");
+                return;
+            }
         }
-        state.Target = null;
         state.Samples = 0;
         state.Percent = 0;
         Refresh();
@@ -59,8 +68,49 @@ public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
         view.ScanLabel.SetText(complete ? "Scan complete" : $"Scan   +{ScanRules.Gain}%");
         view.Scan.SetIsEnabled(!complete);
 
-        view.Status.SetText(complete ? "Target located. Reset to scan again." :
-            state.Samples == 0 ? "Ready to scan" : $"Tracking signal   /   {percent}%");
+        view.Status.SetText(GetStatus(complete));
+    }
+
+    private string GetStatus(bool complete)
+    {
+        if (complete)
+        {
+            return "Target located. Reset to scan again.";
+        }
+        if (state.Target is { } actor && state.SignalMesh is { } mesh)
+        {
+            string path = actor.GetClassPath();
+            string blueprint = path[(path.LastIndexOf('/') + 1)..path.LastIndexOf('.')];
+            string visibility = mesh.IsVisible() ? "visible" : "hidden";
+            return FormattableString.Invariant(
+                $"{blueprint}   /   {mesh.GetComponentScale().X:0.0}x   /   Z {mesh.GetComponentLocation().Z:0.00} cm   /   {visibility}");
+        }
+        return state.Samples == 0 ? "Ready to scan" : $"Tracking signal   /   {state.Percent}%";
+    }
+
+    private AActor ReplaceTarget(ActorWorld world, FVector position)
+    {
+        var next = world.SpawnActor(_targetClass!, position);
+        try
+        {
+            var mesh = next.FindSceneComponent("SignalMesh")
+                ?? throw new InvalidOperationException("The scan Blueprint needs a SignalMesh component.");
+            if (state.Target is { } previous && previous.IsValid())
+            {
+                previous.Destroy();
+            }
+            state.Target = next;
+            state.SignalMesh = mesh;
+            return next;
+        }
+        catch
+        {
+            if (next.IsValid())
+            {
+                next.Destroy();
+            }
+            throw;
+        }
     }
 
     private void UpdateTarget(ActorWorld world)
@@ -68,12 +118,23 @@ public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
         var position = new FVector(state.Percent * 10.0 + 0.125, state.Samples * -2.5, 123.75);
         if (state.Target is not { } target || !target.IsValid())
         {
-            state.Target = world.SpawnTargetPoint(position);
+            target = ReplaceTarget(world, position);
         }
         else if (!target.SetActorLocation(position))
         {
             throw new InvalidOperationException("The scan target could not move.");
         }
+
+        if (state.SignalMesh is not { } mesh || !mesh.IsValid())
+        {
+            mesh = target.FindSceneComponent("SignalMesh")
+                ?? throw new InvalidOperationException("The scan Blueprint needs a SignalMesh component.");
+            state.SignalMesh = mesh;
+        }
+        mesh.SetRelativeLocation(new FVector(0, 0, ScanRules.MeshHeight));
+        double scale = ScanRules.MeshScale;
+        mesh.SetRelativeScale3D(new FVector(scale, scale, scale));
+        mesh.SetVisibility(state.Samples != 0);
     }
 
     public void Dispose()

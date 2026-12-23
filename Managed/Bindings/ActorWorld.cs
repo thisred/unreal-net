@@ -14,9 +14,15 @@ public sealed unsafe partial class ActorWorld
 {
     private readonly uint _mount;
     private readonly int _thread = Environment.CurrentManagedThreadId;
-    private readonly Dictionary<ActorId, WeakReference<AActor>> _proxies = [];
+    private readonly ProxyCache<ActorId, AActor> _actors = new(static (world, id) => new AActor(world, id));
+    private readonly ProxyCache<ulong, USceneComponent> _components = new(static (world, key) => new USceneComponent(world, key));
+    private readonly Dictionary<ulong, ActorClass> _classes = [];
     private nint[] _functions;
-    private int _nextSweep = 64;
+
+    internal bool IsConnected
+    {
+        get { return _functions.Length != 0; }
+    }
 
     internal ActorWorld(uint mount, ReadOnlySpan<nint> functions)
     {
@@ -27,7 +33,9 @@ public sealed unsafe partial class ActorWorld
     internal void Disconnect()
     {
         _functions = [];
-        _proxies.Clear();
+        _actors.Clear();
+        _components.Clear();
+        _classes.Clear();
     }
 
     internal nint Function(int slot)
@@ -49,12 +57,66 @@ public sealed unsafe partial class ActorWorld
         {
             throw new InvalidOperationException("UE could not spawn a target point in this world.");
         }
-        return GetProxy(new ActorId(key));
+        return _actors.Get(this, new ActorId(key));
+    }
+
+    /// <summary>Synchronously loads a cooked Actor Blueprint using its full generated class path.</summary>
+    public ActorClass LoadActorClass(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if (!path.StartsWith("/Game/", StringComparison.Ordinal) ||
+            !path.EndsWith("_C", StringComparison.Ordinal) || path.Contains('\0'))
+        {
+            throw new ArgumentException("Expected a generated class path like /Game/Actors/BP_Ship.BP_Ship_C.", nameof(path));
+        }
+        var load = (delegate* unmanaged[Cdecl]<uint, char*, int, ulong*, int>)Function(LoadActorClassSlot);
+        ulong key;
+        fixed (char* text = path)
+        {
+            int result = load(_mount, text, path.Length, &key);
+            if (result == -2)
+            {
+                throw new ArgumentException("Invalid Blueprint class path.", nameof(path));
+            }
+            if (result == -4)
+            {
+                throw new TypeLoadException($"Could not load a spawnable Actor Blueprint at '{path}'. Check cook settings and the class path.");
+            }
+            AActor.Check(result);
+        }
+        if (key >> 32 != _mount)
+        {
+            throw new InvalidOperationException("UE returned a class outside the current world.");
+        }
+        if (!_classes.TryGetValue(key, out var type))
+        {
+            type = new ActorClass(this, key, path);
+            _classes.Add(key, type);
+        }
+        return type;
+    }
+
+    public AActor SpawnActor(ActorClass type, FVector position)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+        if (!ReferenceEquals(type.World, this))
+        {
+            throw new ArgumentException("The class belongs to a different world.", nameof(type));
+        }
+        position.Validate();
+        var spawn = (delegate* unmanaged[Cdecl]<ulong, FVector*, ulong*, int>)Function(SpawnActorSlot);
+        ulong key;
+        AActor.Check(spawn(type.Key, &position, &key));
+        if (key >> 32 != _mount)
+        {
+            throw new InvalidOperationException("UE returned an actor outside the current world.");
+        }
+        return _actors.Get(this, new ActorId(key));
     }
 
     public AActor? FindActor(ActorId id)
     {
-        return IsValid(id) ? GetProxy(id) : null;
+        return IsValid(id) ? _actors.Get(this, id) : null;
     }
 
     internal bool IsValid(ActorId id)
@@ -71,7 +133,7 @@ public sealed unsafe partial class ActorWorld
         }
         if (valid == 0)
         {
-            _proxies.Remove(id);
+            _actors.Remove(id);
         }
         return valid != 0;
     }
@@ -80,30 +142,51 @@ public sealed unsafe partial class ActorWorld
     {
         var destroy = (delegate* unmanaged[Cdecl]<ulong, int>)Function(DestroyActorSlot);
         AActor.Check(destroy(id.Key));
-        _proxies.Remove(id);
+        _actors.Remove(id);
     }
 
-    private AActor GetProxy(ActorId id)
+    internal USceneComponent GetComponentProxy(ulong key)
     {
-        if (_proxies.TryGetValue(id, out var reference) && reference.TryGetTarget(out var actor))
+        return _components.Get(this, key);
+    }
+
+    private sealed class ProxyCache<TKey, TProxy>(Func<ActorWorld, TKey, TProxy> create)
+        where TKey : notnull where TProxy : class
+    {
+        private readonly Dictionary<TKey, WeakReference<TProxy>> _entries = [];
+        private int _nextSweep = 64;
+
+        internal void Clear()
         {
-            return actor;
+            _entries.Clear();
         }
 
-        // A native owner can destroy an actor without a managed call.
-        if (_proxies.Count >= _nextSweep)
+        internal void Remove(TKey key)
         {
-            foreach (var entry in _proxies)
-            {
-                if (!entry.Value.TryGetTarget(out _))
-                {
-                    _proxies.Remove(entry.Key);
-                }
-            }
-            _nextSweep = Math.Max(64, _proxies.Count * 2);
+            _entries.Remove(key);
         }
-        actor = new AActor(this, id);
-        _proxies[id] = new WeakReference<AActor>(actor);
-        return actor;
+
+        internal TProxy Get(ActorWorld world, TKey key)
+        {
+            if (_entries.TryGetValue(key, out var reference) && reference.TryGetTarget(out var proxy))
+            {
+                return proxy;
+            }
+            // A native owner can destroy an object without a managed call.
+            if (_entries.Count >= _nextSweep)
+            {
+                foreach (var entry in _entries)
+                {
+                    if (!entry.Value.TryGetTarget(out _))
+                    {
+                        _entries.Remove(entry.Key);
+                    }
+                }
+                _nextSweep = Math.Max(64, _entries.Count * 2);
+            }
+            proxy = create(world, key);
+            _entries[key] = new WeakReference<TProxy>(proxy);
+            return proxy;
+        }
     }
 }

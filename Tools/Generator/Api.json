@@ -7,5 +7,9 @@
     "K2_GetActorLocation", "K2_SetActorLocation", "GetActorScale3D", "SetActorScale3D",
     "GetActorForwardVector", "SetActorEnableCollision", "GetActorEnableCollision", "SetActorHiddenInGame",
     "GetOwner", "SetOwner", "GetDistanceTo"
+  ],
+  "USceneComponent": [
+    "K2_GetComponentLocation", "K2_SetRelativeLocation", "K2_GetComponentScale", "SetRelativeScale3D",
+    "SetVisibility", "IsVisible"
   ]
 }

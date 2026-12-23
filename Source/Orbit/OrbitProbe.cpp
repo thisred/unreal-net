@@ -2,11 +2,13 @@
 
 #include "Components/Button.h"
 #include "Components/ProgressBar.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/TextBlock.h"
-#include "Engine/TargetPoint.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
+#include "GameFramework/Actor.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "Input/HittestGrid.h"
@@ -59,13 +61,13 @@ FString QuoteText(const UTextBlock* Label)
     return FString::Printf(TEXT("\"%s\""), *Value);
 }
 
-TArray<ATargetPoint*> FindManagedTargets(UWorld* World)
+TArray<AActor*> FindManagedTargets(UWorld* World)
 {
-    TArray<ATargetPoint*> Targets;
+    TArray<AActor*> Targets;
     if (World)
     {
         const FName ManagedTag(TEXT("Orbit.Managed"));
-        for (TActorIterator<ATargetPoint> It(World); It; ++It)
+        for (TActorIterator<AActor> It(World); It; ++It)
         {
             if (It->ActorHasTag(ManagedTag) && !It->IsActorBeingDestroyed())
             {
@@ -79,13 +81,24 @@ TArray<ATargetPoint*> FindManagedTargets(UWorld* World)
 FString ReadActorFields(UWorld* World)
 {
     const auto Targets = FindManagedTargets(World);
-    ATargetPoint* Target = Targets.Num() == 1 ? Targets[0] : nullptr;
+    AActor* Target = Targets.Num() == 1 ? Targets[0] : nullptr;
     const uint32 Id = Target ? Target->GetUniqueID() : 0;
     // UE can reuse an object's index after GC. The weak object serial distinguishes its next occupant.
     const int32 Serial = Target ? GUObjectArray.GetSerialNumber(static_cast<int32>(Id)) : 0;
     const FVector Position = Target ? Target->GetActorLocation() : FVector::ZeroVector;
-    return FString::Printf(TEXT(",%d,%u,%d,%.9f,%.9f,%.9f"), Targets.Num(), Id, Serial, Position.X, Position.Y,
-                           Position.Z);
+    FString Fields = FString::Printf(TEXT(",%d,%u,%d,%.9f,%.9f,%.9f"), Targets.Num(), Id, Serial, Position.X,
+                                     Position.Y, Position.Z);
+    const UStaticMeshComponent* Mesh = Target ? Target->FindComponentByClass<UStaticMeshComponent>() : nullptr;
+    const uint32 MeshId = Mesh ? Mesh->GetUniqueID() : 0;
+    const int32 MeshSerial = Mesh ? GUObjectArray.GetSerialNumber(static_cast<int32>(MeshId)) : 0;
+    const FVector Center = Mesh ? Mesh->GetComponentLocation() : FVector::ZeroVector;
+    const FVector Scale = Mesh ? Mesh->GetComponentScale() : FVector::ZeroVector;
+    Fields +=
+        FString::Printf(TEXT(",%s,%s,%s,%u,%d,%d,%.9f,%.9f,%.9f,%.9f,%.9f,%.9f"),
+                        *GetPathNameSafe(Target ? Target->GetClass() : nullptr), *GetNameSafe(Mesh),
+                        *GetNameSafe(Mesh ? Mesh->GetStaticMesh() : nullptr), MeshId, MeshSerial,
+                        Mesh && Mesh->IsVisible() ? 1 : 0, Center.X, Center.Y, Center.Z, Scale.X, Scale.Y, Scale.Z);
+    return Fields;
 }
 } // namespace
 
@@ -100,7 +113,7 @@ void UOrbitPanel::RunProbe()
         {
             return;
         }
-        if (Index == 24)
+        if (Index == 28)
         {
             const bool bMounted = MountId && FindManagedTargets(GetWorld()).Num() == 1;
             FOrbitBridge::Unmount(MountId);
@@ -122,11 +135,11 @@ void UOrbitPanel::RunProbe()
                 LastResult = -102;
         }
         UButton* Target = Scan.Get();
-        if (Index == 10 || Index == 23)
+        if (Index == 10 || Index == 23 || Index == 25)
         {
             Target = Reset.Get();
         }
-        else if (Index >= 12 && Index <= 20 && Index % 2 == 0)
+        else if ((Index >= 12 && Index <= 20 && Index % 2 == 0) || Index == 24 || Index == 27)
         {
             Target = Swap.Get();
         }

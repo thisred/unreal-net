@@ -15,4 +15,5 @@ public sealed class ScanState
     public int Samples { get; set; }
     public int Percent { get; set; }
     public AActor? Target { get; set; }
+    public USceneComponent? SignalMesh { get; set; }
 }

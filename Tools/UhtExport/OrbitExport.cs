@@ -16,7 +16,7 @@ public static class OrbitExport
 
     private static readonly string[] WidgetClasses = ["UButton", "UProgressBar", "UTextBlock"];
 
-    [UhtExporter(Name = "OrbitSurface", ModuleName = "Orbit", Description = "Export Orbit's UMG and actor bindings")]
+    [UhtExporter(Name = "OrbitSurface", ModuleName = "Orbit", Description = "Export Orbit's UMG, actor and component bindings")]
     public static void Export(IUhtExportFactory factory)
     {
         UhtSession session = factory.Session;
@@ -38,6 +38,7 @@ public static class OrbitExport
         }
 
         methods.AddRange(ReadFunctions(FindClass(session, "Engine", "AActor"), FunctionType));
+        methods.AddRange(ReadFunctions(FindClass(session, "Engine", "USceneComponent"), FunctionType));
         var widgets = ReadWidgets(FindClass(session, "Orbit", "UOrbitPanel")).ToArray();
         if (widgets.Length == 0)
         {

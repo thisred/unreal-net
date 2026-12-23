@@ -21,6 +21,49 @@ public sealed unsafe partial class AActor
         _world.Destroy(Id);
     }
 
+    public string GetClassPath()
+    {
+        var call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int>)_world.Function(ActorWorld.GetActorClassPathSlot);
+        const int capacity = 1024;
+        char* text = stackalloc char[capacity];
+        int length = call(Id.Key, text, capacity);
+        if (length < 0)
+        {
+            Check(length);
+        }
+        if (length > capacity)
+        {
+            throw new InvalidOperationException("UE returned a class path longer than the supported object path.");
+        }
+        return new string(text, 0, length);
+    }
+
+    public USceneComponent? GetRootComponent()
+    {
+        return ResolveComponent(null);
+    }
+
+    public USceneComponent? FindSceneComponent(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (name.Length > 1023 || name.Contains('\0'))
+        {
+            throw new ArgumentException("Expected a UE component name.", nameof(name));
+        }
+        return ResolveComponent(name);
+    }
+
+    private USceneComponent? ResolveComponent(string? name)
+    {
+        var find = (delegate* unmanaged[Cdecl]<ulong, char*, int, ulong*, int>)_world.Function(ActorWorld.FindSceneComponentSlot);
+        ulong key;
+        fixed (char* text = name)
+        {
+            Check(find(Id.Key, text, name?.Length ?? 0, &key));
+        }
+        return key == 0 ? null : _world.GetComponentProxy(key);
+    }
+
     internal static void Check(int result)
     {
         if (result == -1)

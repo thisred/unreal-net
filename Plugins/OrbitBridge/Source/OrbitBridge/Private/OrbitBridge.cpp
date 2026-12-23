@@ -2,6 +2,7 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/Button.h"
 #include "Components/ProgressBar.h"
+#include "Components/SceneComponent.h"
 #include "Components/TextBlock.h"
 #include "Engine/HitResult.h"
 #include "Engine/World.h"
@@ -52,14 +53,26 @@ FLinearColor FromRgb(uint32 Rgb)
     return FLinearColor::FromSRGBColor(FColor((Rgb >> 16) & 255, (Rgb >> 8) & 255, Rgb & 255));
 }
 
-int32 CopyText(const FText& Text, TCHAR* Out, int32 Capacity)
+static int32 CopyString(const FString& Value, TCHAR* Out, int32 Capacity)
 {
-    const FString Value = Text.ToString();
     if (Value.Len() <= Capacity && !Value.IsEmpty())
     {
         FMemory::Memcpy(Out, *Value, Value.Len() * sizeof(TCHAR));
     }
     return Value.Len();
+}
+
+int32 CopyText(const FText& Text, TCHAR* Out, int32 Capacity)
+{
+    return CopyString(Text.ToString(), Out, Capacity);
+}
+
+static int32 CDECL GetActorClassPath(uint64 Key, TCHAR* Out, int32 Capacity)
+{
+    const AActor* Actor = ResolveActor(Key);
+    if (!Actor)
+        return -1;
+    return CopyString(Actor->GetClass()->GetPathName(), Out, Capacity);
 }
 
 template <typename T> void SetRoute(UButton* Button, T& Event, int32 Slot, int32 Signal, bool Enable)

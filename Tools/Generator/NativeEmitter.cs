@@ -4,7 +4,7 @@ namespace Orbit.Generator;
 
 internal static class NativeEmitter
 {
-    internal static string Generate(Surface model, Method[] actors, string schema)
+    internal static string Generate(Surface model, Method[] world, string schema)
     {
         var code = new StringBuilder();
         code.AppendLine($"constexpr uint64 OrbitSchema = 0x{schema}ULL;");
@@ -12,13 +12,13 @@ internal static class NativeEmitter
         {
             EmitFunction(code, method);
         }
-        ActorEmitter.EmitNative(code, actors);
+        ActorEmitter.EmitNative(code, world);
         code.AppendLine("static const FOrbitFunction Functions[] = {");
         foreach (var method in model.Methods)
         {
             code.AppendLine($"    reinterpret_cast<FOrbitFunction>(&{method.Owner}_{method.Name}),");
         }
-        foreach (string name in ActorEmitter.Adapters.Concat(actors.Select(m => $"AActor_{m.Name}")))
+        foreach (string name in ActorEmitter.Adapters.Concat(world.Select(m => $"{m.Owner}_{m.Name}")))
         {
             code.AppendLine($"    reinterpret_cast<FOrbitFunction>(&{name}),");
         }

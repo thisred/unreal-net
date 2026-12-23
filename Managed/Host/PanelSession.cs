@@ -23,6 +23,7 @@ internal sealed class PanelSession(uint mount, string? evidence) : IDisposable
             if (_view!.World is { } world)
             {
                 ActorProbe.VerifyBindings(evidence, world, _state.Target!);
+                ComponentProbe.VerifyBindings(evidence, world, _state.Target!, _state.SignalMesh!);
             }
         }
     }
@@ -31,6 +32,7 @@ internal sealed class PanelSession(uint mount, string? evidence) : IDisposable
     internal void Dispatch(int slot, int signal)
     {
         var previousTarget = _state.Target;
+        var previousMesh = _state.SignalMesh;
         bool alreadyExpired = evidence != null && previousTarget != null && !previousTarget.IsValid();
         var previousModule = _module;
         _view!.Dispatch(slot, signal);
@@ -45,6 +47,8 @@ internal sealed class PanelSession(uint mount, string? evidence) : IDisposable
             if (_view!.World is { } world)
             {
                 ActorProbe.VerifyTransition(evidence, world, previousTarget!, _state.Target!,
+                    !ReferenceEquals(previousModule, _module), alreadyExpired);
+                ComponentProbe.VerifyTransition(evidence, previousMesh!, _state.Target!, _state.SignalMesh!,
                     !ReferenceEquals(previousModule, _module), alreadyExpired);
             }
         }
@@ -70,7 +74,13 @@ internal sealed class PanelSession(uint mount, string? evidence) : IDisposable
     {
         var previous = _module;
         var nextView = new OrbitPanel(mount);
-        var nextState = new ScanState { Percent = _state.Percent, Samples = _state.Samples, Target = _state.Target };
+        var nextState = new ScanState
+        {
+            Percent = _state.Percent,
+            Samples = _state.Samples,
+            Target = _state.Target,
+            SignalMesh = _state.SignalMesh
+        };
         GameModule? candidate = null;
         try
         {

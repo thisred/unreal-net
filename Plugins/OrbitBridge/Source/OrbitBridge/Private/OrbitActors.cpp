@@ -1,9 +1,12 @@
 #include "OrbitActors.h"
 
 #include "Components/SceneComponent.h"
+#include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/TargetPoint.h"
 #include "Engine/World.h"
+#include "Misc/PackageName.h"
 #include "UObject/ObjectKey.h"
+#include "UObject/StrongObjectPtr.h"
 
 namespace OrbitNative
 {
@@ -11,20 +14,44 @@ static_assert(sizeof(FOrbitVector) == 24);
 
 namespace
 {
-// The lower half of the slot range belongs to widgets. An issued actor slot is never recycled within a mount.
-constexpr uint32 ActorBit = 0x80000000u;
+struct FTrackedActor
+{
+    TWeakObjectPtr<AActor> Actor;
+    TArray<uint64> Components;
+};
+
+struct FTrackedComponent
+{
+    TWeakObjectPtr<USceneComponent> Component;
+    uint64 ActorKey;
+};
+
+// All world object types share one sequence. The lower half of the slot range belongs to widgets.
+constexpr uint32 WorldBit = 0x80000000u;
 uint32 ActorMount = 0;
-uint32 LastActorSlot = ActorBit;
+uint32 LastWorldSlot = WorldBit;
 TWeakObjectPtr<UWorld> ActorWorld;
-TMap<uint64, TWeakObjectPtr<AActor>> Actors;
+TMap<uint64, FTrackedActor> Actors;
 TMap<FObjectKey, uint64> ActorKeys;
+TMap<uint64, FTrackedComponent> SceneComponents;
+TMap<uint64, TStrongObjectPtr<UClass>> ActorClasses;
+TMap<FString, uint64> ClassKeys;
 FDelegateHandle DestroyedHandler;
+
+uint64 IssueWorldKey()
+{
+    if (LastWorldSlot == MAX_uint32)
+        return 0;
+    return (static_cast<uint64>(ActorMount) << 32) | ++LastWorldSlot;
+}
 
 void ForgetActor(AActor* Actor)
 {
     uint64 Key;
     if (!ActorKeys.IsEmpty() && ActorKeys.RemoveAndCopyValue(FObjectKey(Actor), Key))
     {
+        for (uint64 ComponentKey : Actors.FindChecked(Key).Components)
+            SceneComponents.Remove(ComponentKey);
         Actors.Remove(Key);
     }
 }
@@ -43,7 +70,7 @@ bool MountActors(UWorld* World, uint32 Mount)
 
     ActorWorld = World;
     ActorMount = Mount;
-    LastActorSlot = ActorBit;
+    LastWorldSlot = WorldBit;
     DestroyedHandler = World->AddOnActorDestroyedHandler(FOnActorDestroyed::FDelegate::CreateStatic(&ForgetActor));
     return true;
 }
@@ -59,12 +86,15 @@ void UnmountActors()
     // Destroy can re-enter game code. Invalidate every handle before the first callback.
     auto Retired = MoveTemp(Actors);
     ActorKeys.Reset();
+    SceneComponents.Reset();
+    ClassKeys.Reset();
+    ActorClasses.Reset();
     ActorMount = 0;
     ActorWorld.Reset();
     DestroyedHandler.Reset();
     for (const auto& Pair : Retired)
     {
-        AActor* Actor = Pair.Value.Get();
+        AActor* Actor = Pair.Value.Actor.Get();
         if (InCurrentWorld(World, Actor))
             Actor->Destroy();
     }
@@ -82,10 +112,10 @@ FOrbitVector FromVector(const FVector& Value)
 
 AActor* ResolveActor(uint64 Key)
 {
-    if (!IsInGameThread() || !ActorMount || (Key >> 32) != ActorMount || !(Key & ActorBit))
+    if (!IsInGameThread() || !ActorMount || (Key >> 32) != ActorMount || !(Key & WorldBit))
         return nullptr;
-    const TWeakObjectPtr<AActor>* Ref = Actors.Find(Key);
-    AActor* Actor = Ref ? Ref->Get() : nullptr;
+    const FTrackedActor* Ref = Actors.Find(Key);
+    AActor* Actor = Ref ? Ref->Actor.Get() : nullptr;
     return InCurrentWorld(ActorWorld.Get(), Actor) ? Actor : nullptr;
 }
 
@@ -96,7 +126,55 @@ uint64 FindActorKey(AActor* Actor)
     return ActorKeys.FindRef(FObjectKey(Actor));
 }
 
-int32 CDECL SpawnTargetPoint(uint32 Mount, const FOrbitVector* Position, uint64* Out)
+int32 CDECL LoadActorClass(uint32 Mount, const TCHAR* Path, int32 Length, uint64* Out)
+{
+    if (!IsInGameThread() || !Out || !Path || Length <= 0 || Length >= NAME_SIZE)
+        return -2;
+    *Out = 0;
+    UWorld* World = ActorWorld.Get();
+    if (!World || Mount != ActorMount || World->bIsTearingDown)
+        return -1;
+
+    int32 NullIndex;
+    if (FStringView(Path, Length).FindChar(0, NullIndex))
+        return -2;
+    const FString ObjectPath(Length, Path);
+    FString Package, ClassName;
+    if (!ObjectPath.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) ||
+        !ObjectPath.Split(TEXT("."), &Package, &ClassName) ||
+        !ClassName.Equals(FPackageName::GetShortName(Package) + TEXT("_C"), ESearchCase::CaseSensitive) ||
+        !FPackageName::IsValidObjectPath(ObjectPath))
+        return -2;
+    if (const uint64* Cached = ClassKeys.Find(ObjectPath))
+    {
+        *Out = *Cached;
+        return 0;
+    }
+    if (!FPackageName::DoesPackageExist(Package))
+        return -4;
+    UClass* Class =
+        StaticLoadClass(AActor::StaticClass(), nullptr, ObjectPath, {}, LOAD_NoWarn | LOAD_Quiet | LOAD_NoRedirects);
+    // Package loading can run callbacks that end the current session.
+    if (Mount != ActorMount || ActorWorld.Get() != World || World->bIsTearingDown)
+        return -1;
+    if (!IsValid(Class) || !Cast<UBlueprintGeneratedClass>(Class) ||
+        Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
+        return -4;
+    if (const uint64* Cached = ClassKeys.Find(ObjectPath))
+    {
+        *Out = *Cached;
+        return 0;
+    }
+    const uint64 Key = IssueWorldKey();
+    if (!Key)
+        return -2;
+    ActorClasses.Add(Key, TStrongObjectPtr<UClass>(Class));
+    ClassKeys.Add(ObjectPath, Key);
+    *Out = Key;
+    return 0;
+}
+
+static int32 SpawnTrackedActor(uint32 Mount, UClass* Class, const FOrbitVector* Position, uint64* Out)
 {
     if (!IsInGameThread() || !Position || !Out)
         return -2;
@@ -104,28 +182,50 @@ int32 CDECL SpawnTargetPoint(uint32 Mount, const FOrbitVector* Position, uint64*
     UWorld* World = ActorWorld.Get();
     if (Mount != ActorMount || !World || World->bIsTearingDown)
         return -1;
-    if (LastActorSlot == MAX_uint32 || !FMath::IsFinite(Position->X) || !FMath::IsFinite(Position->Y) ||
-        !FMath::IsFinite(Position->Z))
+    if (!FMath::IsFinite(Position->X) || !FMath::IsFinite(Position->Y) || !FMath::IsFinite(Position->Z))
         return -2;
 
-    const uint64 Key = (static_cast<uint64>(Mount) << 32) | ++LastActorSlot;
+    const uint64 Key = IssueWorldKey();
+    if (!Key)
+        return -2;
+    const bool TargetPoint = Class == ATargetPoint::StaticClass();
     FActorSpawnParameters Params;
     Params.ObjectFlags |= RF_Transient;
-    Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-    ATargetPoint* Actor = World->SpawnActor<ATargetPoint>(ToVector(*Position), FRotator::ZeroRotator, Params);
+    if (TargetPoint)
+        Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    AActor* Actor = World->SpawnActor<AActor>(Class, ToVector(*Position), FRotator::ZeroRotator, Params);
     if (!InCurrentWorld(World, Actor))
         return -2;
-    if (Mount != ActorMount || !Actor->GetRootComponent())
+    if (Mount != ActorMount || (TargetPoint && !Actor->GetRootComponent()))
     {
         Actor->Destroy();
         return -2;
     }
-    Actor->GetRootComponent()->SetMobility(EComponentMobility::Movable);
+    if (TargetPoint)
+        Actor->GetRootComponent()->SetMobility(EComponentMobility::Movable);
     Actor->Tags.AddUnique(TEXT("Orbit.Managed"));
-    Actors.Add(Key, Actor);
+    Actors.Add(Key, FTrackedActor{Actor, {}});
     ActorKeys.Add(FObjectKey(Actor), Key);
     *Out = Key;
     return 0;
+}
+
+int32 CDECL SpawnTargetPoint(uint32 Mount, const FOrbitVector* Position, uint64* Out)
+{
+    if (!IsInGameThread())
+        return -2;
+    return SpawnTrackedActor(Mount, ATargetPoint::StaticClass(), Position, Out);
+}
+
+int32 CDECL SpawnActor(uint64 ClassKey, const FOrbitVector* Position, uint64* Out)
+{
+    if (!IsInGameThread() || !Out)
+        return -2;
+    *Out = 0;
+    const TStrongObjectPtr<UClass>* Class = ActorClasses.Find(ClassKey);
+    if (!Class || !IsValid(Class->Get()))
+        return -1;
+    return SpawnTrackedActor(ActorMount, Class->Get(), Position, Out);
 }
 
 int32 CDECL ActorIsValid(uint64 Key, uint8* Out)
@@ -142,5 +242,82 @@ int32 CDECL DestroyActor(uint64 Key)
     if (!Actor)
         return -1;
     return Actor->Destroy() ? 0 : -2;
+}
+
+USceneComponent* ResolveSceneComponent(uint64 Key)
+{
+    if (!IsInGameThread())
+        return nullptr;
+    const FTrackedComponent* Ref = SceneComponents.Find(Key);
+    if (!Ref)
+        return nullptr;
+    AActor* Actor = ResolveActor(Ref->ActorKey);
+    USceneComponent* Component = Ref->Component.Get();
+    if (!Actor || !Component || Component->IsBeingDestroyed() || Component->GetOwner() != Actor)
+        return nullptr;
+    return Component;
+}
+
+int32 CDECL FindSceneComponent(uint64 ActorKey, const TCHAR* Name, int32 Length, uint64* Out)
+{
+    if (!IsInGameThread() || !Out || Length < 0 || Length >= NAME_SIZE || (Length && !Name))
+        return -2;
+    *Out = 0;
+    AActor* Actor = ResolveActor(ActorKey);
+    if (!Actor)
+        return -1;
+
+    USceneComponent* Component = nullptr;
+    if (Length == 0)
+        Component = Actor->GetRootComponent();
+    else
+    {
+        const FStringView Requested(Name, Length);
+        int32 NullIndex;
+        if (Requested.FindChar(0, NullIndex))
+            return -2;
+        for (USceneComponent* Candidate : TInlineComponentArray<USceneComponent*>(Actor))
+        {
+            if (IsValid(Candidate) && Requested.Equals(Candidate->GetName(), ESearchCase::CaseSensitive))
+            {
+                Component = Candidate;
+                break;
+            }
+        }
+    }
+    if (!IsValid(Component) || Component->IsBeingDestroyed() || Component->GetOwner() != Actor)
+        return 0;
+
+    // Construction scripts can replace components without destroying their actor.
+    auto& Keys = Actors.FindChecked(ActorKey).Components;
+    for (int32 Index = Keys.Num() - 1; Index >= 0; --Index)
+    {
+        const uint64 Key = Keys[Index];
+        USceneComponent* Existing = ResolveSceneComponent(Key);
+        if (Existing == Component)
+            *Out = Key;
+        else if (!Existing)
+        {
+            SceneComponents.Remove(Key);
+            Keys.RemoveAtSwap(Index);
+        }
+    }
+    if (*Out)
+        return 0;
+    const uint64 Key = IssueWorldKey();
+    if (!Key)
+        return -2;
+    SceneComponents.Add(Key, FTrackedComponent{Component, ActorKey});
+    Keys.Add(Key);
+    *Out = Key;
+    return 0;
+}
+
+int32 CDECL ComponentIsValid(uint64 Key, uint8* Out)
+{
+    if (!IsInGameThread() || !Out)
+        return -2;
+    *Out = ResolveSceneComponent(Key) ? 1 : 0;
+    return 0;
 }
 } // namespace OrbitNative

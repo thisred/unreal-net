@@ -7,6 +7,9 @@ internal static class ScanRules
     internal const uint Color = 0x63EDDA;
     internal const string Sector = "SECTOR  01   /   CYGNUS";
     internal const string Title = "Deep space scan";
+    internal const string TargetClass = "/Game/Orbit/Blueprints/BP_ScanTarget.BP_ScanTarget_C";
+    internal const double MeshHeight = 0;
+    internal const double MeshScale = 1;
 
     internal static int Advance(int signal)
     {

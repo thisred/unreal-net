@@ -84,9 +84,10 @@ function Get-OrbitRuntime {
     return $modules
 }
 
-function Assert-OrbitActor($Row, [int] $Percent, [int] $Count, [Collections.Generic.List[string]] $Identities) {
+function Assert-OrbitActor($Row, [int] $Percent, [int] $Count, [int] $Version,
+    [Collections.Generic.List[string]] $Identities, [Collections.Generic.List[string]] $Components) {
     if ($Row.ActorCount -ne '1' -or [int]$Row.ActorId -le 0 -or [int]$Row.ActorSerial -le 0) {
-        throw "Step $($Row.Step) expected one live managed target point. Found $($Row.ActorCount), ID $($Row.ActorId), serial $($Row.ActorSerial)."
+        throw "Step $($Row.Step) expected one live Blueprint actor. Found $($Row.ActorCount), ID $($Row.ActorId), serial $($Row.ActorSerial)."
     }
     $key = "$($Row.ActorId)/$($Row.ActorSerial)"
     if ($Row.Action -in 'Boot', 'Reset') {
@@ -96,8 +97,34 @@ function Assert-OrbitActor($Row, [int] $Percent, [int] $Count, [Collections.Gene
         throw "Step $($Row.Step) replaced actor $($Identities[-1]) with $key during $($Row.Action)."
     }
 
-    $expected = @{ ActorX = $Percent * 10.0 + 0.125; ActorY = $Count * -2.5; ActorZ = 123.75 }
+    $class, $mesh = if ($Row.Step -ge 25) { 'BP_ScanRelay', 'Cube' } else { 'BP_ScanTarget', 'Sphere' }
+    if ($Row.Blueprint -cne "/Game/Orbit/Blueprints/$class.${class}_C" -or
+        $Row.Component -cne 'SignalMesh' -or $Row.Mesh -cne $mesh -or
+        [int]$Row.ComponentId -le 0 -or [int]$Row.ComponentSerial -le 0 -or
+        $Row.Visible -ne [string][int]($Count -gt 0)) {
+        throw "Step $($Row.Step) invalid Blueprint component. Found $($Row.Blueprint), $($Row.Component), $($Row.Mesh), visible $($Row.Visible)."
+    }
+    $component = "$($Row.ComponentId)/$($Row.ComponentSerial)"
+    if ($Row.Action -in 'Boot', 'Reset') {
+        if ($Components.Contains($component)) { throw "Step $($Row.Step) reused component $component after reset." }
+        $Components.Add($component)
+    } elseif ($component -ne $Components[-1]) {
+        throw "Step $($Row.Step) replaced component $($Components[-1]) with $component during $($Row.Action)."
+    }
+    $scale, $height = if ($Version -eq 2) { 1.5, 40.0 } else { 1.0, 0.0 }
+    if ($Row.Action -ne 'Reject' -and $Percent -lt 100) {
+        $visibility = if ($Count -gt 0) { 'visible' } else { 'hidden' }
+        $status = [string]::Format([Globalization.CultureInfo]::InvariantCulture,
+            '{0}   /   {1:0.0}x   /   Z {2:0.00} cm   /   {3}', $class, $scale, (123.75 + $height), $visibility)
+        if ($Row.Status -cne $status) { throw "Step $($Row.Step) class or component readback mismatch. $($Row.Status)" }
+    }
+    $expected = @{
+        ActorX = $Percent * 10.0 + 0.125; ActorY = $Count * -2.5; ActorZ = 123.75
+        MeshX = $Percent * 10.0 + 0.125; MeshY = $Count * -2.5; MeshZ = 123.75 + $height
+        ScaleX = $scale; ScaleY = $scale; ScaleZ = $scale
+    }
     foreach ($axis in $expected.Keys) {
+        if ([string]::IsNullOrWhiteSpace($Row.$axis)) { throw "Step $($Row.Step) missing $axis." }
         $actual = [double]::Parse($Row.$axis, [Globalization.CultureInfo]::InvariantCulture)
         if (![double]::IsFinite($actual) -or [Math]::Abs($actual - $expected[$axis]) -gt 0.000001) {
             throw "Step $($Row.Step) expected $axis $($expected[$axis]), found $actual on actor $key."
@@ -107,7 +134,9 @@ function Assert-OrbitActor($Row, [int] $Percent, [int] $Count, [Collections.Gene
 
 $columns = 'Pid', 'PanelId', 'ScanId', 'ResetId', 'SwapId', 'SignalId', 'PercentId', 'CountId', 'Result', 'Signal',
     'ScanEnabled', 'PercentLabel', 'CountLabel', 'Headline', 'Status', 'Sector', 'ScanLabel', 'ResetLabel',
-    'ModuleLabel', 'SwapLabel', 'ActorCount', 'ActorId', 'ActorSerial', 'ActorX', 'ActorY', 'ActorZ'
+    'ModuleLabel', 'SwapLabel', 'ActorCount', 'ActorId', 'ActorSerial', 'ActorX', 'ActorY', 'ActorZ',
+    'Blueprint', 'Component', 'Mesh', 'ComponentId', 'ComponentSerial', 'Visible', 'MeshX', 'MeshY', 'MeshZ',
+    'ScaleX', 'ScaleY', 'ScaleZ'
 # Each entry specifies the action and the expected module, scan count and percent after it.
 $cases = @(
     @('Boot',   1, 0,   0),
@@ -133,10 +162,15 @@ $cases = @(
     @('Swap',   1, 5,  86),
     @('Scan',   1, 6,  98),
     @('Scan',   1, 7, 100),
-    @('Reset',  1, 0,   0)
+    @('Reset',  1, 0,   0),
+    @('Swap',   2, 0,   0),
+    @('Reset',  2, 0,   0),
+    @('Scan',   2, 1,  25),
+    @('Swap',   1, 1,  25)
 )
 $rows = [Collections.Generic.List[object]]::new()
 $actorIdentities = [Collections.Generic.List[string]]::new()
+$componentIdentities = [Collections.Generic.List[string]]::new()
 $oldProbe = $env:ORBIT_PROBE
 try {
     $env:ORBIT_PROBE = $evidence
@@ -183,7 +217,8 @@ try {
         if ([int]$row.Pid -ne $process.Id -or $ids -ne $identity -or $row.Result -ne '0') {
             throw "Step $step failed. PID $($row.Pid), widgets $ids, result $($row.Result). $($row.Status)"
         }
-        Assert-OrbitActor -Row $row -Percent $percent -Count $count -Identities $actorIdentities
+        Assert-OrbitActor -Row $row -Percent $percent -Count $count -Version $version `
+            -Identities $actorIdentities -Components $componentIdentities
 
         $headline, $swapLabel, $gain = if ($version -eq 1) {
             'Deep space scan', 'Load V2 patch', 12
@@ -204,7 +239,7 @@ try {
             throw "Step $step expected V$version, $percent%, count $count, enabled $enabled. See $stem.csv"
         }
     }
-    [IO.File]::WriteAllText("$evidence\24.go", 'Exit')
+    [IO.File]::WriteAllText("$evidence\$($cases.Count).go", 'Exit')
     if (!$process.WaitForExit(30000) -or $process.ExitCode -ne 0) { throw 'Game did not exit cleanly' }
 } finally {
     if (!$process.HasExited) {
@@ -216,14 +251,20 @@ try {
 }
 
 $actorChecks = @(Get-Content -LiteralPath "$evidence\actors.txt")
-if (($actorChecks -join ',') -cne 'bindings,expired,reused,reused,reused,reused,native-expired') {
+$lifetime = 'bindings,expired,reused,reused,reused,reused,native-expired,reused,expired,reused'
+if (($actorChecks -join ',') -cne $lifetime) {
     throw "Missing actor lifetime checks or unexpected actor replacement: $actorChecks"
+}
+$componentChecks = @(Get-Content -LiteralPath "$evidence\components.txt")
+if (($componentChecks -join ',') -cne $lifetime) {
+    throw "Missing component lifetime checks or unexpected component replacement: $componentChecks"
 }
 if ((Get-Content -LiteralPath "$evidence\unmounted.txt" -Raw) -cne 'empty') {
     throw 'The actor was not cleared on unmount.'
 }
 $unloads = @(Import-Csv -LiteralPath "$evidence\unloads.csv" -Header 'Switches', 'Collected')
-if ($unloads.Count -ne 4) { throw "Expected four unload probes, found $($unloads.Count)." }
+$swapCount = @($rows | Where-Object Action -eq Swap).Count
+if ($unloads.Count -ne $swapCount) { throw "Expected $swapCount unload probes, found $($unloads.Count)." }
 for ($i = 0; $i -lt $unloads.Count; $i++) {
     $expected = $i + 1
     if ($unloads[$i].Switches -ne "$expected" -or $unloads[$i].Collected -ne "$expected") {
@@ -257,10 +298,12 @@ if ($PublishPatch) {
     ActorChecks = $actorChecks
     ActorCleanup = 'empty'
     ActorIdentities = $actorIdentities
+    ComponentChecks = $componentChecks
+    ComponentIdentities = $componentIdentities
     Unloads = $unloads
     Runtime = $modules
     Frames = $rows
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$evidence\results.json"
 & "$PSScriptRoot\Report.ps1" -Evidence $evidence
 $evidence | Set-Content -LiteralPath "$PSScriptRoot\out\LastRun.path"
-Write-Host "PASS  $($rows.Count) frames, 23 Slate clicks, 4 swaps, 4 contexts collected, $($actorIdentities.Count) actor lifetimes, $($before.Count) files stable. $evidence"
+Write-Host "PASS  $($rows.Count) frames, $($rows.Count - 1) Slate clicks, $swapCount swaps, $($unloads.Count) contexts collected, $($actorIdentities.Count) actors, $($componentIdentities.Count) components, $($before.Count) files stable. $evidence"

@@ -36,33 +36,42 @@ try {
         $details = & dotnet $tool $base 2>&1 | Out-String
         if ($LASTEXITCODE -eq 0 -or $details -notmatch $bad) { throw "Unexpected result for $bad. $details" }
     }
-    $spec = Get-Content -Raw $api | ConvertFrom-Json
-    $spec.AActor = @($spec.AActor | Where-Object { $_ -ne 'GetActorRightVector' }) + 'GetActorRightVector'
-    $spec | ConvertTo-Json -Depth 8 | Set-Content "$base/$api"
-    & dotnet $tool $base
-    if ($LASTEXITCODE -or !(Select-String -Path "$base/$($files[0])" -SimpleMatch 'FVector GetActorRightVector()' -Quiet) -or
-        !(Select-String -Path "$base/$($files[1])" -SimpleMatch 'Target->GetActorRightVector()' -Quiet) -or
-        (Select-String -Path "$base/$($files[2])" -Pattern 'AActor_|SpawnTargetPoint' -Quiet)) {
-        throw 'AActor generation failed or leaked a UE-only function into UIKit.'
-    }
-    foreach ($bad in 'GetTransform', 'GetActorScale3D') {
-        $spec.AActor[-1] = $bad
+    $cases = @(
+        @{ Owner = 'AActor'; Add = 'GetActorRightVector'; Unsupported = 'GetTransform'; Move = 'K2_SetActorLocation' },
+        @{ Owner = 'USceneComponent'; Add = 'GetForwardVector'; Unsupported = 'GetRelativeTransform'; Move = 'K2_SetRelativeLocation' }
+    )
+    $ueOnly = 'AActor_|USceneComponent_|SpawnTargetPoint|ActorIsValid|DestroyActor|LoadActorClass|SpawnActor|FindSceneComponent|ComponentIsValid|GetActorClassPath'
+    foreach ($case in $cases) {
+        $owner = $case.Owner
+        $getter = $case.Add
+        $spec = Get-Content -Raw $api | ConvertFrom-Json
+        $spec.$owner = @($spec.$owner | Where-Object { $_ -ne $getter }) + $getter
         $spec | ConvertTo-Json -Depth 8 | Set-Content "$base/$api"
+        & dotnet $tool $base
+        if ($LASTEXITCODE -or !(Select-String -Path "$base/$($files[0])" -SimpleMatch "FVector $getter()" -Quiet) -or
+            !(Select-String -Path "$base/$($files[1])" -SimpleMatch "Target->$getter()" -Quiet) -or
+            (Select-String -Path "$base/$($files[2])" -Pattern $ueOnly -Quiet)) {
+            throw "$owner generation failed or leaked a UE-only function into UIKit."
+        }
+        foreach ($bad in $case.Unsupported, $spec.$owner[0]) {
+            $spec.$owner[-1] = $bad
+            $spec | ConvertTo-Json -Depth 8 | Set-Content "$base/$api"
+            $details = & dotnet $tool $base 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0 -or $details -notmatch $bad) { throw "Unexpected result for $bad. $details" }
+        }
+        Copy-Item -LiteralPath $api -Destination "$base/$api" -Force
+        $model = Get-Content -Raw $surface | ConvertFrom-Json
+        $move = $model.methods | Where-Object { $_.owner -eq $owner -and $_.name -eq $case.Move }
+        $move.args[2] = 'FHitResult'
+        $model | ConvertTo-Json -Depth 8 | Set-Content "$base/$surface"
         $details = & dotnet $tool $base 2>&1 | Out-String
-        if ($LASTEXITCODE -eq 0 -or $details -notmatch $bad) { throw "Unexpected result for $bad. $details" }
+        if ($LASTEXITCODE -eq 0 -or $details -notmatch $case.Move) { throw "Ignored an out parameter mismatch. $details" }
+        Copy-Item -LiteralPath $surface -Destination "$base/$surface" -Force
     }
-    Copy-Item -LiteralPath $api -Destination "$base/$api" -Force
-    $model = Get-Content -Raw $surface | ConvertFrom-Json
-    $move = $model.methods | Where-Object { $_.owner -eq 'AActor' -and $_.name -eq 'K2_SetActorLocation' }
-    $move.args[2] = 'FHitResult'
-    $model | ConvertTo-Json -Depth 8 | Set-Content "$base/$surface"
-    $details = & dotnet $tool $base 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0 -or $details -notmatch 'K2_SetActorLocation') { throw "Ignored an out parameter mismatch. $details" }
-    Copy-Item -LiteralPath $surface -Destination "$base/$surface" -Force
     & dotnet $tool $base
     if ($LASTEXITCODE) { throw 'Could not regenerate bindings after restoring the UHT signature.' }
     foreach ($file in $files) {
         if ((Get-FileHash $file).Hash -ne (Get-FileHash "$base/$file").Hash) { throw "Failed to restore $file" }
     }
-    Write-Host 'PASS  deterministic output, widget and actor extensions, UIKit isolation, invalid signatures and duplicates rejected.'
+    Write-Host 'PASS  deterministic output, widget, actor and component extensions, UIKit isolation, invalid signatures and duplicates rejected.'
 } finally { Pop-Location }
