@@ -1,22 +1,67 @@
-# Orbit · UE 5.7 与 .NET 11
+# unreal-net · 在 Unreal Engine 中用 C# 写游戏逻辑
 
-Orbit 是独立的 UE 5.7 示例。UE 原生 UMG 负责控件与雷达绘制，C# 订阅事件、保存扫描进度、更新文字和样式。游戏进程内使用一套本地 CoreCLR 11，调用按代码顺序立即生效。
+**Orbit** 是这个仓库里的 UE 5.7 示例工程。[OrbitBridge](Plugins/OrbitBridge) 在 UE 游戏进程内启动 .NET 11 CoreCLR。UE 负责世界、蓝图、UMG 和渲染，C# 通过生成的强类型接口同步调用 UE 原生函数。游戏运行时可以替换整个 `Orbit.Game.dll`，保留场景中的 Actor、组件和显式保存的业务状态。
 
-Win64 Shipping 支持从 C# 生成 Actor 蓝图父类、挂载脚本组件、实时读写属性、覆盖蓝图事件和原生 `TakeDamage`，以及在关闭 UMG 面板后替换业务 DLL。iOS 模拟器覆盖 UIKit 与 C# 业务换版，UE 的 Actor 和组件只在 Windows 上验证运行。详见 [iOS 接入和复验步骤](iOS/README.md)。
+在 Win64 Shipping 包里，先把扫描进度打到 **24%**，再加载 V2。进度仍是 **24%**，下一次点击从加 12 改为加 25，读数变成 **49%**。同一份补丁还会改变网格的缩放、高度和材质。另一个示例在关闭 UI 后给怪物换伤害算法，血量和对象身份继续保留。
 
-## 在 Windows 直接运行
+[快速开始](#快速开始) · [制作补丁](#制作补丁) · [热更边界](#热更边界) · [绑定覆盖范围](#查看哪些引擎方法可以直接调用) · [构建和复验](#构建和复验) · [iOS 进度](iOS/README.md)
 
-启动 [Orbit.exe](out/Package/Windows/Orbit.exe)，或解压 [完整 Windows 包](out/Orbit-Win64.zip) 后运行根目录的 Orbit.exe。请保留同级 Engine 和 Orbit 目录。包内附带 x64 .NET 11，仍需要正常的 UE Windows 运行环境、显卡驱动和 VC++ 运行库。
+| 想做什么 | 从哪里看起 |
+|---|---|
+| 给按钮绑定回调、更新进度条 | [ScanScreen.cs](Managed/Game/ScanScreen.cs) 里的 `Open`、`Scan` 和 `Refresh` |
+| 用 C# 定义蓝图父类、属性和事件 | [AMonster.cs](Managed/Game/AMonster.cs) · [蓝图与 C# 共用属性](#让蓝图和-c-共用属性覆盖事件) |
+| 给现有蓝图挂载 C# 行为 | [ScanTargetScript.cs](Managed/Game/ScanTargetScript.cs) · [编辑器操作](#在蓝图里挂载-c-脚本) |
+| 读取组件数组、改材质颜色 | [动态材质示例](#从-c-读写网格材质) · [实包检查](Managed/Host/TypedBindingProbe.cs) |
+| 跟踪 DLL 加载、状态恢复和卸载 | [GameModule.cs](Managed/Host/GameModule.cs) · [WorldSession.cs](Managed/Host/WorldSession.cs) |
 
-1. 点击两次 **Scan**，信号从 0% 到 24%。
-2. 点击 **Load V2 patch**。雷达变为紫色，标题变为 Pulsar sweep，信号仍为 24%，次数仍为 02。
-3. 再次扫描得到 49%。点击 **Restore V1**，下一次扫描得到 61%。
-4. 扫描到 100% 后按钮禁用，**Reset** 清零并恢复。重新启动从 V1 开始。
-5. 在 V2 点 **Reset**，再点 **Scan**。状态栏显示 `BP_ScanRelay`、1.5 倍缩放和 163.75 cm 高度。点 **Restore V1**，同一立方体恢复到 1 倍和 123.75 cm。UMG 占满视口，状态栏显示 UE 读数。可在交互报告中查看截图、组件示意图和对象编号。
+**平台进度**　Win64 已在 UE 5.7.4 Shipping 包中验证。iOS 模拟器使用 UIKit 验证同一份业务 DLL 的换版。UE iOS 原生部分已做 ARM64 独立编译和部分链接，尚未完成 UE iOS 整包运行或 iPhone 真机验证。
 
-## 写业务代码
+## 快速开始
 
-用 Rider 打开 [UnrealBindings.slnx](UnrealBindings.slnx)。先读 [ScanScreen.cs](Managed/Game/ScanScreen.cs)，面板字段和控件包装都是生成的。事件回调和同步调用可以直接写成下面这样。
+### 在 Windows 上构建并运行
+
+准备 **PowerShell 7.2+**、**UE 5.7.4**、适配 UE 的 MSVC C++ 工具链和 Windows SDK，以及 **.NET 11 x64 SDK**。构建脚本从本机复制稳定版 `11.0.x` 运行时和 `hostfxr`。仓库已包含示例蓝图、地图和生成代码，首次使用无需重建资产。
+
+在包含 [Orbit.uproject](Orbit.uproject) 的仓库根目录执行下面的命令。引擎安装在其他位置时，只改第一行，路径指向包含 `Engine` 子目录的安装根目录。
+
+```powershell
+$ue = 'C:\Program Files\Epic Games\UE_5.7'
+./Build.ps1 -Engine $ue
+& .\out\Package\Windows\Orbit.exe
+```
+
+[Build.ps1](Build.ps1) 生成绑定、构建并烘焙 Win64 Shipping 包，然后在独立副本中自动验证扫描面板和怪物场景。看到 `Ready` 后即可手动体验。想先试玩可加 `-SkipTest`，脚本仍会编译并放好 V2 补丁。
+
+构建产物在本地 `out/` 目录。要复制游戏，请保留整个 `out/Package/Windows/` 目录，包括 `Engine` 和 `Orbit` 两个子目录。只想浏览或编译 C# 时，打开 [UnrealBindings.slnx](UnrealBindings.slnx) 或运行 `dotnet build UnrealBindings.slnx -c Release`。
+
+### 在同一进程里切换版本
+
+| 操作 | 应看到的结果 |
+|---|---|
+| V1 点击两次 **Scan** | 信号 24%，次数 02 |
+| **Load V2 patch** | 标题变为 Pulsar sweep，雷达变紫，信号和次数不变 |
+| 再点一次 **Scan** | 信号 49%，次数 03 |
+| **Restore V1** 后再点 **Scan** | 信号 61%，次数 04 |
+| 再次载入 V2，点 **Reset** 再点 **Scan** | 状态栏显示 `BP_ScanRelay`，缩放 1.5 倍，高度 163.75 cm |
+| **Restore V1** | 同一立方体恢复到 1 倍和 123.75 cm，恢复原材质 |
+
+**换版**保留当前实例，**Reset** 才会按当前版本创建新目标。扫描达到 100% 后按钮禁用，重置后恢复。重新启动游戏从 V1 开始。
+
+### 查看实测记录
+
+完成默认构建后，用下面的命令打开本地报告。扫描报告包含 30 个步骤、6 次换版的材质读数和旧引用失效检查。UMG 覆盖了游戏视口，报告里的材质色块根据 UE 读回的参数绘制。怪物报告可对照面板关闭前后的血量、脚本事件和蓝图调用。
+
+```powershell
+Invoke-Item (Join-Path (Get-Content ./out/LastRun.path -Raw).Trim() 'report.html')
+Invoke-Item (Join-Path (Get-Content ./out/MonsterRun.path -Raw).Trim() 'report.html')
+Invoke-Item ./out/Bindings/index.html
+```
+
+使用 `-SkipTest` 时只会生成第三份报告。当前绑定生成器从 5 个 UE 类的 385 个候选方法中生成 317 个，报告可以按类、C# 签名和跳过原因检索。这里统计的是生成并完成编译链接的方法数量，实包对其中的代表性方法做了运行验证。
+
+## 制作补丁
+
+先读 [ScanScreen.cs](Managed/Game/ScanScreen.cs)。`Open` 绑定按钮事件，`Refresh` 把业务状态写入 UMG，`Dispose` 解除订阅。按钮和进度条的强类型代理由生成器提供。
 
 ```csharp
 view.Scan.OnClicked += Scan;
@@ -25,13 +70,35 @@ view.PercentLabel.SetText($"{percent}%");
 view.Scan.SetIsEnabled(!complete);
 ```
 
-[ScanRules.cs](Managed/Game/ScanRules.cs) 是 V1，[V2.cs](Managed/Versions/V2.cs) 是 V2。两者编译出的文件都叫 Orbit.Game.dll。版本号保持为 2，试着修改 V2 的标题、配色或增量。在 PowerShell 7.2 以上版本进入项目目录，保持游戏运行，执行下面的命令。
+[Orbit.Game.csproj](Managed/Game/Orbit.Game.csproj) 默认编入 [ScanRules.cs](Managed/Game/ScanRules.cs)，传入 `PatchVersion=2` 时改用 [V2.cs](Managed/Versions/V2.cs)。两个版本都生成 `Orbit.Game.dll`，其余业务文件共用。
+
+试一次真正的运行中编译。保持游戏运行在 V1，把 `V2.cs` 中的 `Gain` 从 `25` 改为 `30`，保留 `Version = 2`，在仓库根目录执行下面的命令。
 
 ```powershell
 ./Build-Patch.ps1
 ```
 
-脚本只向已打包游戏的 Managed/Patch 发布一份 DLL。游戏里点 **Load V2 patch** 载入新版本。如果已经处于 V2，先点 **Restore V1**。要投到其他解压目录，给脚本传入 `-Destination 'D:\Demo\Orbit\Binaries\Win64\Managed'`。测试固定断言原始的标题、增量和进度，改业务后需要同步调整预期或还原示例值。
+[Build-Patch.ps1](Build-Patch.ps1) 只替换 `Managed/Patch/Orbit.Game.dll`。从 24% 点击 **Load V2 patch**，下一次 **Scan** 应得到 **54%**。如果当前已经在 V2，先点 **Restore V1**，再加载新补丁。要更新其他游戏副本，可传入 `-Destination 'D:\Demo\Orbit\Binaries\Win64\Managed'`。
+
+自动测试按原始的标题、增量和进度断言。体验结束后将 `Gain` 改回 `25` 并重新执行 `./Build-Patch.ps1`，或随业务变更同步调整测试。
+
+## 热更边界
+
+| 要修改的内容 | 如何让它生效 |
+|---|---|
+| 按钮回调、技能数值、伤害逻辑、已有蓝图事件的 C# 实现 | 保持接口兼容，运行 `./Build-Patch.ps1` 并在游戏内加载 V2 |
+| 换用包内已有的蓝图或材质 | 在 C# 中改资产路径并更新业务 DLL。示例中的 `TargetClass` 在下一次 **Reset** 时使用 |
+| 新增反射类型、改导出签名、枚举值、属性布局或 UE 函数表 | 关闭编辑器后重新生成并构建原生包，可直接运行 `./Build.ps1` |
+| 更改常驻宿主、共享契约或原生 UMG 布局 | 重新构建相应模块并重启游戏 |
+| 新蓝图、网格或材质资源 | 将资产纳入烘焙并重新分发。示例尚未实现运行时挂载资源包 |
+
+[GameModule](Managed/Host/GameModule.cs) 从 DLL 字节流加载程序集，为每个版本创建可回收的 `AssemblyLoadContext`，并校验程序集名、版本和绑定指纹。两个版本共享 [Bindings](Managed/Bindings) 和 [Contracts](Managed/Contracts)。[WorldSession](Managed/Host/WorldSession.cs) 复制扫描状态、恢复活动脚本并重新绑定面板，成功后才释放旧回调并请求卸载旧版本。面板关闭时仍可在游戏线程用 `FOrbitBridge::ReloadWorld` 换版。
+
+切换时保留 UE 实例、[ScanState](Managed/Contracts/IScanScreen.cs) 中显式复制的字段和脚本的 `State`。普通业务对象的字段会重新初始化。加载失败时旧版可以继续响应，但候选 DLL 已经写入 UE 世界的内容不会自动撤销。避免在 `Open` 和 `OnReload` 中销毁共享对象。
+
+当前每个进程支持一个活动游戏世界和至多一个面板，UE 对象只能在游戏线程访问。暂未支持自定义 Character 或 Widget 父类、任意虚函数覆盖和运行中新增 UE 反射成员。示例将 FText 转为普通字符串，未保留本地化键。当前没有通用批量提交、方法级差分或性能基准。
+
+仅加载可信本地 DLL。接口指纹用于兼容性检查，无法验证发布者。
 
 ## 用 C# 定义 Actor 和蓝图父类
 
@@ -69,7 +136,7 @@ public sealed partial class AGuard : AActor
 1. 关闭编辑器，在 `Managed/Game` 中写脚本。使用 A 开头的公开类，直接继承 `AActor` 或 `AActor<TState>`。需要保留的数据放在共享程序集的无托管引用值类型 `TState` 中。构造函数执行时尚未关联 UE 实例，访问场景请从 `BeginPlay` 开始。
 2. 运行 `./Generate.ps1` 并编译 `OrbitEditor Win64 Development`。生成器写出 [OrbitScriptTypes.h](Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h)，UHT 注册可作为蓝图父类的原生 Actor。创建蓝图时搜索 `Monster` 或新生成的 `Guard`。C# 的 sealed 只约束托管子类，生成的原生 Actor 允许蓝图继承。
 3. 在蓝图默认值中配置 `Max Health`，添加模型和碰撞体，从蓝图直接调用 `Hit`。内置 [BP_Monster](Content/Orbit/Blueprints/BP_Monster.uasset) 的父类路径为 `/Script/OrbitBridge.Monster`，默认血量从 100 调为 180。引擎内部使用默认子组件传递生命周期，无需手动挂脚本。
-4. 关卡中可以直接摆放蓝图。C# 代码也可调用 `world.SpawnActor<AMonster>(position)` 创建原生实例。泛型创建返回常驻的 `AActor` 代理，热更时按同一对象句柄重建 C# 行为实例。要使用蓝图中的网格和默认值，请按下一节加载蓝图类后创建。
+4. 关卡中可以直接摆放蓝图。C# 代码也可调用 `world.SpawnActor<AMonster>(position)` 创建原生实例。泛型创建返回常驻的 `AActor` 代理，热更时按同一对象句柄重建 C# 行为实例。要使用蓝图中的网格和默认值，请先[加载蓝图类](#从-c-创建-actor-蓝图并访问场景组件)再创建实例。
 
 ### 让蓝图和 C# 共用属性、覆盖事件
 
@@ -113,7 +180,7 @@ public partial void LootChanged(int total);
 | `AActor?` | `TObjectPtr<AActor>` | 通过当前世界的登记句柄转换，空引用或已销毁的对象读为 `null`，未登记的有效对象会报错 |
 | 标记 `[UEnum]` 的枚举 | `UENUM(BlueprintType)` | 公开、E 开头、底层为 `byte`，必须含零值，拒绝别名和 255 |
 
-以上五种属性使用无参的 `[UProperty(BlueprintReadWrite = true)]`。字符串最多 65,536 个 UTF-16 代码单元，整数数组最多 65,536 项。枚举成员名和数值都参与接口校验。改枚举、字段类型或委托签名要重建原生包。当前支持的对象引用限于已登记的 Actor。
+以上五种属性使用无参的 `[UProperty(BlueprintReadWrite = true)]`。字符串最多 65,536 个 UTF-16 代码单元，整数数组最多 65,536 项。枚举成员名和数值都参与接口校验。改枚举、字段类型或委托签名要重建原生包。实时属性中的对象引用限于已登记的 Actor。[引擎方法返回的材质代理](#从-c-读写网格材质)可以在 C# 中使用，暂时无法声明为蓝图实时属性。
 
 `[UDelegate]` 会导出 `BlueprintAssignable` 动态多播委托，C# 用方法调用触发广播，UE 或蓝图负责订阅。委托最多支持 8 个输入参数，返回 `void`，不接受 `ref` 或 `out`。此处的实包测试用 UE 的 `AddDynamic` 绑定监听器，验证字段类型、委托标记、参数和广播次数。
 
@@ -211,7 +278,9 @@ if (view.World is { } world)
 
 在 UE 编辑器中把 Actor 蓝图放入 [Content/Orbit/Blueprints](Content/Orbit/Blueprints)，或将其目录加入 [DirectoriesToAlwaysCook](Config/DefaultGame.ini)。扫描界面使用两个示例蓝图。需要重建时，先编译 `OrbitEditor Win64 Development`，再运行 [New-ScanBlueprints.ps1](Tools/Assets/New-ScanBlueprints.ps1)。已有文件需要显式指定 `-Replace`。脚本把已编译的 OrbitBridge 编辑器模块复制到临时项目，重载资产并验证组件。运行游戏不需要 Python。
 
-如要沿用扫描示例，请使用可移动根组件和名为 `SignalMesh` 的可移动子组件。它们是扫描界面的约定，通用 `SpawnActor` 没有这两个要求。更改 [V2.cs](Managed/Versions/V2.cs) 中的 `TargetClass`，运行 `./Build-Patch.ps1`，切到 V2 后重置。前提是目标资产已随包烘焙。添加全新 uasset 需要另行烘焙和分发。当前未实现动态挂载资源包、任意蓝图变量或自定义蓝图函数调用。
+如要沿用扫描示例，请使用可移动根组件和名为 `SignalMesh` 的可移动 `UPrimitiveComponent` 子组件，例如带有材质槽 0 的静态网格。V2 在槽 0 创建动态材质，依赖已烘焙的 `/Engine/BasicShapes/BasicShapeMaterial`。这些要求来自 [ScanScreen](Managed/Game/ScanScreen.cs)，通用 `SpawnActor` 可以创建其他布局的蓝图。
+
+更改 [V2.cs](Managed/Versions/V2.cs) 中的 `TargetClass`，运行 `./Build-Patch.ps1`，切到 V2 后重置。前提是目标资产已随包烘焙。当前尚未支持任意蓝图变量或自定义蓝图函数调用。
 
 ## 在蓝图里挂载 C# 脚本
 
@@ -279,7 +348,7 @@ public sealed class CounterScript : ActorScript<int>
 
 ### 查看哪些引擎方法可以直接调用
 
-运行 `./Generate.ps1` 后打开[可搜索的绑定报告](out/Bindings/index.html)，或读取 [coverage.json](out/Bindings/coverage.json)。搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 22 个入口用于对象登记、创建、脚本交互等固定操作。
+运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 22 个入口用于对象登记、创建、脚本交互等固定操作。
 
 | UE 5.7.4 声明类 | 扫描 | 必选 | 自动 | 跳过 |
 |---|---:|---:|---:|---:|
@@ -334,14 +403,6 @@ if (target.FindSceneComponent("SignalMesh") is UPrimitiveComponent mesh)
 
 [实包探针](Managed/Host/TypedBindingProbe.cs) 用 65 个 Actor 验证数组扩容和引用顺序，用碰撞通道及 Tick 组验证枚举。执行 `./Verify.ps1` 后打开本轮的 `report.html`，可以点击 6 次换版的材质读数回看对应截图。窗口中的 UMG 覆盖场景，色块来自材质参数读回，未包含光照和后处理。
 
-## 热更边界
-
-[WorldSession](Managed/Host/WorldSession.cs) 管理模块和脚本，按需关联 [PanelSession](Managed/Host/PanelSession.cs)。[GameModule](Managed/Host/GameModule.cs) 从字节流加载新 DLL，每个版本单独使用可回收的 AssemblyLoadContext。可以从界面触发换版，也可以在游戏线程通过 `FOrbitBridge::ReloadWorld` 切换到指定版本。换版检查程序集、版本和接口指纹，用状态副本恢复活动对象，成功后解绑旧回调并请求卸载。坏 DLL 被拒绝时旧版继续响应。
-
-当前每个进程支持一个活动游戏世界和至多一个面板。对象访问限游戏线程。暂未支持自定义 Character、Widget 父类、任意虚函数覆盖和运行中新增 UE 反射成员。示例将 FText 转为普通字符串，未保留本地化键。控件布局、原生函数表、宿主和共享契约变化需重新构建。当前没有通用批量提交、方法差分或性能验证。仅运行可信本地 DLL，接口指纹不验证发布者。任意补丁的外部副作用和执行期间的故障没有通用回滚保证。
-
-状态副本中保留了同一个 Actor 引用。补丁在 `Open()` 中对原生对象产生的副作用不会随状态副本一起回滚。建议把破坏性操作放在明确的游戏事件中，避免在换版初始化时销毁共享对象。
-
 ## 构建和复验
 
 本机使用 UE 5.7.4、VS 2026 的 MSVC 14.44、Windows SDK 10.0.26100、.NET SDK 11.0.100 x64。默认 UE 根目录是 `C:\Program Files\Epic Games\UE_5.7`，可传入 `-Engine` 更改。普通启动进入引擎自带的 Entry，怪物测试进入 MonsterLab。
@@ -353,24 +414,39 @@ if (target.FindSceneComponent("SignalMesh") is UPrimitiveComponent mesh)
 | `./Verify-Monster.ps1` | 验证无 UI 换版、复杂函数调用、实时属性、掉落多播、蓝图覆盖、父调用、重建 UI 和单独销毁 |
 | `./Verify-Monster.ps1 -TestCallFailure` | 验证嵌套回调失败时的参数保护，报告目录见 `out/CallFailureRun.path` |
 | `dotnet build UnrealBindings.slnx -c Release` | 编译 C# 解决方案，默认使用已生成的绑定 |
-| `./Test-Generator.ps1` | 检查 Roslyn 诊断、脚本导出、自动选择、双端槽位、报告完整性、重排一致性、UIKit 表隔离和错误签名 |
-| `./Build.ps1 -SkipUE` | 仅用于托管层改动。对比原生绑定、生成的脚本组件头文件和已打包 EXE 的哈希，再更新托管端并复验 |
+| `./Test-Generator.ps1` | 先运行 `./Generate.ps1` 或 `./Build.ps1`。检查 Roslyn 诊断、脚本导出、枚举值和指纹、双端槽位、报告完整性、重排一致性、UIKit 表隔离和错误签名 |
+| `./Build.ps1 -SkipTest` | 生成、打包并附带 V2，跳过扫描和怪物的自动运行测试 |
+| `./Build.ps1 -SkipUE` | 复用已有的 Shipping 包，仍执行 UHT 和代码生成。检查原生绑定、生成的脚本头文件和 EXE 哈希后，更新托管端并复验。改动原生实现或资产时请完整构建 |
 | `./Verify.ps1` | 隔离一份现有包重新验证，默认不更新演示目录 |
 | `./Verify.ps1 -TestSchemaMismatch` | 第 28 步仅移除 QueryHeight 的导出标记，验证拒绝不兼容 DLL、旧版状态延续和回收。报告目录见 `out/SchemaRun.path` |
 | `./Report.ps1` | 重新生成最近一次通过的交互式报告 |
 
-要复验编辑器功能，在 PowerShell 中从项目根目录执行以下命令。
+### 编辑器验证
+
+在编辑器内运行游戏时，[Windows 宿主](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitHost.cpp) 也从 `out/Package/Windows/Orbit/Binaries/Win64/` 读取 `DotNet` 和 `Managed`。第一次运行前先执行 `./Build.ps1` 或 `./Build.ps1 -SkipTest`，以准备运行时和业务 DLL。
+
+下面的命令可单独复验编辑器模块。在 PowerShell 中从项目根目录执行。
 
 ```powershell
-$ue = 'C:\Program Files\Epic Games\UE_5.7\Engine'
-./Generate.ps1
-& "$ue\Build\BatchFiles\Build.bat" OrbitEditor Win64 Development "-Project=$PWD\Orbit.uproject" -WaitMutex -NoHotReloadFromIDE
-& "$ue\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\Orbit.uproject" -unattended -nop4 -nosound -NullRHI -nosplash "-ExecCmds=Automation RunTests Orbit.Editor." "-TestExit=Automation Test Queue Empty" -stdout
+$ue = 'C:\Program Files\Epic Games\UE_5.7'
+./Generate.ps1 -Engine $ue
+& "$ue\Engine\Build\BatchFiles\Build.bat" OrbitEditor Win64 Development "-Project=$PWD\Orbit.uproject" -WaitMutex -NoHotReloadFromIDE
+& "$ue\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\Orbit.uproject" -unattended -nop4 -nosound -NullRHI -nosplash "-ExecCmds=Automation RunTests Orbit.Editor." "-TestExit=Automation Test Queue Empty" -stdout
 ```
 
-`CallFrame` 检查参数和返回槽的传输、类型校验和错误状态。`ScriptBuffer` 检查五种类型的原生传输、短缓冲和无效输入。`ComponentReference` 在 Details 控件上模拟拖放，验证同蓝图的场景组件可以写入，跨蓝图同名组件和非场景组件会被拒绝。`BlueprintNodes` 在内存里连接、编译和执行含 `Charge` 的蓝图函数图，验证没有运行时宿主时返回 -1。Shipping 探针通过 UE 的 `ProcessEvent` 调用同一组 UFUNCTION，验证真实 C# 返回值。
+| `Orbit.Editor` 测试 | 检查内容 |
+|---|---|
+| `ActorReference` | Actor 默认值面板可选择本地场景组件，并排除非场景组件 |
+| `ComponentReference` | Details 拖放接受同一蓝图的场景组件，拒绝跨蓝图同名组件和非场景组件 |
+| `BlueprintNodes` | 在内存中连接、编译和执行含 `Charge` 的蓝图函数图，未连接宿主时返回 -1 |
+| `CallFrame` | 函数参数、返回值、类型校验和错误状态 |
+| `ScriptBuffer` | 五种类型的原生传输、短缓冲和无效输入 |
 
-[最近一次运行路径](out/LastRun.path) 指向 `out/Test-*/Evidence`。打开 `report.html` 可逐步查看 30 张截图、蓝图类、组件和脚本读数。验证脚本在隔离包中先排除 Patch，经过真实的 Slate 命中测试、按下与抬起，先试损坏的 DLL，再在游戏运行中编译并投放 V2。对照进程号、7 个 UI 对象 ID、程序和资源哈希及每次切换后的弱引用。测试专用的主动 GC 只在设置 ORBIT_PROBE 的验证进程启用。
+### Shipping 包验证
+
+`out/LastRun.path` 指向最近一次常规扫描测试的 `out/Test-*/Evidence`。打开 `report.html` 可逐步查看 30 张截图、蓝图类、组件和脚本读数。验证脚本在隔离副本中从 V1 启动，通过真实的 Slate 命中测试、按下与抬起触发按钮。它先试损坏的 DLL，再在游戏运行中编译并投放 V2，同时核对进程号、7 个 UI 对象 ID、程序和资源哈希。UE 通过 `ProcessEvent` 调用生成的 UFUNCTION，核对 C# 返回值。
+
+用 `unloads.csv` 查看 6 次切换后旧托管上下文的回收结果。用 `materials.csv` 和 `material-gc.txt` 核对材质读数和两次 UE 回收后旧代理失效的结果。这两种回收分别由 .NET 和 UE 管理。日常换版无需手动触发 GC。
 
 脚本探针每步向主目标发送 `Charge(3)`。第 11 至 16 步同时向第二个由 UE 创建的目标发送事件。第 14 步两者从各自的 12 和 9 增加到 18 和 15。第 28 步临时编译缺少活动脚本的 V2，检查拒绝、卸载及 V1 继续工作。第 29 步再创建一个 UE 目标，最后验证解绑后它仍存活。详见 `scripts.csv`、`external.csv` 和 `rejected.txt`。常规运行不自动投递这些探针事件。
 
