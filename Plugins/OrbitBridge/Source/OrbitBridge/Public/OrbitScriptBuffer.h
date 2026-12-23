@@ -10,6 +10,7 @@ class AActor;
 /** Counts are elements. A short read returns the required count without copying. Writes return zero on success. */
 struct ORBITBRIDGE_API FOrbitScriptBuffer
 {
+    static const FProperty* FindDeclaredProperty(UClass* Owner, FName Name);
     static int32 Transfer(FString& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(FVector& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(TArray<int32>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);

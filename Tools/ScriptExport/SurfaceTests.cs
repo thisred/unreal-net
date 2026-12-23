@@ -163,7 +163,7 @@ internal static partial class SurfaceTests
             string route = $"case {slot}:\n";
             if (property == nameof(ABufferProbe.Loot))
             {
-                route += "            if (Kind == 15) return FOrbitScriptBuffer::TransferElement(FindFProperty<FProperty>(StaticClass(), TEXT(\"Loot\")), &this->Loot, Data, Count, bWrite);\n";
+                route += "            if (Kind == 15) return FOrbitScriptBuffer::TransferElement(FOrbitScriptBuffer::FindDeclaredProperty(StaticClass(), TEXT(\"Loot\")), &this->Loot, Data, Count, bWrite);\n";
             }
             if (!output.Contains(route + $"            return FOrbitScriptBuffer::Transfer(this->{property}, Kind, Data, Count, bWrite);"))
             {

@@ -17,6 +17,7 @@
 #include "HAL/PlatformProcess.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "Kismet2/StructureEditorUtils.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
@@ -25,9 +26,14 @@
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "OrbitManagedActor.h"
+#include "OrbitScriptBuffer.h"
+#include "StructUtils/UserDefinedStruct.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "UObject/SavePackage.h"
+#include "UObject/StrongObjectPtr.h"
+#include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
+#include "UserDefinedStructure/UserDefinedStructEditorData.h"
 
 namespace UnrealNetPersistence
 {
@@ -44,6 +50,49 @@ int32 ReadInt(UObject* Object, FName Name)
 {
     const auto* Field = FindFProperty<FIntProperty>(Object->GetClass(), Name);
     return Field ? Field->GetPropertyValue_InContainer(Object) : MIN_int32;
+}
+
+bool CheckArrayLayout(UUserDefinedStruct* Type, uint8 Ordinal, const TArray<uint8>& Expected)
+{
+    if (Type->Status != UDSS_UpToDate)
+        return false;
+    // FField initializes its runtime class through its own operator new.
+    auto Root = MakeUnique<FStructProperty>(nullptr, NAME_None, RF_Transient);
+    Root->Struct = Type;
+    FStructOnScope Instance(Type);
+    TArray<uint8> Packet;
+    Packet.SetNumZeroed(65536);
+    auto Append = [&](uint8 Member)
+    {
+        // Kind 16: append the tagged integer 37 at a single struct member.
+        const uint8 Request[]{4, 0, 0, 0, 11, 0, 0, 0, 1, 1, Member, 0, 0, 0, 6, 37, 0, 0, 0};
+        FMemory::Memcpy(Packet.GetData(), Request, sizeof(Request));
+        return FOrbitScriptBuffer::TransferNestedElement(Root.Get(), Instance.GetStructMemory(), Packet.GetData(),
+                                                         Packet.Num(), true);
+    };
+    if (Append(Ordinal) != 1 || Append(1 - Ordinal) >= 0)
+        return false;
+    FStructOnScope Copy(Type);
+    TArray<uint8> Encoded;
+    return FOrbitScriptBuffer::EncodeStruct(Type, false, Instance.GetStructMemory(), Encoded) && Encoded == Expected &&
+           FOrbitScriptBuffer::DecodeStruct(Type, false, Encoded, Copy.GetStructMemory()) &&
+           Type->CompareScriptStruct(Instance.GetStructMemory(), Copy.GetStructMemory(), PPF_None);
+}
+
+bool CheckRecompiledStruct()
+{
+    TStrongObjectPtr<UUserDefinedStruct> Type(
+        FStructureEditorUtils::CreateUserDefinedStruct(GetTransientPackage(), NAME_None, RF_Transient));
+    if (!Type.IsValid() || FStructureEditorUtils::GetVarDesc(Type.Get()).Num() != 1)
+        return false;
+    // Removing the default bool changes both the array's ordinal and its offset on the same UDS object.
+    const FGuid Flag = FStructureEditorUtils::GetVarDesc(Type.Get())[0].VarGuid;
+    const FEdGraphPinType Array(UEdGraphSchema_K2::PC_Int, NAME_None, nullptr, EPinContainerType::Array, false,
+                                FEdGraphTerminalType());
+    return FStructureEditorUtils::AddVariable(Type.Get(), Array) &&
+           CheckArrayLayout(Type.Get(), 1, {8, 0, 3, 1, 0, 0, 0, 37, 0, 0, 0}) &&
+           FStructureEditorUtils::RemoveVariable(Type.Get(), Flag) &&
+           CheckArrayLayout(Type.Get(), 0, {3, 1, 0, 0, 0, 37, 0, 0, 0});
 }
 
 struct FPickupPair
@@ -662,6 +711,12 @@ bool FUnrealNetPersistentActorTest::RunTest(const FString&)
         AddError(TEXT("Use a clean temporary out/.../PlayLab editor and Create or Reload."));
         return false;
     }
+    if (!CheckRecompiledStruct())
+    {
+        AddError(TEXT("Unexpected nested array access or snapshot after recompiling a transient struct."));
+        return false;
+    }
+    AddInfo(TEXT("Verified nested access and snapshots across a same-object struct recompile."));
     if (bCreate)
     {
         if (FPaths::FileExists(Source) || FPackageName::DoesPackageExist(ParentPath) ||

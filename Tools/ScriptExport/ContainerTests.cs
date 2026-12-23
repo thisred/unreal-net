@@ -19,7 +19,7 @@ internal static partial class SurfaceTests
             "TArray<TObjectPtr<UObject>> Assets;",
             "TSet<TObjectPtr<AActor>> Targets;",
             "TMap<FString,TObjectPtr<UObject>> Textures;",
-            "FOrbitScriptBuffer::TransferContainer(FindFProperty<FProperty>(StaticClass(), TEXT(\"Bundles\")), &this->Bundles",
+            "FOrbitScriptBuffer::TransferContainer(FOrbitScriptBuffer::FindDeclaredProperty(StaticClass(), TEXT(\"Bundles\")), &this->Bundles",
             "TSet<UObject*> Exchange(const TMap<int32,UObject*>& Values, UPARAM(ref) TMap<EProbeMode,AActor*>& Owners, TSet<FString>& Names);",
             "TArray<AActor*> Lookup(const TMap<FString,FItemStack>& Entries);",
             "StaticClass()->FindFunctionByName(TEXT(\"Exchange\"), EIncludeSuperFlag::ExcludeSuper)",
@@ -77,7 +77,7 @@ internal static partial class SurfaceTests
         }
         foreach (string name in properties)
         {
-            string field = $"FindFProperty<FProperty>(StaticClass(), TEXT(\"{name}\")), &this->{name}, Data, Count, bWrite);";
+            string field = $"FOrbitScriptBuffer::FindDeclaredProperty(StaticClass(), TEXT(\"{name}\")), &this->{name}, Data, Count, bWrite);";
             if (!header.Contains(route + field, StringComparison.Ordinal))
             {
                 throw new InvalidDataException($"Missing single-element transfer on {name}.");

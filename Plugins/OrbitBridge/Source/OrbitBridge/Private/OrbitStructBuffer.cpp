@@ -89,6 +89,55 @@ FString ContainerName(const FProperty* Property)
     return {};
 }
 
+// Weak identity rejects recycled UObject addresses. Kismet can also replace every FProperty on
+// the same owner, which is why FFieldPath checks the editor serial.
+template <typename T, uint32 BucketCount>
+T& CachedField(UStruct* Owner, FName Name = NAME_None)
+{
+    check(IsInGameThread());
+    struct FEntry
+    {
+        TWeakObjectPtr<UStruct> Type;
+        FName FieldName;
+#if WITH_EDITORONLY_DATA
+        int32 Serial = 0;
+#endif
+        T Value{};
+
+        bool Matches(UStruct* Current, FName Field) const
+        {
+            if (FieldName != Field || Type.Get() != Current)
+                return false;
+#if WITH_EDITORONLY_DATA
+            return Serial == Current->FieldPathSerialNumber;
+#else
+            return true;
+#endif
+        }
+    };
+    // Two slots keep a colliding parent and child layout from evicting one another on every traversal.
+    struct FBucket
+    {
+        FEntry Entries[2];
+        uint8 Next = 0;
+    };
+    static FBucket Buckets[BucketCount];
+    auto& Bucket = Buckets[PointerHash(Owner, GetTypeHash(Name)) % BucketCount];
+    for (auto& Entry : Bucket.Entries)
+        if (Entry.Matches(Owner, Name))
+            return Entry.Value;
+
+    auto& Entry = Bucket.Entries[Bucket.Next];
+    Bucket.Next ^= 1;
+    Entry.Type = Owner;
+    Entry.FieldName = Name;
+#if WITH_EDITORONLY_DATA
+    Entry.Serial = Owner->FieldPathSerialNumber;
+#endif
+    Entry.Value = T{};
+    return Entry.Value;
+}
+
 struct FOrbitMember
 {
     FString Name;
@@ -384,42 +433,56 @@ class FOrbitStructTransfer
                !V.ContainsNaN();
     }
 
-    using FMembers = TArray<FOrbitMember, TInlineAllocator<8>>;
+    using FMembers = TArray<const FProperty*, TInlineAllocator<8>>;
+    using FLayout = TSharedPtr<const FMembers, ESPMode::NotThreadSafe>;
 
-    // Recursive traversal can grow this list while visiting a parent. Never retain fields across reinstancing.
-    TArray<TPair<UScriptStruct*, TUniquePtr<FMembers>>, TInlineAllocator<4>> Layouts;
+    // A recursive transfer must keep the parent list stable even if another lookup evicts it.
+    TArray<TPair<UScriptStruct*, FLayout>, TInlineAllocator<4>> Layouts;
 
     const FMembers& NestedMembers(UScriptStruct* Type)
     {
         for (const auto& Layout : Layouts)
             if (Layout.Key == Type)
                 return *Layout.Value;
-        return *Layouts.Emplace_GetRef(Type, MakeUnique<FMembers>(Describe(Type))).Value;
+        return *Layouts.Emplace_GetRef(Type, MembersFor(Type)).Value;
     }
 
-    static FMembers Describe(UScriptStruct* Type)
+    static FLayout MembersFor(UScriptStruct* Type)
     {
-        FMembers Members;
+        if (!IsInGameThread())
+            return Describe(Type);
+        auto& Layout = CachedField<FLayout, 256>(Type);
+        if (!Layout)
+            Layout = Describe(Type);
+        return Layout;
+    }
+
+    static FLayout Describe(UScriptStruct* Type)
+    {
+        auto Members = MakeShared<FMembers, ESPMode::NotThreadSafe>();
         // Generated native declarations are already sorted by ordinal C# name. Shipping FNames may lose case.
         if (Type->StructFlags & STRUCT_Native)
         {
             for (TFieldIterator<FProperty> It(Type); It; ++It)
-                Members.Add({{}, *It});
-            Members.Sort([](const FOrbitMember& Left, const FOrbitMember& Right)
-                         { return Left.Field->GetOffset_ForInternal() < Right.Field->GetOffset_ForInternal(); });
+                Members->Add(*It);
+            Members->Sort([](const FProperty& Left, const FProperty& Right)
+                          { return Left.GetOffset_ForInternal() < Right.GetOffset_ForInternal(); });
             return Members;
         }
+        TArray<FOrbitMember, TInlineAllocator<8>> Named;
         for (TFieldIterator<FProperty> It(Type); It; ++It)
-            Members.Add({Type->GetAuthoredNameForField(*It), *It});
-        Members.Sort([](const FOrbitMember& Left, const FOrbitMember& Right)
-                     { return Left.Name.Compare(Right.Name, ESearchCase::CaseSensitive) < 0; });
+            Named.Add({Type->GetAuthoredNameForField(*It), *It});
+        Named.Sort([](const FOrbitMember& Left, const FOrbitMember& Right)
+                   { return Left.Name.Compare(Right.Name, ESearchCase::CaseSensitive) < 0; });
+        for (const auto& Member : Named)
+            Members->Add(Member.Field);
         return Members;
     }
 
     bool TransferMembers(const FMembers& Members, uint8* Address, int32 Depth = 1)
     {
-        for (const auto& Member : Members)
-            if (!TransferField(Member.Field, Member.Field->ContainerPtrToValuePtr<void>(Address), Depth))
+        for (const FProperty* Member : Members)
+            if (!TransferField(Member, Member->ContainerPtrToValuePtr<void>(Address), Depth))
                 return false;
         return !Members.IsEmpty();
     }
@@ -485,8 +548,8 @@ class FOrbitStructTransfer
 
     static const FProperty* MemberAt(UScriptStruct* Type, int32 Ordinal)
     {
-        const auto Members = Describe(Type);
-        return Members.IsValidIndex(Ordinal) ? Members[Ordinal].Field : nullptr;
+        const auto Members = MembersFor(Type);
+        return Members->IsValidIndex(Ordinal) ? (*Members)[Ordinal] : nullptr;
     }
 
     int32 RunElement(const FProperty* Property, void* Value)
@@ -523,7 +586,7 @@ class FOrbitStructTransfer
 
     bool Run(UScriptStruct* Type, bool bArray, void* Address)
     {
-        const auto Members = Describe(Type);
+        const auto& Members = NestedMembers(Type);
         if (Members.IsEmpty())
             return false;
         if (bArray)
@@ -585,6 +648,18 @@ int32 TransferValue(UScriptStruct* Type, void* Address, bool bArray, void* Data,
         FMemory::Memcpy(Data, Encoded.GetData(), Encoded.Num());
     return Encoded.Num();
 }
+}
+
+const FProperty* FOrbitScriptBuffer::FindDeclaredProperty(UClass* Owner, FName Name)
+{
+    if (!Owner || Name.IsNone())
+        return nullptr;
+    if (!IsInGameThread())
+        return FindFProperty<FProperty>(Owner, Name, EFieldIterationFlags::None);
+    auto& Field = CachedField<const FProperty*, 1024>(Owner, Name);
+    if (!Field)
+        Field = FindFProperty<FProperty>(Owner, Name, EFieldIterationFlags::None);
+    return Field;
 }
 
 const FProperty* OrbitElements::MemberAt(UScriptStruct* Type, int32 Ordinal)

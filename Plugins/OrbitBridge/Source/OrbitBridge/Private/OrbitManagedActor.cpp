@@ -228,9 +228,7 @@ const FProperty* AOrbitBlueprintActor::FindScriptProperty(int32 Slot) const
     const auto* Defaults = FindScriptDefaults();
     if (!Defaults || !Defaults->ManagedPropertySlots.IsValidIndex(Slot))
         return nullptr;
-    // Resolve on the declaring class every time. Reinstancing can replace the FProperty objects.
-    return FindFProperty<FProperty>(Defaults->GetClass(), Defaults->ManagedPropertySlots[Slot],
-                                    EFieldIterationFlags::None);
+    return FOrbitScriptBuffer::FindDeclaredProperty(Defaults->GetClass(), Defaults->ManagedPropertySlots[Slot]);
 }
 
 int32 AOrbitBlueprintActor::TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite)

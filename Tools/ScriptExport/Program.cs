@@ -361,7 +361,7 @@ internal static class Program
                 var type = field.Property.PropertyType;
                 string method = "Transfer";
                 string argument = $"this->{field.Name}";
-                string reflected = $"FindFProperty<FProperty>(StaticClass(), TEXT(\"{field.Name}\")), &{argument}";
+                string reflected = $"FOrbitScriptBuffer::FindDeclaredProperty(StaticClass(), TEXT(\"{field.Name}\")), &{argument}";
                 bool typed = ScriptSurface.UsesContainer(type);
                 if (typed)
                 {
