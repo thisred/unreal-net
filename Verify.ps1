@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [string] $Package = "$PSScriptRoot\out\Package\Windows",
-    [switch] $PublishPatch
+    [switch] $PublishPatch,
+    [switch] $TestSchemaMismatch
 )
 
 $ErrorActionPreference = 'Stop'
@@ -112,7 +113,7 @@ function Assert-OrbitActor($Row, [int] $Percent, [int] $Count, [int] $Version,
         throw "Step $($Row.Step) replaced component $($Components[-1]) with $component during $($Row.Action)."
     }
     $scale, $height = if ($Version -eq 2) { 1.5, 40.0 } else { 1.0, 0.0 }
-    if ($Row.Action -notin 'Reject', 'MissingScript' -and $Percent -lt 100) {
+    if ($Row.Action -notin 'Reject', 'MissingScript', 'SchemaMismatch' -and $Percent -lt 100) {
         $visibility = if ($Count -gt 0) { 'visible' } else { 'hidden' }
         $status = [string]::Format([Globalization.CultureInfo]::InvariantCulture,
             '{0}   /   {1:0.0}x   /   Z {2:0.00} cm   /   {3}', $class, $scale, (123.75 + $height), $visibility)
@@ -132,6 +133,19 @@ function Assert-OrbitActor($Row, [int] $Percent, [int] $Count, [int] $Version,
     }
 }
 
+function Assert-OrbitSettings($Row, [double] $MeshZ) {
+    $limit, $scale = if ([int]$Row.Step -ge 25) { 240, 2 } else { 120, 1 }
+    $height = [int][Math]::Round($MeshZ * 100.0)
+    if ($Row.MaxCharge -cne "$limit" -or $Row.CanCharge -cne '1' -or $Row.SignalSource -cne 'SignalMesh' -or
+        [double]::Parse($Row.ChargeScale, [Globalization.CultureInfo]::InvariantCulture) -ne $scale) {
+        throw "Step $($Row.Step) expected MaxCharge=$limit ChargeScale=$scale CanCharge=1 SignalSource=SignalMesh. Got $($Row.MaxCharge), $($Row.ChargeScale), $($Row.CanCharge), $($Row.SignalSource)."
+    }
+    if ($Row.ScriptLimit -cne "$limit" -or $Row.ScriptHeight -cne "$height") {
+        throw "Step $($Row.Step) expected QueryLimit()=$limit QueryHeight()=$height. Got $($Row.ScriptLimit), $($Row.ScriptHeight)."
+    }
+    return $scale
+}
+
 function Assert-OrbitScriptFrame($Row, $Previous, [int] $Version, [Collections.Generic.List[string]] $Identities) {
     if ($Row.ScriptType -cne 'Orbit.Game.ScanTargetScript' -or [int]$Row.ScriptId -le 0 -or [int]$Row.ScriptSerial -le 0) {
         throw "Step $($Row.Step) invalid script component. Found $($Row.ScriptType), ID $($Row.ScriptId), serial $($Row.ScriptSerial)."
@@ -147,7 +161,9 @@ function Assert-OrbitScriptFrame($Row, $Previous, [int] $Version, [Collections.G
         $charge = [int]$Previous.Charge
         $ticks = [int]$Previous.ScriptTicks
     }
-    $charge += if ($Version -eq 1) { 3 } else { 6 }
+    $meshZ = [double]::Parse($Row.MeshZ, [Globalization.CultureInfo]::InvariantCulture)
+    $scale = Assert-OrbitSettings -Row $Row -MeshZ $meshZ
+    $charge += if ($Version -eq 1) { 3 * $scale } else { 6 * $scale }
     if ($Row.Charge -ne "$charge" -or [int]$Row.ScriptTicks -le $ticks) {
         throw "Step $($Row.Step) expected charge $charge and ticks > $ticks. Got $($Row.Charge) and $($Row.ScriptTicks) on $identity."
     }
@@ -201,12 +217,13 @@ function Assert-OrbitScriptEvents($Rows, $Events) {
 
 function Assert-OrbitExternalScripts($Frames, $Events) {
     if ($Frames.Count -ne 7 -or ($Frames.Step -join ',') -ne '11,12,13,14,15,16,29' -or
-        ($Frames.Charge -join ',') -ne '3,6,9,15,21,24,3') {
+        ($Frames.Charge -join ',') -ne '3,6,9,15,21,24,6') {
         throw 'UE-spawned actor did not receive independent events across reloads.'
     }
     $previous = 0
     for ($i = 0; $i -lt 7; $i++) {
         $frame = $Frames[$i]
+        $null = Assert-OrbitSettings -Row $frame -MeshZ 0
         if ($i -eq 6) { $previous = 0 }
         if ($frame.ScriptType -cne 'Orbit.Game.ScanTargetScript' -or [int]$frame.ScriptId -le 0 -or
             [int]$frame.ScriptSerial -le 0 -or [int]$frame.ScriptTicks -le $previous -or
@@ -216,17 +233,25 @@ function Assert-OrbitExternalScripts($Frames, $Events) {
         $previous = [int]$frame.ScriptTicks
     }
     if (($Events.Event -join ',') -cne 'BeginPlay,Reload,Reload,EndPlay,BeginPlay,Detached' -or
-        ($Events.Charge -join ',') -ne '0,9,21,24,0,3' -or ($Events.Version -join ',') -ne '1,2,1,1,1,1' -or
+        ($Events.Charge -join ',') -ne '0,9,21,24,0,6' -or ($Events.Version -join ',') -ne '1,2,1,1,1,1' -or
         ($Events.ScriptId -join ',') -ne ((@($Frames[0].ScriptId) * 4 + @($Frames[-1].ScriptId) * 2) -join ',')) {
         throw "Unexpected UE-owned script lifecycle. $Events"
     }
 }
 
+$scriptColumns = 'ScriptType', 'ScriptId', 'ScriptSerial', 'Charge', 'ScriptTicks',
+    'MaxCharge', 'ChargeScale', 'CanCharge', 'SignalSource', 'ScriptLimit', 'ScriptHeight'
 $columns = 'Pid', 'PanelId', 'ScanId', 'ResetId', 'SwapId', 'SignalId', 'PercentId', 'CountId', 'Result', 'Signal',
     'ScanEnabled', 'PercentLabel', 'CountLabel', 'Headline', 'Status', 'Sector', 'ScanLabel', 'ResetLabel',
     'ModuleLabel', 'SwapLabel', 'ActorCount', 'ActorId', 'ActorSerial', 'ActorX', 'ActorY', 'ActorZ',
     'Blueprint', 'Component', 'Mesh', 'ComponentId', 'ComponentSerial', 'Visible', 'MeshX', 'MeshY', 'MeshZ',
-    'ScaleX', 'ScaleY', 'ScaleZ', 'ScriptType', 'ScriptId', 'ScriptSerial', 'Charge', 'ScriptTicks'
+    'ScaleX', 'ScaleY', 'ScaleZ'
+$columns += $scriptColumns
+$rejectionAction, $rejectionException, $rejectionLog = if ($TestSchemaMismatch) {
+    'SchemaMismatch', 'InvalidDataException', 'schema-mismatch.log'
+} else {
+    'MissingScript', 'TypeLoadException', 'missing-script.log'
+}
 # Each entry specifies the action and the expected module, scan count and percent after it.
 $cases = @(
     @('Boot',   1, 0,   0),
@@ -257,7 +282,7 @@ $cases = @(
     @('Reset',  2, 0,   0),
     @('Scan',   2, 1,  25),
     @('Swap',   1, 1,  25),
-    @('MissingScript', 1, 1, 25),
+    @($rejectionAction, 1, 1, 25),
     @('Scan',   1, 2,  37)
 )
 $rows = [Collections.Generic.List[object]]::new()
@@ -293,17 +318,34 @@ try {
             if ($v2 -in $v1, $bad) { throw 'The patch build did not produce a new assembly.' }
             Copy-Item -LiteralPath $patch -Destination "$evidence\V2.dll"
         }
-        if ($action -eq 'MissingScript') {
-            # Isolate a loadable V2 with the correct binding fingerprint but no script for the live component.
-            $targets = "$run\MissingScript.targets"
-            '<Project><Target Name="OmitScript" BeforeTargets="CoreCompile"><ItemGroup><Compile Remove="ScanTargetScript.cs" /></ItemGroup></Target></Project>' |
-                Set-Content -LiteralPath $targets
+        if ($action -eq $rejectionAction) {
+            # Only the live actor script differs from the accepted V2. Leave the game sources untouched.
+            $targets = "$run\$action.targets"
+            $replacement = ''
+            if ($TestSchemaMismatch) {
+                $source = Get-Content -LiteralPath "$PSScriptRoot\Managed\Game\ScanTargetScript.cs" -Raw
+                $attribute = [regex]'(?m)^[ \t]*\[OrbitFunction\][ \t]*\r?\n(?=[ \t]*public int QueryHeight\(\))'
+                if ($attribute.Matches($source).Count -ne 1) { throw 'Expected one [OrbitFunction] on QueryHeight().' }
+                $attribute.Replace($source, '') | Set-Content -LiteralPath "$run\ScanTargetScript.cs" -NoNewline
+                $replacement = '<Compile Include="$(MSBuildThisFileDirectory)ScanTargetScript.cs" />'
+            }
+            @"
+<Project>
+  <Target Name="ReplaceProbeScript" BeforeTargets="CoreCompile" Condition="'`$(MSBuildProjectName)' == 'Orbit.Game'">
+    <ItemGroup>
+      <Compile Remove="ScanTargetScript.cs" />
+      $replacement
+    </ItemGroup>
+  </Target>
+</Project>
+"@ | Set-Content -LiteralPath $targets
             & dotnet build "$PSScriptRoot\Managed\Game\Orbit.Game.csproj" -c Release -p:PatchVersion=2 `
-                "-p:CustomAfterMicrosoftCommonTargets=$targets" --artifacts-path "$run\MissingScript" *> "$evidence\missing-script.log"
-            if ($LASTEXITCODE) { throw "Could not build the missing-script test module." }
-            Copy-Item "$run\MissingScript\bin\Orbit.Game\release\Orbit.Game.dll" -Destination $patch -Force
-            $missing = (Get-FileHash -LiteralPath $patch).Hash
-            if ($missing -in $v1, $v2, $bad) { throw "Expected a new DLL without the active script type." }
+                "-p:CustomAfterMicrosoftCommonTargets=$targets" --artifacts-path "$run\$action" *> "$evidence\$rejectionLog"
+            if ($LASTEXITCODE) { throw "Could not build the $action test module." }
+            Copy-Item "$run\$action\bin\Orbit.Game\release\Orbit.Game.dll" -Destination $patch -Force
+            $rejected = (Get-FileHash -LiteralPath $patch).Hash
+            if ($rejected -in $v1, $v2, $bad) { throw "Expected a distinct $action DLL." }
+            if (Test-Path -LiteralPath "$evidence\rejected.txt") { throw 'Unexpected earlier script rejection.' }
         }
         $stem = Join-Path $evidence $step.ToString('00')
         [IO.File]::WriteAllText("$stem.go", $action)
@@ -335,10 +377,10 @@ try {
         if ($action -eq 'Reject' -and $row.Status -cnotlike 'Patch rejected*') {
             throw "Step $step failed to report a rejected patch. $($row.Status)"
         }
-        if ($action -eq 'MissingScript') {
-            if ($row.Status -cne 'Patch rejected   /   TypeLoadException' -or
+        if ($action -eq $rejectionAction) {
+            if ($row.Status -cne "Patch rejected   /   $rejectionException" -or
                 (Get-Content -Raw -LiteralPath "$evidence\rejected.txt") -cne 'collected') {
-                throw "Step $step did not reject and unload the module without a script. $($row.Status)"
+                throw "Step $step expected $rejectionException and a collected $action module. $($row.Status)"
             }
             Copy-Item "$evidence\V2.dll" -Destination $patch -Force
         }
@@ -382,7 +424,7 @@ $scriptEvents = @(Import-Csv -LiteralPath "$evidence\scripts.csv")
 $starts = @($scriptEvents | Where-Object Event -eq BeginPlay)
 if ($starts.Count -ne 6 -or @($starts.Actor | Sort-Object -Unique).Count -ne 6) { throw 'Expected six distinct script owners.' }
 $externalOwners = $starts[2].Actor, $starts[5].Actor
-$external = @(Import-Csv -LiteralPath "$evidence\external.csv" -Header Step, ScriptType, ScriptId, ScriptSerial, Charge, ScriptTicks)
+$external = @(Import-Csv -LiteralPath "$evidence\external.csv" -Header (@('Step') + $scriptColumns))
 Assert-OrbitExternalScripts $external @($scriptEvents | Where-Object Actor -In $externalOwners)
 Assert-OrbitScriptEvents $rows @($scriptEvents | Where-Object Actor -NotIn $externalOwners)
 if ((Get-Content -LiteralPath "$evidence\external.txt" -Raw) -cne 'alive,detached') { throw 'External owner was not detached safely.' }
@@ -428,11 +470,14 @@ if ($PublishPatch) {
     ScriptEvents = $scriptEvents
     ExternalFrames = $external
     ExternalOwners = $externalOwners
-    RejectedScriptModule = $missing
+    RejectedScriptModule = $rejected
+    RejectedScriptCase = $rejectionAction
+    RejectedScriptException = $rejectionException
     Unloads = $unloads
     Runtime = $modules
     Frames = $rows
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$evidence\results.json"
 & "$PSScriptRoot\Report.ps1" -Evidence $evidence
-$evidence | Set-Content -LiteralPath "$PSScriptRoot\out\LastRun.path"
+$runPath = if ($TestSchemaMismatch) { 'SchemaRun.path' } else { 'LastRun.path' }
+$evidence | Set-Content -LiteralPath "$PSScriptRoot\out\$runPath"
 Write-Host "PASS  $($rows.Count) frames, $($rows.Count - 1) Slate clicks, $swapCount swaps, $($unloads.Count) contexts collected, $($actorIdentities.Count) managed and 2 UE actors, $($starts.Count) scripts, $($scriptEvents.Count) lifecycle events, $($before.Count) files stable. $evidence"

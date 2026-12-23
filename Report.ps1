@@ -55,6 +55,7 @@ summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#fact
 <div><small>主目标 · 累计能量</small><b id="charge"></b></div>
 <div><small>UE 创建的目标 · 累计能量</small><b id="external"></b></div>
 </div>
+<div id="settings" hidden></div>
 <img src="15.png" id="preview" width="1280" style="height:auto;aspect-ratio:16/9" alt="实际 UE 窗口截图">
 <div class="bar"><button id="prev">上一步</button><input id="step" aria-label="选择测试步骤" type="range" min="0" max="23" value="15"><button id="next">下一步</button></div>
 <div id="status"></div>
@@ -64,7 +65,7 @@ summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#fact
 <details class="card" id="life" hidden><summary>脚本生命周期与换版记录</summary>
 <p>同一行中的编号来自 UE 脚本组件。Reload 在处理下一次 Charge 前发生。Detached 表示解除绑定，场景中的 UE 对象继续存活。</p>
 <div class="tab"><table><thead><tr><th>来源</th><th>脚本组件</th><th>事件</th><th>版本</th><th>Tick</th><th>累计秒数</th><th>能量</th></tr></thead><tbody id="records"></tbody></table></div>
-<p><a href="scripts.csv">回调记录</a>　<a href="external.csv">UE 创建的目标</a>　<a href="rejected.txt">缺失脚本补丁回收结果</a></p></details>
+<p><a href="scripts.csv">回调记录</a>　<a href="external.csv">UE 创建的目标</a>　<a href="rejected.txt">被拒补丁的回收结果</a></p></details>
 <details class="card"><summary>展开每次操作的原生读数</summary><div class="tab"><table>
 <thead><tr id="columns"><th>编号</th><th>操作</th><th>版本</th><th>进度条</th><th>文本</th><th>次数</th><th>扫描按钮</th><th>状态</th></tr></thead>
 <tbody id="rows"></tbody></table></div></details>
@@ -80,6 +81,8 @@ const frames=report.Frames, first=frames[0];
 const hasActors=Array.isArray(report.ActorIdentities);
 const hasComponents=Array.isArray(report.ComponentIdentities);
 const hasScripts=Array.isArray(report.ExternalFrames);
+const hasSettings=first.MaxCharge!=null;
+const schemaMismatch=report.RejectedScriptCase==="SchemaMismatch";
 const componentId=f=>f.ComponentId+"/"+f.ComponentSerial;
 const blueprint=f=>f.Blueprint.split(".")[0].split("/").at(-1);
 const actorId=f=>f.ActorId+"/"+f.ActorSerial;
@@ -89,11 +92,12 @@ if(hasActors){
  const labels=["Actor ID / 序号","世界坐标 XYZ（cm）"];
  if(hasComponents)labels.push("蓝图","网格","组件 ID / 序号","可见","缩放","组件高度（cm）");
  if(hasScripts)labels.push("脚本组件","Tick","能量");
+ if(hasSettings)labels.push("允许充能","倍率","蓝图上限","C# 上限","绑定组件","C# 高度（cm）");
  for(const label of labels){
   const th=document.createElement("th");th.textContent=label;el("columns").append(th);
  }
 }
-const names={Boot:"启动",Scan:"扫描",Reset:"重置",Swap:"切换",Reject:"拒绝损坏的补丁",MissingScript:"拒绝缺少脚本的 DLL"};
+const names={Boot:"启动",Scan:"扫描",Reset:"重置",Swap:"切换",Reject:"拒绝损坏的补丁",MissingScript:"拒绝缺少脚本的 DLL",SchemaMismatch:"拒绝蓝图接口不兼容的 DLL"};
 const keys=[[9,"进度满"],[12,"坏补丁"],[13,"V1 · 24%"],[14,"换到 V2"],[15,"V2 · 49%"],[16,"恢复 V1"],[17,"V1 · 61%"],[23,"重置"]];
 if(hasComponents){
  el("heading").textContent="C# 热更前后，UE 蓝图实例和组件如何变化";
@@ -103,7 +107,7 @@ if(hasComponents){
 if(hasScripts){
  el("heading").textContent="换掉 C# 脚本，保留蓝图实例和运行状态";
  el("scripts").hidden=el("life").hidden=false;
- keys.splice(0,keys.length,[11,"双目标"],[13,"换版前"],[14,"换到 V2"],[16,"恢复 V1"],[23,"UE 销毁"],[25,"换蓝图"],[28,"缺少脚本"],[29,"继续运行"]);
+ keys.splice(0,keys.length,[11,"双目标"],[13,"换版前"],[14,"换到 V2"],[16,"恢复 V1"],[23,"UE 销毁"],[25,"换蓝图"],[28,schemaMismatch?"接口不兼容":"缺少脚本"],[29,"继续运行"]);
  for(const e of report.ScriptEvents){
   const tr=document.createElement("tr");
   const source=report.ExternalOwners.includes(e.Actor)?"UE":"C#";
@@ -125,6 +129,7 @@ for(const f of frames){
  if(hasActors)values.push(actorId(f),coordinates(f));
  if(hasComponents)values.push(blueprint(f),f.Mesh,componentId(f),+f.Visible?"是":"否",Number(f.ScaleX),Number(f.MeshZ));
  if(hasScripts)values.push(f.ScriptId+"/"+f.ScriptSerial,f.ScriptTicks,f.Charge);
+ if(hasSettings)values.push(+f.CanCharge?"是":"否",Number(f.ChargeScale),f.MaxCharge,f.ScriptLimit,f.SignalSource,f.ScriptHeight/100);
  for(const value of values){
  const td=document.createElement("td");td.textContent=value;tr.append(td)}
  el("rows").append(tr)
@@ -150,7 +155,11 @@ function show(i){
  }
  if(hasScripts){
   const other=report.ExternalFrames.find(row=>+row.Step===i);
-  const gain=f.ModuleLabel.endsWith("V2")?6:3;
+  const gain=(f.ModuleLabel.endsWith("V2")?6:3)*Number(f.ChargeScale??1);
+  if(hasSettings){
+   el("settings").hidden=false;
+   el("settings").textContent="蓝图倍率 ×"+Number(f.ChargeScale)+"　充能上限 "+f.MaxCharge+"　C# 读取上限 "+f.ScriptLimit+"　"+f.SignalSource+" 的世界高度 "+(f.ScriptHeight/100)+" cm";
+  }
   el("scriptId").textContent=f.ScriptId+"/"+f.ScriptSerial;
   el("ticks").textContent=f.ScriptTicks;
   el("charge").textContent=f.Charge+"  (+"+gain+")";
@@ -163,7 +172,10 @@ function show(i){
 el("facts").textContent="进程启动后 "+((Date.parse(report.CompileStartUtc)-Date.parse(report.StartedUtc))/1000).toFixed(2)+" 秒开始编译 V2。扫描、重置和换版按钮的对象 ID 保持为 "+[first.ScanId,first.ResetId,first.SwapId].join("、")+"。";
 if(hasComponents)el("facts").textContent+="UE 独立读取了蓝图类、网格、位置和可见性。六次换版均保留 Actor 和组件。第 25 步在 V2 重置并创建立方体，第 27 步由 V1 接管。ID 与弱引用序号共同标识每个实例。";
 else if(hasActors)el("facts").textContent+="每个步骤都从 UE 场景读取一个目标点。四次换版保持同一对象，两次重置分别创建新对象。ID 与弱引用序号共同标识每个实例。";
-if(hasScripts)el("facts").textContent+="每次采样都由 UE 通过 ProcessEvent 发送 Charge(3)，V1 加 3，V2 加 6。两个目标各自保存状态。第 28 步的 DLL 缺少正在使用的脚本类，拒绝后 V1 继续执行。";
+if(hasScripts){
+ el("facts").textContent+="每次采样都由 UE 通过 ProcessEvent 调用 Charge(3)。两个目标各自保存状态。"+(hasSettings?"球体在 V1 和 V2 每次分别加 3 和 6，立方体配置了双倍倍率，每次分别加 6 和 12。":"V1 每次加 3，V2 每次加 6。");
+ el("facts").textContent+="第 28 步的 DLL "+(schemaMismatch?"移除了 QueryHeight 的导出标记":"缺少正在使用的脚本类")+"，拒绝后 V1 继续执行。";
+}
 range.oninput=()=>show(+range.value);el("prev").onclick=()=>show(+range.value-1);el("next").onclick=()=>show(+range.value+1);show(hasScripts?14:15);
 </script>
 </html>

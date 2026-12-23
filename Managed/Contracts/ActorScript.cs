@@ -2,36 +2,15 @@ using Orbit.Bindings;
 
 namespace Orbit.Contracts;
 
-public abstract class ActorScript
+public abstract class ActorScript : ActorBehavior
 {
-    public AActor Owner { get; internal set; } = null!;
-
-    public virtual void BeginPlay()
+    public AActor Owner
     {
+        get { return NativeActor; }
     }
 
-    public virtual void Tick(float deltaSeconds)
-    {
-    }
-
-    /// <summary>Called on the replacement script with the live owner and a copy of its prior state.</summary>
-    public virtual void OnReload()
-    {
-    }
-
-    /// <summary>The owner can already be invalid. The reason is UE's EEndPlayReason value.</summary>
-    public virtual void EndPlay(int reason)
-    {
-    }
-
-    /// <summary>Nonnegative values are replies. A negative result signals failure to the native caller.</summary>
-    public virtual int OnEvent(string name, int value)
-    {
-        return -1;
-    }
-
-    internal abstract object CaptureState();
-    internal abstract void RestoreState(object snapshot);
+    internal abstract override object CaptureState();
+    internal abstract override void RestoreState(object snapshot);
 }
 
 /// <summary>Use a value type in the shared contracts assembly to preserve data across DLL replacements.</summary>

@@ -7,6 +7,7 @@
     "CanContainContent": false,
     "SupportedTargetPlatforms": [ "Win64", "Mac", "IOS" ],
     "Modules": [
-        { "Name": "OrbitBridge", "Type": "Runtime", "LoadingPhase": "Default", "PlatformAllowList": [ "Win64", "Mac", "IOS" ] }
+        { "Name": "OrbitBridge", "Type": "Runtime", "LoadingPhase": "Default", "PlatformAllowList": [ "Win64", "Mac", "IOS" ] },
+        { "Name": "OrbitBridgeEditor", "Type": "EditorNoCommandlet", "LoadingPhase": "Default", "PlatformAllowList": [ "Win64", "Mac" ] }
     ]
 }

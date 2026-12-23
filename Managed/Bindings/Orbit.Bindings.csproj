@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Orbit.Host" />
+    <InternalsVisibleTo Include="Orbit.Contracts" />
   </ItemGroup>
 </Project>

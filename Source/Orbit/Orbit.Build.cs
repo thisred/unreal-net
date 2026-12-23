@@ -6,6 +6,6 @@ public class Orbit : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "UMG" });
-        PrivateDependencyModuleNames.AddRange(new[] { "OrbitBridge", "Slate", "SlateCore", "InputCore" });
+        PrivateDependencyModuleNames.AddRange(new[] { "OrbitBridge", "Slate", "SlateCore", "InputCore", "EngineSettings" });
     }
 }

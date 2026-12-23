@@ -8,7 +8,7 @@ namespace Orbit.Host;
 
 internal sealed class GameModule : AssemblyLoadContext
 {
-    internal IScanScreen Screen { get; private set; } = null!;
+    internal IGameEntry Game { get; private set; } = null!;
 
     private GameModule() : base(isCollectible: true)
     {
@@ -27,7 +27,7 @@ internal sealed class GameModule : AssemblyLoadContext
         return null;
     }
 
-    internal static GameModule Create(int version, OrbitPanel view, ScanState state)
+    internal static GameModule Create(int version)
     {
         var directory = Path.GetDirectoryName(typeof(GameModule).Assembly.Location)!;
         if (version == 2 && RuntimeInformation.RuntimeIdentifier == "iossimulator-arm64"
@@ -46,9 +46,9 @@ internal sealed class GameModule : AssemblyLoadContext
             {
                 throw new InvalidDataException("Expected Orbit.Game.");
             }
-            var type = game.GetType("Orbit.Game.ScanScreen", throwOnError: true)!;
-            context.Screen = (IScanScreen)Activator.CreateInstance(type, view, state)!;
-            if (context.Screen.Version != version || context.Screen.BindingSchema != OrbitPanel.Schema)
+            var type = game.GetType("Orbit.Game.GameEntry", throwOnError: true)!;
+            context.Game = (IGameEntry)Activator.CreateInstance(type)!;
+            if (context.Game.Version != version || context.Game.BindingSchema != OrbitPanel.Schema)
             {
                 throw new InvalidDataException("Patch version or binding schema mismatch.");
             }
@@ -63,14 +63,7 @@ internal sealed class GameModule : AssemblyLoadContext
 
     internal void Retire()
     {
-        try
-        {
-            Screen?.Dispose();
-        }
-        finally
-        {
-            Screen = null!;
-            Unload();
-        }
+        Game = null!;
+        Unload();
     }
 }

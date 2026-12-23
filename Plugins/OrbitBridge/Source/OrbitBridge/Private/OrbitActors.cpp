@@ -6,6 +6,7 @@
 #include "Engine/World.h"
 #include "Misc/PackageName.h"
 #include "OrbitScriptComponent.h"
+#include "OrbitScriptTypes.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -33,7 +34,6 @@ constexpr uint32 WorldBit = 0x80000000u;
 uint32 ActorMount = 0;
 uint32 ScriptMount = 0;
 FOrbitScriptSink ScriptSink = nullptr;
-bool SpawningManagedActor = false;
 uint32 LastWorldSlot = WorldBit;
 TWeakObjectPtr<UWorld> ActorWorld;
 TMap<uint64, FTrackedActor> Actors;
@@ -175,8 +175,6 @@ uint64 RegisterScriptActor(AActor* Actor, uint32 AttemptedMount)
     const FObjectKey ObjectKey(Actor);
     if (const uint64* Existing = ActorKeys.Find(ObjectKey))
         return *Existing;
-    if (SpawningManagedActor)
-        return 0;
 
     const uint64 Key = IssueWorldKey();
     if (Key)
@@ -200,25 +198,30 @@ int32 CDECL LoadActorClass(uint32 Mount, const TCHAR* Path, int32 Length, uint64
     if (FStringView(Path, Length).FindChar(0, NullIndex))
         return -2;
     const FString ObjectPath(Length, Path);
+    constexpr TCHAR ManagedPrefix[] = TEXT("managed:");
+    const bool bGenerated = ObjectPath.StartsWith(ManagedPrefix, ESearchCase::CaseSensitive);
     FString Package, ClassName;
-    if (!ObjectPath.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) ||
-        !ObjectPath.Split(TEXT("."), &Package, &ClassName) ||
-        !ClassName.Equals(FPackageName::GetShortName(Package) + TEXT("_C"), ESearchCase::CaseSensitive) ||
-        !FPackageName::IsValidObjectPath(ObjectPath))
+    if (!bGenerated &&
+        (!ObjectPath.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) ||
+         !ObjectPath.Split(TEXT("."), &Package, &ClassName) ||
+         !ClassName.Equals(FPackageName::GetShortName(Package) + TEXT("_C"), ESearchCase::CaseSensitive) ||
+         !FPackageName::IsValidObjectPath(ObjectPath)))
         return -2;
     if (const uint64* Cached = ClassKeys.Find(ObjectPath))
     {
         *Out = *Cached;
         return 0;
     }
-    if (!FPackageName::DoesPackageExist(Package))
+    if (!bGenerated && !FPackageName::DoesPackageExist(Package))
         return -4;
-    UClass* Class =
-        StaticLoadClass(AActor::StaticClass(), nullptr, ObjectPath, {}, LOAD_NoWarn | LOAD_Quiet | LOAD_NoRedirects);
+    UClass* Class = bGenerated ? OrbitFindManagedActorClass(ObjectPath.Mid(UE_ARRAY_COUNT(ManagedPrefix) - 1))
+                               : StaticLoadClass(AActor::StaticClass(), nullptr, ObjectPath, {},
+                                                 LOAD_NoWarn | LOAD_Quiet | LOAD_NoRedirects);
     // Package loading can run callbacks that end the current session.
     if (Mount != ActorMount || ActorWorld.Get() != World || World->bIsTearingDown)
         return -1;
-    if (!IsValid(Class) || !Cast<UBlueprintGeneratedClass>(Class) ||
+    if (!IsValid(Class) || (!bGenerated && !Cast<UBlueprintGeneratedClass>(Class)) ||
+        !Class->IsChildOf(AActor::StaticClass()) ||
         Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
         return -4;
     if (const uint64* Cached = ClassKeys.Find(ObjectPath))
@@ -254,14 +257,23 @@ static int32 SpawnTrackedActor(uint32 Mount, UClass* Class, const FOrbitVector* 
     Params.ObjectFlags |= RF_Transient;
     if (TargetPoint)
         Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-    AActor* Actor;
-    {
-        TGuardValue<bool> Guard(SpawningManagedActor, true);
-        Actor = World->SpawnActor<AActor>(Class, ToVector(*Position), FRotator::ZeroRotator, Params);
-    }
+    // BeginPlay and Blueprint events can run inside SpawnActor. Publish the owner before either callback.
+    FObjectKey Pending;
+    Params.CustomPreSpawnInitalization = [Mount, Key, &Pending](AActor* Spawned) {
+        if (Mount != ActorMount)
+            return;
+        Pending = FObjectKey(Spawned);
+        Actors.Add(Key, FTrackedActor{Spawned, {}, true});
+        ActorKeys.Add(Pending, Key);
+    };
+    AActor* Actor = World->SpawnActor<AActor>(Class, ToVector(*Position), FRotator::ZeroRotator, Params);
     if (!InCurrentWorld(World, Actor))
-        return -2;
-    if (Mount != ActorMount || (TargetPoint && !Actor->GetRootComponent()))
+    {
+        if (Actors.Remove(Key))
+            ActorKeys.Remove(Pending);
+        return -5;
+    }
+    if (Mount != ActorMount || ResolveActor(Key) != Actor || (TargetPoint && !Actor->GetRootComponent()))
     {
         Actor->Destroy();
         return -2;
@@ -269,9 +281,7 @@ static int32 SpawnTrackedActor(uint32 Mount, UClass* Class, const FOrbitVector* 
     if (TargetPoint)
         Actor->GetRootComponent()->SetMobility(EComponentMobility::Movable);
     Actor->Tags.AddUnique(TEXT("Orbit.Managed"));
-    Actors.Add(Key, FTrackedActor{Actor, {}, true});
-    ActorKeys.Add(FObjectKey(Actor), Key);
-    // In a running world, UE may finish component BeginPlay before SpawnActor returns the actor to register.
+    // Components may also be registered late by a construction script.
     for (UOrbitScriptComponent* Script : TInlineComponentArray<UOrbitScriptComponent*>(Actor))
     {
         if (!IsValid(Script) || !Script->BindRegisteredActor() || ResolveActor(Key) != Actor)

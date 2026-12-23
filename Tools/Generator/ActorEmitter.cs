@@ -7,7 +7,8 @@ internal static class ActorEmitter
     internal static readonly string[] Adapters =
     [
         "SpawnTargetPoint", "ActorIsValid", "DestroyActor",
-        "LoadActorClass", "SpawnActor", "FindSceneComponent", "ComponentIsValid", "GetActorClassPath", "SetScriptSink"
+        "LoadActorClass", "SpawnActor", "FindSceneComponent", "ComponentIsValid", "GetActorClassPath", "SetScriptSink",
+        "ReadScriptValue"
     ];
 
     private sealed record Conversion(string Parameters, string Native, string Declaration, string Body);
@@ -40,7 +41,8 @@ internal static class ActorEmitter
         code.AppendLine("}");
         foreach (string owner in methods.Select(m => m.Owner).Distinct())
         {
-            code.AppendLine($"\npublic sealed partial class {owner}\n{{");
+            string modifier = owner == "AActor" ? "" : "sealed ";
+            code.AppendLine($"\npublic {modifier}partial class {owner}\n{{");
             for (int i = 0; i < methods.Length; i++)
             {
                 if (methods[i].Owner != owner)

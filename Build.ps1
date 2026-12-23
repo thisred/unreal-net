@@ -18,12 +18,15 @@ New-Item -ItemType Directory -Path $logs -Force | Out-Null
 & "$root\Generate.ps1" -Engine $Engine
 $native = "$root\Plugins\OrbitBridge\Source\OrbitBridge\Private\OrbitGenerated.inl"
 $nativeHash = (Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash
+$scriptTypes = "$root\Plugins\OrbitBridge\Source\OrbitBridge\Public\OrbitScriptTypes.h"
+$scriptHash = (Get-FileHash -LiteralPath $scriptTypes -Algorithm SHA256).Hash
 if ($SkipUE) {
     if (!(Test-Path -LiteralPath $player -PathType Leaf) -or !(Test-Path -LiteralPath $stamp -PathType Leaf)) {
         throw 'Missing Shipping executable or build record. Run Build.ps1 without -SkipUE first.'
     }
     $previous = Get-Content -LiteralPath $stamp -Raw | ConvertFrom-Json
-    if ($previous.Bindings -ne $nativeHash -or $previous.Player -ne (Get-FileHash -LiteralPath $player -Algorithm SHA256).Hash) {
+    if ($previous.Bindings -ne $nativeHash -or $previous.ScriptTypes -ne $scriptHash -or
+        $previous.Player -ne (Get-FileHash -LiteralPath $player -Algorithm SHA256).Hash) {
         throw 'Native bindings or Shipping executable changed. Run Build.ps1 without -SkipUE.'
     }
 }
@@ -55,17 +58,19 @@ if ($LASTEXITCODE) { throw 'Managed Release build failed.' }
 if (!$SkipUE) {
     $uat = "$Engine\Engine\Build\BatchFiles\RunUAT.bat"
     $options = @('BuildCookRun', "-project=$root\Orbit.uproject", '-nop4', '-unattended', '-utf8output',
-        '-platform=Win64', '-clientconfig=Shipping', '-build', '-cook', '-map=/Engine/Maps/Entry',
+        '-platform=Win64', '-clientconfig=Shipping', '-build', '-cook', '-map=/Engine/Maps/Entry+/Game/Orbit/Maps/MonsterLab',
         '-SkipCookingEditorContent', '-stage', '-pak', '-iostore', '-package', '-archive',
         "-archivedirectory=$root\out\Package", '-nodebuginfo')
     & $uat @options 2>&1 | Tee-Object -FilePath "$logs\uat.log"
     if ($LASTEXITCODE) { throw "UE packaging failed. See $logs\uat.log" }
     if (!(Test-Path -LiteralPath $player -PathType Leaf)) { throw "Missing $player" }
-    if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash -ne $nativeHash) {
+    if ((Get-FileHash -LiteralPath $native -Algorithm SHA256).Hash -ne $nativeHash -or
+        (Get-FileHash -LiteralPath $scriptTypes -Algorithm SHA256).Hash -ne $scriptHash) {
         throw 'Bindings changed during packaging. Run Build.ps1 again.'
     }
     [ordered]@{
         Bindings = $nativeHash
+        ScriptTypes = $scriptHash
         Player = (Get-FileHash -LiteralPath $player -Algorithm SHA256).Hash
     } | ConvertTo-Json | Set-Content -LiteralPath $stamp
 }
@@ -82,6 +87,7 @@ Copy-Item -LiteralPath "$install\LICENSE.txt", "$install\ThirdPartyNotices.txt" 
 
 if (!$SkipTest) {
     & "$root\Verify.ps1" -Package $package -PublishPatch
+    & "$root\Verify-Monster.ps1" -Package $package
 } else {
     & "$root\Build-Patch.ps1" -Destination "$bin\Managed"
 }

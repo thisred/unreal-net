@@ -26,13 +26,17 @@ $manifest = "$plugin/Binaries/Win64/UnrealEditor.modules"
 if (!(Test-Path -LiteralPath $manifest -PathType Leaf)) {
     throw 'Build OrbitEditor Win64 Development before generating the sample Blueprints.'
 }
-$module = (Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).Modules.OrbitBridge
-if (!$module -or !(Test-Path -LiteralPath "$plugin/Binaries/Win64/$module" -PathType Leaf)) {
-    throw 'Rebuild OrbitEditor Win64 Development to produce the OrbitBridge editor module.'
-}
+$modules = (Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).Modules
 New-Item -ItemType Directory -Path "$staged/Binaries/Win64" -Force | Out-Null
 Copy-Item -LiteralPath "$plugin/OrbitBridge.uplugin" -Destination $staged
-Copy-Item -LiteralPath $manifest, "$plugin/Binaries/Win64/$module" -Destination "$staged/Binaries/Win64"
+Copy-Item -LiteralPath $manifest -Destination "$staged/Binaries/Win64"
+foreach ($name in 'OrbitBridge', 'OrbitBridgeEditor') {
+    $binary = $modules.$name
+    if (!$binary -or !(Test-Path -LiteralPath "$plugin/Binaries/Win64/$binary" -PathType Leaf)) {
+        throw "Rebuild OrbitEditor Win64 Development to produce the $name module."
+    }
+    Copy-Item -LiteralPath "$plugin/Binaries/Win64/$binary" -Destination "$staged/Binaries/Win64"
+}
 $project = "$work/AssetTool.uproject"
 @'
 {

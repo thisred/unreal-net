@@ -1,0 +1,64 @@
+namespace Orbit.Contracts;
+
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class UClassAttribute : Attribute
+{
+}
+
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class OrbitScriptAttribute : Attribute
+{
+}
+
+[AttributeUsage(AttributeTargets.Property)]
+public class UPropertyAttribute : Attribute
+{
+    internal object? DefaultValue { get; }
+
+    public UPropertyAttribute()
+    {
+    }
+
+    public UPropertyAttribute(int value)
+    {
+        DefaultValue = value;
+    }
+
+    public UPropertyAttribute(float value)
+    {
+        DefaultValue = value;
+    }
+
+    public UPropertyAttribute(bool value)
+    {
+        DefaultValue = value;
+    }
+}
+
+[AttributeUsage(AttributeTargets.Method)]
+public class UFunctionAttribute : Attribute
+{
+}
+
+public sealed class OrbitPropertyAttribute : UPropertyAttribute
+{
+    public OrbitPropertyAttribute()
+    {
+    }
+
+    public OrbitPropertyAttribute(int value) : base(value)
+    {
+    }
+
+    public OrbitPropertyAttribute(float value) : base(value)
+    {
+    }
+
+    public OrbitPropertyAttribute(bool value) : base(value)
+    {
+    }
+}
+
+public sealed class OrbitFunctionAttribute : UFunctionAttribute
+{
+}

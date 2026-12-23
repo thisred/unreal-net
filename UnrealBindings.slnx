@@ -6,4 +6,5 @@
     <Project Path="Managed/Host/Orbit.Host.csproj" />
   </Folder>
   <Project Path="Tools/Generator/Orbit.Generator.csproj" />
+  <Project Path="Tools/ScriptExport/Orbit.ScriptExport.csproj" />
 </Solution>

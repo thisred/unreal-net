@@ -64,7 +64,7 @@ internal static class Program
 
         // Bump the protocol when a transport convention changes without changing the UHT signature.
         string specification = JsonSerializer.Serialize(new { model, world, ActorEmitter.Adapters });
-        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes("orbit-v3/" + specification));
+        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes("orbit-v4/" + specification));
         string schema = Convert.ToHexString(digest.AsSpan(0, 8));
         string native = NativeEmitter.Generate(model, world, schema);
         string managed = ManagedEmitter.Generate(model, world, schema);

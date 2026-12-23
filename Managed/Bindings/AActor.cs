@@ -1,14 +1,29 @@
 namespace Orbit.Bindings;
 
-public sealed unsafe partial class AActor
+public unsafe partial class AActor : ActorBehavior
 {
-    private readonly ActorWorld _world;
-    public ActorId Id { get; }
+    private ActorWorld? _attached;
+    private ActorWorld _world
+    {
+        get { return _attached ?? throw new InvalidOperationException("An actor needs a live UE instance."); }
+    }
+    public ActorId Id { get; private set; }
+
+    protected AActor()
+    {
+    }
 
     internal AActor(ActorWorld world, ActorId id)
     {
-        _world = world;
+        _attached = world;
         Id = id;
+    }
+
+    internal sealed override void Attach(AActor actor)
+    {
+        base.Attach(actor);
+        _attached = actor._world;
+        Id = actor.Id;
     }
 
     public bool IsValid()

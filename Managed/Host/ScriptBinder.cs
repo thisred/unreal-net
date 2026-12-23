@@ -1,0 +1,67 @@
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+namespace Orbit.Host;
+
+internal sealed class ScriptBinder(ActorWorld world)
+{
+    // Type and MethodInfo references must stay within the lifetime of one version.
+    private readonly Dictionary<Type, ScriptSurface> _surfaces = [];
+
+    internal void Bind(ActorBehavior script, uint id)
+    {
+        Type type = script.GetType();
+        if (!_surfaces.TryGetValue(type, out var surface))
+        {
+            surface = new ScriptSurface(type);
+            _surfaces.Add(type, surface);
+        }
+
+        ulong owner = script.NativeActor.Id.Key;
+        if (Read(owner, id, -1, type.Name) != surface.Schema)
+        {
+            throw new InvalidDataException($"Blueprint property or function signature mismatch for {type.Name}.");
+        }
+        for (int i = 0; i < surface.Properties.Count; i++)
+        {
+            var field = surface.Properties[i];
+            ulong raw = Read(owner, id, i, field.Name);
+            object value = field.NativeType switch
+            {
+                "bool" => raw != 0,
+                "int32" => unchecked((int)raw),
+                "float" => BitConverter.UInt32BitsToSingle((uint)raw),
+                "FOrbitComponentReference" when raw != 0 => world.GetComponentProxy(raw),
+                _ => throw new InvalidOperationException($"Invalid Blueprint setting {type.Name}.{field.Name}.")
+            };
+            field.Property.SetValue(script, value);
+        }
+
+        var calls = new Func<int, int>[surface.Functions.Count];
+        for (int i = 0; i < calls.Length; i++)
+        {
+            var method = surface.Functions[i];
+            if (method.GetParameters().Length == 0)
+            {
+                var invoke = method.CreateDelegate<Func<int>>(script);
+                calls[i] = _ => invoke();
+            }
+            else
+            {
+                calls[i] = method.CreateDelegate<Func<int, int>>(script);
+            }
+        }
+        script.Calls = calls;
+    }
+
+    private unsafe ulong Read(ulong owner, uint id, int slot, string name)
+    {
+        var read = (delegate* unmanaged[Cdecl]<ulong, uint, int, ulong*, int>)world.Function(ActorWorld.ReadScriptValueSlot);
+        ulong raw;
+        if (read(owner, id, slot, &raw) != 0)
+        {
+            throw new InvalidOperationException($"UE could not resolve {name} on script component {id}.");
+        }
+        return raw;
+    }
+}

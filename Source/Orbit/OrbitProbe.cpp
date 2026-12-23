@@ -1,4 +1,5 @@
 #include "OrbitPanel.h"
+#include "OrbitWorldSubsystem.h"
 
 #include "Components/Button.h"
 #include "Components/ProgressBar.h"
@@ -82,6 +83,58 @@ TArray<AActor*> FindManagedTargets(UWorld* World)
     return Targets;
 }
 
+bool IsEditableSetting(const FProperty* Property)
+{
+    return Property && Property->HasAllPropertyFlags(CPF_Edit) &&
+           !Property->HasAnyPropertyFlags(CPF_DisableEditOnTemplate | CPF_DisableEditOnInstance | CPF_EditConst);
+}
+
+int32 InvokeGeneratedMethod(UOrbitScriptComponent* Script, FName Method, const int32* Amount = nullptr)
+{
+    if (!IsValid(Script))
+        return -1;
+    UFunction* Function = Script->FindFunction(Method);
+    if (!Function || Function->GetOuter() != Script->GetClass() ||
+        !Function->HasAllFunctionFlags(FUNC_BlueprintCallable | FUNC_Native) ||
+        Function->HasAnyFunctionFlags(FUNC_Static) || Function->NumParms != (Amount ? 2 : 1))
+        return -1;
+
+    const FIntProperty* Result = CastField<FIntProperty>(Function->GetReturnProperty());
+    if (!Result)
+        return -1;
+    FStructOnScope Args(Function);
+    uint8* Data = Args.GetStructMemory();
+    if (Amount)
+    {
+        const FIntProperty* Input = FindFProperty<FIntProperty>(Function, TEXT("Amount"));
+        if (!Input || !Input->HasAllPropertyFlags(CPF_Parm) || Input->HasAnyPropertyFlags(CPF_OutParm | CPF_ReturnParm))
+            return -1;
+        Input->SetPropertyValue_InContainer(Data, *Amount);
+    }
+    Script->ProcessEvent(Function, Data);
+    return Result->GetPropertyValue_InContainer(Data);
+}
+
+int32 ReadLegacyTicks(UOrbitScriptComponent* Script)
+{
+    if (!IsValid(Script))
+        return -1;
+    UFunction* Event = Script->FindFunction(GET_FUNCTION_NAME_CHECKED(UOrbitScriptComponent, SendScriptEvent));
+    if (!Event || !Event->HasAllFunctionFlags(FUNC_BlueprintCallable) || Event->NumParms != 3)
+        return -1;
+    const FStrProperty* Name = FindFProperty<FStrProperty>(Event, TEXT("Name"));
+    const FIntProperty* Value = FindFProperty<FIntProperty>(Event, TEXT("Value"));
+    const FIntProperty* Result = CastField<FIntProperty>(Event->GetReturnProperty());
+    if (!Name || !Value || !Result)
+        return -1;
+    FStructOnScope Args(Event);
+    uint8* Data = Args.GetStructMemory();
+    Name->SetPropertyValue_InContainer(Data, FString(TEXT("QueryTicks")));
+    Value->SetPropertyValue_InContainer(Data, 0);
+    Script->ProcessEvent(Event, Data);
+    return Result->GetPropertyValue_InContainer(Data);
+}
+
 FString ReadScriptFields(AActor* Target)
 {
     if (!IsValid(Target))
@@ -91,29 +144,36 @@ FString ReadScriptFields(AActor* Target)
         return TEXT(",MissingScript,0,0,-1,-1");
 
     UOrbitScriptComponent* Script = Scripts[0];
-    UFunction* Event = Script->FindFunction(GET_FUNCTION_NAME_CHECKED(UOrbitScriptComponent, SendScriptEvent));
-    if (!Event || !Event->HasAllFunctionFlags(FUNC_BlueprintCallable) || Event->NumParms != 3)
-        return TEXT(",MissingEvent,0,0,-1,-1");
-    const FStrProperty* Name = FindFProperty<FStrProperty>(Event, TEXT("Name"));
-    const FIntProperty* Value = FindFProperty<FIntProperty>(Event, TEXT("Value"));
-    const FIntProperty* Result = CastField<FIntProperty>(Event->GetReturnProperty());
-    if (!Name || !Value || !Result)
-        return TEXT(",InvalidSignature,0,0,-1,-1");
+    const UClass* ScriptClass = Script->GetClass();
+    if (ScriptClass->GetName() != TEXT("OrbitScanTargetScriptComponent"))
+        return TEXT(",WrongScriptClass,0,0,-1,-1");
+    const auto* MaxCharge = FindFProperty<FIntProperty>(ScriptClass, TEXT("MaxCharge"));
+    const auto* ChargeScale = FindFProperty<FFloatProperty>(ScriptClass, TEXT("ChargeScale"));
+    const auto* CanCharge = FindFProperty<FBoolProperty>(ScriptClass, TEXT("bCanCharge"));
+    const auto* Source = FindFProperty<FStructProperty>(ScriptClass, TEXT("SignalSource"));
+    if (!IsEditableSetting(MaxCharge) || !IsEditableSetting(ChargeScale) || !IsEditableSetting(CanCharge) ||
+        !IsEditableSetting(Source) || !Source->Struct || Source->Struct->GetName() != TEXT("OrbitComponentReference"))
+        return TEXT(",InvalidSettings,0,0,-1,-1");
+    const auto* ComponentName = FindFProperty<FNameProperty>(Source->Struct.Get(), TEXT("ComponentName"));
+    if (!ComponentName)
+        return TEXT(",MissingComponentName,0,0,-1,-1");
+    const FString SignalSource =
+        ComponentName->GetPropertyValue_InContainer(Source->ContainerPtrToValuePtr<void>(Script)).ToString();
 
     const FString Type = Script->ScriptType;
     const uint32 Id = Script->GetUniqueID();
     const int32 Serial = GUObjectArray.AllocateSerialNumber(static_cast<int32>(Id));
-    auto Invoke = [&](const FString& Key, int32 Amount) {
-        FStructOnScope Args(Event);
-        uint8* Data = Args.GetStructMemory();
-        Name->SetPropertyValue_InContainer(Data, Key);
-        Value->SetPropertyValue_InContainer(Data, Amount);
-        Script->ProcessEvent(Event, Data);
-        return Result->GetPropertyValue_InContainer(Data);
-    };
-    const int32 Charge = Invoke(TEXT("Charge"), 3);
-    const int32 Ticks = IsValid(Script) ? Invoke(TEXT("QueryTicks"), 0) : -1;
-    return FString::Printf(TEXT(",%s,%u,%d,%d,%d"), *Type, Id, Serial, Charge, Ticks);
+    const FString Settings = FString::Printf(TEXT(",%d,%.9f,%d,%s"), MaxCharge->GetPropertyValue_InContainer(Script),
+                                             static_cast<double>(ChargeScale->GetPropertyValue_InContainer(Script)),
+                                             CanCharge->GetPropertyValue_InContainer(Script) ? 1 : 0, *SignalSource);
+    const int32 Amount = 3;
+    const int32 Charge = InvokeGeneratedMethod(Script, TEXT("Charge"), &Amount);
+    const int32 Ticks = InvokeGeneratedMethod(Script, TEXT("QueryTicks"));
+    if (Ticks < 0 || Ticks != ReadLegacyTicks(Script))
+        return TEXT(",TickMismatch,0,0,-1,-1");
+    const int32 Limit = InvokeGeneratedMethod(Script, TEXT("QueryLimit"));
+    const int32 Height = InvokeGeneratedMethod(Script, TEXT("QueryHeight"));
+    return FString::Printf(TEXT(",%s,%u,%d,%d,%d%s,%d,%d"), *Type, Id, Serial, Charge, Ticks, *Settings, Limit, Height);
 }
 
 FString ReadActorFields(UWorld* World)
@@ -157,6 +217,8 @@ void UOrbitPanel::RunProbe()
             const bool bMounted = MountId && FindManagedTargets(GetWorld()).Num() == 1;
             FOrbitBridge::Unmount(MountId);
             MountId = 0;
+            if (auto* Session = GetWorld()->GetSubsystem<UOrbitWorldSubsystem>())
+                Session->Stop();
             if (AActor* External = ExternalProbe.Get())
             {
                 auto* Script = External->FindComponentByClass<UOrbitScriptComponent>();

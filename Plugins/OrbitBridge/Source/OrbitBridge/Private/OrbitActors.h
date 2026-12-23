@@ -16,10 +16,12 @@ enum class EScriptOperation : int32
     Begin = 0,
     Tick = 1,
     End = 2,
-    Event = 3
+    Event = 3,
+    FirstFunction = 4
 };
 
 int32 CDECL SetScriptSink(uint32 Mount, FOrbitScriptSink Sink);
+int32 CDECL ReadScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, uint64* Out);
 int32 DispatchScript(uint64 ActorKey, uint32 ScriptId, EScriptOperation Operation, const FString* Text, float Delta,
                      int32 Value);
 

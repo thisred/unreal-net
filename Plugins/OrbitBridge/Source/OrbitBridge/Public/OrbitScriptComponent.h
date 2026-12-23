@@ -2,15 +2,21 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "OrbitComponentReference.h"
 #include "OrbitScriptComponent.generated.h"
 
+class AOrbitManagedActor;
+
 UCLASS(BlueprintType, ClassGroup = (Orbit), meta = (BlueprintSpawnableComponent))
-class ORBITBRIDGE_API UOrbitScriptComponent final : public UActorComponent
+class ORBITBRIDGE_API UOrbitScriptComponent : public UActorComponent
 {
     GENERATED_BODY()
 
   public:
     UOrbitScriptComponent();
+#if WITH_EDITOR
+    virtual bool CanEditChange(const FProperty* InProperty) const override;
+#endif
 
     /** Fully qualified script name in Orbit.Game. Leave empty to disable the binding. */
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Orbit")
@@ -22,14 +28,21 @@ class ORBITBRIDGE_API UOrbitScriptComponent final : public UActorComponent
 
     bool BindRegisteredActor();
     void DetachActor(uint64 Key);
+    virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const;
 
   protected:
+    int32 CallScriptFunction(int32 Index, int32 Value);
+    int32 ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const;
     virtual void BeginPlay() override;
     virtual void TickComponent(float DeltaTime, ELevelTick TickType,
                                FActorComponentTickFunction* ThisTickFunction) override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
   private:
+    friend class AOrbitManagedActor;
+
+    const AOrbitManagedActor* GetManagedOwner() const;
+
     uint64 ActorKey = 0;
     uint32 AttemptedMount = 0;
     bool bDispatching = false;

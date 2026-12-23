@@ -2,6 +2,7 @@
 
 #include "GameFramework/Actor.h"
 #include "OrbitActors.h"
+#include "OrbitManagedActor.h"
 
 UOrbitScriptComponent::UOrbitScriptComponent()
 {
@@ -9,6 +10,22 @@ UOrbitScriptComponent::UOrbitScriptComponent()
     PrimaryComponentTick.bStartWithTickEnabled = true;
     PrimaryComponentTick.bRunOnAnyThread = false;
 }
+
+const AOrbitManagedActor* UOrbitScriptComponent::GetManagedOwner() const
+{
+    const auto* Actor = Cast<AOrbitManagedActor>(GetOwner());
+    return Actor && Actor->ScriptBridge.Get() == this ? Actor : nullptr;
+}
+
+#if WITH_EDITOR
+bool UOrbitScriptComponent::CanEditChange(const FProperty* InProperty) const
+{
+    if (InProperty && InProperty->GetFName() == GET_MEMBER_NAME_CHECKED(UOrbitScriptComponent, ScriptType) &&
+        (GetClass() != StaticClass() || GetManagedOwner()))
+        return false;
+    return Super::CanEditChange(InProperty);
+}
+#endif
 
 void UOrbitScriptComponent::BeginPlay()
 {
@@ -78,6 +95,45 @@ int32 UOrbitScriptComponent::SendScriptEvent(const FString& Name, int32 Value)
     TGuardValue<bool> Guard(bDispatching, true);
     return OrbitNative::DispatchScript(ActorKey, GetUniqueID(), OrbitNative::EScriptOperation::Event, &Name, 0.f,
                                        Value);
+}
+
+int32 UOrbitScriptComponent::CallScriptFunction(int32 Index, int32 Value)
+{
+    if (!IsInGameThread() || !ActorKey || bDispatching || IsBeingDestroyed())
+        return -1;
+    TGuardValue<bool> Guard(bDispatching, true);
+    const int32 First = static_cast<int32>(OrbitNative::EScriptOperation::FirstFunction);
+    return OrbitNative::DispatchScript(ActorKey, GetUniqueID(),
+                                       static_cast<OrbitNative::EScriptOperation>(First + Index), nullptr, 0.f, Value);
+}
+
+int32 UOrbitScriptComponent::ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const
+{
+    if (Reference.ComponentName.IsNone())
+        return -2;
+    const FString Name = Reference.ComponentName.ToString();
+    return OrbitNative::FindSceneComponent(ActorKey, *Name, Name.Len(), &Out);
+}
+
+int32 UOrbitScriptComponent::ReadScriptValue(int32 Slot, uint64& Out) const
+{
+    if (const AOrbitManagedActor* Actor = GetManagedOwner())
+        return Actor->ReadScriptValue(Slot, Out);
+    Out = 0;
+    return Slot == -1 ? 0 : -2;
+}
+
+int32 CDECL OrbitNative::ReadScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, uint64* Out)
+{
+    AActor* Actor = ResolveActor(ActorKey);
+    if (!Actor || !Out)
+        return -1;
+    for (const auto* Script : TInlineComponentArray<UOrbitScriptComponent*>(Actor))
+    {
+        if (IsValid(Script) && Script->GetUniqueID() == ScriptId && !Script->IsBeingDestroyed())
+            return Script->ReadScriptValue(Slot, *Out);
+    }
+    return -1;
 }
 
 void UOrbitScriptComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)

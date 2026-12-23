@@ -11,6 +11,7 @@
 #include "OrbitActors.h"
 #include "OrbitClick.h"
 #include "OrbitHost.h"
+#include "OrbitWorldSubsystem.h"
 #include "UObject/StrongObjectPtr.h"
 
 IMPLEMENT_MODULE(FDefaultModuleImpl, OrbitBridge)
@@ -20,8 +21,11 @@ namespace OrbitNative
 static_assert(sizeof(TCHAR) == 2 && sizeof(FOrbitFunction) == 8);
 static FOrbitEntry Entry = nullptr;
 static uint32 Generation = 0;
+static uint32 WorldId = 0;
+static TWeakObjectPtr<UWorld> BoundWorld;
 static uint32 Active = 0;
 static bool Unmounting = false;
+static bool Dispatching = false;
 static TArray<TWeakObjectPtr<UWidget>> Controls;
 static TMap<uint64, TStrongObjectPtr<UOrbitClick>> Routes;
 static FString Failure;
@@ -108,16 +112,20 @@ static void WireButtons(bool Enable)
     }
 }
 
-static void Dispatch(int32 Operation, int32 Slot)
+static bool Dispatch(int32 Operation, int32 Slot)
 {
+    if (!Entry || !WorldId || Dispatching)
+        return false;
+    TGuardValue<bool> Guard(Dispatching, true);
     TCHAR Message[512] = {};
-    int32 Result = Entry(Operation, Active, Slot, OrbitSchema, Functions, UE_ARRAY_COUNT(Functions), Message,
+    int32 Result = Entry(Operation, WorldId, Slot, OrbitSchema, Functions, UE_ARRAY_COUNT(Functions), Message,
                          UE_ARRAY_COUNT(Message));
     if (Result != 0)
     {
         LastCode = Result;
         Failure = Message;
     }
+    return Result == 0;
 }
 } // namespace OrbitNative
 
@@ -129,39 +137,103 @@ void UOrbitClick::Invoke()
     }
 }
 
+void UOrbitWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
+{
+    Super::OnWorldBeginPlay(InWorld);
+    using namespace OrbitNative;
+    if (Session || !InWorld.IsGameWorld())
+        return;
+    if (WorldId || Generation == MAX_uint32)
+    {
+        UE_LOG(LogTemp, Error, TEXT("Orbit supports one live game world per process."));
+        return;
+    }
+    Failure.Reset();
+    LastCode = 0;
+    if (!Entry)
+        Entry = LoadOrbitHost(Failure);
+    if (!Entry || !MountActors(&InWorld, Generation + 1))
+    {
+        UE_LOG(LogTemp, Error, TEXT("Could not start Orbit world: %s"), *Failure);
+        return;
+    }
+    BoundWorld = &InWorld;
+    Session = WorldId = ++Generation;
+    if (!Dispatch(-1, 0))
+    {
+        UE_LOG(LogTemp, Error, TEXT("Managed world startup failed: %s"), *Failure);
+        Stop();
+    }
+}
+
+void UOrbitWorldSubsystem::OnWorldEndPlay(UWorld& InWorld)
+{
+    Stop();
+    Super::OnWorldEndPlay(InWorld);
+}
+
+void UOrbitWorldSubsystem::Deinitialize()
+{
+    Stop();
+    Super::Deinitialize();
+}
+
+void UOrbitWorldSubsystem::Stop()
+{
+    using namespace OrbitNative;
+    if (!Session || Session != WorldId)
+        return;
+    Session = 0;
+    FOrbitBridge::Unmount(Active);
+    UnmountActors();
+    Dispatch(1, -1);
+    BoundWorld.Reset();
+    WorldId = 0;
+}
+
+bool FOrbitBridge::HasPanel()
+{
+    return OrbitNative::Active != 0;
+}
+
+bool FOrbitBridge::ReloadWorld(int32 Version, FString& Error)
+{
+    using namespace OrbitNative;
+    if (!IsInGameThread() || !WorldId || Dispatching || Unmounting || (Version != 1 && Version != 2))
+    {
+        Error = TEXT("No idle Orbit world or invalid version.");
+        return false;
+    }
+    if (Dispatch(-4, Version))
+        return true;
+    Error = Failure;
+    LastCode = 0;
+    Failure.Reset();
+    return false;
+}
+
 uint32 FOrbitBridge::Mount(UWidgetTree* Tree, FString& Error)
 {
     using namespace OrbitNative;
-    if (!IsInGameThread() || !Tree || Active)
+    if (!IsInGameThread() || !Tree || Active || !WorldId || Dispatching || Tree->GetWorld() != BoundWorld.Get() ||
+        Generation == MAX_uint32)
     {
-        Error = TEXT("Only one active panel on the game thread is supported.");
+        Error = Failure.IsEmpty() ? TEXT("Expected a live Orbit world with no active panel.") : Failure;
         return 0;
-    }
-    if (!Entry)
-    {
-        Entry = LoadOrbitHost(Error);
-        if (!Entry)
-            return 0;
     }
     if (!RegisterWidgets(Tree, Error))
     {
         Controls.Reset();
         return 0;
     }
-    if (Generation == MAX_uint32 || !MountActors(Tree->GetWorld(), Generation + 1))
-    {
-        Controls.Reset();
-        Error = TEXT("Orbit requires a live game world and a fresh mount id.");
-        return 0;
-    }
     Active = ++Generation;
     LastCode = 0;
     Failure.Reset();
-    Dispatch(0, -1);
-    if (LastCode != 0)
+    if (!Dispatch(-2, static_cast<int32>(Active)))
     {
         Error = Failure;
-        Unmount(Active);
+        Controls.Reset();
+        Active = 0;
         return 0;
     }
     WireButtons(true);
@@ -176,8 +248,7 @@ void FOrbitBridge::Unmount(uint32 Id)
     TGuardValue<bool> Guard(Unmounting, true);
     WireButtons(false);
     Routes.Reset();
-    UnmountActors();
-    Dispatch(1, -1);
+    Dispatch(-3, static_cast<int32>(Id));
     Controls.Reset();
     Active = 0;
 }

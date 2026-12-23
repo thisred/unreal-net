@@ -7,20 +7,22 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
 {
     private readonly record struct Key(ulong Actor, uint Component);
 
-    private readonly Dictionary<Key, ActorScript> _active = [];
+    private readonly Dictionary<Key, ActorBehavior> _active = [];
+    private readonly ScriptBinder _binder = new(world);
     private readonly List<Key> _restored = [];
 
-    private ActorScript Create(string name, AActor owner)
+    private ActorBehavior Create(string name, AActor owner, uint id)
     {
-        var assembly = module.Screen.GetType().Assembly;
+        var assembly = module.Game.GetType().Assembly;
         var type = assembly.GetType(name, throwOnError: true)!;
-        if (type.Assembly != assembly || !type.IsAssignableTo(typeof(ActorScript)) ||
+        if (type.Assembly != assembly || (!type.IsAssignableTo(typeof(ActorScript)) && !type.IsAssignableTo(typeof(AActor))) ||
             type.IsAbstract || type.ContainsGenericParameters)
         {
             throw new TypeLoadException($"Expected a concrete Orbit.Game actor script named '{name}'.");
         }
-        var script = (ActorScript)Activator.CreateInstance(type)!;
-        script.Owner = owner;
+        var script = (ActorBehavior)Activator.CreateInstance(type)!;
+        script.Attach(owner);
+        _binder.Bind(script, id);
         return script;
     }
 
@@ -32,7 +34,7 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
         }
         foreach (var (key, old) in previous._active)
         {
-            var next = Create(old.GetType().FullName!, old.Owner);
+            var next = Create(old.GetType().FullName!, old.NativeActor, key.Component);
             next.RestoreState(old.CaptureState());
             _active.Add(key, next);
             _restored.Add(key);
@@ -65,7 +67,7 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
             {
                 return -1;
             }
-            var script = Create(text.ToString(), actor);
+            var script = Create(text.ToString(), actor, id);
             _active.Add(key, script);
             try
             {
@@ -98,11 +100,12 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
             case 3:
                 return current.OnEvent(text.ToString(), value);
             default:
-                return -1;
+                int index = operation - 4;
+                return (uint)index < (uint)current.Calls.Length ? current.Calls[index](value) : -1;
         }
     }
 
-    private void End(Key key, ActorScript script, int reason)
+    private void End(Key key, ActorBehavior script, int reason)
     {
         _active.Remove(key);
         script.EndPlay(reason);
@@ -129,9 +132,25 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
         }
     }
 
-    private void Record(string action, Key key, ActorScript script)
+    private void Record(string action, Key key, ActorBehavior script)
     {
-        if (evidence == null || script.CaptureState() is not ScanScriptState state)
+        if (evidence == null)
+        {
+            return;
+        }
+        var snapshot = script.CaptureState();
+        if (snapshot is MonsterState monster)
+        {
+            var path = Path.Combine(evidence, "monsters.csv");
+            if (!File.Exists(path))
+            {
+                File.WriteAllText(path, "Event,Actor,Version,Ticks,Health,Begins,Reloads\n");
+            }
+            File.AppendAllText(path, FormattableString.Invariant(
+                $"{action},{key.Actor},{module.Game.Version},{monster.Ticks},{monster.Health},{monster.Begins},{monster.Reloads}\n"));
+            return;
+        }
+        if (snapshot is not ScanScriptState state)
         {
             return;
         }
@@ -145,7 +164,7 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
             File.WriteAllText(file, "Event,Actor,ScriptId,Version,Ticks,Seconds,Charge\n");
         }
         File.AppendAllText(file, FormattableString.Invariant(
-            $"{action},{key.Actor},{key.Component},{module.Screen.Version},{state.Ticks},{state.Seconds:R},{state.Charge}\n"));
+            $"{action},{key.Actor},{key.Component},{module.Game.Version},{state.Ticks},{state.Seconds:R},{state.Charge}\n"));
     }
 
     internal void ReportFailure(ulong owner, uint id, int operation, Exception error)

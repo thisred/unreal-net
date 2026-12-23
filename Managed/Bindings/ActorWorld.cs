@@ -69,6 +69,18 @@ public sealed unsafe partial class ActorWorld
         {
             throw new ArgumentException("Expected a generated class path like /Game/Actors/BP_Ship.BP_Ship_C.", nameof(path));
         }
+        return ResolveClass(path);
+    }
+
+    /// <summary>Spawn a generated native actor. Keep the stable proxy across reloads, never the versioned behavior.</summary>
+    public AActor SpawnActor<TActor>(FVector position) where TActor : AActor
+    {
+        string name = typeof(TActor).FullName ?? throw new ArgumentException("Unknown actor type.");
+        return SpawnActor(ResolveClass("managed:" + name), position);
+    }
+
+    private ActorClass ResolveClass(string path)
+    {
         var load = (delegate* unmanaged[Cdecl]<uint, char*, int, ulong*, int>)Function(LoadActorClassSlot);
         ulong key;
         fixed (char* text = path)
@@ -80,7 +92,7 @@ public sealed unsafe partial class ActorWorld
             }
             if (result == -4)
             {
-                throw new TypeLoadException($"Could not load a spawnable Actor Blueprint at '{path}'. Check cook settings and the class path.");
+                throw new TypeLoadException($"Could not load a spawnable Actor at '{path}'. Check the generated classes and cooked assets.");
             }
             AActor.Check(result);
         }

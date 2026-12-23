@@ -2,5 +2,6 @@
   <ItemGroup>
     <ProjectReference Include="../Bindings/Orbit.Bindings.csproj" />
     <InternalsVisibleTo Include="Orbit.Host" />
+    <InternalsVisibleTo Include="Orbit.ScriptExport" />
   </ItemGroup>
 </Project>

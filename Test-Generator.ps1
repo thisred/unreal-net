@@ -7,11 +7,20 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
     $base = Join-Path $PSScriptRoot 'Intermediate/GeneratorCheck'
     $tool = "$PSScriptRoot/Tools/Generator/bin/Release/net11.0/Orbit.Generator.dll"
+    $exporter = "$PSScriptRoot/Tools/ScriptExport/bin/Release/net11.0/Orbit.ScriptExport.dll"
+    $header = 'Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h'
     $api = 'Tools/Generator/Api.json'
     $surface = 'Intermediate/Bindings/surface.json'
     $files = @('Managed/Bindings/OrbitBindings.g.cs', 'Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitGenerated.inl',
         'iOS/Probe/OrbitTable.inc')
-    if (!(Test-Path $tool) -or !(Test-Path $surface)) { throw 'Run Generate.ps1 first.' }
+    if (!(Test-Path $tool) -or !(Test-Path $surface) -or !(Test-Path $exporter)) { throw 'Run Generate.ps1 first.' }
+    & dotnet $exporter --test
+    if ($LASTEXITCODE) { throw 'Script export tests failed.' }
+    & dotnet $exporter $base
+    if ($LASTEXITCODE) { throw 'Could not regenerate script components.' }
+    $expected = [IO.File]::ReadAllText("$PSScriptRoot/$header").ReplaceLineEndings("`n")
+    $actual = [IO.File]::ReadAllText("$base/$header").ReplaceLineEndings("`n")
+    if (!$expected.Equals($actual, [StringComparison]::Ordinal)) { throw "Output changed for $header" }
     foreach ($file in @($api, $surface) + $files) {
         New-Item -ItemType Directory -Path (Split-Path -Parent "$base/$file") -Force | Out-Null
     }
@@ -40,7 +49,7 @@ try {
         @{ Owner = 'AActor'; Add = 'GetActorRightVector'; Unsupported = 'GetTransform'; Move = 'K2_SetActorLocation' },
         @{ Owner = 'USceneComponent'; Add = 'GetForwardVector'; Unsupported = 'GetRelativeTransform'; Move = 'K2_SetRelativeLocation' }
     )
-    $ueOnly = 'AActor_|USceneComponent_|SpawnTargetPoint|ActorIsValid|DestroyActor|LoadActorClass|SpawnActor|FindSceneComponent|ComponentIsValid|GetActorClassPath|SetScriptSink'
+    $ueOnly = 'AActor_|USceneComponent_|SpawnTargetPoint|ActorIsValid|DestroyActor|LoadActorClass|SpawnActor|FindSceneComponent|ComponentIsValid|GetActorClassPath|SetScriptSink|ReadScriptValue'
     foreach ($case in $cases) {
         $owner = $case.Owner
         $getter = $case.Add

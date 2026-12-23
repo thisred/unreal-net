@@ -3,6 +3,7 @@ namespace Orbit.Game;
 internal static class ScanRules
 {
     internal const int Version = 1;
+    internal const int DamageMultiplier = 1;
     internal const int ChargeMultiplier = 1;
     internal const int Gain = 12;
     internal const uint Color = 0x63EDDA;
