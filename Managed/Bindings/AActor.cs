@@ -72,7 +72,11 @@ public sealed unsafe partial class AActor
         }
         if (result == -3)
         {
-            throw new NotSupportedException("The returned actor is outside the current binding scope.");
+            throw new NotSupportedException("This operation is not supported for an external actor.");
+        }
+        if (result == -5)
+        {
+            throw new InvalidOperationException("Could not start the Blueprint's C# script. Check its ScriptType and BeginPlay.");
         }
         if (result != 0)
         {

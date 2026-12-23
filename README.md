@@ -2,7 +2,7 @@
 
 Orbit 是独立的 UE 5.7 示例。UE 原生 UMG 负责控件与雷达绘制，C# 订阅事件、保存扫描进度、更新文字和样式。游戏进程内使用一套本地 CoreCLR 11，调用按代码顺序立即生效。
 
-Win64 Shipping 已跑通 UMG、按路径加载 Actor 蓝图和场景组件读写。另有 [iOS 接入和复验步骤](iOS/README.md)。iOS 的 UIKit 验证程序复用插件的 CoreCLR 入口和 C# 业务。新增蓝图绑定后只在 Windows 复测了 UIKit 函数表隔离，尚未复测模拟器或部署 UE iOS 整包。
+Win64 Shipping 已跑通 UMG、Actor 蓝图加载、场景组件读写和 C# 脚本挂载。iOS 模拟器已回归 UIKit 与 C# 业务换版，UE 脚本组件只在 Windows 运行验证。详见 [iOS 接入和复验步骤](iOS/README.md)。
 
 ## 在 Windows 直接运行
 
@@ -67,15 +67,34 @@ if (view.World is { } world)
 
 ### 接入自己的蓝图
 
-在 UE 编辑器中把 Actor 蓝图放入 [Content/Orbit/Blueprints](Content/Orbit/Blueprints)，或将其目录加入 [DirectoriesToAlwaysCook](Config/DefaultGame.ini)。这两个示例资产可用 [New-ScanBlueprints.ps1](Tools/Assets/New-ScanBlueprints.ps1) 重建，已有文件需要显式指定 `-Replace`。运行游戏不需要 Python。
+在 UE 编辑器中把 Actor 蓝图放入 [Content/Orbit/Blueprints](Content/Orbit/Blueprints)，或将其目录加入 [DirectoriesToAlwaysCook](Config/DefaultGame.ini)。项目已包含两个示例资产。需要重建时，先编译 `OrbitEditor Win64 Development`，再运行 [New-ScanBlueprints.ps1](Tools/Assets/New-ScanBlueprints.ps1)。已有文件需要显式指定 `-Replace`。脚本把已编译的 OrbitBridge 编辑器模块复制到临时项目，重载资产并验证组件。运行游戏不需要 Python。
 
 如要沿用扫描示例，请使用可移动根组件和名为 `SignalMesh` 的可移动子组件。它们是扫描界面的约定，通用 `SpawnActor` 没有这两个要求。更改 [V2.cs](Managed/Versions/V2.cs) 中的 `TargetClass`，运行 `./Build-Patch.ps1`，切到 V2 后重置。前提是目标资产已随包烘焙。添加全新 uasset 需要另行烘焙和分发。当前未实现动态挂载资源包、任意蓝图变量或自定义蓝图函数调用。
+
+## 在蓝图里挂载 C# 脚本
+
+1. 打开任一示例蓝图，选中 `ManagedScript`。它是插件提供的 [Orbit Script Component](Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptComponent.h)。在自己的 Actor 蓝图中也可通过 Add Component 添加。
+2. 在 Details 中将 `Script Type` 填为 `Orbit.Game.ScanTargetScript`。这个示例脚本需要同一个 Actor 上有 `SignalMesh`。自定义脚本可以独立选择所需组件。空类型名禁用挂载。
+3. 在蓝图中从该组件调用 `Send Script Event`，名称传 `Charge`，整数传 3。V1 每次加 3，V2 每次加 6，返回累计值。传 `QueryTicks` 可以读取本实例累计的 Tick 次数。负返回值表示调用失败。UE 反射测试通过同一个 UFUNCTION 和 `ProcessEvent` 发起调用。
+4. [ScanTargetScript.cs](Managed/Game/ScanTargetScript.cs) 是脚本入口，脚本必须为可实例化且具有公开无参构造函数的类。可以在 [V2.cs](Managed/Versions/V2.cs) 修改 `ChargeMultiplier`，然后按上面的补丁流程更新。改动脚本类名、蓝图组件或共享状态结构前应先同步依赖并重新打包。
+
+| 回调 | 触发时机 |
+|---|---|
+| `BeginPlay()` | 首次绑定到活动世界，每个组件实例独立执行 |
+| `Tick(float deltaSeconds)` | UE 组件在游戏线程 Tick，单位为秒 |
+| `OnEvent(string name, int value)` | UE 同步调用当前版本的脚本 |
+| `OnReload()` | 新 C# 实例接收原 Owner 和状态副本后执行，不会重复 BeginPlay |
+| `EndPlay(int reason)` | UE 结束组件生命周期。若宿主先解绑，传 -1，此时 Owner 可能已经失效 |
+
+[ActorScript<TState>](Managed/Contracts/ActorScript.cs) 将跨版本数据保存在 `State`。使用共享程序集中的无托管引用值类型，比如 [ScanScriptState](Managed/Contracts/ScanScriptState.cs)。普通脚本字段会随实例替换而重置。[ActorScripts](Managed/Host/ActorScripts.cs) 以 Actor 句柄和原生组件编号区分实例，先在候选 DLL 中恢复所有活动脚本，再切换界面。缺失类型或状态不兼容会拒绝补丁。请避免在换版回调中产生不可回滚的外部副作用。
+
+脚本绑定依赖当前面板挂载在同一个游戏世界。C# 创建的 Actor 在登记后接入脚本，UE 自己创建的 Actor 由组件发起登记。若组件先于宿主开始运行，会在后续 Tick 尝试接入。请在绑定完成后发送事件，蓝图自己的 BeginPlay 可能更早。卸载时桥接层销毁自己创建的 Actor，UE 创建的 Actor 仍由 UE 管理。当前事件只处理名称、单个整数参数和整数返回值。
 
 ## 如何自动生成
 
 1. [OrbitPanel.h](Source/Orbit/OrbitPanel.h) 用 `UPROPERTY(meta=(OrbitBind))` 选择要导出的控件。[OrbitLayout.cpp](Source/Orbit/OrbitLayout.cpp) 以同名 FName 创建实际 UMG 实例。新增已支持类型的控件时，两处名字、类型要匹配。
 2. [UHT 扩展](Tools/UhtExport/OrbitExport.cs) 运行于 UE 自带的 .NET 8 构建工具。它从 UHT 读取项目字段、UMG 公开方法、属性访问器和无参事件，写入 `Intermediate/Bindings/surface.json`。例如进度条 GetPercent 从属性访问器获得。
-3. [Api.json](Tools/Generator/Api.json) 决定导出哪些方法。UMG 有 13 个方法、5 种按钮事件和 13 个控件。[ActorEmitter](Tools/Generator/ActorEmitter.cs) 为 11 个 AActor 方法和 6 个 USceneComponent 方法生成双端包装。另有 8 个固定入口负责类加载、实例化、查询与生命周期。试着在 USceneComponent 清单加入 `GetForwardVector` 后执行 `./Generate.ps1`。未知签名或重复选择会在生成时被拒绝。
+3. [Api.json](Tools/Generator/Api.json) 决定导出哪些方法。UMG 有 13 个方法、5 种按钮事件和 13 个控件。[ActorEmitter](Tools/Generator/ActorEmitter.cs) 为 11 个 AActor 方法和 6 个 USceneComponent 方法生成双端包装。另有 9 个固定入口负责类加载、实例化、查询、脚本回调和生命周期。试着在 USceneComponent 清单加入 `GetForwardVector` 后执行 `./Generate.ps1`。未知签名或重复选择会在生成时被拒绝。
 4. [生成器](Tools/Generator/Program.cs) 输出 [C# 代理](Managed/Bindings/OrbitBindings.g.cs) 和 [C++ 函数表](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitGenerated.inl)。两端校验同一份接口指纹。生成物随项目保留，不要手改。
 5. [OrbitBridge](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitBridge.cpp) 按名字查找控件并保存弱引用。C# 仅拿到带挂载代数的句柄，读写通过 [WidgetHandle](Managed/Bindings/WidgetHandle.cs) 的 Cdecl 函数指针进入原生访问器。按钮走常驻 UObject，再由当前面板分发 C# 事件。
 
@@ -101,6 +120,8 @@ if (view.World is { } world)
 | `./Verify.ps1` | 隔离一份现有包重新验证，默认不更新演示目录 |
 | `./Report.ps1` | 重新生成最近一次通过的交互式报告 |
 
-[最近一次运行路径](out/LastRun.path) 指向 `out/Test-*/Evidence`。打开 `report.html` 可逐步查看 28 张截图、进度、蓝图类、Actor 和组件读数。验证脚本在隔离包中先排除 Patch，经过真实的 Slate 命中测试、按下与抬起，先试损坏的 DLL，再在游戏运行中编译并投放 V2。对照进程号、7 个 UI 对象 ID、程序和资源哈希及每次切换后的弱引用。测试专用的主动 GC 只在设置 ORBIT_PROBE 的验证进程启用。
+[最近一次运行路径](out/LastRun.path) 指向 `out/Test-*/Evidence`。打开 `report.html` 可逐步查看 30 张截图、蓝图类、组件和脚本读数。验证脚本在隔离包中先排除 Patch，经过真实的 Slate 命中测试、按下与抬起，先试损坏的 DLL，再在游戏运行中编译并投放 V2。对照进程号、7 个 UI 对象 ID、程序和资源哈希及每次切换后的弱引用。测试专用的主动 GC 只在设置 ORBIT_PROBE 的验证进程启用。
+
+脚本探针每步向主目标发送 `Charge(3)`。第 11 至 16 步同时向第二个由 UE 创建的目标发送事件。第 14 步两者从各自的 12 和 9 增加到 18 和 15。第 28 步临时编译缺少活动脚本的 V2，检查拒绝、卸载及 V1 继续工作。第 29 步再创建一个 UE 目标，最后验证解绑后它仍存活。详见 `scripts.csv`、`external.csv` 和 `rejected.txt`。常规运行不自动投递这些探针事件。
 
 UE 通过世界遍历单独核对场景，`actors.txt` 和 `components.txt` 记录托管代理校验。第 10 步由 C# 销毁，第 23 步先由 UE 主动销毁，再点击重置。第 25 步在 V2 创建立方体，第 27 步切回 V1 继续控制同一组件。六次换版和三次重置均检查身份和有效性。退出前主动卸载面板，确认没有残留的受管目标。

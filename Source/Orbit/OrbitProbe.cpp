@@ -9,6 +9,7 @@
 #include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/Actor.h"
+#include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "Input/HittestGrid.h"
@@ -16,7 +17,10 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "OrbitBridge.h"
+#include "OrbitScriptComponent.h"
+#include "UObject/StructOnScope.h"
 #include "UObject/UObjectArray.h"
+#include "UObject/UnrealType.h"
 #include "UnrealClient.h"
 #include "Widgets/SWindow.h"
 
@@ -78,6 +82,40 @@ TArray<AActor*> FindManagedTargets(UWorld* World)
     return Targets;
 }
 
+FString ReadScriptFields(AActor* Target)
+{
+    if (!IsValid(Target))
+        return TEXT(",MissingActor,0,0,-1,-1");
+    const TInlineComponentArray<UOrbitScriptComponent*> Scripts(Target);
+    if (Scripts.Num() != 1 || !IsValid(Scripts[0]))
+        return TEXT(",MissingScript,0,0,-1,-1");
+
+    UOrbitScriptComponent* Script = Scripts[0];
+    UFunction* Event = Script->FindFunction(GET_FUNCTION_NAME_CHECKED(UOrbitScriptComponent, SendScriptEvent));
+    if (!Event || !Event->HasAllFunctionFlags(FUNC_BlueprintCallable) || Event->NumParms != 3)
+        return TEXT(",MissingEvent,0,0,-1,-1");
+    const FStrProperty* Name = FindFProperty<FStrProperty>(Event, TEXT("Name"));
+    const FIntProperty* Value = FindFProperty<FIntProperty>(Event, TEXT("Value"));
+    const FIntProperty* Result = CastField<FIntProperty>(Event->GetReturnProperty());
+    if (!Name || !Value || !Result)
+        return TEXT(",InvalidSignature,0,0,-1,-1");
+
+    const FString Type = Script->ScriptType;
+    const uint32 Id = Script->GetUniqueID();
+    const int32 Serial = GUObjectArray.AllocateSerialNumber(static_cast<int32>(Id));
+    auto Invoke = [&](const FString& Key, int32 Amount) {
+        FStructOnScope Args(Event);
+        uint8* Data = Args.GetStructMemory();
+        Name->SetPropertyValue_InContainer(Data, Key);
+        Value->SetPropertyValue_InContainer(Data, Amount);
+        Script->ProcessEvent(Event, Data);
+        return Result->GetPropertyValue_InContainer(Data);
+    };
+    const int32 Charge = Invoke(TEXT("Charge"), 3);
+    const int32 Ticks = IsValid(Script) ? Invoke(TEXT("QueryTicks"), 0) : -1;
+    return FString::Printf(TEXT(",%s,%u,%d,%d,%d"), *Type, Id, Serial, Charge, Ticks);
+}
+
 FString ReadActorFields(UWorld* World)
 {
     const auto Targets = FindManagedTargets(World);
@@ -98,6 +136,7 @@ FString ReadActorFields(UWorld* World)
                         *GetPathNameSafe(Target ? Target->GetClass() : nullptr), *GetNameSafe(Mesh),
                         *GetNameSafe(Mesh ? Mesh->GetStaticMesh() : nullptr), MeshId, MeshSerial,
                         Mesh && Mesh->IsVisible() ? 1 : 0, Center.X, Center.Y, Center.Z, Scale.X, Scale.Y, Scale.Z);
+    Fields += ReadScriptFields(Target);
     return Fields;
 }
 } // namespace
@@ -113,11 +152,21 @@ void UOrbitPanel::RunProbe()
         {
             return;
         }
-        if (Index == 28)
+        if (Index == 30)
         {
             const bool bMounted = MountId && FindManagedTargets(GetWorld()).Num() == 1;
             FOrbitBridge::Unmount(MountId);
             MountId = 0;
+            if (AActor* External = ExternalProbe.Get())
+            {
+                auto* Script = External->FindComponentByClass<UOrbitScriptComponent>();
+                if (IsValid(Script) && Script->SendScriptEvent(TEXT("Charge"), 3) < 0)
+                {
+                    FFileHelper::SaveStringToFile(TEXT("alive,detached"), *(ProbeDir / TEXT("external.txt")),
+                                                  FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+                }
+                External->Destroy();
+            }
             if (bMounted && FindManagedTargets(GetWorld()).IsEmpty())
             {
                 FFileHelper::SaveStringToFile(TEXT("empty"), *(ProbeDir / TEXT("unmounted.txt")),
@@ -128,6 +177,19 @@ void UOrbitPanel::RunProbe()
             return;
         }
 
+        if (Index == 11 || Index == 29)
+        {
+            const auto Targets = FindManagedTargets(GetWorld());
+            if (Targets.Num() == 1)
+            {
+                ExternalProbe =
+                    GetWorld()->SpawnActor<AActor>(Targets[0]->GetClass(), FVector(-2000, 0, 0), FRotator::ZeroRotator);
+            }
+            if (!ExternalProbe.IsValid())
+                LastResult = -103;
+        }
+        if (Index == 17 && (!ExternalProbe.IsValid() || !ExternalProbe->Destroy()))
+            LastResult = -104;
         if (Index == 23)
         {
             const auto Targets = FindManagedTargets(GetWorld());
@@ -139,7 +201,7 @@ void UOrbitPanel::RunProbe()
         {
             Target = Reset.Get();
         }
-        else if ((Index >= 12 && Index <= 20 && Index % 2 == 0) || Index == 24 || Index == 27)
+        else if ((Index >= 12 && Index <= 20 && Index % 2 == 0) || Index == 24 || Index == 27 || Index == 28)
         {
             Target = Swap.Get();
         }
@@ -160,6 +222,13 @@ void UOrbitPanel::RunProbe()
         *QuoteText(Headline.Get()), *QuoteText(Status.Get()), *QuoteText(Sector.Get()), *QuoteText(ScanLabel.Get()),
         *QuoteText(ResetLabel.Get()), *QuoteText(ModuleLabel.Get()), *QuoteText(SwapLabel.Get()));
     Record += ReadActorFields(GetWorld());
+    if ((Index >= 11 && Index <= 16) || Index == 29)
+    {
+        const FString External = FString::FromInt(Index) + ReadScriptFields(ExternalProbe.Get()) + TEXT("\n");
+        FFileHelper::SaveStringToFile(External, *(ProbeDir / TEXT("external.csv")),
+                                      FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(),
+                                      FILEWRITE_Append);
+    }
     FScreenshotRequest::RequestScreenshot(Stem + TEXT(".png"), true, false);
     FFileHelper::SaveStringToFile(Record, *(Stem + TEXT(".csv")), FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
     ++ProbeStep;

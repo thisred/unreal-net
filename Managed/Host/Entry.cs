@@ -20,6 +20,15 @@ public static class Entry
                 WidgetHandle.Connect(mount, schema, functions, count);
                 _mount = mount;
                 _session = new PanelSession(mount, Environment.GetEnvironmentVariable("ORBIT_PROBE"));
+                if (WidgetHandle.World is { } world)
+                {
+                    delegate* unmanaged[Cdecl]<uint, ulong, uint, int, char*, int, float, int, int> callback = &DispatchScript;
+                    var install = (delegate* unmanaged[Cdecl]<uint, nint, int>)world.Function(ActorWorld.SetScriptSinkSlot);
+                    if (install(mount, (nint)callback) != 0)
+                    {
+                        throw new InvalidOperationException("UE rejected the script callback.");
+                    }
+                }
                 _session.Start();
             }
             else if (operation == 1)
@@ -56,6 +65,34 @@ public static class Entry
                 error[length] = '\0';
             }
             return -1;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int DispatchScript(uint mount, ulong owner, uint id, int operation, char* text,
+        int length, float deltaSeconds, int value)
+    {
+        try
+        {
+            if (mount != _mount || owner >> 32 != mount || _session?.Scripts is not { } scripts ||
+                length < 0 || length > 1024 || (length > 0 && text == null))
+            {
+                return -1;
+            }
+            return scripts.Dispatch(owner, id, operation, new ReadOnlySpan<char>(text, length), deltaSeconds, value);
+        }
+        catch (Exception ex)
+        {
+            // An exception must never cross the unmanaged callback boundary.
+            try
+            {
+                _session?.Scripts?.ReportFailure(owner, id, operation, ex);
+            }
+            catch
+            {
+                return -3;
+            }
+            return -2;
         }
     }
 }

@@ -11,7 +11,9 @@ internal sealed class PanelSession(uint mount, string? evidence) : IDisposable
     private GameModule? _module;
     private bool _switchRequested;
     private readonly List<WeakReference> _retired = [];
+    private WeakReference? _rejected;
     private int _verified;
+    internal ActorScripts? Scripts { get; private set; }
 
     internal void Start()
     {
@@ -57,6 +59,11 @@ internal sealed class PanelSession(uint mount, string? evidence) : IDisposable
     // Event dispatch must have returned, including any JIT temporaries holding the previous screen.
     internal void VerifyUnloads()
     {
+        if (evidence != null && _rejected != null)
+        {
+            ReadbackProbe.VerifyRejection(evidence, _rejected);
+            _rejected = null;
+        }
         if (evidence != null && _retired.Count > _verified)
         {
             ReadbackProbe.VerifyUnloads(evidence, _retired);
@@ -73,6 +80,7 @@ internal sealed class PanelSession(uint mount, string? evidence) : IDisposable
     private void SwitchTo(int version)
     {
         var previous = _module;
+        var oldScripts = Scripts;
         var nextView = new OrbitPanel(mount);
         var nextState = new ScanState
         {
@@ -89,12 +97,24 @@ internal sealed class PanelSession(uint mount, string? evidence) : IDisposable
                 ReadbackProbe.VerifyText(nextView.Status);
             }
             candidate = GameModule.Create(version, nextView, nextState);
+            if (nextView.World is { } world)
+            {
+                var scripts = new ActorScripts(candidate, world, evidence);
+                scripts.Restore(oldScripts);
+                // Opening a screen can synchronously spawn actors that call back into this session.
+                Scripts = scripts;
+            }
             nextView.Swap.OnClicked += RequestSwitch;
             candidate.Screen.Open();
         }
         catch (Exception ex)
         {
+            Scripts = oldScripts;
             nextView.Swap.OnClicked -= RequestSwitch;
+            if (evidence != null && candidate != null)
+            {
+                _rejected = new WeakReference(candidate, trackResurrection: true);
+            }
             candidate?.Retire();
             if (previous == null)
             {
@@ -111,6 +131,7 @@ internal sealed class PanelSession(uint mount, string? evidence) : IDisposable
         _state = nextState;
         if (previous != null)
         {
+            Scripts?.RecordReloads();
             oldView!.Swap.OnClicked -= RequestSwitch;
             if (evidence != null)
             {
@@ -127,6 +148,8 @@ internal sealed class PanelSession(uint mount, string? evidence) : IDisposable
             _view.Swap.OnClicked -= RequestSwitch;
         }
         _view = null;
+        Scripts?.EndRemaining();
+        Scripts = null;
         _module?.Retire();
         _module = null;
     }

@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <ProjectReference Include="../Bindings/Orbit.Bindings.csproj" />
+    <InternalsVisibleTo Include="Orbit.Host" />
   </ItemGroup>
 </Project>

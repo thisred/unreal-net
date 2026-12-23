@@ -7,7 +7,7 @@ internal static class ActorEmitter
     internal static readonly string[] Adapters =
     [
         "SpawnTargetPoint", "ActorIsValid", "DestroyActor",
-        "LoadActorClass", "SpawnActor", "FindSceneComponent", "ComponentIsValid", "GetActorClassPath"
+        "LoadActorClass", "SpawnActor", "FindSceneComponent", "ComponentIsValid", "GetActorClassPath", "SetScriptSink"
     ];
 
     private sealed record Conversion(string Parameters, string Native, string Declaration, string Body);

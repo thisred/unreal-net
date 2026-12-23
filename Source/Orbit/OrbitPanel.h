@@ -67,6 +67,7 @@ class UOrbitPanel final : public UUserWidget
     uint32 MountId = 0;
     float Elapsed = 0.f;
     FString ProbeDir;
+    TWeakObjectPtr<AActor> ExternalProbe;
     int32 ProbeStep = 0;
     int32 WaitFrames = 12;
     int32 LastResult = 0;

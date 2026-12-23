@@ -8,6 +8,21 @@ class UWorld;
 
 namespace OrbitNative
 {
+using FOrbitScriptSink = int32(CDECL*)(uint32 Mount, uint64 ActorKey, uint32 ScriptId, int32 Operation,
+                                       const TCHAR* Text, int32 Length, float Delta, int32 Value);
+
+enum class EScriptOperation : int32
+{
+    Begin = 0,
+    Tick = 1,
+    End = 2,
+    Event = 3
+};
+
+int32 CDECL SetScriptSink(uint32 Mount, FOrbitScriptSink Sink);
+int32 DispatchScript(uint64 ActorKey, uint32 ScriptId, EScriptOperation Operation, const FString* Text, float Delta,
+                     int32 Value);
+
 struct FOrbitVector
 {
     double X;
@@ -22,6 +37,7 @@ FOrbitVector FromVector(const FVector& Value);
 AActor* ResolveActor(uint64 Key);
 USceneComponent* ResolveSceneComponent(uint64 Key);
 uint64 FindActorKey(AActor* Actor);
+uint64 RegisterScriptActor(AActor* Actor, uint32 AttemptedMount);
 int32 CDECL SpawnTargetPoint(uint32 Mount, const FOrbitVector* Position, uint64* Out);
 int32 CDECL ActorIsValid(uint64 Key, uint8* Out);
 int32 CDECL DestroyActor(uint64 Key);

@@ -4,7 +4,7 @@ namespace Orbit.Bindings;
 
 public sealed class OrbitPanel
 {
-    public const ulong Schema = 0x486F6F63A71EAEC6UL;
+    public const ulong Schema = 0x265A3B07ECD7A517UL;
     internal const int FunctionCount = 13;
     public ActorWorld? World { get; }
     public UButton Scan { get; }
@@ -155,7 +155,7 @@ public sealed class UProgressBar : UWidget
 
 public sealed partial class ActorWorld
 {
-    internal const int FunctionCount = 25;
+    internal const int FunctionCount = 26;
     internal const int SpawnTargetPointSlot = 0;
     internal const int ActorIsValidSlot = 1;
     internal const int DestroyActorSlot = 2;
@@ -164,53 +164,54 @@ public sealed partial class ActorWorld
     internal const int FindSceneComponentSlot = 5;
     internal const int ComponentIsValidSlot = 6;
     internal const int GetActorClassPathSlot = 7;
+    internal const int SetScriptSinkSlot = 8;
 }
 
 public sealed partial class AActor
 {
     public FVector GetActorLocation()
     {
-        return ReadVector(8);
+        return ReadVector(9);
     }
     public bool SetActorLocation(FVector position, bool teleport = false)
     {
-        return Move(9, position, teleport);
+        return Move(10, position, teleport);
     }
     public FVector GetActorScale3D()
     {
-        return ReadVector(10);
+        return ReadVector(11);
     }
     public void SetActorScale3D(FVector value)
     {
-        WriteVector(11, value);
+        WriteVector(12, value);
     }
     public FVector GetActorForwardVector()
     {
-        return ReadVector(12);
+        return ReadVector(13);
     }
     public void SetActorEnableCollision(bool value)
     {
-        WriteBool(13, value);
+        WriteBool(14, value);
     }
     public bool GetActorEnableCollision()
     {
-        return ReadBool(14);
+        return ReadBool(15);
     }
     public void SetActorHiddenInGame(bool value)
     {
-        WriteBool(15, value);
+        WriteBool(16, value);
     }
     public AActor? GetOwner()
     {
-        return ReadActor(16);
+        return ReadActor(17);
     }
     public void SetOwner(AActor? owner)
     {
-        WriteActor(17, owner);
+        WriteActor(18, owner);
     }
     public float GetDistanceTo(AActor other)
     {
-        return ReadFloat(18, other);
+        return ReadFloat(19, other);
     }
 }
 
@@ -218,26 +219,26 @@ public sealed partial class USceneComponent
 {
     public FVector GetComponentLocation()
     {
-        return ReadVector(19);
+        return ReadVector(20);
     }
     public void SetRelativeLocation(FVector position, bool teleport = false)
     {
-        Move(20, position, teleport);
+        Move(21, position, teleport);
     }
     public FVector GetComponentScale()
     {
-        return ReadVector(21);
+        return ReadVector(22);
     }
     public void SetRelativeScale3D(FVector value)
     {
-        WriteVector(22, value);
+        WriteVector(23, value);
     }
     public void SetVisibility(bool visible, bool propagateToChildren = false)
     {
-        WriteVisibility(23, visible, propagateToChildren);
+        WriteVisibility(24, visible, propagateToChildren);
     }
     public bool IsVisible()
     {
-        return ReadBool(24);
+        return ReadBool(25);
     }
 }

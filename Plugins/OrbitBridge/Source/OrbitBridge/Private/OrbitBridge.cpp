@@ -21,6 +21,7 @@ static_assert(sizeof(TCHAR) == 2 && sizeof(FOrbitFunction) == 8);
 static FOrbitEntry Entry = nullptr;
 static uint32 Generation = 0;
 static uint32 Active = 0;
+static bool Unmounting = false;
 static TArray<TWeakObjectPtr<UWidget>> Controls;
 static TMap<uint64, TStrongObjectPtr<UOrbitClick>> Routes;
 static FString Failure;
@@ -170,12 +171,13 @@ uint32 FOrbitBridge::Mount(UWidgetTree* Tree, FString& Error)
 void FOrbitBridge::Unmount(uint32 Id)
 {
     using namespace OrbitNative;
-    if (!IsInGameThread() || !Id || Id != Active)
+    if (!IsInGameThread() || !Id || Id != Active || Unmounting)
         return;
+    TGuardValue<bool> Guard(Unmounting, true);
     WireButtons(false);
     Routes.Reset();
-    Dispatch(1, -1);
     UnmountActors();
+    Dispatch(1, -1);
     Controls.Reset();
     Active = 0;
 }

@@ -20,12 +20,26 @@ if (!$Replace) {
 
 $work = "$root/out/Assets-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
 New-Item -ItemType Directory -Path "$work/Content" -Force | Out-Null
+$plugin = "$root/Plugins/OrbitBridge"
+$staged = "$work/Plugins/OrbitBridge"
+$manifest = "$plugin/Binaries/Win64/UnrealEditor.modules"
+if (!(Test-Path -LiteralPath $manifest -PathType Leaf)) {
+    throw 'Build OrbitEditor Win64 Development before generating the sample Blueprints.'
+}
+$module = (Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).Modules.OrbitBridge
+if (!$module -or !(Test-Path -LiteralPath "$plugin/Binaries/Win64/$module" -PathType Leaf)) {
+    throw 'Rebuild OrbitEditor Win64 Development to produce the OrbitBridge editor module.'
+}
+New-Item -ItemType Directory -Path "$staged/Binaries/Win64" -Force | Out-Null
+Copy-Item -LiteralPath "$plugin/OrbitBridge.uplugin" -Destination $staged
+Copy-Item -LiteralPath $manifest, "$plugin/Binaries/Win64/$module" -Destination "$staged/Binaries/Win64"
 $project = "$work/AssetTool.uproject"
 @'
 {
     "FileVersion": 3,
     "EngineAssociation": "5.7",
     "Plugins": [
+        { "Name": "OrbitBridge", "Enabled": true },
         { "Name": "PythonScriptPlugin", "Enabled": true },
         { "Name": "EditorScriptingUtilities", "Enabled": true }
     ]
@@ -35,7 +49,7 @@ $project = "$work/AssetTool.uproject"
 # Reload the saved blueprints in a fresh editor process before installing either file.
 foreach ($step in 'Create', 'Reload') {
     $log = "$work/$step.log"
-    & $editor $project -run=pythonscript "-script=$PSScriptRoot/scan_blueprints.py" -unattended -NoSplash -nosound -NullRHI -NoP4 -NoShaderCompile -stdout -FullStdOutLogOutput *> $log
+    & $editor $project -run=pythonscript "-script=$PSScriptRoot/scan_blueprints.py" "-OrbitAssets=$step" -unattended -NoSplash -nosound -NullRHI -NoP4 -NoShaderCompile -stdout -FullStdOutLogOutput *> $log
     if ($LASTEXITCODE -or (Select-String -Path $log -SimpleMatch 'Verified /Game/Orbit/Blueprints/').Count -ne $names.Count) {
         throw "$step failed. See $log"
     }

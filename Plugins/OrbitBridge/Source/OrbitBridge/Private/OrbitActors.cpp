@@ -5,6 +5,7 @@
 #include "Engine/TargetPoint.h"
 #include "Engine/World.h"
 #include "Misc/PackageName.h"
+#include "OrbitScriptComponent.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -18,6 +19,7 @@ struct FTrackedActor
 {
     TWeakObjectPtr<AActor> Actor;
     TArray<uint64> Components;
+    bool bOwned;
 };
 
 struct FTrackedComponent
@@ -29,6 +31,9 @@ struct FTrackedComponent
 // All world object types share one sequence. The lower half of the slot range belongs to widgets.
 constexpr uint32 WorldBit = 0x80000000u;
 uint32 ActorMount = 0;
+uint32 ScriptMount = 0;
+FOrbitScriptSink ScriptSink = nullptr;
+bool SpawningManagedActor = false;
 uint32 LastWorldSlot = WorldBit;
 TWeakObjectPtr<UWorld> ActorWorld;
 TMap<uint64, FTrackedActor> Actors;
@@ -63,6 +68,26 @@ bool InCurrentWorld(UWorld* World, AActor* Actor)
 }
 } // namespace
 
+int32 CDECL SetScriptSink(uint32 Mount, FOrbitScriptSink Sink)
+{
+    if (!IsInGameThread() || !Mount || Mount != ActorMount || !Sink || ScriptSink)
+        return -1;
+    ScriptMount = Mount;
+    ScriptSink = Sink;
+    return 0;
+}
+
+int32 DispatchScript(uint64 ActorKey, uint32 ScriptId, EScriptOperation Operation, const FString* Text, float Delta,
+                     int32 Value)
+{
+    // EndPlay still belongs to the retiring mount after its world handles have been invalidated.
+    if (!IsInGameThread() || !ScriptSink || (ActorKey >> 32) != ScriptMount ||
+        (Operation != EScriptOperation::End && !ResolveActor(ActorKey)))
+        return -1;
+    return ScriptSink(ScriptMount, ActorKey, ScriptId, static_cast<int32>(Operation), Text ? **Text : nullptr,
+                      Text ? Text->Len() : 0, Delta, Value);
+}
+
 bool MountActors(UWorld* World, uint32 Mount)
 {
     if (!IsInGameThread() || ActorMount || !Mount || !IsValid(World) || World->bIsTearingDown || !World->IsGameWorld())
@@ -92,12 +117,28 @@ void UnmountActors()
     ActorMount = 0;
     ActorWorld.Reset();
     DestroyedHandler.Reset();
+    // Borrowed actors belong to UE. Clear their bindings before destroying anything that can re-enter gameplay.
+    for (const auto& Pair : Retired)
+    {
+        if (Pair.Value.bOwned)
+            continue;
+        if (AActor* Actor = Pair.Value.Actor.Get())
+        {
+            for (UOrbitScriptComponent* Script : TInlineComponentArray<UOrbitScriptComponent*>(Actor))
+            {
+                if (IsValid(Script))
+                    Script->DetachActor(Pair.Key);
+            }
+        }
+    }
     for (const auto& Pair : Retired)
     {
         AActor* Actor = Pair.Value.Actor.Get();
-        if (InCurrentWorld(World, Actor))
+        if (Pair.Value.bOwned && InCurrentWorld(World, Actor))
             Actor->Destroy();
     }
+    ScriptSink = nullptr;
+    ScriptMount = 0;
 }
 
 FVector ToVector(const FOrbitVector& Value)
@@ -124,6 +165,26 @@ uint64 FindActorKey(AActor* Actor)
     if (!IsInGameThread() || !InCurrentWorld(ActorWorld.Get(), Actor))
         return 0;
     return ActorKeys.FindRef(FObjectKey(Actor));
+}
+
+uint64 RegisterScriptActor(AActor* Actor, uint32 AttemptedMount)
+{
+    if (!IsInGameThread() || !ScriptSink || !ActorMount || ActorMount == AttemptedMount ||
+        !InCurrentWorld(ActorWorld.Get(), Actor))
+        return 0;
+    const FObjectKey ObjectKey(Actor);
+    if (const uint64* Existing = ActorKeys.Find(ObjectKey))
+        return *Existing;
+    if (SpawningManagedActor)
+        return 0;
+
+    const uint64 Key = IssueWorldKey();
+    if (Key)
+    {
+        Actors.Add(Key, FTrackedActor{Actor, {}, false});
+        ActorKeys.Add(ObjectKey, Key);
+    }
+    return Key;
 }
 
 int32 CDECL LoadActorClass(uint32 Mount, const TCHAR* Path, int32 Length, uint64* Out)
@@ -193,7 +254,11 @@ static int32 SpawnTrackedActor(uint32 Mount, UClass* Class, const FOrbitVector* 
     Params.ObjectFlags |= RF_Transient;
     if (TargetPoint)
         Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-    AActor* Actor = World->SpawnActor<AActor>(Class, ToVector(*Position), FRotator::ZeroRotator, Params);
+    AActor* Actor;
+    {
+        TGuardValue<bool> Guard(SpawningManagedActor, true);
+        Actor = World->SpawnActor<AActor>(Class, ToVector(*Position), FRotator::ZeroRotator, Params);
+    }
     if (!InCurrentWorld(World, Actor))
         return -2;
     if (Mount != ActorMount || (TargetPoint && !Actor->GetRootComponent()))
@@ -204,8 +269,18 @@ static int32 SpawnTrackedActor(uint32 Mount, UClass* Class, const FOrbitVector* 
     if (TargetPoint)
         Actor->GetRootComponent()->SetMobility(EComponentMobility::Movable);
     Actor->Tags.AddUnique(TEXT("Orbit.Managed"));
-    Actors.Add(Key, FTrackedActor{Actor, {}});
+    Actors.Add(Key, FTrackedActor{Actor, {}, true});
     ActorKeys.Add(FObjectKey(Actor), Key);
+    // In a running world, UE may finish component BeginPlay before SpawnActor returns the actor to register.
+    for (UOrbitScriptComponent* Script : TInlineComponentArray<UOrbitScriptComponent*>(Actor))
+    {
+        if (!IsValid(Script) || !Script->BindRegisteredActor() || ResolveActor(Key) != Actor)
+        {
+            if (InCurrentWorld(World, Actor))
+                Actor->Destroy();
+            return -5;
+        }
+    }
     *Out = Key;
     return 0;
 }
@@ -241,6 +316,8 @@ int32 CDECL DestroyActor(uint64 Key)
     AActor* Actor = ResolveActor(Key);
     if (!Actor)
         return -1;
+    if (!Actors.FindChecked(Key).bOwned)
+        return -3;
     return Actor->Destroy() ? 0 : -2;
 }
 

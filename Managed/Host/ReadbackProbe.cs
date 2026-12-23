@@ -33,6 +33,20 @@ internal static class ReadbackProbe
         }
     }
 
+    internal static void VerifyRejection(string evidence, WeakReference candidate)
+    {
+        for (int i = 0; i < 8 && candidate.IsAlive; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+        if (candidate.IsAlive)
+        {
+            throw new InvalidOperationException("Rejected script module is still reachable.");
+        }
+        File.WriteAllText(Path.Combine(evidence, "rejected.txt"), "collected");
+    }
+
     internal static void VerifyText(UTextBlock label)
     {
         foreach (string value in new[] { "", "信号接收 📡", new string('A', 256), new string('星', 320) })

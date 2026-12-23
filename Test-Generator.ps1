@@ -40,7 +40,7 @@ try {
         @{ Owner = 'AActor'; Add = 'GetActorRightVector'; Unsupported = 'GetTransform'; Move = 'K2_SetActorLocation' },
         @{ Owner = 'USceneComponent'; Add = 'GetForwardVector'; Unsupported = 'GetRelativeTransform'; Move = 'K2_SetRelativeLocation' }
     )
-    $ueOnly = 'AActor_|USceneComponent_|SpawnTargetPoint|ActorIsValid|DestroyActor|LoadActorClass|SpawnActor|FindSceneComponent|ComponentIsValid|GetActorClassPath'
+    $ueOnly = 'AActor_|USceneComponent_|SpawnTargetPoint|ActorIsValid|DestroyActor|LoadActorClass|SpawnActor|FindSceneComponent|ComponentIsValid|GetActorClassPath|SetScriptSink'
     foreach ($case in $cases) {
         $owner = $case.Owner
         $getter = $case.Add
