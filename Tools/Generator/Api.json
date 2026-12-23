@@ -1,5 +1,5 @@
 {
-  "$auto": ["AActor", "UActorComponent", "USceneComponent", "UPrimitiveComponent"],
+  "$auto": ["AActor", "UActorComponent", "USceneComponent", "UPrimitiveComponent", "UMaterialInstanceDynamic"],
   "UWidget": ["GetIsEnabled", "SetIsEnabled", "GetRenderOpacity", "SetRenderOpacity"],
   "UButton": ["SetBackgroundColor", "SetColorAndOpacity"],
   "UTextBlock": ["GetText", "SetText", "SetColorAndOpacity", "SetAutoWrapText"],

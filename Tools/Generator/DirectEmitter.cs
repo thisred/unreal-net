@@ -1,6 +1,6 @@
 namespace Orbit.Generator;
 
-internal sealed class DirectEmitter
+internal sealed class DirectEmitter(EnumCatalog enums)
 {
     private static readonly HashSet<string> Keywords = new((
         "abstract as base bool break byte case catch char checked class const continue decimal default delegate do " +
@@ -20,9 +20,9 @@ internal sealed class DirectEmitter
     private readonly List<string> _native = [];
     private readonly List<string> _outputs = [];
 
-    internal static ActorEmitter.Conversion? TryConvert(Method method, int slot)
+    internal static ActorEmitter.Conversion? TryConvert(Method method, int slot, EnumCatalog enums)
     {
-        var emitter = new DirectEmitter();
+        var emitter = new DirectEmitter(enums);
         emitter._values.Add(method.Owner == "AActor" ? "Id.Key" : "_key");
         var used = new HashSet<string>();
         for (int i = 0; i < method.Args.Length; i++)
@@ -60,26 +60,34 @@ internal sealed class DirectEmitter
             string.Join("\n        ", emitter._before.Concat(emitter._after)));
     }
 
-    internal static string Explain(Method method)
+    internal static string Explain(Method method, EnumCatalog enums)
     {
-        var unsupported = method.Args.Append(method.Result).Where(t => ManagedType(t) == null).Distinct().ToArray();
+        var unsupported = method.Args.Append(method.Result).Where(t => ManagedType(t, enums) == null).Distinct().ToArray();
         return unsupported.Length == 0 ? "参数方向或组合尚未适配" : "缺少类型转换 · " + string.Join("、", unsupported);
     }
 
-    private static string? ManagedType(string type)
+    private static bool IsObjectPointer(string type)
+    {
+        return type is "ULevel*" or "UMaterialInterface*" or "UMaterialInstanceDynamic*" or "UPhysicalMaterial*";
+    }
+
+    private static string? ManagedType(string type, EnumCatalog catalog)
     {
         return type switch
         {
             "void" => "void",
-            "int32" => "int",
+            "int32" or "out int32&" => "int",
             "bool" or "float" or "double" => type,
-            "FName" or "const FName" => "string",
+            "FName" or "const FName" or "FName const&" => "string",
+            "FVector2D" or "FVector4" or "FLinearColor" => type,
             "FVector" or "FVector const&" or "out FVector&" => "FVector",
             "FRotator" or "out FRotator&" => "FRotator",
+            "FTransform" => "FTransform",
             "AActor*" or "const AActor*" => "AActor",
             "USceneComponent*" => "USceneComponent",
             "UPrimitiveComponent*" or "const UPrimitiveComponent*" => "UPrimitiveComponent",
-            _ => null
+            _ when IsObjectPointer(type) => type[..^1],
+            _ => catalog.ManagedType(type)
         };
     }
 
@@ -92,7 +100,7 @@ internal sealed class DirectEmitter
 
     private bool AddArgument(string type, int i, string name)
     {
-        string? managed = ManagedType(type);
+        string? managed = ManagedType(type, enums);
         if (managed == null || managed == "void")
         {
             return false;
@@ -104,7 +112,8 @@ internal sealed class DirectEmitter
         {
             name = "@" + name;
         }
-        _declarations.Add($"{direction}{managed} {name}");
+        string nullable = IsObjectPointer(type) ? "?" : "";
+        _declarations.Add($"{direction}{managed}{nullable} {name}");
         switch (type)
         {
             case "bool":
@@ -123,6 +132,7 @@ internal sealed class DirectEmitter
                 break;
             case "FName":
             case "const FName":
+            case "FName const&":
                 _before.Add($"ArgumentNullException.ThrowIfNull({name});");
                 _before.Add($"if ({name}.Length > 1023 || {name}.Contains('\\0')) throw new ArgumentException(\"Invalid UE name.\", nameof({name}));");
                 _pins.Add($"fixed (char* {local} = {name})");
@@ -130,6 +140,15 @@ internal sealed class DirectEmitter
                 Wire("int32 " + arg + "Length", "int", name + ".Length");
                 _native.Add($"if ({arg}Length < 0 || {arg}Length >= NAME_SIZE || ({arg}Length && !{arg})) return -2;");
                 _arguments.Add($"{arg}Length ? FName({arg}Length, {arg}) : NAME_None");
+                break;
+            case "FLinearColor":
+            case "FVector2D":
+            case "FVector4":
+                _before.Add($"{name}.Validate();");
+                string scalar = type == "FLinearColor" ? "float" : "double";
+                Wire($"const {scalar}* {arg}", managed + "*", "&" + name);
+                string components = string.Join(", ", Enumerable.Range(0, type == "FVector2D" ? 2 : 4).Select(j => $"{arg}[{j}]"));
+                _arguments.Add($"{type}({components})");
                 break;
             case "FVector":
             case "FVector const&":
@@ -148,6 +167,14 @@ internal sealed class DirectEmitter
                 _outputs.Add(managed == "FVector" ? $"*{arg} = FromVector(Value{i});" :
                     $"{arg}[0] = Value{i}.Pitch; {arg}[1] = Value{i}.Yaw; {arg}[2] = Value{i}.Roll;");
                 break;
+            case "out int32&":
+                _before.Add($"int {local};");
+                _after.Add($"{name} = {local};");
+                Wire("int32* " + arg, "int*", "&" + local);
+                _native.Add($"int32 Value{i} = INDEX_NONE;");
+                _arguments.Add($"Value{i}");
+                _outputs.Add($"*{arg} = Value{i};");
+                break;
             case "AActor*":
             case "const AActor*":
             case "USceneComponent*":
@@ -160,6 +187,19 @@ internal sealed class DirectEmitter
                 _native.Add($"if (!Object{i}) return -1;");
                 _arguments.Add($"Object{i}");
                 break;
+            case var _ when IsObjectPointer(type):
+                Wire("uint64 " + arg, "ulong", $"{name}?.GetNativeKey(_world) ?? 0UL");
+                _native.Add($"auto* Object{i} = {arg} ? Cast<{managed}>(ResolveTrackedObject({arg})) : nullptr;");
+                _native.Add($"if ({arg} && !Object{i}) return -1;");
+                _arguments.Add($"Object{i}");
+                break;
+            case var _ when enums.ManagedType(type) != null:
+                Wire("int32 " + arg, "int", "(int)" + name);
+                _before.Add(enums.Validation(type, name));
+                _native.Add(enums.NativeValidation(type, arg));
+                string rawType = type.StartsWith("const ", StringComparison.Ordinal) ? type[6..] : type;
+                _arguments.Add($"static_cast<{rawType}>({arg})");
+                break;
             default:
                 return false;
         }
@@ -168,7 +208,7 @@ internal sealed class DirectEmitter
 
     private string? AddResult(string type, string call)
     {
-        string? managed = ManagedType(type);
+        string? managed = ManagedType(type, enums);
         switch (type)
         {
             case "void":
@@ -196,6 +236,19 @@ internal sealed class DirectEmitter
                 Wire("double* Out", "FRotator*", "&__result");
                 _native.Add($"const FRotator Value = {call};");
                 _native.Add("Out[0] = Value.Pitch; Out[1] = Value.Yaw; Out[2] = Value.Roll;");
+                _after.Add("return __result;");
+                break;
+            case "FTransform":
+                _before.Add("FTransform __result;");
+                Wire("double* Out", "FTransform*", "&__result");
+                _native.Add(MotionEmitter.ReadTransform(call));
+                _after.Add("return __result;");
+                break;
+            case "FLinearColor":
+                _before.Add("FLinearColor __result;");
+                Wire("float* Out", "FLinearColor*", "&__result");
+                _native.Add($"const FLinearColor Value = {call};");
+                _native.Add("Out[0] = Value.R; Out[1] = Value.G; Out[2] = Value.B; Out[3] = Value.A;");
                 _after.Add("return __result;");
                 break;
             case "FName":
@@ -227,6 +280,19 @@ internal sealed class DirectEmitter
                     _after.Add("return __key == 0 ? null : _world.GetComponentProxy(__key);");
                 }
                 return managed + "?";
+            case var _ when IsObjectPointer(type):
+                _before.Add("ulong __key;");
+                Wire("uint64* Out", "ulong*", "&__key");
+                _native.Add($"const int32 Result = TrackObject({call}, Out);");
+                _native.Add("if (Result != 0) return Result;");
+                _after.Add($"return _world.GetObjectProxy<{managed}>(__key);");
+                return managed + "?";
+            case var _ when enums.ManagedType(type) != null:
+                _before.Add("int __result;");
+                Wire("int32* Out", "int*", "&__result");
+                _native.Add($"*Out = static_cast<int32>({call});");
+                _after.Add($"return ({managed})__result;");
+                break;
             default:
                 return null;
         }

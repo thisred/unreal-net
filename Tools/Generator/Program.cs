@@ -19,7 +19,7 @@ internal sealed record Method(string Owner, string Name, string Result, string[]
 }
 internal sealed record Signal(string Owner, string Name);
 internal sealed record Widget(string Name, string Type);
-internal sealed record Surface(Method[] Methods, Signal[] Events, Widget[] Widgets);
+internal sealed record Surface(Method[] Methods, Signal[] Events, Widget[] Widgets, EnumDefinition[] Enums);
 
 internal static class Program
 {
@@ -59,11 +59,17 @@ internal static class Program
             }
         }
 
-        var plan = WorldPlanner.Create(all.Methods, selected.Where(WorldPlanner.IsWorld), auto ?? []);
+        var enums = new EnumCatalog(all.Enums ?? throw new InvalidDataException("Missing UE enum metadata. Run Export-Uht.ps1."));
+        var plan = WorldPlanner.Create(all.Methods, selected.Where(WorldPlanner.IsWorld), auto ?? [], enums);
         var world = plan.Bindings;
-        var model = all with { Methods = selected.Where(m => !WorldPlanner.IsWorld(m)).ToArray() };
+        var model = all with
+        {
+            Methods = selected.Where(m => !WorldPlanner.IsWorld(m)).ToArray(),
+            Enums = enums.UsedBy(world)
+        };
         int actors = world.Count(m => m.Method.Owner == "AActor");
-        int components = world.Length - actors;
+        int materials = world.Count(m => m.Method.Owner == "UMaterialInstanceDynamic");
+        int components = world.Length - actors - materials;
         if (actors == 0 || components == 0)
         {
             throw new InvalidDataException("The world requires AActor and USceneComponent methods.");
@@ -82,10 +88,11 @@ internal static class Program
             ui = model.Methods.Select(Signature),
             model.Events,
             model.Widgets,
+            model.Enums,
             world = world.Select(b => new { signature = Signature(b.Method), b.Code.Parameters }),
             ActorEmitter.Adapters
         });
-        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes("orbit-v6/" + specification));
+        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes("orbit-v7/" + specification));
         string schema = Convert.ToHexString(digest.AsSpan(0, 8));
         string native = NativeEmitter.Generate(model, world, schema);
         string managed = ManagedEmitter.Generate(model, world, schema);
@@ -94,7 +101,7 @@ internal static class Program
         Save(root, "iOS/Probe/OrbitTable.inc", NativeEmitter.GenerateProbeTable(model, schema));
         CoverageReport.Write(root, schema, plan.Coverage);
         Console.WriteLine($"Orbit {schema} | {model.Methods.Length} UMG calls | {actors} actor calls | " +
-            $"{components} component calls | {ActorEmitter.Adapters.Length} world adapters | " +
+            $"{components} component calls | {materials} material calls | {ActorEmitter.Adapters.Length} world adapters | " +
             $"{model.Events.Length} events | {model.Widgets.Length} widgets");
     }
 

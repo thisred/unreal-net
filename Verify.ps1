@@ -409,6 +409,28 @@ $automatic = @(Get-Content -LiteralPath "$evidence\automatic.txt")
 if (($automatic -join ',') -cne 'transform,viewpoint,hierarchy,primitive') {
     throw "Missing checks for automatically generated methods: $automatic"
 }
+$typed = @(Get-Content -LiteralPath "$evidence\types.txt")
+if ($typed.Count -ne 5 -or $typed[0] -notmatch '^level=.+' -or $typed[1] -notmatch '^slots=.+' -or
+    ($typed[2..4] -join ',') -cne 'actors=65,enums=validated,floats=validated') {
+    throw "Missing typed object, array or enum checks: $typed"
+}
+$materials = @(Import-Csv -LiteralPath "$evidence\materials.csv")
+$expiredMaterials = @(Get-Content -LiteralPath "$evidence\material-gc.txt")
+if (($expiredMaterials -join ',') -cne 'expired,expired') { throw 'Missing expired material checks.' }
+$swaps = @($cases | Where-Object { $_[0] -ceq 'Swap' })
+if ($materials.Count -ne $swaps.Count) { throw 'Missing material swaps.' }
+for ($i = 0; $i -lt $swaps.Count; $i++) {
+    $sample = $materials[$i]
+    $isV2 = $swaps[$i][1] -eq 2
+    if ([int]$sample.Version -ne $swaps[$i][1] -or [int]$sample.Percent -ne $swaps[$i][3] -or
+        $sample.Dynamic -cne [string]$isV2 -or !$sample.Name) {
+        throw "Unexpected material on swap $i."
+    }
+    if ($isV2 -and ($sample.R -cne '0.5' -or [double]$sample.G -ne $swaps[$i][3] / 100.0 -or
+        $sample.B -cne '1' -or $sample.A -cne '1')) {
+        throw "Unexpected dynamic material color on swap $i."
+    }
+}
 $actorChecks = @(Get-Content -LiteralPath "$evidence\actors.txt")
 $lifetime = 'bindings,expired,reused,reused,reused,reused,native-expired,reused,expired,reused'
 if (($actorChecks -join ',') -cne $lifetime) {
@@ -469,6 +491,9 @@ if ($PublishPatch) {
     ActorCleanup = 'empty'
     ActorIdentities = $actorIdentities
     ComponentChecks = $componentChecks
+    TypedChecks = $typed
+    MaterialSwaps = $materials
+    ExpiredMaterials = $expiredMaterials.Count
     ComponentIdentities = $componentIdentities
     ScriptIdentities = $scriptIdentities
     ScriptEvents = $scriptEvents

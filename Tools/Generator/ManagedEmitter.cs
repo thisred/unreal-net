@@ -59,6 +59,16 @@ internal static class ManagedEmitter
             }
             code.AppendLine("}");
         }
+        foreach (var definition in model.Enums)
+        {
+            code.AppendLine($"\npublic enum {definition.ManagedName}\n{{");
+            foreach (var item in definition.Values)
+            {
+                string name = char.IsAsciiLetterUpper(item.Name[0]) ? item.Name : "@" + item.Name;
+                code.AppendLine($"    {name} = {item.Value},");
+            }
+            code.AppendLine("}");
+        }
         ActorEmitter.EmitManaged(code, world);
         return code.ToString();
     }

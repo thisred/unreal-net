@@ -7,6 +7,7 @@ namespace Orbit.Host;
 internal sealed class WorldSession(string? probe, string? evidence) : IDisposable
 {
     private readonly ActorWorld? _world = WidgetHandle.World;
+    private readonly TypedBindingProbe? _typedProbe = probe == null ? null : new();
     private readonly List<WeakReference> _retired = [];
     private WeakReference? _rejected;
     private int _verified;
@@ -45,6 +46,7 @@ internal sealed class WorldSession(string? probe, string? evidence) : IDisposabl
                 {
                     ActorProbe.VerifyBindings(probe, _world, _state.Target!);
                     ComponentProbe.VerifyBindings(probe, _world, _state.Target!, _state.SignalMesh!);
+                    TypedBindingProbe.VerifyBindings(probe, _world, _state);
                 }
             }
         }
@@ -80,6 +82,7 @@ internal sealed class WorldSession(string? probe, string? evidence) : IDisposabl
         var panel = _panel ?? throw new InvalidOperationException("No active panel.");
         var previousTarget = _state.Target;
         var previousMesh = _state.SignalMesh;
+        var previousOriginal = _state.OriginalMaterial;
         bool expired = probe != null && previousTarget != null && !previousTarget.IsValid();
         var previousModule = _module;
         if (panel.Dispatch(slot, signal))
@@ -101,6 +104,10 @@ internal sealed class WorldSession(string? probe, string? evidence) : IDisposabl
                 bool changed = !ReferenceEquals(previousModule, _module);
                 ActorProbe.VerifyTransition(probe, _world, previousTarget!, _state.Target!, changed, expired);
                 ComponentProbe.VerifyTransition(probe, previousMesh!, _state.Target!, _state.SignalMesh!, changed, expired);
+                if (changed)
+                {
+                    _typedProbe!.VerifySwap(probe, _state, previousOriginal, _module.Game.Version);
+                }
             }
         }
     }
@@ -120,7 +127,8 @@ internal sealed class WorldSession(string? probe, string? evidence) : IDisposabl
             Percent = _state.Percent,
             Samples = _state.Samples,
             Target = _state.Target,
-            SignalMesh = _state.SignalMesh
+            SignalMesh = _state.SignalMesh,
+            OriginalMaterial = _state.OriginalMaterial
         };
         var candidate = GameModule.Create(version);
         PanelSession? nextPanel = null;

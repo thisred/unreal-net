@@ -5,6 +5,7 @@
 #include "Components/ProgressBar.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextBlock.h"
+#include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -252,6 +253,9 @@ void UOrbitPanel::RunProbe()
         }
         if (Index == 17 && (!ExternalProbe.IsValid() || !ExternalProbe->Destroy()))
             LastResult = -104;
+        // The V1 swaps have removed the mesh's reference to its transient V2 material.
+        if (Index == 17 || Index == 21)
+            GEngine->ForceGarbageCollection(true);
         if (Index == 23)
         {
             const auto Targets = FindManagedTargets(GetWorld());

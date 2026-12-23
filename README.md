@@ -279,19 +279,20 @@ public sealed class CounterScript : ActorScript<int>
 
 ### 查看哪些引擎方法可以直接调用
 
-运行 `./Generate.ps1` 后打开[可搜索的绑定报告](out/Bindings/index.html)，或读取 [coverage.json](out/Bindings/coverage.json)。搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 19 个入口用于对象登记、创建、脚本交互等固定操作。
+运行 `./Generate.ps1` 后打开[可搜索的绑定报告](out/Bindings/index.html)，或读取 [coverage.json](out/Bindings/coverage.json)。搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 22 个入口用于对象登记、创建、脚本交互等固定操作。
 
 | UE 5.7.4 声明类 | 扫描 | 必选 | 自动 | 跳过 |
 |---|---:|---:|---:|---:|
-| `AActor` | 124 | 29 | 52 | 43 |
-| `UActorComponent` | 23 | 0 | 18 | 5 |
-| `USceneComponent` | 55 | 13 | 32 | 10 |
-| `UPrimitiveComponent` | 157 | 0 | 113 | 44 |
-| 合计 | 359 | 42 | 215 | 102 |
+| `AActor` | 124 | 29 | 65 | 30 |
+| `UActorComponent` | 23 | 0 | 19 | 4 |
+| `USceneComponent` | 55 | 13 | 39 | 3 |
+| `UPrimitiveComponent` | 157 | 0 | 144 | 13 |
+| `UMaterialInstanceDynamic` | 26 | 0 | 8 | 18 |
+| 合计 | 385 | 42 | 275 | 68 |
 
-统计只覆盖上述四类被 UHT 导出的候选方法。跳过的 102 项中，78 项缺少类型转换，16 项未向蓝图公开调用，5 项已弃用，另有 3 项由注册表或手写代理处理。例如 `GetAllSocketNames` 需要 `TArray<FName>`，`GetMaterial` 需要材质对象代理。UMG 的 13 个控件、13 个方法和 5 种事件单独计数。
+统计只覆盖上述五类被 UHT 导出的候选方法。跳过的 68 项中，43 项缺少类型转换，17 项未向蓝图公开调用，5 项已弃用，另有 3 项由注册表或手写代理处理。例如 `GetComponentsByTag` 需要 `TSubclassOf<UActorComponent>` 和非场景组件代理，`GetTextureParameterValue` 需要纹理对象代理。UMG 的 13 个控件、13 个方法和 5 种事件单独计数。
 
-`UActorComponent` 的这 18 个方法目前通过 `USceneComponent` 及其子类调用。普通的非场景组件还没有独立代理。查询到网格时可以直接用 C# 类型匹配，从父节点或按名字查到的同一组件会复用仍存活的代理。
+`UActorComponent` 的这 19 个方法目前通过 `USceneComponent` 及其子类调用。普通的非场景组件还没有独立代理。查询到网格时可以直接用 C# 类型匹配，从父节点或按名字查到的同一组件会复用仍存活的代理。
 
 ```csharp
 if (target.FindSceneComponent("SignalMesh") is UPrimitiveComponent mesh)
@@ -305,7 +306,33 @@ if (target.FindSceneComponent("SignalMesh") is UPrimitiveComponent mesh)
 
 [FTransform](Managed/Bindings/FTransform.cs) 按位置、XYZW 四元数、缩放传递 10 个 double。无旋转用 `FQuat.Identity`，默认的全零四元数会被拒绝。带命中参数的移动方法固定关闭 Sweep，省略 `FHitResult`。调用 `GetActorBounds` 等方法时可直接使用 `out`。
 
-[扫描业务](Managed/Game/ScanScreen.cs) 在两个版本中都调用自动生成的 `SetRelativeTransform`。[实包检查](Managed/Host/AutomaticBindingProbe.cs) 抽测 22 个自动方法，覆盖大坐标、视点、包围盒、网格层级、材质数量和碰撞配置。完整的 257 个方法通过编译、链接和双端槽位检查。生成器重排 UHT 输入后，双端代码、UIKit 表和报告须保持逐字节一致。
+[扫描业务](Managed/Game/ScanScreen.cs) 在两个版本中都调用自动生成的 `SetRelativeTransform`。[实包检查](Managed/Host/AutomaticBindingProbe.cs) 抽测 22 个自动方法，覆盖大坐标、视点、包围盒、网格层级、材质数量和碰撞配置。完整的 317 个方法通过编译、链接和双端槽位检查。生成器重排 UHT 输入后，双端代码、UIKit 表和报告须保持逐字节一致。
+
+### 从 C# 读写网格材质
+
+[ScanScreen.ApplyMaterial](Managed/Game/ScanScreen.cs) 在 V2 上第一次刷新时为网格创建动态材质。后续扫描会修改同一实例的 `Color` 参数，绿色通道随进度变化。切回 V1 后，网格恢复在 [ScanState](Managed/Contracts/IScanScreen.cs) 中记录的原材质。以下片段可在已加载的示例场景中运行。
+
+```csharp
+if (target.FindSceneComponent("SignalMesh") is UPrimitiveComponent mesh)
+{
+    string[] slots = mesh.GetMaterialSlotNames();
+    ECollisionEnabled collision = mesh.GetCollisionEnabled();
+    var parent = world.LoadMaterial("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial");
+    var active = mesh.CreateDynamicMaterialInstance(0, parent, "");
+    if (active != null)
+    {
+        active.SetVectorParameterValue("Color", new FLinearColor(0.5f, 0.24f, 1f));
+        FLinearColor value = active.GetVectorParameterValue("Color");
+    }
+}
+```
+
+- [UObject 代理](Managed/Bindings/UObject.cs) 覆盖关卡、材质接口、动态材质和物理材质。`GetMaterial` 可以返回 `UMaterialInstanceDynamic`，空对象读为 `null`。同一世界中同一原生对象复用仍存活的代理。托管引用不会阻止 UE 回收对象，跨世界或失效句柄不能继续传给 UE。
+- `LoadMaterial` 在游戏线程同步加载已烘焙的 `/Game/` 或 `/Engine/` 资产。示例打包时额外烘焙 `/Engine/BasicShapes`。业务调用需确保资源已随包发布，并由 UE 保留需要长期存活的对象。
+- [数组](Managed/Bindings/WorldArrays.cs) 支持 Actor、场景组件、图元组件的对象数组和名称数组返回。独立的 `out` 数组直接映射为返回值。每次返回快照，栈缓冲不足时至多重取一次，最多 65,536 个句柄或含长度前缀的 UTF-16 单元。自定义图元数据支持有限的 `float[]`，超出 UE 容量时整次拒绝。
+- [枚举表](Tools/Generator/EnumCatalog.cs) 由 UHT 读取，当前为实际绑定方法生成 15 个枚举。公开成员的名称和值参与接口指纹。C# 和 C++ 按允许的实际数值校验输入，包括非连续值。隐藏值只保留返回的原数值。位标志和 UHT 无法确定数值的枚举暂不导出。
+
+[实包探针](Managed/Host/TypedBindingProbe.cs) 用 65 个 Actor 验证数组扩容和引用顺序，用碰撞通道及 Tick 组验证枚举。执行 `./Verify.ps1` 后打开本轮的 `report.html`，可以点击 6 次换版的材质读数回看对应截图。窗口中的 UMG 覆盖场景，色块来自材质参数读回，未包含光照和后处理。
 
 ## 热更边界
 

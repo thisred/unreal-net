@@ -32,6 +32,11 @@ summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#fact
 #scripts:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:12px 0;font-variant-numeric:tabular-nums}
 #scripts div{background:#122a41;border-radius:8px;padding:9px 16px}
 #scripts b{font-size:18px;color:#aaf1ec}#scripts div:last-child b{color:#d4bfff}
+#materials{display:grid;grid-template-columns:repeat(auto-fit,minmax(146px,1fr));gap:10px;margin:8px 0 12px}
+#materials button{padding:11px;text-align:left;min-height:104px;font-variant-numeric:tabular-nums}
+#materials i{display:block;height:14px;border-radius:4px;margin:6px 0 8px;border:1px solid #ffffff45}
+#materials small{color:inherit;font-size:12px;overflow-wrap:anywhere}
+#materials button.on{outline:2px solid #67efdc;outline-offset:2px}
 </style>
 <header><span>ORBIT &nbsp; / &nbsp; WIN64 SHIPPING</span><span>UE 5.7 &nbsp; · &nbsp; CORECLR 11</span></header>
 <h1 id="heading">在同一块 UMG 面板上切换 C# 业务代码</h1>
@@ -62,6 +67,12 @@ summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#fact
 <div id="actor" hidden></div>
 </div>
 <p id="facts"></p>
+<section id="materialPanel" class="card" hidden>
+<b>SignalMesh 的材质换版</b>
+<p>点击任一记录回看换版时的游戏画面。V2 色块由 UE 读回的线性 RGB 转为 sRGB，仅表示参数值。V1 展示恢复的原材质名。</p>
+<div id="materials"></div><small id="gc"></small>
+<a href="materials.csv">材质读数</a>　<a href="types.txt">代理与数组检查</a>　<a href="material-gc.txt">旧材质失效记录</a>
+</section>
 <details class="card" id="life" hidden><summary>脚本生命周期与换版记录</summary>
 <p>同一行中的编号来自 UE 脚本组件。Reload 在处理下一次 Charge 前发生。Detached 表示解除绑定，场景中的 UE 对象继续存活。</p>
 <div class="tab"><table><thead><tr><th>来源</th><th>脚本组件</th><th>事件</th><th>版本</th><th>Tick</th><th>累计秒数</th><th>能量</th></tr></thead><tbody id="records"></tbody></table></div>
@@ -135,7 +146,25 @@ for(const f of frames){
  el("rows").append(tr)
 }
 const range=el("step");range.max=frames.length-1;
+const materialSteps=[];
+if(Array.isArray(report.MaterialSwaps)){
+ el("materialPanel").hidden=false;
+ const srgb=v=>Math.round(255*(v<=0.0031308?12.92*v:1.055*Math.pow(v,1/2.4)-0.055));
+ frames.forEach((frame,index)=>{
+  if(frame.Action!=="Swap")return;
+  const m=report.MaterialSwaps[materialSteps.length], dynamic=+m.Version===2;
+  const button=document.createElement("button"), swatch=document.createElement("i"), label=document.createElement("small");
+  button.textContent="V"+m.Version+"　"+m.Percent+"%";
+  if(dynamic)swatch.style.background="rgb("+[m.R,m.G,m.B].map(srgb).join(",")+")";
+  else swatch.style.background="repeating-linear-gradient(135deg,#244056 0 6px,#34546a 6px 12px)";
+  label.textContent=dynamic?"RGB "+[m.R,m.G,m.B].join(" · "):m.Name;
+  button.title=m.Name;button.onclick=()=>show(index);
+  button.append(swatch);button.append(label);el("materials").append(button);materialSteps.push({button,index});
+ });
+ el("gc").textContent="UE 回收后，"+report.ExpiredMaterials+" 个旧材质代理已失效，使用旧引用读写均被拒绝。";
+}
 function show(i){
+ for(const item of materialSteps)item.button.classList.toggle("on",item.index===i);
  const f=frames[i];range.value=i;el("preview").src=String(i).padStart(2,"0")+".png";
  el("status").textContent=(i+1)+" / "+frames.length+"　"+names[f.Action]+"　"+f.Headline+"　"+f.PercentLabel+"　"+f.Status;
  if(hasActors){

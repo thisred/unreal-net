@@ -17,9 +17,11 @@ public static class OrbitExport
         bool? Deprecated = null, bool? Networked = null, bool? Exposed = null);
     private sealed record Event(string Owner, string Name);
     private sealed record Widget(string Name, string Type);
+    private sealed record EnumValue(string Name, int Value);
+    private sealed record EnumDefinition(string Type, EnumValue[] Values);
 
     private static readonly string[] WidgetClasses = ["UButton", "UProgressBar", "UTextBlock"];
-    private static readonly string[] WorldClasses = ["AActor", "UActorComponent", "USceneComponent", "UPrimitiveComponent"];
+    private static readonly string[] WorldClasses = ["AActor", "UActorComponent", "USceneComponent", "UPrimitiveComponent", "UMaterialInstanceDynamic"];
 
     [UhtExporter(Name = "OrbitSurface", ModuleName = "Orbit", Description = "Export Orbit's UMG, actor and component bindings")]
     public static void Export(IUhtExportFactory factory)
@@ -42,9 +44,10 @@ public static class OrbitExport
             }
         }
 
+        var enums = new HashSet<UhtEnum>();
         foreach (string owner in WorldClasses)
         {
-            methods.AddRange(ReadFunctions(FindClass(session, "Engine", owner), world: true));
+            methods.AddRange(ReadFunctions(FindClass(session, "Engine", owner), enums));
         }
         var widgets = ReadWidgets(FindClass(session, "Orbit", "UOrbitPanel")).ToArray();
         if (widgets.Length == 0)
@@ -56,7 +59,8 @@ public static class OrbitExport
         {
             methods = methods.OrderBy(m => m.Owner, StringComparer.Ordinal).ThenBy(m => m.Name, StringComparer.Ordinal),
             events = events.OrderBy(e => e.Owner, StringComparer.Ordinal).ThenBy(e => e.Name, StringComparer.Ordinal),
-            widgets
+            widgets,
+            enums = ReadEnums(enums)
         };
         var options = new JsonSerializerOptions
         {
@@ -78,12 +82,44 @@ public static class OrbitExport
             ?? throw new InvalidOperationException($"UHT did not find {module}.{name}.");
     }
 
-    private static IEnumerable<Method> ReadFunctions(UhtClass owner, bool world)
+    private static IEnumerable<EnumDefinition> ReadEnums(IEnumerable<UhtEnum> enums)
+    {
+        foreach (var type in enums.OrderBy(e => e.FullyQualifiedCppType, StringComparer.Ordinal))
+        {
+            // UHT uses -1 for expressions it cannot resolve. Flags need a separate mask contract.
+            if (type.EnumFlags.HasFlag(EEnumFlags.Flags) || type.MetaData.ContainsKey("Bitflags") ||
+                type.EnumValues.Any(v => v.Value is < 0 or > int.MaxValue))
+            {
+                continue;
+            }
+
+            var values = new List<EnumValue>();
+            var seen = new HashSet<int>();
+            for (int i = 0; i < type.EnumValues.Count; i++)
+            {
+                var entry = type.EnumValues[i];
+                string name = type.GetShortEnumName(entry.Name);
+                if (type.MetaData.ContainsKey("Hidden", i) || type.MetaData.ContainsKey("Deprecated", i) ||
+                    name.Equals("MAX", StringComparison.OrdinalIgnoreCase) || name.EndsWith("_MAX", StringComparison.OrdinalIgnoreCase) ||
+                    name.EndsWith("_DEPRECATED", StringComparison.OrdinalIgnoreCase) || !seen.Add((int)entry.Value))
+                {
+                    continue;
+                }
+                values.Add(new EnumValue(name, (int)entry.Value));
+            }
+            if (values.Count != 0)
+            {
+                yield return new EnumDefinition(type.FullyQualifiedCppType, values.ToArray());
+            }
+        }
+    }
+
+    private static IEnumerable<Method> ReadFunctions(UhtClass owner, HashSet<UhtEnum>? enums = null)
     {
         const EFunctionFlags required = EFunctionFlags.Public | EFunctionFlags.Native;
         const EFunctionFlags excluded = EFunctionFlags.Static | EFunctionFlags.EditorOnly | EFunctionFlags.Delegate;
-        var inline = world ? InlineDefinitions(owner) : null;
-        Func<UhtProperty, string> typeName = world ? FunctionType : TypeName;
+        var inline = enums != null ? InlineDefinitions(owner) : null;
+        Func<UhtProperty, string> typeName = enums != null ? FunctionType : TypeName;
         foreach (UhtFunction method in owner.Children.OfType<UhtFunction>())
         {
             if (method.DefineScope != UhtDefineScope.None || !method.FunctionFlags.HasFlag(required) ||
@@ -95,12 +131,25 @@ public static class OrbitExport
             var parameters = method.ParameterProperties.ToArray();
             string[] args = parameters.Cast<UhtProperty>().Select(typeName).ToArray();
             string result = method.ReturnProperty is { } value ? typeName(value) : "void";
-            if (!world)
+            if (enums == null)
             {
                 yield return new Method(owner.SourceName, method.SourceName, result, args);
                 continue;
             }
 
+            foreach (var property in parameters.Append(method.ReturnProperty))
+            {
+                UhtEnum? type = property switch
+                {
+                    UhtEnumProperty e => e.Enum,
+                    UhtByteProperty b => b.Enum,
+                    _ => null
+                };
+                if (type != null)
+                {
+                    enums.Add(type);
+                }
+            }
             var flags = method.FunctionFlags;
             bool exposed = owner.ClassFlags.HasFlag(EClassFlags.RequiredAPI) || flags.HasFlag(EFunctionFlags.RequiredAPI) ||
                 inline!.Contains(method) || args.Length == 0 && HasInlineGetter(owner, method);
@@ -165,7 +214,7 @@ public static class OrbitExport
     private static IEnumerable<Method> ReadMethods(UhtClass widget)
     {
         var emitted = new HashSet<string>(StringComparer.Ordinal);
-        foreach (Method method in ReadFunctions(widget, world: false))
+        foreach (Method method in ReadFunctions(widget))
         {
             emitted.Add(method.Name);
             yield return method;

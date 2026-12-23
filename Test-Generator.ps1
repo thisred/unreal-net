@@ -4,7 +4,36 @@ param()
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 
-function Assert-WorldCoverage($Root, $Model, $Spec, $Files) {
+function Assert-EnumBindings($Model, $Managed, $Native, $PostUpdate) {
+    $expected = @{
+        ETickingGroup = "TG_PrePhysics=0,TG_DuringPhysics=2,TG_PostPhysics=4,TG_PostUpdateWork=$PostUpdate"
+        'ECollisionEnabled::Type' = 'NoCollision=0,QueryOnly=1,PhysicsOnly=2,QueryAndPhysics=3,ProbeOnly=4,QueryAndProbe=5'
+        ECollisionChannel = 'ECC_WorldStatic=0,ECC_WorldDynamic=1,ECC_Pawn=2,ECC_Visibility=3,ECC_Camera=4,ECC_PhysicsBody=5,ECC_Vehicle=6,ECC_Destructible=7'
+        ECollisionResponse = 'ECR_Ignore=0,ECR_Overlap=1,ECR_Block=2'
+        ENetRole = 'ROLE_None=0,ROLE_SimulatedProxy=1,ROLE_AutonomousProxy=2,ROLE_Authority=3'
+        EPhysicsReplicationMode = 'Default=0,PredictiveInterpolation=1,Resimulation=2'
+    }
+    foreach ($type in $expected.Keys) {
+        $definition = @($Model.enums | Where-Object type -CEQ $type)
+        if ($definition.Count -ne 1) { throw "Missing or duplicate UHT enum $type." }
+        $values = $definition[0].values | Sort-Object value | ForEach-Object { "$($_.name)=$($_.value)" }
+        $name = $type -creplace '::Type$', ''
+        $body = [regex]::Match($Managed, "(?ms)^public enum $name\s*\{(.*?)^\}").Groups[1].Value
+        if (($values -join ',') -cne $expected[$type] -or ($body -replace '\s', '').TrimEnd(',') -cne $expected[$type]) {
+            throw "Unexpected enum values in UHT or C# for $type."
+        }
+    }
+    if (!$Managed.Contains("if ((int)newTickGroup is not (0 or 2 or 4 or $PostUpdate)) throw new ArgumentOutOfRangeException") -or
+        !$Native.Contains("if (Arg0 != 0 && Arg0 != 2 && Arg0 != 4 && Arg0 != $PostUpdate) return -2;") -or
+        !$Managed.Contains('if ((int)channel is not (0 or 1 or 2 or 3 or 4 or 5 or 6 or 7)) throw new ArgumentOutOfRangeException') -or
+        !$Native.Contains('if (Arg0 != 0 && Arg0 != 1 && Arg0 != 2 && Arg0 != 3 && Arg0 != 4 && Arg0 != 5 && Arg0 != 6 && Arg0 != 7) return -2;') -or
+        !$Native.Contains('*Out = static_cast<int32>(Target->GetCollisionObjectType());') -or
+        !$Managed.Contains('return (ECollisionChannel)__result;')) {
+        throw 'Both sides must reject hidden or undefined inputs and preserve native enum return values.'
+    }
+}
+
+function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
     $managed = Get-Content -Raw -LiteralPath "$Root/$($Files[0])"
     $native = Get-Content -Raw -LiteralPath "$Root/$($Files[1])"
     $probe = Get-Content -Raw -LiteralPath "$Root/$($Files[2])"
@@ -17,6 +46,7 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files) {
         !$native.Contains("0x$($report.schema)") -or !$probe.Contains("0x$($report.schema)")) {
         throw 'The coverage report and the three binding outputs disagree on the interface hash.'
     }
+    Assert-EnumBindings $Model $managed $native $PostUpdate
 
     $world = @($Model.methods | Where-Object { $_.owner -cin $Spec.'$auto' })
     $signatures = @($world | ForEach-Object { "$($_.owner) $($_.result) $($_.name)($($_.args -join ', '))" })
@@ -67,8 +97,33 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files) {
     if ($next -ne $slots.Count - $ui.Count) { throw 'Unreported native slots.' }
     $automatic = @($report.methods | Where-Object status -CEQ 'automatic' | ForEach-Object { "$($_.owner) $($_.declaration)" })
     foreach ($expected in 'AActor FTransform GetTransform()', 'USceneComponent FTransform GetRelativeTransform()',
-        'UActorComponent void SetComponentTickEnabled(bool enabled)', 'UPrimitiveComponent float GetMass()') {
+        'UActorComponent void SetComponentTickEnabled(bool enabled)', 'UPrimitiveComponent float GetMass()',
+        'AActor ENetRole GetLocalRole()', 'AActor void SetPhysicsReplicationMode(EPhysicsReplicationMode replicationMode)',
+        'UPrimitiveComponent ECollisionEnabled GetCollisionEnabled()', 'UPrimitiveComponent void SetCollisionEnabled(ECollisionEnabled newType)',
+        'USceneComponent FTransform GetSocketTransform(string inSocketName, ERelativeTransformSpace transformSpace)',
+        'AActor ULevel? GetLevel()', 'AActor AActor[] GetAttachedActors(bool recursivelyIncludeAttachedActors = false)',
+        'USceneComponent USceneComponent[] GetChildrenComponents(bool includeAllDescendants)', 'USceneComponent string[] GetAllSocketNames()',
+        'UPrimitiveComponent UPrimitiveComponent[] GetOverlappingComponents()',
+        'UPrimitiveComponent void SetCustomPrimitiveDataFloatArray(int dataIndex, float[] values)',
+        'UPrimitiveComponent UMaterialInterface? GetMaterial(int elementIndex)',
+        'UPrimitiveComponent void SetMaterial(int elementIndex, UMaterialInterface? material)',
+        'UPrimitiveComponent UMaterialInstanceDynamic? CreateDynamicMaterialInstance(int elementIndex, UMaterialInterface? sourceMaterial, string optionalName)',
+        'UMaterialInstanceDynamic bool InitializeScalarParameterAndGetIndex(string parameterName, float value, out int outParameterIndex)',
+        'UMaterialInstanceDynamic void SetScalarParameterValue(string parameterName, float value)',
+        'UMaterialInstanceDynamic float GetScalarParameterValue(string parameterName)',
+        'UMaterialInstanceDynamic void SetVectorParameterValue(string parameterName, FLinearColor value)',
+        'UMaterialInstanceDynamic FLinearColor GetVectorParameterValue(string parameterName)') {
         if ($expected -cnotin $automatic) { throw "Missing automatic binding $expected." }
+    }
+    foreach ($expected in 'ObjectKind', 'GetObjectName', 'LoadMaterial') {
+        if ($expected -cnotin $slots -or !$managed.Contains("internal const int $($expected)Slot = ")) {
+            throw "Missing object adapter $expected."
+        }
+    }
+    foreach ($expected in 'TrackObject(Target->CreateDynamicMaterialInstance(', 'Cast<UMaterialInstanceDynamic>(ResolveTrackedObject(Key))',
+        'Target->SetScalarParameterValue(', 'Target->K2_GetScalarParameterValue(', 'Target->SetVectorParameterValue(',
+        'Target->K2_GetVectorParameterValue(', 'CopyWorldArray(Values, Buffer, Capacity, Count)', 'ReadPrimitiveFloats(Index, Data, Count, Values)') {
+        if (!$native.Contains($expected)) { throw "Missing native object or array call $expected." }
     }
     return $report
 }
@@ -144,13 +199,42 @@ public sealed partial class ARejected : AActor
     $spec = Get-Content -Raw $api | ConvertFrom-Json
     $baseline = Assert-WorldCoverage $base $model $spec $files
     [array]::Reverse($model.methods)
+    [array]::Reverse($model.enums)
+    foreach ($definition in $model.enums) { [array]::Reverse($definition.values) }
     $model | ConvertTo-Json -Depth 8 | Set-Content "$base/$surface"
     & dotnet $tool $base
-    if ($LASTEXITCODE) { throw 'Could not regenerate bindings after reversing UHT methods.' }
+    if ($LASTEXITCODE) { throw 'Could not regenerate bindings after reversing UHT methods, enums and members.' }
     foreach ($file in $files) {
-        if ((Get-FileHash $file).Hash -ne (Get-FileHash "$base/$file").Hash) { throw "UHT method order changed $file" }
+        if ((Get-FileHash $file).Hash -ne (Get-FileHash "$base/$file").Hash) { throw "UHT declaration order changed $file" }
     }
 
+    $tick = $model.enums | Where-Object type -CEQ 'ETickingGroup'
+    $postUpdate = $tick.values | Where-Object name -CEQ 'TG_PostUpdateWork'
+    $postUpdate.value = 42
+    $model | ConvertTo-Json -Depth 8 | Set-Content "$base/$surface"
+    & dotnet $tool $base
+    if ($LASTEXITCODE) { throw 'Could not regenerate bindings with a changed enum value.' }
+    $changed = Assert-WorldCoverage $base $model $spec $files -PostUpdate 42
+    if ($changed.schema -ceq $baseline.schema) { throw 'An enum value changed without changing the interface hash.' }
+    foreach ($case in 'missing', 'duplicateType', 'duplicateValue', 'duplicateName', 'unknownValue', 'sentinel', 'badIdentifier') {
+        $model = Get-Content -Raw -LiteralPath $surface | ConvertFrom-Json
+        $tick = $model.enums | Where-Object type -CEQ 'ETickingGroup'
+        $diagnostic = 'Invalid or duplicate UE enum'
+        switch ($case) {
+            'missing'        { $model.PSObject.Properties.Remove('enums'); $diagnostic = 'Missing UE enum metadata' }
+            'duplicateType'  { $model.enums += $tick }
+            'duplicateValue' { $tick.values[1].value = $tick.values[0].value }
+            'duplicateName'  { $tick.values[1].name = $tick.values[0].name }
+            'unknownValue'   { $tick.values[0].value = -1 }
+            'sentinel'       { $tick.values[0].name = 'TG_MAX' }
+            'badIdentifier'  { $tick.values[0].name = 'Not-A-Member' }
+        }
+        $model | ConvertTo-Json -Depth 8 | Set-Content "$base/$surface"
+        $details = & dotnet $tool $base 2>&1 | Out-String
+        if (!$LASTEXITCODE -or !$details.Contains($diagnostic)) { throw "Unexpected result for enum case $case. $details" }
+    }
+    Write-Host 'PASS  enum value tables, sparse input checks, interface hash and invalid metadata.'
+    $model = Get-Content -Raw -LiteralPath $surface | ConvertFrom-Json
     $template = $model.methods | Where-Object { $_.owner -ceq 'AActor' -and $_.name -ceq 'GetActorRelativeScale3D' }
     $added = $template.PSObject.Copy()
     $added.name = 'GetSyntheticScale'
@@ -202,9 +286,9 @@ public sealed partial class ARejected : AActor
     }
     $cases = @(
         @{ Owner = 'AActor'; Add = 'GetActorRelativeScale3D'; Unsupported = 'GetComponentsByTag'; Move = 'K2_SetActorLocation' },
-        @{ Owner = 'USceneComponent'; Add = 'GetComponentVelocity'; Unsupported = 'GetAllSocketNames'; Move = 'K2_SetRelativeLocation' }
+        @{ Owner = 'USceneComponent'; Add = 'GetComponentVelocity'; Unsupported = 'GetPhysicsVolume'; Move = 'K2_SetRelativeLocation' }
     )
-    $ueOnly = 'AActor_|UActorComponent_|UPrimitiveComponent_|USceneComponent_|SpawnTargetPoint|ActorIsValid|DestroyActor|LoadActorClass|SpawnActor|FindSceneComponent|ComponentIsValid|GetActorClassPath|SetScriptSink|ReadScriptValue|WriteScriptValue|InvokeScriptEvent|CallParentDamage|TransferScriptValue|NewScriptFrame|DeleteScriptFrame|TransferScriptArgument|InvokeScriptFrame|ComponentIsPrimitive'
+    $ueOnly = 'AActor_|UActorComponent_|UPrimitiveComponent_|USceneComponent_|UMaterialInstanceDynamic_|SpawnTargetPoint|ActorIsValid|DestroyActor|LoadActorClass|SpawnActor|FindSceneComponent|ComponentIsValid|GetActorClassPath|SetScriptSink|ReadScriptValue|WriteScriptValue|InvokeScriptEvent|CallParentDamage|TransferScriptValue|NewScriptFrame|DeleteScriptFrame|TransferScriptArgument|InvokeScriptFrame|ComponentIsPrimitive|ObjectKind|GetObjectName|LoadMaterial'
     foreach ($case in $cases) {
         $owner = $case.Owner
         $getter = $case.Add

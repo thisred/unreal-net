@@ -6,13 +6,18 @@
 #include "Components/SceneComponent.h"
 #include "Components/TextBlock.h"
 #include "Engine/HitResult.h"
+#include "Engine/Level.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 #include "Modules/ModuleManager.h"
 #include "OrbitActors.h"
 #include "OrbitClick.h"
 #include "OrbitHost.h"
+#include "OrbitWorldArrays.h"
 #include "OrbitWorldSubsystem.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
 #include "UObject/StrongObjectPtr.h"
 
 IMPLEMENT_MODULE(FDefaultModuleImpl, OrbitBridge)

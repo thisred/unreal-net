@@ -9,7 +9,8 @@ internal static class ActorEmitter
         "SpawnTargetPoint", "ActorIsValid", "DestroyActor",
         "LoadActorClass", "SpawnActor", "FindSceneComponent", "ComponentIsValid", "GetActorClassPath", "SetScriptSink",
         "ReadScriptValue", "WriteScriptValue", "InvokeScriptEvent", "CallParentDamage", "TransferScriptValue",
-        "NewScriptFrame", "DeleteScriptFrame", "TransferScriptArgument", "InvokeScriptFrame", "ComponentIsPrimitive"
+        "NewScriptFrame", "DeleteScriptFrame", "TransferScriptArgument", "InvokeScriptFrame", "ComponentIsPrimitive",
+        "ObjectKind", "GetObjectName", "LoadMaterial"
     ];
 
     internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body);
@@ -22,14 +23,15 @@ internal static class ActorEmitter
             var conversion = binding.Code;
             string resolve = method.Owner switch
             {
-                "AActor" => "ResolveActor",
-                "UPrimitiveComponent" => "ResolvePrimitiveComponent",
-                _ => "ResolveSceneComponent"
+                "AActor" => "ResolveActor(Key)",
+                "UPrimitiveComponent" => "ResolvePrimitiveComponent(Key)",
+                "UMaterialInstanceDynamic" => "Cast<UMaterialInstanceDynamic>(ResolveTrackedObject(Key))",
+                _ => "ResolveSceneComponent(Key)"
             };
             string arguments = conversion.Parameters.Length == 0 ? "" : ", " + conversion.Parameters;
             code.AppendLine($"static int32 CDECL {method.Owner}_{method.Name}(uint64 Key{arguments})");
             code.AppendLine("{");
-            code.AppendLine($"    {method.Owner}* Target = {resolve}(Key);");
+            code.AppendLine($"    {method.Owner}* Target = {resolve};");
             code.AppendLine("    if (!Target) return -1;");
             code.AppendLine($"    {conversion.Native}");
             code.AppendLine("    return 0;");
@@ -48,7 +50,7 @@ internal static class ActorEmitter
         code.AppendLine("}");
         foreach (var group in methods.GroupBy(m => m.Proxy))
         {
-            string modifier = group.Key == "UPrimitiveComponent" ? "sealed " : "";
+            string modifier = group.Key is "UPrimitiveComponent" or "UMaterialInstanceDynamic" ? "sealed " : "";
             code.AppendLine($"\npublic {modifier}unsafe partial class {group.Key}\n{{");
             foreach (var binding in group)
             {
@@ -59,8 +61,12 @@ internal static class ActorEmitter
         }
     }
 
-    internal static Conversion? TryConvert(Method method, int slot)
+    internal static Conversion? TryConvert(Method method, int slot, EnumCatalog enums)
     {
+        if (method.Owner == "UMaterialInstanceDynamic")
+        {
+            return DirectEmitter.TryConvert(method, slot, enums);
+        }
         var (owner, name, result, args) = method;
         string managed = name.StartsWith("K2_", StringComparison.Ordinal) ? name[3..] : name;
         string key = owner == "AActor" ? "Id.Key" : "_key";
@@ -117,7 +123,8 @@ internal static class ActorEmitter
                 "AActor* Other = ResolveActor(Value);\n    if (!Other) return -1;\n" +
                 $"    *Out = Target->{name}(Other);", $"float {managed}(AActor other)",
                 $"return ReadFloat({slot}, other);"),
-            _ => MotionEmitter.TryConvert(method, slot) ?? DirectEmitter.TryConvert(method, slot)
+            _ => MotionEmitter.TryConvert(method, slot) ?? ArrayEmitter.TryConvert(method, slot) ??
+                DirectEmitter.TryConvert(method, slot, enums)
         };
     }
 

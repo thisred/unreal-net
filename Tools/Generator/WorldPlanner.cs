@@ -12,7 +12,8 @@ internal static class WorldPlanner
         ["AActor"] = "AActor",
         ["USceneComponent"] = "USceneComponent",
         ["UActorComponent"] = "USceneComponent",
-        ["UPrimitiveComponent"] = "UPrimitiveComponent"
+        ["UPrimitiveComponent"] = "UPrimitiveComponent",
+        ["UMaterialInstanceDynamic"] = "UMaterialInstanceDynamic"
     };
 
     internal static bool IsWorld(Method method)
@@ -20,7 +21,7 @@ internal static class WorldPlanner
         return Proxies.ContainsKey(method.Owner);
     }
 
-    internal static BindingPlan Create(IEnumerable<Method> methods, IEnumerable<Method> required, string[] owners)
+    internal static BindingPlan Create(IEnumerable<Method> methods, IEnumerable<Method> required, string[] owners, EnumCatalog enums)
     {
         var enabled = new HashSet<string>(StringComparer.Ordinal);
         var candidates = methods.Where(IsWorld).OrderBy(m => m.Key, StringComparer.Ordinal)
@@ -48,13 +49,13 @@ internal static class WorldPlanner
         {
             bool explicitBinding = keys.Contains(method.Key);
             string proxy = Proxies[method.Owner];
-            string collisionKey = proxy == "AActor" ? "AActor" : "USceneComponent";
+            string collisionKey = proxy == "UPrimitiveComponent" ? "USceneComponent" : proxy;
             int slot = ActorEmitter.Adapters.Length + bindings.Count;
             string? reason = Policy(method, enabled, ambiguous, explicitBinding);
-            var code = reason == null ? ActorEmitter.TryConvert(method, slot) : null;
+            var code = reason == null ? ActorEmitter.TryConvert(method, slot, enums) : null;
             if (reason == null && code == null)
             {
-                reason = DirectEmitter.Explain(method);
+                reason = DirectEmitter.Explain(method, enums);
             }
             if (reason == null)
             {

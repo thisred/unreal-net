@@ -16,6 +16,7 @@ public sealed unsafe partial class ActorWorld
     private readonly int _thread = Environment.CurrentManagedThreadId;
     private readonly ProxyCache<ActorId, AActor> _actors = new(static (world, id) => new AActor(world, id));
     private readonly ProxyCache<ulong, USceneComponent> _components = new(USceneComponent.CreateProxy);
+    private readonly ProxyCache<ulong, UObject> _objects = new(UObject.CreateProxy);
     private readonly Dictionary<ulong, ActorClass> _classes = [];
     private nint[] _functions;
 
@@ -35,6 +36,7 @@ public sealed unsafe partial class ActorWorld
         _functions = [];
         _actors.Clear();
         _components.Clear();
+        _objects.Clear();
         _classes.Clear();
     }
 
@@ -155,6 +157,33 @@ public sealed unsafe partial class ActorWorld
         return IsValid(id) ? _actors.Get(this, id) : null;
     }
 
+    /// <summary>Synchronously loads a cooked material by its full asset path. UE must retain it across native GC.</summary>
+    public UMaterialInterface LoadMaterial(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        if ((!path.StartsWith("/Game/", StringComparison.Ordinal) && !path.StartsWith("/Engine/", StringComparison.Ordinal)) ||
+            path.Contains('\0'))
+        {
+            throw new ArgumentException("Expected a material path like /Game/Materials/M_Ship.M_Ship.", nameof(path));
+        }
+        var load = (delegate* unmanaged[Cdecl]<uint, char*, int, ulong*, int>)Function(LoadMaterialSlot);
+        ulong key;
+        fixed (char* text = path)
+        {
+            int result = load(_mount, text, path.Length, &key);
+            if (result == -2)
+            {
+                throw new ArgumentException("Invalid material asset path.", nameof(path));
+            }
+            if (result == -4)
+            {
+                throw new TypeLoadException($"Could not load a material at '{path}'. Check the asset type and cooked assets.");
+            }
+            AActor.Check(result);
+        }
+        return GetObjectProxy<UMaterialInterface>(key) ?? throw new InvalidOperationException("UE returned no material.");
+    }
+
     internal bool IsValid(ActorId id)
     {
         if (id.Key >> 32 != _mount || _functions.Length == 0)
@@ -184,6 +213,19 @@ public sealed unsafe partial class ActorWorld
     internal USceneComponent GetComponentProxy(ulong key)
     {
         return _components.Get(this, key);
+    }
+
+    internal T? GetObjectProxy<T>(ulong key) where T : UObject
+    {
+        if (key == 0)
+        {
+            return null;
+        }
+        if (key >> 32 != _mount)
+        {
+            throw new InvalidOperationException("UE returned an object outside the current world.");
+        }
+        return _objects.Get(this, key) as T ?? throw new InvalidCastException($"Expected a UE object of type {typeof(T).Name}.");
     }
 
     private sealed class ProxyCache<TKey, TProxy>(Func<ActorWorld, TKey, TProxy> create)

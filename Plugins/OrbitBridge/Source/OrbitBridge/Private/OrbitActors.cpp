@@ -3,11 +3,15 @@
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/BlueprintGeneratedClass.h"
+#include "Engine/Level.h"
 #include "Engine/TargetPoint.h"
 #include "Engine/World.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
 #include "OrbitScriptComponent.h"
 #include "OrbitScriptTypes.h"
+#include "PhysicalMaterials/PhysicalMaterial.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -40,6 +44,9 @@ TWeakObjectPtr<UWorld> ActorWorld;
 TMap<uint64, FTrackedActor> Actors;
 TMap<FObjectKey, uint64> ActorKeys;
 TMap<uint64, FTrackedComponent> SceneComponents;
+TMap<uint64, FObjectKey> TrackedObjects;
+TMap<FObjectKey, uint64> ObjectKeys;
+int32 NextObjectSweep = 64;
 TMap<uint64, TStrongObjectPtr<UClass>> ActorClasses;
 TMap<FString, uint64> ClassKeys;
 FDelegateHandle DestroyedHandler;
@@ -66,6 +73,44 @@ bool InCurrentWorld(UWorld* World, AActor* Actor)
 {
     return World && !World->bIsTearingDown && IsValid(Actor) && !Actor->IsActorBeingDestroyed() &&
            Actor->GetWorld() == World;
+}
+
+bool CanUseObject(UObject* Object)
+{
+    UWorld* World = ActorWorld.Get();
+    if (!World || World->bIsTearingDown || !IsValid(Object))
+        return false;
+    UWorld* Owner = Object->GetWorld();
+    if (ULevel* Level = Cast<ULevel>(Object))
+        return Owner == World && World->ContainsLevel(Level);
+    // Cooked materials can be shared assets with no owning world.
+    return !Owner || Owner == World;
+}
+
+uint8 GetTrackedObjectKind(const UObject* Object)
+{
+    if (Object->IsA<ULevel>())
+        return 1;
+    if (Object->IsA<UMaterialInstanceDynamic>())
+        return 3;
+    if (Object->IsA<UMaterialInterface>())
+        return 2;
+    if (Object->IsA<UPhysicalMaterial>())
+        return 4;
+    return 0;
+}
+
+void SweepTrackedObjects()
+{
+    for (auto It = TrackedObjects.CreateIterator(); It; ++It)
+    {
+        if (!CanUseObject(It.Value().ResolveObjectPtr()))
+        {
+            ObjectKeys.Remove(It.Value());
+            It.RemoveCurrent();
+        }
+    }
+    NextObjectSweep = FMath::Max(64, TrackedObjects.Num() * 2);
 }
 } // namespace
 
@@ -113,6 +158,9 @@ void UnmountActors()
     auto Retired = MoveTemp(Actors);
     ActorKeys.Reset();
     SceneComponents.Reset();
+    TrackedObjects.Reset();
+    ObjectKeys.Reset();
+    NextObjectSweep = 64;
     ClassKeys.Reset();
     ActorClasses.Reset();
     ActorMount = 0;
@@ -349,6 +397,101 @@ USceneComponent* ResolveSceneComponent(uint64 Key)
 UPrimitiveComponent* ResolvePrimitiveComponent(uint64 Key)
 {
     return Cast<UPrimitiveComponent>(ResolveSceneComponent(Key));
+}
+
+UObject* ResolveTrackedObject(uint64 Key)
+{
+    if (!IsInGameThread() || !ActorMount || (Key >> 32) != ActorMount || !(Key & WorldBit))
+        return nullptr;
+    const FObjectKey* Ref = TrackedObjects.Find(Key);
+    if (!Ref)
+        return nullptr;
+    UObject* Object = Ref->ResolveObjectPtr();
+    if (CanUseObject(Object))
+        return Object;
+    ObjectKeys.Remove(*Ref);
+    TrackedObjects.Remove(Key);
+    return nullptr;
+}
+
+int32 TrackObject(UObject* Object, uint64* Out)
+{
+    if (!IsInGameThread() || !Out)
+        return -2;
+    *Out = 0;
+    if (!Object)
+        return 0;
+    if (!CanUseObject(Object))
+        return -1;
+    if (!GetTrackedObjectKind(Object))
+        return -3;
+    const FObjectKey Ref(Object);
+    if (const uint64* Existing = ObjectKeys.Find(Ref))
+    {
+        *Out = *Existing;
+        return 0;
+    }
+    if (TrackedObjects.Num() >= NextObjectSweep)
+        SweepTrackedObjects();
+    const uint64 Key = IssueWorldKey();
+    if (!Key)
+        return -2;
+    TrackedObjects.Add(Key, Ref);
+    ObjectKeys.Add(Ref, Key);
+    *Out = Key;
+    return 0;
+}
+
+int32 CDECL ObjectKind(uint64 Key, uint8* Out)
+{
+    if (!IsInGameThread() || !Out)
+        return -2;
+    const UObject* Object = ResolveTrackedObject(Key);
+    *Out = Object ? GetTrackedObjectKind(Object) : 0;
+    return 0;
+}
+
+int32 CDECL GetObjectName(uint64 Key, TCHAR* Out, int32 Capacity)
+{
+    if (!IsInGameThread() || !Out || Capacity < 0)
+        return -2;
+    const UObject* Object = ResolveTrackedObject(Key);
+    if (!Object)
+        return -1;
+    const FString Name = Object->GetName();
+    if (Name.Len() <= Capacity)
+        FMemory::Memcpy(Out, *Name, Name.Len() * sizeof(TCHAR));
+    return Name.Len();
+}
+
+int32 CDECL LoadMaterial(uint32 Mount, const TCHAR* Path, int32 Length, uint64* Out)
+{
+    if (!IsInGameThread() || !Path || !Out || Length <= 0 || Length >= NAME_SIZE)
+        return -2;
+    *Out = 0;
+    UWorld* World = ActorWorld.Get();
+    if (Mount != ActorMount || !World || World->bIsTearingDown)
+        return -1;
+
+    int32 NullIndex;
+    if (FStringView(Path, Length).FindChar(0, NullIndex))
+        return -2;
+    const FString ObjectPath(Length, Path);
+    FString Package, AssetName;
+    if ((!ObjectPath.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) &&
+         !ObjectPath.StartsWith(TEXT("/Engine/"), ESearchCase::CaseSensitive)) ||
+        !ObjectPath.Split(TEXT("."), &Package, &AssetName) ||
+        !AssetName.Equals(FPackageName::GetShortName(Package), ESearchCase::CaseSensitive) ||
+        !FPackageName::IsValidObjectPath(ObjectPath))
+        return -2;
+    if (!FPackageName::DoesPackageExist(Package))
+        return -4;
+
+    UMaterialInterface* Material =
+        LoadObject<UMaterialInterface>(nullptr, ObjectPath, {}, LOAD_NoWarn | LOAD_Quiet | LOAD_NoRedirects);
+    if (Mount != ActorMount || ActorWorld.Get() != World || World->bIsTearingDown)
+        return -1;
+    return IsValid(Material) ? TrackObject(Material, Out) : -4;
 }
 
 static int32 FindOrTrackSceneComponent(uint64 ActorKey, USceneComponent* Component, uint64* Out)

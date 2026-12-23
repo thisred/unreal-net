@@ -4,6 +4,18 @@ namespace Orbit.Generator;
 
 internal static class MotionEmitter
 {
+    internal static string ReadTransform(string call)
+    {
+        // UE may use SIMD padding. Marshal translation, XYZW quaternion and scale as ten doubles.
+        return $"const FTransform& Transform = {call};\n" +
+            "    const FVector T = Transform.GetTranslation();\n" +
+            "    const FQuat Q = Transform.GetRotation();\n" +
+            "    const FVector S = Transform.GetScale3D();\n" +
+            "    Out[0] = T.X; Out[1] = T.Y; Out[2] = T.Z;\n" +
+            "    Out[3] = Q.X; Out[4] = Q.Y; Out[5] = Q.Z; Out[6] = Q.W;\n" +
+            "    Out[7] = S.X; Out[8] = S.Y; Out[9] = S.Z;";
+    }
+
     internal static Conversion? TryConvert(Method method, int slot)
     {
         if (method.Owner is not ("AActor" or "USceneComponent"))
@@ -15,15 +27,7 @@ internal static class MotionEmitter
         string managed = name.StartsWith("K2_", StringComparison.Ordinal) ? name[3..] : name;
         if (method.Result == "FTransform" && method.Args.Length == 0)
         {
-            // UE may use SIMD padding. Marshal translation, XYZW quaternion and scale as ten doubles.
-            return new("double* Out",
-                $"const FTransform& Transform = Target->{name}();\n" +
-                "    const FVector T = Transform.GetTranslation();\n" +
-                "    const FQuat Q = Transform.GetRotation();\n" +
-                "    const FVector S = Transform.GetScale3D();\n" +
-                "    Out[0] = T.X; Out[1] = T.Y; Out[2] = T.Z;\n" +
-                "    Out[3] = Q.X; Out[4] = Q.Y; Out[5] = Q.Z; Out[6] = Q.W;\n" +
-                "    Out[7] = S.X; Out[8] = S.Y; Out[9] = S.Z;",
+            return new("double* Out", ReadTransform($"Target->{name}()"),
                 $"FTransform {managed}()", $"return _world.ReadValue<FTransform>({slot}, {key});");
         }
         if (method.Owner == "AActor")
