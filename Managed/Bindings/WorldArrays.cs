@@ -4,9 +4,10 @@ public sealed unsafe partial class ActorWorld
 {
     private const int MaxWorldArrayUnits = 65536;
 
-    internal T[] ReadObjectArray<T>(int slot, ulong key, Action<int> check, bool option = false) where T : class
+    internal T[] ReadObjectArray<T>(int slot, ulong key, Action<int> check, bool option = false,
+        ComponentFilter? filter = null) where T : class
     {
-        ReadOnlySpan<ulong> keys = ReadArray<ulong>(slot, key, check, option, stackalloc ulong[64]);
+        ReadOnlySpan<ulong> keys = ReadArray<ulong>(slot, key, check, option, stackalloc ulong[64], filter);
         foreach (ulong value in keys)
         {
             if (value >> 32 != _mount || (value & 0x80000000) == 0)
@@ -47,10 +48,11 @@ public sealed unsafe partial class ActorWorld
     }
 
     // Only the final successful snapshot is published. UE never owns or retains the caller's buffer.
-    private ReadOnlySpan<T> ReadArray<T>(int slot, ulong key, Action<int> check, bool option, Span<T> buffer)
+    private ReadOnlySpan<T> ReadArray<T>(int slot, ulong key, Action<int> check, bool option, Span<T> buffer,
+        ComponentFilter? filter = null)
         where T : unmanaged
     {
-        var call = (delegate* unmanaged[Cdecl]<ulong, byte, void*, int, int*, int>)Function(slot);
+        nint function = Function(slot);
         bool retried = false;
         while (true)
         {
@@ -58,7 +60,19 @@ public sealed unsafe partial class ActorWorld
             int status;
             fixed (T* data = buffer)
             {
-                status = call(key, option ? (byte)1 : (byte)0, data, buffer.Length, &count);
+                if (filter is { } query)
+                {
+                    var call = (delegate* unmanaged[Cdecl]<ulong, ushort, char*, int, void*, int, int*, int>)function;
+                    fixed (char* tag = query.Tag)
+                    {
+                        status = call(key, query.Kind, tag, query.Tag?.Length ?? 0, data, buffer.Length, &count);
+                    }
+                }
+                else
+                {
+                    var call = (delegate* unmanaged[Cdecl]<ulong, byte, void*, int, int*, int>)function;
+                    status = call(key, option ? (byte)1 : (byte)0, data, buffer.Length, &count);
+                }
             }
             if (status == 1)
             {
@@ -80,7 +94,7 @@ public sealed unsafe partial class ActorWorld
     }
 }
 
-public sealed unsafe partial class UPrimitiveComponent
+public unsafe partial class UPrimitiveComponent
 {
     private void WritePrimitiveFloats(int slot, int dataIndex, float[] values)
     {

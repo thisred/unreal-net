@@ -270,6 +270,19 @@ void UOrbitPanel::RunProbe()
         else if ((Index >= 12 && Index <= 20 && Index % 2 == 0) || Index == 24 || Index == 27 || Index == 28)
         {
             Target = Swap.Get();
+            // Keep the shared tag on these live probe instances only. A reset must produce untagged components.
+            const auto Targets = FindManagedTargets(GetWorld());
+            AActor* Actor = Targets.Num() == 1 ? Targets[0] : nullptr;
+            auto* Mesh = Actor ? Actor->FindComponentByClass<UStaticMeshComponent>() : nullptr;
+            auto* Script = Actor ? Actor->FindComponentByClass<UOrbitScriptComponent>() : nullptr;
+            if (IsValid(Mesh) && IsValid(Script))
+            {
+                const FName Tag(TEXT("Orbit.Probe.Components"));
+                Mesh->ComponentTags.AddUnique(Tag);
+                Script->ComponentTags.AddUnique(Tag);
+            }
+            else
+                LastResult = -105;
         }
         if (Index != 0 && LastResult == 0 && !ClickThroughSlate(Target))
         {

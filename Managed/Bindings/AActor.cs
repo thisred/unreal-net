@@ -82,7 +82,7 @@ public unsafe partial class AActor : ActorBehavior
         {
             Check(find(Id.Key, text, name?.Length ?? 0, &key));
         }
-        return key == 0 ? null : _world.GetComponentProxy(key);
+        return key == 0 ? null : _world.GetComponentProxy<USceneComponent>(key);
     }
 
     internal static void Check(int result)

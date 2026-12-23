@@ -215,6 +215,37 @@ function Assert-OrbitScriptEvents($Rows, $Events) {
     }
 }
 
+function Assert-OrbitComponentQueries($Queries, $Events, $Lifetime) {
+    $live = @($Events | Where-Object Event -CIn 'BeginPlay', 'Reload')
+    if (($Queries.Event -join ',') -cne $Lifetime -or $Queries.Count -ne $live.Count) {
+        throw "Missing component queries or unexpected lifetime. Found $($Queries.Event -join ',')."
+    }
+    $seen = [Collections.Generic.HashSet[uint64]]::new()
+    for ($i = 0; $i -lt $Queries.Count; $i++) {
+        $sample = $Queries[$i]
+        $reload = $live[$i].Event -ceq 'Reload'
+        if ($sample.Actor -cne $live[$i].Actor -or $reload -ne ($sample.Event -ceq 'reused') -or
+            $sample.All -cne '3' -or $sample.Scenes -cne '2') {
+            throw "Unexpected component owner, type counts or reload at sample $i. $sample"
+        }
+        $tags = $sample.Tagged, $sample.TaggedScripts, $sample.TaggedMeshes
+        if ($reload) {
+            $previous = $Queries[$i - 1]
+            if (($tags -join ',') -cne '2,1,1' -or $sample.Actor -cne $previous.Actor -or
+                $sample.Script -cne $previous.Script -or $sample.Mesh -cne $previous.Mesh) {
+                throw "Component identity or tag filters changed on reload at sample $i. $sample"
+            }
+        } else {
+            if (($tags -join ',') -cne '0,0,0') { throw "Unexpected tags on a fresh target at sample $i. $sample" }
+            foreach ($key in $sample.Actor, $sample.Script, $sample.Mesh) {
+                if ([uint64]$key -eq 0 -or !$seen.Add([uint64]$key)) {
+                    throw "Invalid or reused world key at sample $i. $sample"
+                }
+            }
+        }
+    }
+}
+
 function Assert-OrbitExternalScripts($Frames, $Events) {
     if ($Frames.Count -ne 7 -or ($Frames.Step -join ',') -ne '11,12,13,14,15,16,29' -or
         ($Frames.Charge -join ',') -ne '3,6,9,15,21,24,6') {
@@ -452,7 +483,10 @@ if ($starts.Count -ne 6 -or @($starts.Actor | Sort-Object -Unique).Count -ne 6) 
 $externalOwners = $starts[2].Actor, $starts[5].Actor
 $external = @(Import-Csv -LiteralPath "$evidence\external.csv" -Header (@('Step') + $scriptColumns))
 Assert-OrbitExternalScripts $external @($scriptEvents | Where-Object Actor -In $externalOwners)
-Assert-OrbitScriptEvents $rows @($scriptEvents | Where-Object Actor -NotIn $externalOwners)
+$targetEvents = @($scriptEvents | Where-Object Actor -NotIn $externalOwners)
+Assert-OrbitScriptEvents $rows $targetEvents
+$queries = @(Import-Csv -LiteralPath "$evidence\component-queries.csv")
+Assert-OrbitComponentQueries $queries $targetEvents $lifetime
 if ((Get-Content -LiteralPath "$evidence\external.txt" -Raw) -cne 'alive,detached') { throw 'External owner was not detached safely.' }
 $unloads = @(Import-Csv -LiteralPath "$evidence\unloads.csv" -Header 'Switches', 'Collected')
 $swapCount = @($rows | Where-Object Action -eq Swap).Count
@@ -491,6 +525,7 @@ if ($PublishPatch) {
     ActorCleanup = 'empty'
     ActorIdentities = $actorIdentities
     ComponentChecks = $componentChecks
+    ComponentQueries = $queries
     TypedChecks = $typed
     MaterialSwaps = $materials
     ExpiredMaterials = $expiredMaterials.Count

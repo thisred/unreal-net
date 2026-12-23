@@ -84,6 +84,8 @@ internal sealed class DirectEmitter(EnumCatalog enums)
             "FRotator" or "out FRotator&" => "FRotator",
             "FTransform" => "FTransform",
             "AActor*" or "const AActor*" => "AActor",
+            "UActorComponent*" => "UActorComponent",
+            "UChildActorComponent*" => "UChildActorComponent",
             "USceneComponent*" => "USceneComponent",
             "UPrimitiveComponent*" or "const UPrimitiveComponent*" => "UPrimitiveComponent",
             _ when IsObjectPointer(type) => type[..^1],
@@ -177,10 +179,17 @@ internal sealed class DirectEmitter(EnumCatalog enums)
                 break;
             case "AActor*":
             case "const AActor*":
+            case "UActorComponent*":
             case "USceneComponent*":
             case "UPrimitiveComponent*":
             case "const UPrimitiveComponent*":
-                string resolve = managed == "AActor" ? "ResolveActor" : managed == "UPrimitiveComponent" ? "ResolvePrimitiveComponent" : "ResolveSceneComponent";
+                string resolve = managed switch
+                {
+                    "AActor" => "ResolveActor",
+                    "UActorComponent" => "ResolveActorComponent",
+                    "UPrimitiveComponent" => "ResolvePrimitiveComponent",
+                    _ => "ResolveSceneComponent"
+                };
                 _before.Add($"ArgumentNullException.ThrowIfNull({name});");
                 Wire("uint64 " + arg, "ulong", name + (managed == "AActor" ? ".Id.Key" : ".NativeKey"));
                 _native.Add($"auto* Object{i} = {resolve}({arg});");
@@ -263,6 +272,8 @@ internal sealed class DirectEmitter(EnumCatalog enums)
                 _after.Add("return new string(__text, 0, __length);");
                 break;
             case "AActor*":
+            case "UActorComponent*":
+            case "UChildActorComponent*":
             case "USceneComponent*":
                 _before.Add("ulong __key;");
                 Wire("uint64* Out", "ulong*", "&__key");
@@ -275,9 +286,9 @@ internal sealed class DirectEmitter(EnumCatalog enums)
                 }
                 else
                 {
-                    _native.Add($"const int32 Result = TrackSceneComponent({call}, Out);");
+                    _native.Add($"const int32 Result = TrackActorComponent({call}, Out);");
                     _native.Add("if (Result != 0) return Result;");
-                    _after.Add("return __key == 0 ? null : _world.GetComponentProxy(__key);");
+                    _after.Add($"return __key == 0 ? null : _world.GetComponentProxy<{managed}>(__key);");
                 }
                 return managed + "?";
             case var _ when IsObjectPointer(type):

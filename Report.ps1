@@ -67,6 +67,14 @@ summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#fact
 <div id="actor" hidden></div>
 </div>
 <p id="facts"></p>
+<section class="card" id="queryPanel" hidden>
+<b>组件查询与热更前后的对象身份</b>
+<p>点步骤回看实测画面。蓝图上有根节点、网格和脚本，只有前两者属于场景组件。测试给网格和脚本加上同一标签，按类型分别查询。换版时三个句柄保持不变，重建时全部更换。</p>
+<div class="tab"><table>
+<thead><tr><th>步骤</th><th>操作</th><th>Actor 句柄</th><th>脚本句柄</th><th>网格句柄</th><th>全部 / 场景</th><th>标签命中 · 总数 / 脚本 / 网格</th></tr></thead>
+<tbody id="queries"></tbody></table></div>
+<a href="component-queries.csv">组件查询原始读数</a>
+</section>
 <section id="materialPanel" class="card" hidden>
 <b>SignalMesh 的材质换版</b>
 <p>点击任一记录回看换版时的游戏画面。V2 色块由 UE 读回的线性 RGB 转为 sRGB，仅表示参数值。V1 展示恢复的原材质名。</p>
@@ -146,6 +154,22 @@ for(const f of frames){
  el("rows").append(tr)
 }
 const range=el("step");range.max=frames.length-1;
+const querySteps=[];
+if(Array.isArray(report.ComponentQueries)){
+ el("queryPanel").hidden=false;
+ const events={bindings:"启动","native-expired":"UE 销毁后重建",expired:"C# 销毁后重建",reused:"换版复用"};
+ frames.forEach((f,index)=>{
+  if(!["Boot","Reset","Swap"].includes(f.Action))return;
+  const q=report.ComponentQueries[querySteps.length];
+  const row=document.createElement("tr"),firstCell=document.createElement("td"),button=document.createElement("button");
+  button.textContent=f.Step+" · "+f.ModuleLabel.slice(-2);
+  button.onclick=()=>show(index);firstCell.append(button);row.append(firstCell);
+  for(const value of [events[q.Event],q.Actor,q.Script,q.Mesh,q.All+" / "+q.Scenes,[q.Tagged,q.TaggedScripts,q.TaggedMeshes].join(" / ")]){
+   const cell=document.createElement("td");cell.textContent=value;row.append(cell);
+  }
+  el("queries").append(row);querySteps.push({row,index});
+ });
+}
 const materialSteps=[];
 if(Array.isArray(report.MaterialSwaps)){
  el("materialPanel").hidden=false;
@@ -164,6 +188,7 @@ if(Array.isArray(report.MaterialSwaps)){
  el("gc").textContent="UE 回收后，"+report.ExpiredMaterials+" 个旧材质代理已失效，使用旧引用读写均被拒绝。";
 }
 function show(i){
+ for(const item of querySteps)item.row.classList.toggle("current",item.index===i);
  for(const item of materialSteps)item.button.classList.toggle("on",item.index===i);
  const f=frames[i];range.value=i;el("preview").src=String(i).padStart(2,"0")+".png";
  el("status").textContent=(i+1)+" / "+frames.length+"　"+names[f.Action]+"　"+f.Headline+"　"+f.PercentLabel+"　"+f.Status;

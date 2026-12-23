@@ -19,11 +19,13 @@ public static class OrbitExport
     private sealed record Widget(string Name, string Type);
     private sealed record EnumValue(string Name, int Value);
     private sealed record EnumDefinition(string Type, EnumValue[] Values);
+    private sealed record Component(string Name, string Parent);
 
     private static readonly string[] WidgetClasses = ["UButton", "UProgressBar", "UTextBlock"];
     private static readonly string[] WorldClasses = ["AActor", "UActorComponent", "USceneComponent", "UPrimitiveComponent", "UMaterialInstanceDynamic"];
+    private static readonly string[] ComponentLeaves = ["UStaticMeshComponent", "UChildActorComponent", "UCameraComponent", "UBoxComponent"];
 
-    [UhtExporter(Name = "OrbitSurface", ModuleName = "Orbit", Description = "Export Orbit's UMG, actor and component bindings")]
+    [UhtExporter(Name = "OrbitSurface", ModuleName = "Orbit", Description = "Export Orbit's UMG, world bindings and component hierarchy")]
     public static void Export(IUhtExportFactory factory)
     {
         UhtSession session = factory.Session;
@@ -60,7 +62,8 @@ public static class OrbitExport
             methods = methods.OrderBy(m => m.Owner, StringComparer.Ordinal).ThenBy(m => m.Name, StringComparer.Ordinal),
             events = events.OrderBy(e => e.Owner, StringComparer.Ordinal).ThenBy(e => e.Name, StringComparer.Ordinal),
             widgets,
-            enums = ReadEnums(enums)
+            enums = ReadEnums(enums),
+            components = ReadComponents(session)
         };
         var options = new JsonSerializerOptions
         {
@@ -80,6 +83,37 @@ public static class OrbitExport
             .Headers.SelectMany(h => h.Children).OfType<UhtClass>()
             .SingleOrDefault(c => c.SourceName == name)
             ?? throw new InvalidOperationException($"UHT did not find {module}.{name}.");
+    }
+
+    private static IEnumerable<Component> ReadComponents(UhtSession session)
+    {
+        var root = FindClass(session, "Engine", "UActorComponent");
+        var script = FindClass(session, "OrbitBridge", "UOrbitScriptComponent");
+        var generated = script.HeaderFile.Module.Headers
+            .Where(h => h.FileNameWithoutExtension == "OrbitScriptTypes")
+            .SelectMany(h => h.Children).OfType<UhtClass>().Where(c => c.IsChildOf(script));
+        var depths = new Dictionary<UhtClass, int>();
+        foreach (var type in ComponentLeaves.Select(name => FindClass(session, "Engine", name)).Append(script).Concat(generated))
+        {
+            Include(type);
+        }
+        return depths.OrderBy(p => p.Value).ThenBy(p => p.Key.SourceName, StringComparer.Ordinal)
+            .Select(p => new Component(p.Key.SourceName, p.Key.SuperClass!.SourceName));
+
+        int Include(UhtClass type)
+        {
+            if (depths.TryGetValue(type, out int depth))
+            {
+                return depth;
+            }
+            if (type.SuperClass == null || type.DefineScope != UhtDefineScope.None)
+            {
+                throw new InvalidOperationException($"Expected a runtime UActorComponent subclass, found {type.SourceName}.");
+            }
+            depth = type == root ? 0 : Include(type.SuperClass) + 1;
+            depths.Add(type, depth);
+            return depth;
+        }
     }
 
     private static IEnumerable<EnumDefinition> ReadEnums(IEnumerable<UhtEnum> enums)

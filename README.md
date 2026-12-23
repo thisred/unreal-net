@@ -11,6 +11,7 @@
 | 给按钮绑定回调、更新进度条 | [ScanScreen.cs](Managed/Game/ScanScreen.cs) 里的 `Open`、`Scan` 和 `Refresh` |
 | 用 C# 定义蓝图父类、属性和事件 | [AMonster.cs](Managed/Game/AMonster.cs) · [蓝图与 C# 共用属性](#让蓝图和-c-共用属性覆盖事件) |
 | 给现有蓝图挂载 C# 行为 | [ScanTargetScript.cs](Managed/Game/ScanTargetScript.cs) · [编辑器操作](#在蓝图里挂载-c-脚本) |
+| 按类型或标签查找组件 | [泛型查询示例](#按类型或标签查找组件) · [实包检查](Managed/Host/ComponentQueryProbe.cs) |
 | 读取组件数组、改材质颜色 | [动态材质示例](#从-c-读写网格材质) · [实包检查](Managed/Host/TypedBindingProbe.cs) |
 | 跟踪 DLL 加载、状态恢复和卸载 | [GameModule.cs](Managed/Host/GameModule.cs) · [WorldSession.cs](Managed/Host/WorldSession.cs) |
 
@@ -57,7 +58,7 @@ Invoke-Item (Join-Path (Get-Content ./out/MonsterRun.path -Raw).Trim() 'report.h
 Invoke-Item ./out/Bindings/index.html
 ```
 
-使用 `-SkipTest` 时只会生成第三份报告。当前绑定生成器从 5 个 UE 类的 385 个候选方法中生成 317 个，报告可以按类、C# 签名和跳过原因检索。这里统计的是生成并完成编译链接的方法数量，实包对其中的代表性方法做了运行验证。
+使用 `-SkipTest` 时只会生成第三份报告。当前绑定生成器从 5 个 UE 类的 385 个候选方法中生成 326 个，报告可以按类、C# 签名和跳过原因检索。这里统计的是生成并完成编译链接的方法数量，实包对其中的代表性方法做了运行验证。
 
 ## 制作补丁
 
@@ -274,6 +275,28 @@ if (view.World is { } world)
 - 同一 Actor 的 C# 代理仍被引用时，`FindActor` 和 `GetOwner` 复用该实例。销毁后 `FindActor` 返回 `null`，旧引用的读写、重复销毁或作为另一个调用的参数都会抛出 `ObjectDisposedException`。未登记的外部 Owner 不归此注册表管理，查询会报告不支持。
 - `FVector` 以三个 double 传递，位置单位为厘米。`SetActorLocation` 返回移动结果，可选 `teleport`。目前固定关闭 Sweep，没有暴露碰撞命中结果。`FRotator` 以度表示俯仰、偏航和翻滚。接口还支持缩放、方向、速度、碰撞、隐藏、Owner、标签、距离、点积、Tick 间隔和寿命。
 
+### 按类型或标签查找组件
+
+在 [ScanScreen.cs](Managed/Game/ScanScreen.cs) 中，`target` 是已登记的 `AActor`。蓝图上有多个同类型组件时，可以按名称或组件标签区分。示例只在创建目标或引用失效时重新查找网格。
+
+```csharp
+var script = target.GetComponent<UOrbitScriptComponent>();
+var mesh = target.GetComponent<UStaticMeshComponent>();
+var all = target.GetComponents<UActorComponent>();
+var scenes = target.GetComponents<USceneComponent>();
+
+var first = target.FindComponentByTag<UMeshComponent>("Signal");
+var tagged = target.GetComponentsByTag<UActorComponent>("Signal");
+
+var type = TSubclassOf<UActorComponent>.Of<UMeshComponent>();
+var meshes = target.GetComponentsByClass(type);
+```
+
+- 这两个扫描蓝图各有三个组件。根节点和网格属于场景组件，`ManagedScript` 是非场景组件。查询脚本拿到的是 UE 组件代理，C# 行为实例由宿主在换版时重建。
+- 单项查询返回 UE 找到的第一个匹配项，未命中返回 `null`。批量查询返回数组快照，未命中返回空数组。标签来自组件的 **Component Tags**，与对象名称、Actor 标签分开设置。上例的 `Signal` 需要自行设置。空白标签和默认的类参数会抛出 `ArgumentException`。
+- 泛型和显式传类的四组查询共用四个原生入口。当前 [`TSubclassOf<T>`](Managed/Bindings/ComponentQuery.cs) 限于已登记的组件类。UHT 导出了 11 个类型，包括静态网格、相机、盒体碰撞、子 Actor 组件和脚本组件。派生类按最接近的已登记类型创建代理，不能直接按任意蓝图路径或接口类型过滤。
+- [UHT 扩展](Tools/UhtExport/OrbitExport.cs) 从选定的引擎组件和生成的脚本组件向上读取父类。[生成器](Tools/Generator/ComponentCatalog.cs) 将类型表纳入接口指纹。新增组件类型需要重新生成绑定并构建原生包，已有类型的查询逻辑可以随业务 DLL 更新。
+
 ### 接入自己的蓝图
 
 在 UE 编辑器中把 Actor 蓝图放入 [Content/Orbit/Blueprints](Content/Orbit/Blueprints)，或将其目录加入 [DirectoriesToAlwaysCook](Config/DefaultGame.ini)。扫描界面使用两个示例蓝图。需要重建时，先编译 `OrbitEditor Win64 Development`，再运行 [New-ScanBlueprints.ps1](Tools/Assets/New-ScanBlueprints.ps1)。已有文件需要显式指定 `-Replace`。脚本把已编译的 OrbitBridge 编辑器模块复制到临时项目，重载资产并验证组件。运行游戏不需要 Python。
@@ -348,20 +371,20 @@ public sealed class CounterScript : ActorScript<int>
 
 ### 查看哪些引擎方法可以直接调用
 
-运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 22 个入口用于对象登记、创建、脚本交互等固定操作。
+运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 23 个入口用于对象登记、创建、脚本交互等固定操作。
 
 | UE 5.7.4 声明类 | 扫描 | 必选 | 自动 | 跳过 |
 |---|---:|---:|---:|---:|
-| `AActor` | 124 | 29 | 65 | 30 |
-| `UActorComponent` | 23 | 0 | 19 | 4 |
+| `AActor` | 124 | 29 | 72 | 23 |
+| `UActorComponent` | 23 | 0 | 21 | 2 |
 | `USceneComponent` | 55 | 13 | 39 | 3 |
 | `UPrimitiveComponent` | 157 | 0 | 144 | 13 |
 | `UMaterialInstanceDynamic` | 26 | 0 | 8 | 18 |
-| 合计 | 385 | 42 | 275 | 68 |
+| 合计 | 385 | 42 | 284 | 59 |
 
-统计只覆盖上述五类被 UHT 导出的候选方法。跳过的 68 项中，43 项缺少类型转换，17 项未向蓝图公开调用，5 项已弃用，另有 3 项由注册表或手写代理处理。例如 `GetComponentsByTag` 需要 `TSubclassOf<UActorComponent>` 和非场景组件代理，`GetTextureParameterValue` 需要纹理对象代理。UMG 的 13 个控件、13 个方法和 5 种事件单独计数。
+统计只覆盖上述五类被 UHT 导出的候选方法。跳过的 59 项中，34 项缺少类型转换，17 项未向蓝图公开调用，5 项已弃用，另有 3 项由注册表或手写代理处理。例如 `GetComponentsByInterface` 需要 `TSubclassOf<UInterface>`，`GetTextureParameterValue` 需要纹理对象代理。UMG 的 13 个控件、13 个方法和 5 种事件单独计数。
 
-`UActorComponent` 的这 19 个方法目前通过 `USceneComponent` 及其子类调用。普通的非场景组件还没有独立代理。查询到网格时可以直接用 C# 类型匹配，从父节点或按名字查到的同一组件会复用仍存活的代理。
+`UActorComponent` 的 21 个生成方法由场景组件和非场景组件共享。查询到网格时可以直接用 C# 类型匹配，从父节点或按名字查到的同一组件会复用仍存活的代理。
 
 ```csharp
 if (target.FindSceneComponent("SignalMesh") is UPrimitiveComponent mesh)
@@ -375,7 +398,7 @@ if (target.FindSceneComponent("SignalMesh") is UPrimitiveComponent mesh)
 
 [FTransform](Managed/Bindings/FTransform.cs) 按位置、XYZW 四元数、缩放传递 10 个 double。无旋转用 `FQuat.Identity`，默认的全零四元数会被拒绝。带命中参数的移动方法固定关闭 Sweep，省略 `FHitResult`。调用 `GetActorBounds` 等方法时可直接使用 `out`。
 
-[扫描业务](Managed/Game/ScanScreen.cs) 在两个版本中都调用自动生成的 `SetRelativeTransform`。[实包检查](Managed/Host/AutomaticBindingProbe.cs) 抽测 22 个自动方法，覆盖大坐标、视点、包围盒、网格层级、材质数量和碰撞配置。完整的 317 个方法通过编译、链接和双端槽位检查。生成器重排 UHT 输入后，双端代码、UIKit 表和报告须保持逐字节一致。
+[扫描业务](Managed/Game/ScanScreen.cs) 在两个版本中都调用自动生成的 `SetRelativeTransform`。[实包检查](Managed/Host/AutomaticBindingProbe.cs) 抽测 22 个自动方法，覆盖大坐标、视点、包围盒、网格层级、材质数量和碰撞配置。完整的 326 个方法通过编译、链接和双端槽位检查。生成器重排 UHT 输入后，双端代码、UIKit 表和报告须保持逐字节一致。
 
 ### 从 C# 读写网格材质
 
@@ -450,4 +473,4 @@ $ue = 'C:\Program Files\Epic Games\UE_5.7'
 
 脚本探针每步向主目标发送 `Charge(3)`。第 11 至 16 步同时向第二个由 UE 创建的目标发送事件。第 14 步两者从各自的 12 和 9 增加到 18 和 15。第 28 步临时编译缺少活动脚本的 V2，检查拒绝、卸载及 V1 继续工作。第 29 步再创建一个 UE 目标，最后验证解绑后它仍存活。详见 `scripts.csv`、`external.csv` 和 `rejected.txt`。常规运行不自动投递这些探针事件。
 
-UE 通过世界遍历单独核对场景，`actors.txt` 和 `components.txt` 记录托管代理校验。第 10 步由 C# 销毁，第 23 步先由 UE 主动销毁，再点击重置。第 25 步在 V2 创建立方体，第 27 步切回 V1 继续控制同一组件。六次换版和三次重置均检查身份和有效性。退出前先卸载面板，再显式停止世界会话，确认没有残留的受管目标。
+UE 通过世界遍历单独核对场景，`actors.txt` 和 `components.txt` 记录托管代理校验。第 10 步由 C# 销毁，第 23 步先由 UE 主动销毁，再点击重置。第 25 步在 V2 创建立方体，第 27 步切回 V1 继续控制同一组件。`component-queries.csv` 记录启动、三次重置和六次换版的查询结果。实包测试在换版前给网格和脚本添加同一个测试标签，检查按类型分别命中一个，换版保留两者的句柄，重置后旧引用失效。报告中的组件表可以跳到相应步骤的截图。退出前先卸载面板，再显式停止世界会话，确认没有残留的受管目标。

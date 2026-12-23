@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Components/ActorComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "OrbitActors.h"
 #include "SceneTypes.h"
@@ -17,9 +18,9 @@ inline int32 GetWorldArrayKey(AActor* Actor, uint64* Out)
     return *Out ? 0 : -3;
 }
 
-inline int32 GetWorldArrayKey(USceneComponent* Component, uint64* Out)
+inline int32 GetWorldArrayKey(UActorComponent* Component, uint64* Out)
 {
-    return Component ? TrackSceneComponent(Component, Out) : -1;
+    return Component ? TrackActorComponent(Component, Out) : -1;
 }
 
 template <typename T> int32 CopyWorldArray(const TArray<T*>& Values, void* Buffer, int32 Capacity, int32* Count)

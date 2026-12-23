@@ -33,6 +33,67 @@ function Assert-EnumBindings($Model, $Managed, $Native, $PostUpdate) {
     }
 }
 
+function Assert-ComponentBindings($Model, $Managed, $Native, $Probe, $Report) {
+    $parents = @{
+        UActorComponent = 'UObject'; USceneComponent = 'UActorComponent'; UPrimitiveComponent = 'USceneComponent'
+        UMeshComponent = 'UPrimitiveComponent'; UStaticMeshComponent = 'UMeshComponent'; UChildActorComponent = 'USceneComponent'
+        UCameraComponent = 'USceneComponent'; UShapeComponent = 'UPrimitiveComponent'; UBoxComponent = 'UShapeComponent'
+        UOrbitScriptComponent = 'UActorComponent'; UOrbitScanTargetScriptComponent = 'UOrbitScriptComponent'
+    }
+    $depths = @{ UObject = -1 }
+    $previous = 'UObject'
+    $lastCheck = $Native.Length
+    $kind = 0
+    foreach ($type in $Model.components) {
+        $name = $type.name
+        $parent = $type.parent
+        $kind++
+        if (!$depths.ContainsKey($parent) -or $depths.ContainsKey($name) -or
+            ($parents.ContainsKey($name) -and $parent -cne $parents[$name])) {
+            throw "Wrong or duplicate component parent for $name."
+        }
+        $depths[$name] = $depths[$parent] + 1
+        if ($depths[$name] -lt $depths[$previous] -or
+            ($depths[$name] -eq $depths[$previous] -and [string]::CompareOrdinal($name, $previous) -le 0)) {
+            throw "Noncanonical component order at $name."
+        }
+        $previous = $name
+        if (!$Managed.Contains("$kind => new $name(world, key),") -or
+            !$Managed.Contains("if (typeof(T) == typeof($name)) return $kind;") -or
+            !$Native.Contains("case $($kind): return $($name)::StaticClass();") -or $Probe.Contains($name)) {
+            throw "Inconsistent component kind $kind for $name or component leaked into UIKit."
+        }
+        if ($name -cnotin 'UActorComponent', 'USceneComponent', 'UPrimitiveComponent' -and
+            !$Managed.Contains("partial class $name : $parent")) {
+            throw "Generated proxy $name must inherit from $parent."
+        }
+        if ($kind -gt 1) {
+            $check = $Native.IndexOf("Component->IsA<$name>()) *Out = $kind;", [StringComparison]::Ordinal)
+            if ($check -lt 0 -or $check -ge $lastCheck) { throw "Wrong native component precedence for $name." }
+            $lastCheck = $check
+        }
+    }
+    if (($parents.Keys | Where-Object { !$depths.ContainsKey($_) }) -or !$Native.Contains('else *Out = 1;') -or
+        !$Native.Contains('default: return nullptr;') -or $Probe -cmatch 'ComponentKind|GetComponentName|ResolveComponentClass') {
+        throw 'Incomplete component hierarchy, invalid fallback or UE component resolver in UIKit.'
+    }
+
+    $queries = @{
+        GetComponentByClass = @('UActorComponent? GetComponentByClass(TSubclassOf<UActorComponent> componentClass)', 'T? GetComponent<T>()')
+        K2_GetComponentsByClass = @('UActorComponent[] GetComponentsByClass(TSubclassOf<UActorComponent> componentClass)', 'T[] GetComponents<T>()')
+        FindComponentByTag = @('UActorComponent? FindComponentByTag(TSubclassOf<UActorComponent> componentClass, string tag)', 'T? FindComponentByTag<T>(string tag)')
+        GetComponentsByTag = @('UActorComponent[] GetComponentsByTag(TSubclassOf<UActorComponent> componentClass, string tag)', 'T[] GetComponentsByTag<T>(string tag)')
+    }
+    foreach ($query in $queries.Keys) {
+        $rows = @($Report.methods | Where-Object { $_.owner -ceq 'AActor' -and $_.name -ceq $query })
+        if ($rows.Count -ne 1 -or $rows[0].status -ceq 'skipped' -or $rows[0].declaration -cne $queries[$query][0] -or
+            $rows[0].genericDeclaration -cne ($queries[$query][1] + ' where T : UActorComponent') -or
+            !$Native.Contains("Target->$query(")) {
+            throw "Missing component query or generic overload for $query."
+        }
+    }
+}
+
 function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
     $managed = Get-Content -Raw -LiteralPath "$Root/$($Files[0])"
     $native = Get-Content -Raw -LiteralPath "$Root/$($Files[1])"
@@ -47,6 +108,7 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         throw 'The coverage report and the three binding outputs disagree on the interface hash.'
     }
     Assert-EnumBindings $Model $managed $native $PostUpdate
+    Assert-ComponentBindings $Model $managed $native $probe $report
 
     $world = @($Model.methods | Where-Object { $_.owner -cin $Spec.'$auto' })
     $signatures = @($world | ForEach-Object { "$($_.owner) $($_.result) $($_.name)($($_.args -join ', '))" })
@@ -76,21 +138,24 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
             continue
         }
         $status = if ($row.name -cin $Spec.($row.owner)) { 'required' } else { 'automatic' }
-        $proxy = if ($row.owner -ceq 'UActorComponent') { 'USceneComponent' } else { $row.owner }
+        $proxy = $row.owner
         if ($row.status -cne $status -or $row.proxy -cne $proxy -or $row.slot -ne $next -or
             $slots[$ui.Count + $next] -cne $key) {
             throw "Wrong binding status, proxy or native slot for $key."
         }
         $start = $managed.IndexOf("partial class $proxy`n", [StringComparison]::Ordinal)
         if ($start -lt 0) { throw "Missing managed proxy $proxy." }
-        $signature = "public $($row.declaration)`n"
-        $member = $managed.IndexOf($signature, $start, [StringComparison]::Ordinal)
-        if ($member -lt 0 -or $member -gt $managed.IndexOf("`n}", $start, [StringComparison]::Ordinal)) {
-            throw "Missing managed signature for $key on $proxy."
-        }
-        $end = $managed.IndexOf("`n    }", $member, [StringComparison]::Ordinal)
-        if ($managed.Substring($member, $end - $member) -cnotmatch "\($next[,)]") {
-            throw "Managed method $key does not dispatch to slot $next."
+        $declarations = @($row.declaration)
+        if ($row.genericDeclaration) { $declarations += $row.genericDeclaration }
+        foreach ($declaration in $declarations) {
+            $member = $managed.IndexOf("public $declaration`n", $start, [StringComparison]::Ordinal)
+            if ($member -lt 0 -or $member -gt $managed.IndexOf("`n}", $start, [StringComparison]::Ordinal)) {
+                throw "Missing managed signature $declaration on $proxy."
+            }
+            $end = $managed.IndexOf("`n    }", $member, [StringComparison]::Ordinal)
+            if ($managed.Substring($member, $end - $member) -cnotmatch "\($next[,)]") {
+                throw "Managed method $declaration does not dispatch to slot $next."
+            }
         }
         $next++
     }
@@ -102,6 +167,7 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         'UPrimitiveComponent ECollisionEnabled GetCollisionEnabled()', 'UPrimitiveComponent void SetCollisionEnabled(ECollisionEnabled newType)',
         'USceneComponent FTransform GetSocketTransform(string inSocketName, ERelativeTransformSpace transformSpace)',
         'AActor ULevel? GetLevel()', 'AActor AActor[] GetAttachedActors(bool recursivelyIncludeAttachedActors = false)',
+        'AActor UChildActorComponent? GetParentComponent()',
         'USceneComponent USceneComponent[] GetChildrenComponents(bool includeAllDescendants)', 'USceneComponent string[] GetAllSocketNames()',
         'UPrimitiveComponent UPrimitiveComponent[] GetOverlappingComponents()',
         'UPrimitiveComponent void SetCustomPrimitiveDataFloatArray(int dataIndex, float[] values)',
@@ -115,9 +181,10 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         'UMaterialInstanceDynamic FLinearColor GetVectorParameterValue(string parameterName)') {
         if ($expected -cnotin $automatic) { throw "Missing automatic binding $expected." }
     }
-    foreach ($expected in 'ObjectKind', 'GetObjectName', 'LoadMaterial') {
-        if ($expected -cnotin $slots -or !$managed.Contains("internal const int $($expected)Slot = ")) {
-            throw "Missing object adapter $expected."
+    foreach ($expected in 'ObjectKind', 'GetObjectName', 'LoadMaterial', 'ComponentKind', 'GetComponentName') {
+        $adapter = [regex]::Match($managed, "internal const int $($expected)Slot = (\d+);")
+        if (!$adapter.Success -or $slots[$ui.Count + [int]$adapter.Groups[1].Value] -cne $expected) {
+            throw "Missing or mismatched adapter $expected."
         }
     }
     foreach ($expected in 'TrackObject(Target->CreateDynamicMaterialInstance(', 'Cast<UMaterialInstanceDynamic>(ResolveTrackedObject(Key))',
@@ -200,14 +267,40 @@ public sealed partial class ARejected : AActor
     $baseline = Assert-WorldCoverage $base $model $spec $files
     [array]::Reverse($model.methods)
     [array]::Reverse($model.enums)
+    [array]::Reverse($model.components)
     foreach ($definition in $model.enums) { [array]::Reverse($definition.values) }
     $model | ConvertTo-Json -Depth 8 | Set-Content "$base/$surface"
     & dotnet $tool $base
-    if ($LASTEXITCODE) { throw 'Could not regenerate bindings after reversing UHT methods, enums and members.' }
+    if ($LASTEXITCODE) { throw 'Could not regenerate bindings after reversing UHT methods, components, enums and members.' }
     foreach ($file in $files) {
         if ((Get-FileHash $file).Hash -ne (Get-FileHash "$base/$file").Hash) { throw "UHT declaration order changed $file" }
     }
 
+    $model = Get-Content -Raw -LiteralPath $surface | ConvertFrom-Json
+    $model.components += [pscustomobject]@{ name = 'USyntheticMeshComponent'; parent = 'UStaticMeshComponent' }
+    $model | ConvertTo-Json -Depth 8 | Set-Content "$base/$surface"
+    & dotnet $tool $base
+    if ($LASTEXITCODE) { throw 'Could not generate a newly discovered component proxy.' }
+    $changed = Assert-WorldCoverage $base $model $spec $files
+    if ($changed.schema -ceq $baseline.schema) { throw 'Component catalog changed without changing the interface hash.' }
+    foreach ($case in 'missing', 'duplicate', 'missingParent', 'wrongBase', 'cycle', 'badIdentifier') {
+        $model = Get-Content -Raw -LiteralPath $surface | ConvertFrom-Json
+        $mesh = $model.components | Where-Object name -CEQ 'UMeshComponent'
+        switch ($case) {
+            'missing'       { $model.PSObject.Properties.Remove('components') }
+            'duplicate'     { $model.components += $mesh }
+            'missingParent' { $mesh.parent = 'UMissingParent' }
+            'wrongBase'     { ($model.components | Where-Object name -CEQ 'UPrimitiveComponent').parent = 'UActorComponent' }
+            'cycle'         { $mesh.parent = 'UStaticMeshComponent' }
+            'badIdentifier' { $mesh.name = 'Invalid-Component' }
+        }
+        $model | ConvertTo-Json -Depth 8 | Set-Content "$base/$surface"
+        $details = & dotnet $tool $base 2>&1 | Out-String
+        if (!$LASTEXITCODE -or $details -notmatch 'component') { throw "Unexpected result for component case $case. $details" }
+    }
+    Write-Host 'PASS  component hierarchy, kind mappings, shared generic query slots, interface hash and invalid parents.'
+
+    $model = Get-Content -Raw -LiteralPath $surface | ConvertFrom-Json
     $tick = $model.enums | Where-Object type -CEQ 'ETickingGroup'
     $postUpdate = $tick.values | Where-Object name -CEQ 'TG_PostUpdateWork'
     $postUpdate.value = 42
@@ -246,7 +339,10 @@ public sealed partial class ARejected : AActor
     $second = $first.PSObject.Copy()
     $second.args = @('bool')
     $second.parameterNames = @('bEnabled')
-    $model.methods += @($added, $unsupported, $first, $second)
+    $conflict = $template.PSObject.Copy()
+    $conflict.owner = 'UPrimitiveComponent'
+    $conflict.name = 'GetName'
+    $model.methods += @($added, $unsupported, $first, $second, $conflict)
     $model | ConvertTo-Json -Depth 8 | Set-Content "$base/$surface"
     & dotnet $tool $base
     if ($LASTEXITCODE) { throw 'Automatic discovery failed on new or unsupported signatures.' }
@@ -254,6 +350,10 @@ public sealed partial class ARejected : AActor
     $generated = @($changed.methods | Where-Object name -CEQ $added.name)
     $skipped = @($changed.methods | Where-Object name -CEQ $unsupported.name)
     $overloaded = @($changed.methods | Where-Object name -CEQ $first.name)
+    $reserved = @($changed.methods | Where-Object { $_.owner -ceq $conflict.owner -and $_.name -ceq $conflict.name })
+    if ($reserved.Count -ne 1 -or $reserved[0].status -cne 'skipped' -or $reserved[0].reason -notmatch '同名') {
+        throw 'A generated child method shadowed UActorComponent.GetName.'
+    }
     if ($changed.schema -ceq $baseline.schema -or $generated.Count -ne 1 -or $generated[0].status -cne 'automatic' -or
         $generated[0].declaration -cne 'FVector GetSyntheticScale()' -or
         !(Select-String -SimpleMatch -Path "$base/$($files[1])" -Pattern 'Target->GetSyntheticScale()' -Quiet) -or
@@ -285,10 +385,10 @@ public sealed partial class ARejected : AActor
         if ($LASTEXITCODE -eq 0 -or $details -notmatch $bad) { throw "Unexpected result for $bad. $details" }
     }
     $cases = @(
-        @{ Owner = 'AActor'; Add = 'GetActorRelativeScale3D'; Unsupported = 'GetComponentsByTag'; Move = 'K2_SetActorLocation' },
+        @{ Owner = 'AActor'; Add = 'GetActorRelativeScale3D'; Unsupported = 'GetComponentsByInterface'; Move = 'K2_SetActorLocation' },
         @{ Owner = 'USceneComponent'; Add = 'GetComponentVelocity'; Unsupported = 'GetPhysicsVolume'; Move = 'K2_SetRelativeLocation' }
     )
-    $ueOnly = 'AActor_|UActorComponent_|UPrimitiveComponent_|USceneComponent_|UMaterialInstanceDynamic_|SpawnTargetPoint|ActorIsValid|DestroyActor|LoadActorClass|SpawnActor|FindSceneComponent|ComponentIsValid|GetActorClassPath|SetScriptSink|ReadScriptValue|WriteScriptValue|InvokeScriptEvent|CallParentDamage|TransferScriptValue|NewScriptFrame|DeleteScriptFrame|TransferScriptArgument|InvokeScriptFrame|ComponentIsPrimitive|ObjectKind|GetObjectName|LoadMaterial'
+    $ueOnly = 'AActor_|UActorComponent_|UPrimitiveComponent_|USceneComponent_|UMaterialInstanceDynamic_|SpawnTargetPoint|ActorIsValid|DestroyActor|LoadActorClass|SpawnActor|FindSceneComponent|ComponentIsValid|GetActorClassPath|SetScriptSink|ReadScriptValue|WriteScriptValue|InvokeScriptEvent|CallParentDamage|TransferScriptValue|NewScriptFrame|DeleteScriptFrame|TransferScriptArgument|InvokeScriptFrame|ComponentKind|GetComponentName|ResolveComponentClass|ObjectKind|GetObjectName|LoadMaterial'
     foreach ($case in $cases) {
         $owner = $case.Owner
         $getter = $case.Add

@@ -15,7 +15,7 @@ public sealed unsafe partial class ActorWorld
     private readonly uint _mount;
     private readonly int _thread = Environment.CurrentManagedThreadId;
     private readonly ProxyCache<ActorId, AActor> _actors = new(static (world, id) => new AActor(world, id));
-    private readonly ProxyCache<ulong, USceneComponent> _components = new(USceneComponent.CreateProxy);
+    private readonly ProxyCache<ulong, UActorComponent> _components = new(UActorComponent.CreateProxy);
     private readonly ProxyCache<ulong, UObject> _objects = new(UObject.CreateProxy);
     private readonly Dictionary<ulong, ActorClass> _classes = [];
     private nint[] _functions;
@@ -210,9 +210,18 @@ public sealed unsafe partial class ActorWorld
         _actors.Remove(id);
     }
 
-    internal USceneComponent GetComponentProxy(ulong key)
+    internal UActorComponent GetComponentProxy(ulong key)
     {
+        if (key >> 32 != _mount)
+        {
+            throw new InvalidOperationException("UE returned a component outside the current world.");
+        }
         return _components.Get(this, key);
+    }
+
+    internal T GetComponentProxy<T>(ulong key) where T : UActorComponent
+    {
+        return GetComponentProxy(key) as T ?? throw new InvalidCastException($"Expected a UE component of type {typeof(T).Name}.");
     }
 
     internal T? GetObjectProxy<T>(ulong key) where T : UObject

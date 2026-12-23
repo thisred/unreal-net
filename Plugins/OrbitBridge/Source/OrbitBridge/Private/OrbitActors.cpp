@@ -1,5 +1,6 @@
 #include "OrbitActors.h"
 
+#include "Components/ActorComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/BlueprintGeneratedClass.h"
@@ -30,7 +31,7 @@ struct FTrackedActor
 
 struct FTrackedComponent
 {
-    TWeakObjectPtr<USceneComponent> Component;
+    TWeakObjectPtr<UActorComponent> Component;
     uint64 ActorKey;
 };
 
@@ -43,7 +44,7 @@ uint32 LastWorldSlot = WorldBit;
 TWeakObjectPtr<UWorld> ActorWorld;
 TMap<uint64, FTrackedActor> Actors;
 TMap<FObjectKey, uint64> ActorKeys;
-TMap<uint64, FTrackedComponent> SceneComponents;
+TMap<uint64, FTrackedComponent> TrackedComponents;
 TMap<uint64, FObjectKey> TrackedObjects;
 TMap<FObjectKey, uint64> ObjectKeys;
 int32 NextObjectSweep = 64;
@@ -64,7 +65,7 @@ void ForgetActor(AActor* Actor)
     if (!ActorKeys.IsEmpty() && ActorKeys.RemoveAndCopyValue(FObjectKey(Actor), Key))
     {
         for (uint64 ComponentKey : Actors.FindChecked(Key).Components)
-            SceneComponents.Remove(ComponentKey);
+            TrackedComponents.Remove(ComponentKey);
         Actors.Remove(Key);
     }
 }
@@ -157,7 +158,7 @@ void UnmountActors()
     // Destroy can re-enter game code. Invalidate every handle before the first callback.
     auto Retired = MoveTemp(Actors);
     ActorKeys.Reset();
-    SceneComponents.Reset();
+    TrackedComponents.Reset();
     TrackedObjects.Reset();
     ObjectKeys.Reset();
     NextObjectSweep = 64;
@@ -380,23 +381,28 @@ int32 CDECL DestroyActor(uint64 Key)
     return Actor->Destroy() ? 0 : -2;
 }
 
-USceneComponent* ResolveSceneComponent(uint64 Key)
+UActorComponent* ResolveActorComponent(uint64 Key)
 {
-    if (!IsInGameThread())
+    if (!IsInGameThread() || !ActorMount || (Key >> 32) != ActorMount || !(Key & WorldBit))
         return nullptr;
-    const FTrackedComponent* Ref = SceneComponents.Find(Key);
+    const FTrackedComponent* Ref = TrackedComponents.Find(Key);
     if (!Ref)
         return nullptr;
     AActor* Actor = ResolveActor(Ref->ActorKey);
-    USceneComponent* Component = Ref->Component.Get();
+    UActorComponent* Component = Ref->Component.Get();
     if (!Actor || !Component || Component->IsBeingDestroyed() || Component->GetOwner() != Actor)
         return nullptr;
     return Component;
 }
 
+USceneComponent* ResolveSceneComponent(uint64 Key)
+{
+    return Cast<USceneComponent>(ResolveActorComponent(Key));
+}
+
 UPrimitiveComponent* ResolvePrimitiveComponent(uint64 Key)
 {
-    return Cast<UPrimitiveComponent>(ResolveSceneComponent(Key));
+    return Cast<UPrimitiveComponent>(ResolveActorComponent(Key));
 }
 
 UObject* ResolveTrackedObject(uint64 Key)
@@ -451,17 +457,21 @@ int32 CDECL ObjectKind(uint64 Key, uint8* Out)
     return 0;
 }
 
-int32 CDECL GetObjectName(uint64 Key, TCHAR* Out, int32 Capacity)
+static int32 CopyObjectName(const UObject* Object, TCHAR* Out, int32 Capacity)
 {
     if (!IsInGameThread() || !Out || Capacity < 0)
         return -2;
-    const UObject* Object = ResolveTrackedObject(Key);
     if (!Object)
         return -1;
     const FString Name = Object->GetName();
     if (Name.Len() <= Capacity)
         FMemory::Memcpy(Out, *Name, Name.Len() * sizeof(TCHAR));
     return Name.Len();
+}
+
+int32 CDECL GetObjectName(uint64 Key, TCHAR* Out, int32 Capacity)
+{
+    return CopyObjectName(ResolveTrackedObject(Key), Out, Capacity);
 }
 
 int32 CDECL LoadMaterial(uint32 Mount, const TCHAR* Path, int32 Length, uint64* Out)
@@ -494,19 +504,19 @@ int32 CDECL LoadMaterial(uint32 Mount, const TCHAR* Path, int32 Length, uint64* 
     return IsValid(Material) ? TrackObject(Material, Out) : -4;
 }
 
-static int32 FindOrTrackSceneComponent(uint64 ActorKey, USceneComponent* Component, uint64* Out)
+static int32 FindOrTrackComponent(uint64 ActorKey, UActorComponent* Component, uint64* Out)
 {
     // Construction scripts can replace components without destroying their actor.
     auto& Keys = Actors.FindChecked(ActorKey).Components;
     for (int32 Index = Keys.Num() - 1; Index >= 0; --Index)
     {
         const uint64 Key = Keys[Index];
-        USceneComponent* Existing = ResolveSceneComponent(Key);
+        UActorComponent* Existing = ResolveActorComponent(Key);
         if (Existing == Component)
             *Out = Key;
         else if (!Existing)
         {
-            SceneComponents.Remove(Key);
+            TrackedComponents.Remove(Key);
             Keys.RemoveAtSwap(Index);
         }
     }
@@ -515,13 +525,13 @@ static int32 FindOrTrackSceneComponent(uint64 ActorKey, USceneComponent* Compone
     const uint64 Key = IssueWorldKey();
     if (!Key)
         return -2;
-    SceneComponents.Add(Key, FTrackedComponent{Component, ActorKey});
+    TrackedComponents.Add(Key, FTrackedComponent{Component, ActorKey});
     Keys.Add(Key);
     *Out = Key;
     return 0;
 }
 
-int32 TrackSceneComponent(USceneComponent* Component, uint64* Out)
+int32 TrackActorComponent(UActorComponent* Component, uint64* Out)
 {
     if (!IsInGameThread() || !Out)
         return -2;
@@ -534,7 +544,12 @@ int32 TrackSceneComponent(USceneComponent* Component, uint64* Out)
     if (!IsValid(Owner) || Owner->IsActorBeingDestroyed())
         return -1;
     const uint64 ActorKey = FindActorKey(Owner);
-    return ActorKey ? FindOrTrackSceneComponent(ActorKey, Component, Out) : -3;
+    return ActorKey ? FindOrTrackComponent(ActorKey, Component, Out) : -3;
+}
+
+int32 TrackSceneComponent(USceneComponent* Component, uint64* Out)
+{
+    return TrackActorComponent(Component, Out);
 }
 
 int32 CDECL FindSceneComponent(uint64 ActorKey, const TCHAR* Name, int32 Length, uint64* Out)
@@ -566,25 +581,19 @@ int32 CDECL FindSceneComponent(uint64 ActorKey, const TCHAR* Name, int32 Length,
     }
     if (!IsValid(Component) || Component->IsBeingDestroyed() || Component->GetOwner() != Actor)
         return 0;
-    return FindOrTrackSceneComponent(ActorKey, Component, Out);
+    return FindOrTrackComponent(ActorKey, Component, Out);
 }
 
 int32 CDECL ComponentIsValid(uint64 Key, uint8* Out)
 {
     if (!IsInGameThread() || !Out)
         return -2;
-    *Out = ResolveSceneComponent(Key) ? 1 : 0;
+    *Out = ResolveActorComponent(Key) ? 1 : 0;
     return 0;
 }
 
-int32 CDECL ComponentIsPrimitive(uint64 Key, uint8* Out)
+int32 CDECL GetComponentName(uint64 Key, TCHAR* Out, int32 Capacity)
 {
-    if (!IsInGameThread() || !Out)
-        return -2;
-    USceneComponent* Component = ResolveSceneComponent(Key);
-    if (!Component)
-        return -1;
-    *Out = Component->IsA<UPrimitiveComponent>() ? 1 : 0;
-    return 0;
+    return CopyObjectName(ResolveActorComponent(Key), Out, Capacity);
 }
 } // namespace OrbitNative

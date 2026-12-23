@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 class AActor;
+class UActorComponent;
 class UPrimitiveComponent;
 class USceneComponent;
 class UWorld;
@@ -52,8 +53,10 @@ void UnmountActors();
 FVector ToVector(const FOrbitVector& Value);
 FOrbitVector FromVector(const FVector& Value);
 AActor* ResolveActor(uint64 Key);
+UActorComponent* ResolveActorComponent(uint64 Key);
 USceneComponent* ResolveSceneComponent(uint64 Key);
 UPrimitiveComponent* ResolvePrimitiveComponent(uint64 Key);
+int32 TrackActorComponent(UActorComponent* Component, uint64* Out);
 int32 TrackSceneComponent(USceneComponent* Component, uint64* Out);
 UObject* ResolveTrackedObject(uint64 Key);
 int32 TrackObject(UObject* Object, uint64* Out);
@@ -69,5 +72,5 @@ int32 CDECL LoadActorClass(uint32 Mount, const TCHAR* Path, int32 Length, uint64
 int32 CDECL SpawnActor(uint64 ClassKey, const FOrbitVector* Position, uint64* Out);
 int32 CDECL FindSceneComponent(uint64 ActorKey, const TCHAR* Name, int32 Length, uint64* Out);
 int32 CDECL ComponentIsValid(uint64 Key, uint8* Out);
-int32 CDECL ComponentIsPrimitive(uint64 Key, uint8* Out);
+int32 CDECL GetComponentName(uint64 Key, TCHAR* Out, int32 Capacity);
 } // namespace OrbitNative

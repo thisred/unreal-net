@@ -2,7 +2,7 @@ namespace Orbit.Generator;
 
 internal sealed record WorldBinding(Method Method, string Proxy, ActorEmitter.Conversion Code);
 internal sealed record CoverageRow(string Owner, string Name, string Signature, string Status,
-    string Reason, string? Proxy = null, string? Declaration = null, int? Slot = null);
+    string Reason, string? Proxy = null, string? Declaration = null, int? Slot = null, string? GenericDeclaration = null);
 internal sealed record BindingPlan(WorldBinding[] Bindings, CoverageRow[] Coverage);
 
 internal static class WorldPlanner
@@ -11,7 +11,7 @@ internal static class WorldPlanner
     {
         ["AActor"] = "AActor",
         ["USceneComponent"] = "USceneComponent",
-        ["UActorComponent"] = "USceneComponent",
+        ["UActorComponent"] = "UActorComponent",
         ["UPrimitiveComponent"] = "UPrimitiveComponent",
         ["UMaterialInstanceDynamic"] = "UMaterialInstanceDynamic"
     };
@@ -41,7 +41,8 @@ internal static class WorldPlanner
         var names = new HashSet<string>(StringComparer.Ordinal)
         {
             "AActor.GetRootComponent", "AActor.IsValid", "AActor.Destroy", "AActor.GetClassPath",
-            "AActor.FindSceneComponent", "AActor.TakeDamage", "AActor.Id", "USceneComponent.IsValid", "USceneComponent.NativeKey"
+            "AActor.FindSceneComponent", "AActor.TakeDamage", "AActor.Id", "USceneComponent.IsValid", "USceneComponent.NativeKey",
+            "USceneComponent.GetName"
         };
 
         // The required API keeps its declared order. Discovery must be independent of UHT iteration order.
@@ -49,7 +50,7 @@ internal static class WorldPlanner
         {
             bool explicitBinding = keys.Contains(method.Key);
             string proxy = Proxies[method.Owner];
-            string collisionKey = proxy == "UPrimitiveComponent" ? "USceneComponent" : proxy;
+            string collisionKey = proxy is "UPrimitiveComponent" or "UActorComponent" ? "USceneComponent" : proxy;
             int slot = ActorEmitter.Adapters.Length + bindings.Count;
             string? reason = Policy(method, enabled, ambiguous, explicitBinding);
             var code = reason == null ? ActorEmitter.TryConvert(method, slot, enums) : null;
@@ -77,7 +78,7 @@ internal static class WorldPlanner
             bindings.Add(new(method, proxy, code!));
             coverage.Add(new(method.Owner, method.Name, Signature(method), explicitBinding ? "required" : "automatic",
                 method.Args.Contains("out FHitResult&") ? "关闭 Sweep，省略命中信息" : "",
-                proxy, code!.Declaration, slot));
+                proxy, code!.Declaration, slot, code.GenericDeclaration));
         }
 
         return new(bindings.ToArray(), coverage.OrderBy(r => r.Owner, StringComparer.Ordinal)

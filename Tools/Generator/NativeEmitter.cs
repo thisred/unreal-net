@@ -8,6 +8,7 @@ internal static class NativeEmitter
     {
         var code = new StringBuilder();
         code.AppendLine($"constexpr uint64 OrbitSchema = 0x{schema}ULL;");
+        EmitComponents(code, model.Components);
         foreach (var method in model.Methods)
         {
             EmitFunction(code, method);
@@ -58,6 +59,28 @@ internal static class NativeEmitter
         }
         code.AppendLine("};");
         return code.ToString();
+    }
+
+    private static void EmitComponents(StringBuilder code, ComponentDefinition[] components)
+    {
+        code.AppendLine("static UClass* ResolveComponentClass(uint16 Kind)\n{");
+        code.AppendLine("    switch (Kind)\n    {");
+        for (int i = 0; i < components.Length; i++)
+        {
+            code.AppendLine($"    case {i + 1}: return {components[i].Name}::StaticClass();");
+        }
+        code.AppendLine("    default: return nullptr;\n    }\n}");
+        code.AppendLine("static int32 CDECL ComponentKind(uint64 Key, uint16* Out)\n{");
+        code.AppendLine("    UActorComponent* Component = ResolveActorComponent(Key);");
+        code.AppendLine("    if (!Component) return -1;");
+        code.AppendLine("    if (!Out) return -2;");
+        // Descendants must win over their bases. Unlisted classes inherit the closest known proxy.
+        for (int i = components.Length - 1; i > 0; i--)
+        {
+            string branch = i == components.Length - 1 ? "if" : "else if";
+            code.AppendLine($"    {branch} (Component->IsA<{components[i].Name}>()) *Out = {i + 1};");
+        }
+        code.AppendLine("    else *Out = 1;\n    return 0;\n}");
     }
 
     private static void EmitFunction(StringBuilder code, Method method)

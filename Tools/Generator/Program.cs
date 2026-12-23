@@ -19,7 +19,8 @@ internal sealed record Method(string Owner, string Name, string Result, string[]
 }
 internal sealed record Signal(string Owner, string Name);
 internal sealed record Widget(string Name, string Type);
-internal sealed record Surface(Method[] Methods, Signal[] Events, Widget[] Widgets, EnumDefinition[] Enums);
+internal sealed record Surface(Method[] Methods, Signal[] Events, Widget[] Widgets, EnumDefinition[] Enums,
+    ComponentDefinition[] Components);
 
 internal static class Program
 {
@@ -65,7 +66,9 @@ internal static class Program
         var model = all with
         {
             Methods = selected.Where(m => !WorldPlanner.IsWorld(m)).ToArray(),
-            Enums = enums.UsedBy(world)
+            Enums = enums.UsedBy(world),
+            Components = ComponentCatalog.Order(all.Components ??
+                throw new InvalidDataException("Missing UE component metadata. Run Export-Uht.ps1."))
         };
         int actors = world.Count(m => m.Method.Owner == "AActor");
         int materials = world.Count(m => m.Method.Owner == "UMaterialInstanceDynamic");
@@ -89,10 +92,11 @@ internal static class Program
             model.Events,
             model.Widgets,
             model.Enums,
+            model.Components,
             world = world.Select(b => new { signature = Signature(b.Method), b.Code.Parameters }),
             ActorEmitter.Adapters
         });
-        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes("orbit-v7/" + specification));
+        byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes("orbit-v8/" + specification));
         string schema = Convert.ToHexString(digest.AsSpan(0, 8));
         string native = NativeEmitter.Generate(model, world, schema);
         string managed = ManagedEmitter.Generate(model, world, schema);

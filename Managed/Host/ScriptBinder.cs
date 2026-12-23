@@ -38,7 +38,7 @@ internal sealed class ScriptBinder(ActorWorld world)
                 "bool" => raw != 0,
                 "int32" => unchecked((int)raw),
                 "float" => BitConverter.UInt32BitsToSingle((uint)raw),
-                "FOrbitComponentReference" when raw != 0 => world.GetComponentProxy(raw),
+                "FOrbitComponentReference" when raw != 0 => world.GetComponentProxy<USceneComponent>(raw),
                 _ => throw new InvalidOperationException($"Invalid Blueprint setting {type.Name}.{field.Name}.")
             };
             field.Property.SetValue(script, value);

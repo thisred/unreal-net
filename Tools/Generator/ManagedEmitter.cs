@@ -69,8 +69,40 @@ internal static class ManagedEmitter
             }
             code.AppendLine("}");
         }
+        EmitComponents(code, model.Components);
         ActorEmitter.EmitManaged(code, world);
         return code.ToString();
+    }
+
+    private static void EmitComponents(StringBuilder code, ComponentDefinition[] components)
+    {
+        foreach (var type in components)
+        {
+            if (type.Name is "UActorComponent" or "USceneComponent" or "UPrimitiveComponent")
+            {
+                continue;
+            }
+            code.AppendLine($"\npublic partial class {type.Name} : {type.Parent}\n{{");
+            code.AppendLine($"    internal {type.Name}(ActorWorld world, ulong key) : base(world, key) {{ }}");
+            code.AppendLine("}");
+        }
+
+        code.AppendLine("\ninternal static class ComponentTypes\n{");
+        code.AppendLine("    internal static UActorComponent Create(ActorWorld world, ulong key, ushort kind)\n    {");
+        code.AppendLine("        return kind switch\n        {");
+        for (int i = 0; i < components.Length; i++)
+        {
+            code.AppendLine($"            {i + 1} => new {components[i].Name}(world, key),");
+        }
+        code.AppendLine("            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, \"Unknown UE component kind.\")");
+        code.AppendLine("        };\n    }");
+        code.AppendLine("\n    internal static ushort Kind<T>() where T : UActorComponent\n    {");
+        for (int i = 0; i < components.Length; i++)
+        {
+            code.AppendLine($"        if (typeof(T) == typeof({components[i].Name})) return {i + 1};");
+        }
+        code.AppendLine("        throw new NotSupportedException($\"No UE component kind is registered for {typeof(T)}.\");");
+        code.AppendLine("    }\n}");
     }
 
     private static void EmitMethod(StringBuilder code, Method method, int slot)

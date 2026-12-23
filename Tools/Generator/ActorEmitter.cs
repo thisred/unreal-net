@@ -9,11 +9,12 @@ internal static class ActorEmitter
         "SpawnTargetPoint", "ActorIsValid", "DestroyActor",
         "LoadActorClass", "SpawnActor", "FindSceneComponent", "ComponentIsValid", "GetActorClassPath", "SetScriptSink",
         "ReadScriptValue", "WriteScriptValue", "InvokeScriptEvent", "CallParentDamage", "TransferScriptValue",
-        "NewScriptFrame", "DeleteScriptFrame", "TransferScriptArgument", "InvokeScriptFrame", "ComponentIsPrimitive",
-        "ObjectKind", "GetObjectName", "LoadMaterial"
+        "NewScriptFrame", "DeleteScriptFrame", "TransferScriptArgument", "InvokeScriptFrame", "ComponentKind",
+        "ObjectKind", "GetObjectName", "LoadMaterial", "GetComponentName"
     ];
 
-    internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body);
+    internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body,
+        string? GenericDeclaration = null, string? GenericBody = null);
 
     internal static void EmitNative(StringBuilder code, WorldBinding[] methods)
     {
@@ -24,6 +25,7 @@ internal static class ActorEmitter
             string resolve = method.Owner switch
             {
                 "AActor" => "ResolveActor(Key)",
+                "UActorComponent" => "ResolveActorComponent(Key)",
                 "UPrimitiveComponent" => "ResolvePrimitiveComponent(Key)",
                 "UMaterialInstanceDynamic" => "Cast<UMaterialInstanceDynamic>(ResolveTrackedObject(Key))",
                 _ => "ResolveSceneComponent(Key)"
@@ -50,12 +52,16 @@ internal static class ActorEmitter
         code.AppendLine("}");
         foreach (var group in methods.GroupBy(m => m.Proxy))
         {
-            string modifier = group.Key is "UPrimitiveComponent" or "UMaterialInstanceDynamic" ? "sealed " : "";
+            string modifier = group.Key == "UMaterialInstanceDynamic" ? "sealed " : "";
             code.AppendLine($"\npublic {modifier}unsafe partial class {group.Key}\n{{");
             foreach (var binding in group)
             {
                 var conversion = binding.Code;
                 code.AppendLine($"    public {conversion.Declaration}\n    {{\n        {conversion.Body}\n    }}");
+                if (conversion.GenericDeclaration != null)
+                {
+                    code.AppendLine($"    public {conversion.GenericDeclaration}\n    {{\n        {conversion.GenericBody}\n    }}");
+                }
             }
             code.AppendLine("}");
         }
@@ -63,6 +69,10 @@ internal static class ActorEmitter
 
     internal static Conversion? TryConvert(Method method, int slot, EnumCatalog enums)
     {
+        if (method.Owner == "AActor" && method.Args.Contains("TSubclassOf<UActorComponent>"))
+        {
+            return ComponentQueryEmitter.TryConvert(method, slot);
+        }
         if (method.Owner == "UMaterialInstanceDynamic")
         {
             return DirectEmitter.TryConvert(method, slot, enums);

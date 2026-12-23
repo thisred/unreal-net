@@ -31,6 +31,7 @@ internal static class ComponentProbe
             throw new InvalidOperationException("Unexpected Blueprint defaults after opening the panel.");
         }
         AutomaticBindingProbe.VerifyMesh(evidence, actor, root, mesh);
+        ComponentQueryProbe.Verify(evidence, actor, mesh);
         mesh.SetVisibility(true);
         mesh.SetRelativeLocation(new FVector(2, -5, 0.25), teleport: true);
         var scale = new FVector(2, 0.5, 1.25);
@@ -66,11 +67,13 @@ internal static class ComponentProbe
             {
                 throw new InvalidOperationException("Hot reload replaced the mesh component.");
             }
+            ComponentQueryProbe.Verify(evidence, actor, current, previous);
             File.AppendAllText(Path.Combine(evidence, "components.txt"), "reused\n");
         }
         else if (!ReferenceEquals(previous, current))
         {
             VerifyExpired(previous);
+            ComponentQueryProbe.Verify(evidence, actor, current, previous, alreadyExpired);
             File.AppendAllText(Path.Combine(evidence, "components.txt"), alreadyExpired ? "native-expired\n" : "expired\n");
         }
     }

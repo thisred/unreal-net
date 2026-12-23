@@ -148,6 +148,7 @@ function createRow(method) {
   } else {
     append(managed, "small", method.proxy);
     append(managed, "code", method.declaration);
+    if (method.genericDeclaration) append(managed, "code", method.genericDeclaration);
     if (method.reason) append(managed, "small", method.reason);
   }
   append(append(row, "td"), "code", method.slot ?? "—");

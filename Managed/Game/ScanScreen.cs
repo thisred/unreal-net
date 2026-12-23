@@ -142,8 +142,14 @@ public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
 
     private static UPrimitiveComponent FindMesh(AActor actor)
     {
-        return actor.FindSceneComponent("SignalMesh") as UPrimitiveComponent
-            ?? throw new InvalidOperationException("The scan Blueprint needs a primitive named SignalMesh.");
+        foreach (var mesh in actor.GetComponents<UPrimitiveComponent>())
+        {
+            if (mesh.GetName() == "SignalMesh")
+            {
+                return mesh;
+            }
+        }
+        throw new InvalidOperationException("The scan Blueprint needs a primitive named SignalMesh.");
     }
 
     private void ApplyMaterial(ActorWorld world, UPrimitiveComponent mesh)
