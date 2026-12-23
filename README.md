@@ -7,12 +7,38 @@
 在 Windows x64 安装 PowerShell 7.2+、.NET 11 x64 SDK、UE 5.7.4 和能构建 UE C++ 项目的 MSVC 工具链。在仓库根目录打开 PowerShell。将 `D:\Games\MyGame` 换成一个空目录，末级目录名用字母开头的英文标识符。
 
 ```powershell
-./unreal-net.ps1 init   D:\Games\MyGame
+./unreal-net.ps1 init D:\Games\MyGame
+./unreal-net.ps1 prepare D:\Games\MyGame -Open
+```
+
+`prepare` 为本项目生成绑定、编译 UE 编辑器模块和 C# 代码，安装本地 .NET 运行时。`-Open` 在成功后打开项目。使用现成模板时跳过 `init`，把路径换成 `./Samples/FirstGame`。UE 安装在其他位置时，给 `prepare`、`generate` 或 `build` 加上 `-Engine 'D:\Epic\UE_5.7'`。也可以执行 `./Pack-Sdk.ps1`，解压 `out/UnrealNet-SDK.zip`，在解压目录运行上面的命令。源码包不含 Orbit 游戏、蓝图资产或预生成的绑定。
+
+### 在 UE 编辑器里写 C#
+
+打开关卡编辑器的 **工具 → C# · Unreal .NET**。模板使用 UE 自带的空地图，Beacon 没有可见网格。用单人「播放」在编辑器内运行游戏（PIE），可在大纲中选中 Beacon 查看位置和 `DistanceMoved`。
+
+| 菜单 | 何时使用 |
+|---|---|
+| 创建 C# Actor… | 停止播放后输入 `AMyPickup`，工具会创建 `Managed/AMyPickup.cs` |
+| 打开 C# 项目 | 用系统关联的 IDE 打开游戏的 `.csproj` |
+| 编译 C# | 停止播放时编译 V1，下次播放生效 |
+| 热更新 C# | 播放中保存代码并编译 V2，在当前世界替换业务 DLL |
+| 恢复 C# 原版 | 播放中重新加载最近编译的 V1，保留原生对象和已发生的移动 |
+
+**试一次热更**　打开 `Managed/AMyGameBeacon.cs`，播放后把第二个步长从 25 改为 37，保存并点「热更新 C#」，再点「恢复 C# 原版」。同一个 Actor 的 X 坐标应从 110 变到 147，再变到 157。每次变更都等到下一帧才写入 UE。记录在项目的 `Binaries/UnrealNet/Win64/Beacon.csv`，编译日志可在输出日志中搜 `LogUnrealNetEditor`。
+
+**新增反射类型**　创建 Actor 后关闭编辑器，双击项目里的 `out/OpenEditor.lnk` 重建并打开。也可以执行 `prepare -Open`。在 UE 中按去掉 A 前缀的类名 `MyPickup` 搜索原生类，放入关卡或派生蓝图。播放、热更、回退时，模板的 `ActivationCount` 应依次为 1、2、3。改动反射属性、函数签名或绑定范围同样需要重建。移动 SDK 或更换 PowerShell 路径后重新运行 `prepare`。
+
+**自动验证**　运行 [Test-Editor.ps1](Test-Editor.ps1) 会新建隔离工程，用 UE 自动化检查菜单注册、创建脚本、拦截不兼容 DLL、重建类型、在 PIE 中生成对象并热更，再停止和重开 PIE。报告位于本轮 `out/Editor-*/Create` 与 `Reload` 下的 `index.json`。
+
+### 单独验证 Win64 Shipping
+
+在未改动的模板上执行以下命令。先关闭项目编辑器，再构建原生模块。
+
+```powershell
 ./unreal-net.ps1 build  D:\Games\MyGame
 ./unreal-net.ps1 verify D:\Games\MyGame
 ```
-
-`build` 包含绑定生成和 Win64 Shipping 打包。如果 UE 安装在其他位置，给 `build` 或 `generate` 加上 `-Engine 'D:\Epic\UE_5.7'`。使用现成模板时跳过 `init`，把路径改为 `./Samples/FirstGame`。也可以先执行 `./Pack-Sdk.ps1`，解压 `out/UnrealNet-SDK.zip`，在解压目录运行同样的三条命令。源码包不含 Orbit 游戏、蓝图资产或预生成的绑定。
 
 **成功时看 `MyGame/out/Verify.json`。** 入口在 UE 自带的空地图中创建一个没有可见网格的 Beacon。验证脚本启动游戏，运行中编译并替换业务 DLL，再恢复包内版本。每次移动都等待下一帧，读回原生 Actor 的位置和属性。
 
@@ -36,7 +62,7 @@
 
 项目里的 `Plugins/OrbitBridge` 是工具生成的运行时插件副本。`Intermediate/Bindings` 存放本项目的 UHT 数据和生成的 C# 代理，`Intermediate/UnrealNet` 存放编译引用与导出工具。业务代码无需修改这些文件。根目录的 `Orbit.uproject`、`Source`、`Content`、`Managed/Game` 和 `Managed/Versions` 属于下方的完整示例。
 
-### 日常迭代
+### 在 Shipping 包中手动换版
 
 ```powershell
 $game = 'D:\Games\MyGame'
@@ -54,9 +80,9 @@ $game = 'D:\Games\MyGame'
 1. 保留自己的 C++ 主模块、地图和资源。在 `.uproject` 的 `Plugins` 数组启用 `{ "Name": "OrbitBridge", "Enabled": true }`。工具会拒绝覆盖没有 `.unreal-net` 标记的同名插件。不要对已有工程执行 `init`。
 2. 参照 [FirstGame.csproj](Samples/FirstGame/Managed/FirstGame.csproj) 创建 `Managed/<项目名>.csproj`，保留程序集名 `Orbit.Game`、绑定引用和版本约定。用自己的命名空间实现一个公开、可实例化、有公开无参构造函数的 [IGameEntry](Managed/Contracts/IGameEntry.cs)。`StartWorld` 处理新世界，`OnWorldReload` 可选。
 3. 用 `generate` 传入目标 `.uproject` 路径。工具先从这个游戏的头文件生成世界 API，再从游戏 DLL 导出 C# 类型，声明发生变化时再运行一次 UHT。默认列表在 [Api.json](Tools/Generator/Api.json)，项目自定义列表放在 `Managed/Api.json`。
-4. 运行 `build`，再用 `run` 和 `hotfix` 测试自己的业务流程。UE [世界子系统](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitBridge.cpp) 启动 CoreCLR，通过 [Entry](Managed/Host/Entry.cs) 和 [WorldSession](Managed/Host/WorldSession.cs) 调用游戏入口。
+4. 运行 `prepare -Open` 进入编辑器，或运行 `build`，再用 `run` 和 `hotfix` 测试自己的业务流程。UE [世界子系统](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitBridge.cpp) 启动 CoreCLR，通过 [Entry](Managed/Host/Entry.cs) 和 [WorldSession](Managed/Host/WorldSession.cs) 调用游戏入口。
 
-**适用范围**　独立接入已覆盖 Win64 Shipping 的世界与 Actor 路径。新工程的 UMG 自动生成、编辑器工作流和 iOS 打包尚未纳入该命令。热更通道仅供可写目录中的本地开发，`run` 和 `verify` 只给子进程设置 `UNREALNET_HOTFIX=1`。直接启动游戏默认关闭通道。只加载可信 DLL。
+**适用范围**　独立接入覆盖 Win64 单世界 PIE 和 Shipping 的世界与 Actor 路径。新工程的 UMG 自动生成、多客户端 PIE 和 iOS 打包尚未纳入该流程。编辑器在游戏线程调用原生重载入口，使用独立的 `Binaries/UnrealNet/Win64` 目录。Shipping 的文件热更通道仅供可写目录中的本地开发，`run` 和 `verify` 只给子进程设置 `UNREALNET_HOTFIX=1`。直接启动游戏默认关闭通道。只加载可信 DLL。
 
 ## Orbit 示例
 

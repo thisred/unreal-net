@@ -21,7 +21,7 @@ public sealed partial class AFirstGameBeacon : AActor
 
     private async Task AdvanceAsync(string phase)
     {
-        string log = Path.Combine(Path.GetDirectoryName(Environment.ProcessPath!)!, "Beacon.csv");
+        string log = Path.Combine(Path.GetDirectoryName(typeof(ActorWorld).Assembly.Location)!, "..", "Beacon.csv");
         try
         {
             ulong start = World.FrameNumber;

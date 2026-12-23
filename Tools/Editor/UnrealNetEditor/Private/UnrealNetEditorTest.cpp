@@ -1,0 +1,278 @@
+#if WITH_DEV_AUTOMATION_TESTS
+
+#include "UnrealNetActions.h"
+
+#include "Editor.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "FileHelpers.h"
+#include "Misc/App.h"
+#include "Misc/AutomationTest.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "Misc/Paths.h"
+#include "OrbitManagedActor.h"
+#include "Tests/AutomationEditorCommon.h"
+#include "ToolMenus.h"
+#include "UObject/UnrealType.h"
+
+namespace
+{
+bool CheckUnrealNetMenu(FAutomationTestBase& Test)
+{
+    if (!UToolMenus::IsToolMenuUIEnabled())
+    {
+        Test.AddInfo(TEXT("ToolMenus UI disabled. Checking C# actions directly."));
+        return true;
+    }
+    UToolMenu* Menu = UToolMenus::Get()->FindMenu(TEXT("LevelEditor.MainMenu.Tools"));
+    const FToolMenuSection* Section = Menu ? Menu->FindSection(TEXT("UnrealNet")) : nullptr;
+    if (!Section)
+    {
+        Test.AddError(TEXT("Missing UnrealNet section in LevelEditor.MainMenu.Tools."));
+        return false;
+    }
+    for (const TCHAR* Name : {TEXT("UnrealNet.CreateActor"), TEXT("UnrealNet.OpenProject"), TEXT("UnrealNet.Compile"),
+                              TEXT("UnrealNet.Patch"), TEXT("UnrealNet.Restore")})
+    {
+        if (!Section->FindEntry(Name))
+        {
+            Test.AddError(FString::Printf(TEXT("Missing menu entry %s"), Name));
+            return false;
+        }
+    }
+    Test.AddInfo(TEXT("Found all five C# actions in the Tools menu."));
+    return true;
+}
+
+class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
+{
+    enum class EPhase
+    {
+        Compile,
+        BeginPlay,
+        Patch,
+        Restore,
+        Stop,
+        Restart,
+        Finish,
+        Create
+    };
+
+    FAutomationTestBase& Test;
+    UClass* BeaconClass;
+    UClass* ProbeClass;
+    FString CreateName;
+    TWeakObjectPtr<AActor> Beacon;
+    TWeakObjectPtr<AActor> Probe;
+    EPhase Phase = EPhase::Compile;
+    double Deadline = FPlatformTime::Seconds() + 90.0;
+
+    bool Advance(EPhase Next)
+    {
+        Phase = Next;
+        Deadline = FPlatformTime::Seconds() + 90.0;
+        return false;
+    }
+
+    bool Fail(const FString& Reason)
+    {
+        Test.AddError(Reason);
+        if (GEditor->IsPlaySessionInProgress())
+        {
+            FEndPlayMapCommand().Update();
+        }
+        return true;
+    }
+
+    bool ObserveBeacon(UWorld* World)
+    {
+        if (!World || World->WorldType != EWorldType::PIE || !World->HasBegunPlay())
+        {
+            return false;
+        }
+        TActorIterator<AActor> It(World, BeaconClass);
+        if (!It)
+        {
+            return Fail(TEXT("The sample entry did not spawn its Beacon."));
+        }
+        AActor* Current = *It;
+        ++It;
+        if (It)
+        {
+            return Fail(TEXT("Unexpected duplicate Beacon in PIE."));
+        }
+        if (Phase == EPhase::BeginPlay)
+        {
+            Beacon = Current;
+        }
+        else if (Phase == EPhase::Restart)
+        {
+            if (Beacon.HasSameIndexAndSerialNumber(TWeakObjectPtr<AActor>(Current)))
+            {
+                return Fail(TEXT("Second PIE session reused the original Beacon."));
+            }
+        }
+        else if (Current != Beacon.Get())
+        {
+            return Fail(TEXT("Reload replaced the native Beacon."));
+        }
+
+        const FIntProperty* Distance = FindFProperty<FIntProperty>(BeaconClass, TEXT("DistanceMoved"));
+        if (!Distance)
+        {
+            return Fail(TEXT("Missing reflected DistanceMoved property."));
+        }
+        const int32 Expected = Phase == EPhase::Patch ? 35 : Phase == EPhase::Restore ? 45 : 10;
+        const int32 Moved = Distance->GetPropertyValue_InContainer(Current);
+        const double X = Current->GetActorLocation().X;
+        // The sample awaits the next UE frame before writing either value.
+        const int32 Previous = Phase == EPhase::Patch ? 10 : Phase == EPhase::Restore ? 35 : 0;
+        if (Moved == Previous && X == 100.0 + Previous)
+        {
+            return false;
+        }
+        if (Moved != Expected || X != 100.0 + Expected)
+        {
+            return Fail(FString::Printf(TEXT("Beacon expected X=%d DistanceMoved=%d, observed X=%g DistanceMoved=%d"),
+                                        100 + Expected, Expected, X, Moved));
+        }
+        Test.AddInfo(FString::Printf(TEXT("PIE %s Beacon %u X=%g DistanceMoved=%d"),
+                                     Phase == EPhase::Restart ? TEXT("restarted") : TEXT("running"),
+                                     Current->GetUniqueID(), X, Moved));
+
+        if (ProbeClass && Phase != EPhase::Restart)
+        {
+            if (Phase == EPhase::BeginPlay)
+            {
+                Probe = World->SpawnActor<AActor>(ProbeClass);
+            }
+            const FIntProperty* Count = FindFProperty<FIntProperty>(ProbeClass, TEXT("ActivationCount"));
+            const int32 Activations = Phase == EPhase::BeginPlay ? 1 : Phase == EPhase::Patch ? 2 : 3;
+            if (!Probe.IsValid() || !Count || Count->GetPropertyValue_InContainer(Probe.Get()) != Activations)
+            {
+                return Fail(
+                    FString::Printf(TEXT("Expected %s.ActivationCount=%d"), *ProbeClass->GetName(), Activations));
+            }
+            Test.AddInfo(FString::Printf(TEXT("PIE %s ActivationCount=%d"), *ProbeClass->GetName(), Activations));
+        }
+
+        if (Phase == EPhase::BeginPlay)
+        {
+            return FUnrealNetActions::Start(TEXT("patch")) ? Advance(EPhase::Patch)
+                                                           : Fail(TEXT("Patch failed to start."));
+        }
+        if (Phase == EPhase::Patch)
+        {
+            return FUnrealNetActions::Start(TEXT("restore")) ? Advance(EPhase::Restore) : Fail(TEXT("Restore failed."));
+        }
+        FEndPlayMapCommand().Update();
+        return Advance(Phase == EPhase::Restart ? EPhase::Finish : EPhase::Stop);
+    }
+
+  public:
+    FUnrealNetPlayReloadCommand(FAutomationTestBase& InTest, UClass* InBeacon, UClass* InProbe, FString InCreateName)
+        : Test(InTest), BeaconClass(InBeacon), ProbeClass(InProbe), CreateName(MoveTemp(InCreateName))
+    {
+    }
+
+    bool Update() override
+    {
+        if (FPlatformTime::Seconds() >= Deadline)
+        {
+            return Fail(FString::Printf(TEXT("Timed out in PIE test phase %d."), static_cast<int32>(Phase)));
+        }
+        if (FUnrealNetActions::IsBusy())
+        {
+            return false;
+        }
+        if (!FUnrealNetActions::Succeeded())
+        {
+            return Fail(TEXT("C# editor action failed. See the preceding build or reload log."));
+        }
+        if (Phase == EPhase::Compile)
+        {
+            FStartPIECommand(false).Update();
+            return Advance(EPhase::BeginPlay);
+        }
+        if (Phase == EPhase::Stop || Phase == EPhase::Finish)
+        {
+            if (GEditor->IsPlaySessionInProgress() || GEditor->PlayWorld)
+            {
+                return false;
+            }
+            if (Phase == EPhase::Stop)
+            {
+                FStartPIECommand(false).Update();
+                return Advance(EPhase::Restart);
+            }
+            if (CreateName.IsEmpty())
+            {
+                return true;
+            }
+            return FUnrealNetActions::Start(TEXT("actor"), CreateName) ? Advance(EPhase::Create)
+                                                                       : Fail(TEXT("Create Actor failed to start."));
+        }
+        if (Phase == EPhase::Create)
+        {
+            const FString Source = FPaths::ProjectDir() / TEXT("Managed") / (CreateName + TEXT(".cs"));
+            if (!FPaths::FileExists(Source))
+            {
+                return Fail(FString::Printf(TEXT("Missing C# Actor source %s"), *Source));
+            }
+            Test.AddInfo(FString::Printf(TEXT("Created C# Actor %s"), *Source));
+            return true;
+        }
+        return ObserveBeacon(GEditor->PlayWorld);
+    }
+};
+} // namespace
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUnrealNetPlayReloadTest, "UnrealNet.Editor.PlayReload",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FUnrealNetPlayReloadTest::RunTest(const FString&)
+{
+    if (!GEditor || GEditor->IsPlaySessionInProgress() || FUnrealNetActions::IsBusy() || !CheckUnrealNetMenu(*this))
+    {
+        AddError(TEXT("The sample test requires an idle C# editor."));
+        return false;
+    }
+    const FString Path = FString::Printf(TEXT("/Script/OrbitBridge.%sBeacon"), FApp::GetProjectName());
+    UClass* Beacon = FindObject<UClass>(nullptr, *Path);
+    if (!Beacon || !Beacon->IsChildOf(AOrbitManagedActor::StaticClass()))
+    {
+        AddError(FString::Printf(TEXT("Expected the sample Beacon class %s."), *Path));
+        return false;
+    }
+    FString CreateName;
+    FParse::Value(FCommandLine::Get(), TEXT("UnrealNetCreateActor="), CreateName);
+    FString ProbeName;
+    UClass* Probe = nullptr;
+    if (FParse::Value(FCommandLine::Get(), TEXT("UnrealNetTestActor="), ProbeName))
+    {
+        const FString ProbePath = TEXT("/Script/OrbitBridge.") + ProbeName.RightChop(1);
+        Probe = FindObject<UClass>(nullptr, *ProbePath);
+        if (!Probe || !Probe->IsChildOf(AOrbitManagedActor::StaticClass()))
+        {
+            AddError(FString::Printf(TEXT("Missing generated Actor %s."), *ProbePath));
+            return false;
+        }
+    }
+    TArray<UPackage*> Dirty;
+    FEditorFileUtils::GetDirtyWorldPackages(Dirty);
+    if (!Dirty.IsEmpty() || !FAutomationEditorCommonUtils::CreateNewMap())
+    {
+        AddError(TEXT("A clean editor map is required to run the sample PIE test."));
+        return false;
+    }
+    if (!FUnrealNetActions::Start(TEXT("compile")))
+    {
+        AddError(TEXT("C# compile failed to start."));
+        return false;
+    }
+    AddCommand(new FUnrealNetPlayReloadCommand(*this, Beacon, Probe, CreateName));
+    return true;
+}
+
+#endif

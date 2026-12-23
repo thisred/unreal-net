@@ -13,8 +13,11 @@ $runtime = "$plugin/Source/OrbitBridge"
 $sample = 'Samples/FirstGame'
 # Only named source files ship, even when run in a local tree containing staged games and signing files.
 $files = [ordered]@{
-    '' = @('unreal-net.ps1','Export-Uht.ps1')
-    'Tools/CLI' = @('Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1')
+    '' = @('unreal-net.ps1','Export-Uht.ps1','Test-Editor.ps1')
+    'Tools/CLI' = @('Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','Actor.ps1')
+    'Tools/Editor/UnrealNetEditor' = @(
+        'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp'
+    )
     'Tools/UhtExport' = @('UhtExport.csproj','OrbitExport.cs')
     'Tools/BehaviorGenerator' = @('Orbit.BehaviorGenerator.csproj','BehaviorGenerator.cs','BehaviorGenerator.Calls.cs')
     'Tools/Generator' = @(

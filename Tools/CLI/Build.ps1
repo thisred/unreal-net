@@ -25,6 +25,11 @@ function Build-UnrealNetGame {
         '-stage','-pak','-iostore','-package','-archive',"-archivedirectory=$root/out/Package",'-nodebuginfo')
     & $uat @options
     if ($LASTEXITCODE -or !(Test-Path -LiteralPath $player)) { throw 'UE Win64 Shipping build failed.' }
+    Install-UnrealNetHost
+    Write-Host "Ready: $player"
+}
+
+function Install-UnrealNetHost {
     & dotnet publish "$sdkRoot/Managed/Host/Orbit.Host.csproj" -c Release @properties --artifacts-path $artifacts -o $managed
     if ($LASTEXITCODE) { throw 'Publishing standalone host failed.' }
     Copy-Item -LiteralPath "$work/Game1/bin/$name/release/Orbit.Game.dll" -Destination $managed -Force
@@ -40,6 +45,5 @@ function Build-UnrealNetGame {
         Bindings = (Get-FileHash -LiteralPath "$managed/Orbit.Bindings.dll").Hash
         Contracts = (Get-FileHash -LiteralPath "$managed/Orbit.Contracts.dll").Hash
         Game = (Get-FileHash -LiteralPath "$managed/Orbit.Game.dll").Hash
-    } | ConvertTo-Json | Set-Content -LiteralPath "$work/Shipping.json" -Encoding utf8NoBOM
-    Write-Host "Ready: $player"
+    } | ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding utf8NoBOM
 }

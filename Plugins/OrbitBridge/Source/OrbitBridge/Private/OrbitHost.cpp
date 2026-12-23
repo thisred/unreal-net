@@ -31,7 +31,9 @@ namespace
 {
 bool ResolvePaths(FString& DotNet, FString& HostFxr, FString& Managed, FString& Error)
 {
-#if WITH_EDITOR
+#if defined(UNREALNET_EDITOR_HOST)
+    const FString Base = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Binaries/UnrealNet/Win64"));
+#elif WITH_EDITOR
     const FString Base =
         FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("out/Package/Windows") /
                                          FApp::GetProjectName() / TEXT("Binaries/Win64"));
@@ -61,7 +63,7 @@ bool ResolvePaths(FString& DotNet, FString& HostFxr, FString& Managed, FString& 
     });
     if (Latest < 0)
     {
-        Error = TEXT("Missing local .NET 11. Run Build.ps1.");
+        Error = TEXT("Missing local .NET 11. Prepare this editor or rebuild the game.");
         return false;
     }
     FPaths::MakePlatformFilename(HostFxr);

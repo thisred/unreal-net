@@ -32,7 +32,19 @@ function New-UnrealNetProject([string] $Path) {
         [IO.File]::WriteAllText($target,$text)
     }
     Write-Host "Created $destination/$title.uproject"
-    Write-Host "Next: ./unreal-net.ps1 build '$destination'"
+    Write-Host "Editor: ./unreal-net.ps1 prepare '$destination' -Open"
+    Write-Host "Shipping: ./unreal-net.ps1 build '$destination'"
+}
+
+function Copy-UnrealNetSource([string] $SourcePath, [string] $TargetPath) {
+    foreach ($file in Get-ChildItem -LiteralPath $SourcePath -File -Recurse) {
+        if ($file.Name -in 'OrbitGenerated.inl','OrbitScriptTypes.h') { continue }
+        $target = Join-Path $TargetPath ([IO.Path]::GetRelativePath($SourcePath,$file.FullName))
+        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
+        if (!(Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+            Copy-Item -LiteralPath $file.FullName -Destination $target -Force
+        }
+    }
 }
 
 function Install-UnrealNetBridge {
@@ -51,15 +63,19 @@ function Install-UnrealNetBridge {
     $plugin.Modules = @($plugin.Modules | Where-Object Name -CEQ 'OrbitBridge')
     $plugin.SupportedTargetPlatforms = @('Win64')
     $plugin.Modules[0].PlatformAllowList = @('Win64')
-    $plugin | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$bridge/OrbitBridge.uplugin" -Encoding utf8NoBOM
-    foreach ($file in Get-ChildItem -LiteralPath "$source/Source/OrbitBridge" -File -Recurse) {
-        if ($file.Name -in 'OrbitGenerated.inl','OrbitScriptTypes.h') { continue }
-        $target = Join-Path $bridge ([IO.Path]::GetRelativePath($source,$file.FullName))
-        [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
-        if (!(Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
-            Copy-Item -LiteralPath $file.FullName -Destination $target -Force
-        }
+    $plugin.Modules += [ordered]@{
+        Name = 'UnrealNetEditor'
+        Type = 'EditorNoCommandlet'
+        LoadingPhase = 'PostEngineInit'
+        PlatformAllowList = @('Win64')
     }
+    $descriptorPath = "$bridge/OrbitBridge.uplugin"
+    $json = $plugin | ConvertTo-Json -Depth 8
+    if (![IO.File]::Exists($descriptorPath) -or [IO.File]::ReadAllText($descriptorPath) -cne $json) {
+        [IO.File]::WriteAllText($descriptorPath,$json)
+    }
+    Copy-UnrealNetSource "$source/Source/OrbitBridge" "$bridge/Source/OrbitBridge"
+    Copy-UnrealNetSource "$sdkRoot/Tools/Editor/UnrealNetEditor" "$bridge/Source/UnrealNetEditor"
     # UHT builds the first world surface before the project's business assembly exists.
     if (!(Test-Path -LiteralPath "$root/$header")) { [IO.File]::WriteAllText("$root/$header","#pragma once") }
 }

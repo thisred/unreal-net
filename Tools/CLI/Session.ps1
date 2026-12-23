@@ -10,24 +10,25 @@ function Get-UnrealNetSession {
 }
 
 function Assert-UnrealNetPackage {
-    if (!(Test-Path -LiteralPath "$work/Shipping.json")) { throw 'Build the project first.' }
-    $manifest = Get-Content -LiteralPath "$work/Shipping.json" -Raw | ConvertFrom-Json
+    $repair = if ($editorMode) { 'Close the editor and run prepare.' } else { 'Rebuild the game.' }
+    if (!(Test-Path -LiteralPath $stateFile)) { throw "Missing build manifest. $repair" }
+    $manifest = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
     $checks = @{
         Player = $player
         Header = "$root/$header"
         Api = $api
-        Game = "$managed/Orbit.Game.dll"
         Bindings = "$managed/Orbit.Bindings.dll"
         Contracts = "$managed/Orbit.Contracts.dll"
     }
+    if (!$editorMode) { $checks.Game = "$managed/Orbit.Game.dll" }
     foreach ($key in $checks.Keys) {
         if ((Get-FileHash -LiteralPath $checks[$key]).Hash -ne $manifest.$key) {
-            throw "Package mismatch ($key). Rebuild this project."
+            throw "Package mismatch ($key). $repair"
         }
     }
     foreach ($key in 'Bindings','Contracts') {
         if ((Get-FileHash -LiteralPath "$work/References/Orbit.$key.dll").Hash -ne $manifest.$key) {
-            throw "Generated $key changed. Rebuild this project."
+            throw "Generated $key changed. $repair"
         }
     }
 }
@@ -96,6 +97,21 @@ function Stop-UnrealNetGame([Diagnostics.Process] $Process) {
     Write-Host "Stopped $name (PID $($Process.Id))."
 }
 
+function Publish-UnrealNetModule([int] $Version, [string] $Destination) {
+    Build-UnrealNetModule $Version | Out-Host
+    Export-UnrealNetScripts $Version "$work/Check" | Out-Host
+    if ((Get-FileHash -LiteralPath "$work/Check/$header").Hash -ne (Get-FileHash -LiteralPath "$root/$header").Hash) {
+        if ($editorMode) { throw 'UE reflection types changed. Close the editor and run prepare.' }
+        throw 'UE reflection types changed. Stop and rebuild the game.'
+    }
+    [IO.Directory]::CreateDirectory($Destination) | Out-Null
+    $temp = "$Destination/$([IO.Path]::GetRandomFileName())"
+    try {
+        [IO.File]::Copy("$work/Game$Version/bin/$name/release/Orbit.Game.dll", $temp)
+        [IO.File]::Move($temp, "$Destination/Orbit.Game.dll", $true)
+    } finally { [IO.File]::Delete($temp) }
+}
+
 function Update-UnrealNetGame([switch] $UseOriginal, [int] $VerifyPid = 0) {
     $active = Get-UnrealNetSession
     if (!$active -or ($VerifyPid -and $active.Id -ne $VerifyPid)) { throw 'No matching game session. Use run first.' }
@@ -106,13 +122,7 @@ function Update-UnrealNetGame([switch] $UseOriginal, [int] $VerifyPid = 0) {
     $result = "$patchDir/$nonce.result"
     try {
         if (!$UseOriginal) {
-            Build-UnrealNetModule 2 | Out-Host
-            Export-UnrealNetScripts 2 "$work/Check" | Out-Host
-            if ((Get-FileHash -LiteralPath "$work/Check/$header").Hash -ne (Get-FileHash -LiteralPath "$root/$header").Hash) {
-                throw 'UE reflection types changed. Stop and rebuild the game.'
-            }
-            [IO.File]::Copy("$work/Game2/bin/$name/release/Orbit.Game.dll", $temp)
-            [IO.File]::Move($temp, "$patchDir/Orbit.Game.dll", $true)
+            Publish-UnrealNetModule 2 $patchDir
         }
         if ($active.HasExited) { throw 'Game exited before reload.' }
         [IO.File]::WriteAllText($temp, "$($active.Id) $nonce $version")

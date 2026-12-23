@@ -2,16 +2,20 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('init','generate','build','run','hotfix','verify','stop')] [string] $Command,
+    [ValidateSet('init','generate','build','run','hotfix','verify','stop','prepare','actor','compile','patch')] [string] $Command,
     [Parameter(Position=1)] [string] $Project = '.',
     [string] $Engine = 'C:\Program Files\Epic Games\UE_5.7',
-    [switch] $Restore
+    [switch] $Restore,
+    [string] $ActorName,
+    [switch] $Open
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $sdkRoot = $PSScriptRoot
 . "$sdkRoot/Tools/CLI/Project.ps1"
 if ($Restore -and $Command -ne 'hotfix') { throw '-Restore applies to hotfix only.' }
+if ($Open -and $Command -ne 'prepare') { throw '-Open applies to prepare only.' }
+if ($ActorName -and $Command -ne 'actor') { throw '-ActorName applies to actor only.' }
 if ($Command -eq 'init') {
     New-UnrealNetProject $Project
     return
@@ -26,9 +30,17 @@ $work = "$root/Intermediate/UnrealNet"
 $bindings = "$root/Intermediate/Bindings/OrbitBindings.g.cs"
 $bridge = "$root/Plugins/OrbitBridge"
 $header = 'Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h'
-$bin = "$root/out/Package/Windows/$name/Binaries/Win64"
+$editorMode = $Command -in 'prepare','compile','patch'
+if ($editorMode) {
+    $bin = "$root/Binaries/UnrealNet/Win64"
+    $player = "$bridge/Binaries/Win64/UnrealEditor-OrbitBridge.dll"
+    $stateFile = "$work/Editor.json"
+} else {
+    $bin = "$root/out/Package/Windows/$name/Binaries/Win64"
+    $player = "$bin/$name-Win64-Shipping.exe"
+    $stateFile = "$work/Shipping.json"
+}
 $managed = "$bin/Managed"
-$player = "$bin/$name-Win64-Shipping.exe"
 $artifacts = "$work/Build"
 $exporter = "$artifacts/bin/Orbit.ScriptExport/release/Orbit.ScriptExport.dll"
 $properties = @('-p:OrbitStandalone=true', "-p:OrbitBindingsFile=$bindings")
@@ -39,6 +51,23 @@ if (!(Test-Path -LiteralPath $gameProject -PathType Leaf)) { throw "Missing $gam
 $lock = [IO.File]::Open("$work/Command.lock", 'OpenOrCreate', 'ReadWrite', 'None')
 try {
     switch ($Command) {
+        actor {
+            . "$sdkRoot/Tools/CLI/Actor.ps1"
+            New-UnrealNetActor $ActorName
+        }
+        prepare {
+            . "$sdkRoot/Tools/CLI/Build.ps1"
+            . "$sdkRoot/Tools/CLI/Editor.ps1"
+            Build-UnrealNetEditor
+        }
+        compile {
+            Assert-UnrealNetPackage
+            Publish-UnrealNetModule 1 $managed
+        }
+        patch {
+            Assert-UnrealNetPackage
+            Publish-UnrealNetModule 2 $patchDir
+        }
         generate { New-UnrealNetBindings }
         build {
             if (Get-UnrealNetSession) { throw 'Stop the running game before rebuilding.' }

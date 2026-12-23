@@ -21,6 +21,10 @@ public class OrbitBridge : ModuleRules
         }
         else if (target.Platform == UnrealTargetPlatform.Win64)
         {
+            if (target.bBuildEditor && File.Exists(Path.Combine(PluginDirectory, ".unreal-net")))
+            {
+                PrivateDefinitions.Add("UNREALNET_EDITOR_HOST=1");
+            }
             AddWindowsHost();
         }
     }
