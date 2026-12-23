@@ -14,7 +14,7 @@ $sample = 'Samples/FirstGame'
 # Only named source files ship, even when run in a local tree containing staged games and signing files.
 $files = [ordered]@{
     '' = @('unreal-net.ps1','Export-Uht.ps1','Test-Editor.ps1')
-    'Tools/Benchmarks' = @('ContainerBenchmark.cs')
+    'Tools/Benchmarks' = @('ContainerBenchmark.cs','ElementBenchmark.cs')
     'Tools/CLI' = @('Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','Actor.ps1')
     'Tools/Editor/UnrealNetEditor' = @(
         'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
@@ -45,7 +45,7 @@ $files = [ordered]@{
     'Managed/Bindings' = @(
         'Orbit.Bindings.csproj','AActor.cs','ActorBehavior.cs','ActorClass.cs','ActorWorld.cs','AssetLoading.cs',
         'ComponentLifetime.cs','ComponentQuery.cs','FRotator.cs','FTransform.cs','FVector.cs','MaterialValues.cs',
-        'ScriptContainers.cs',
+        'ScriptContainers.cs','ScriptElements.cs',
         'ScriptAccess.cs','ScriptBuffer.cs','ScriptCollections.cs','ScriptFrame.cs','ScriptStruct.cs','ScriptValue.cs','StatefulActor.cs','UActorComponent.cs',
         'UObject.cs','UPrimitiveComponent.cs','USceneComponent.cs','WidgetHandle.cs','WorldArrays.cs','WorldTime.cs'
     )
@@ -60,6 +60,7 @@ $files = [ordered]@{
     $runtime = @('OrbitBridge.Build.cs')
     "$runtime/Private" = @(
         'OrbitActors.cpp','OrbitActors.h','OrbitBridge.cpp','OrbitClick.h','OrbitHost.cpp','OrbitHost.h',
+        'OrbitElementCodec.h','OrbitElements.cpp',
         'OrbitManagedActor.cpp','OrbitScriptComponent.cpp','OrbitWorldArrays.h','OrbitBlueprintCalls.cpp','OrbitStructBuffer.cpp'
     )
     "$runtime/Public" = @(

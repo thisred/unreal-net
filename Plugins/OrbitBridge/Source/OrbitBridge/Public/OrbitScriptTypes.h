@@ -185,11 +185,17 @@ class ORBITBRIDGE_API AMonster : public AOrbitManagedActor
     {
         switch (Slot)
         {
-        case 4: return FOrbitScriptBuffer::Transfer(this->LootCounts, Kind, Data, Count, bWrite);
-        case 5: return FOrbitScriptBuffer::Transfer(this->LootLabel, Kind, Data, Count, bWrite);
-        case 6: return FOrbitScriptBuffer::Transfer(this->LootOffset, Kind, Data, Count, bWrite);
-        case 7: return FOrbitScriptBuffer::Transfer(this->LootSource, Kind, Data, Count, bWrite);
-        case 9: return FOrbitScriptBuffer::Transfer(this->Stance, Kind, Data, Count, bWrite);
+        case 4:
+            if (Kind == 15) return FOrbitScriptBuffer::TransferElement(FindFProperty<FProperty>(StaticClass(), TEXT("LootCounts")), &this->LootCounts, Data, Count, bWrite);
+            return FOrbitScriptBuffer::Transfer(this->LootCounts, Kind, Data, Count, bWrite);
+        case 5:
+            return FOrbitScriptBuffer::Transfer(this->LootLabel, Kind, Data, Count, bWrite);
+        case 6:
+            return FOrbitScriptBuffer::Transfer(this->LootOffset, Kind, Data, Count, bWrite);
+        case 7:
+            return FOrbitScriptBuffer::Transfer(this->LootSource, Kind, Data, Count, bWrite);
+        case 9:
+            return FOrbitScriptBuffer::Transfer(this->Stance, Kind, Data, Count, bWrite);
         default: return -2;
         }
     }

@@ -232,6 +232,50 @@ public Dictionary<EItemGrade, FItemStack> IndexLoot(int itemId, FItemStack item,
 
 编辑器用 [UUserDefinedStruct](Tools/Editor/UnrealNetEditor/Private/UnrealNetStructs.cpp) 提供可展开的蓝图属性。`prepare` 为原生类生成 `USTRUCT(BlueprintType)`。两种路径共用[按成员传输的读写协议](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitStructBuffer.cpp)，UE 完整校验后才替换实例值。C# 构造函数里的初始化值不会成为蓝图默认值。
 
+### 只查询或修改一个元素
+
+对于 Actor 的顶层实时容器属性，生成器会添加同名的 `Live` 访问器。比如 `CatalogById` 提供整份快照，`CatalogByIdLive` 直接指向当前实例的 UE 字典。把下面代码放进已有 `FItemStack` 和 `Backpack` 的 Actor。
+
+```csharp
+[UProperty(BlueprintReadWrite = true)]
+public partial Dictionary<int, FItemStack> CatalogById { get; set; }
+
+[UProperty(BlueprintReadWrite = true)]
+public partial HashSet<int> ItemFlags { get; set; }
+
+[UFunction]
+public bool UseOne(int itemId)
+{
+    var items = CatalogByIdLive;
+    if (!items.TryGetValue(itemId, out var stack) || stack.Count <= 0)
+    {
+        return false;
+    }
+    if (stack.Count == 1)
+    {
+        return items.Remove(itemId);
+    }
+    stack.Count--;
+    return items.TryUpdate(itemId, stack);
+}
+```
+
+在业务方法里可以直接写 `CatalogByIdLive.TryAdd(42, new FItemStack { Count = 3 })`。调用 `UseOne(42)` 后，蓝图能直接读到剩余数量 2。一次查询和一次更新各经过一次同步原生调用。读取结构体成员得到独立副本，改动后只需写回该元素。
+
+| 操作 | 字典 | 数组 | 集合 |
+|---|---|---|---|
+| 数量 | `Count` | `Count` | `Count` |
+| 查询 | `TryGetValue(key, out value)`、`ContainsKey(key)` | `TryGet(index, out value)` | `Contains(value)` |
+| 添加 | `TryAdd(key, value)` | `Add(value)` 追加到末尾 | `Add(value)` |
+| 修改 | `TryUpdate(key, value)` 仅更新已有键，`Set(key, value)` 可新增 | `TrySet(index, value)` 或 `Set(index, value)` | `TryReplace(old, next)` 要求旧值存在且新值未占用 |
+| 删除 | `Remove(key)` | `RemoveAt(index)` 保持顺序 | `Remove(value)` |
+
+- 写入可直接调用 `CatalogByIdLive.Set(42, stack)`。如需索引器赋值，先存局部变量 `var items = CatalogByIdLive;`，再写 `items[42] = stack;`。直接给值类型属性返回值的索引器赋值会触发 C# 的 CS1612。
+- 重复添加或删除不存在的键、集合成员时返回 `false`。数组越界时 `TryGet`、`TrySet`、`RemoveAt` 返回 `false`，索引器则抛出异常。对于引用值，`TryGetValue` 返回 `true` 且值为 `null` 表示键存在。
+- `Live` 仅适用于顶层实时属性。结构体成员、函数和事件参数仍按值传递。每次调用都会重新定位属性，Actor 销毁或脚本退役后请重新取得访问器。名字冲突时生成器保留业务成员，使用 `LiveView` 等后缀并给出 ORBIT002 提示。
+- 请求和响应各自的上限是 65,536 字节，请求包含 8 字节头及带标签的键和值。单元素写入可以让通用容器超过整份快照的字节上限，此时仍可按键或下标读写，读取完整快照会失败。数组和通用字典、集合最多可通过此接口增长到 65,536 项，整数字典和整数集合沿用 8,191 对和 16,383 项的上限。
+- 升级到带单元素操作的 SDK 时，编辑器工程先运行一次 `prepare`，已发布的游戏需要重打原生包。之后兼容的方法体可以继续热更。
+
 ### 测量实时容器属性的读写开销
 
 在 Win64 上运行 `./Test-Editor.ps1 -MeasureContainers`。脚本会完成编辑器验证、Shipping 打包和 V1 → V2 → V1 热更。在 V2 中，[测试代码](Tools/Benchmarks/ContainerBenchmark.cs)只对生成的父蓝图实例计时，退出时恢复原值。
@@ -241,6 +285,8 @@ public Dictionary<EItemGrade, FItemStack> IndexLoot(int itemId, FItemStack item,
 - `out/Editor-*/Containers.csv` 保存每轮原始数据，`Containers.json` 汇总中位数。`MedianUs` 是每次操作的微秒数，`ManagedBytes` 只统计调用线程的托管分配，不含 UE 原生内存。
 
 结构体和容器属性在一次原生调用中读回，临时字节缓冲区在调用结束时归还。C# 仍然获得独立快照。UE 在单次传输内复用嵌套结构体的字段顺序。若一帧内要改多个道具，先取一次快照，在本地改完后整体写回。
+
+用 `./Test-Editor.ps1 -MeasureElements` 对比整份快照和单元素操作。脚本会执行编辑器回归、打包并热更到 V2，在同一进程的同一 Actor 上交替测量两种方式。[基准代码](Tools/Benchmarks/ElementBenchmark.cs)覆盖道具字典、道具数组和整数集合的查询、修改、添加、删除。数组在尾部添加和删除，中间删除还需移动后续元素。每种规模预热后记录九轮，结果在 `out/Editor-*/Elements.csv` 和 `Elements.json`。每次写操作都立即让 UE 看到结果，整份快照的写操作包含读取、修改和整体写回。
 
 ### 不重启编辑器新增蓝图函数和事件
 

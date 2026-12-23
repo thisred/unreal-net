@@ -358,19 +358,27 @@ internal static class Program
             foreach (int index in bufferSlots)
             {
                 var field = surface.Properties[index];
+                var type = field.Property.PropertyType;
                 string method = "Transfer";
                 string argument = $"this->{field.Name}";
-                if (ScriptSurface.UsesContainer(field.Property.PropertyType))
+                string reflected = $"FindFProperty<FProperty>(StaticClass(), TEXT(\"{field.Name}\")), &{argument}";
+                bool typed = ScriptSurface.UsesContainer(type);
+                if (typed)
                 {
                     method = "TransferContainer";
-                    argument = $"FindFProperty<FProperty>(StaticClass(), TEXT(\"{field.Name}\")), &{argument}";
+                    argument = reflected;
                 }
                 else if (field.Structure is { } structure)
                 {
-                    method = field.Property.PropertyType.IsArray ? "TransferStructArray" : "TransferStruct";
+                    method = type.IsArray ? "TransferStructArray" : "TransferStruct";
                     argument = $"{structure.Type.Name}::StaticStruct(), &{argument}";
                 }
-                code.AppendLine($"        case {index}: return FOrbitScriptBuffer::{method}({argument}, Kind, Data, Count, bWrite);");
+                code.AppendLine($"        case {index}:");
+                if (typed || type.IsArray || type == typeof(Dictionary<int, int>) || type == typeof(HashSet<int>))
+                {
+                    code.AppendLine($"            if (Kind == 15) return FOrbitScriptBuffer::TransferElement({reflected}, Data, Count, bWrite);");
+                }
+                code.AppendLine($"            return FOrbitScriptBuffer::{method}({argument}, Kind, Data, Count, bWrite);");
             }
             code.AppendLine("        default: return -2;");
             code.AppendLine("        }");

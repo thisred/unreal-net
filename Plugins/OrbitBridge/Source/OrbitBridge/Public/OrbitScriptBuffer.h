@@ -22,6 +22,7 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
                                      bool bWrite);
     static bool EncodeStruct(UScriptStruct* Type, bool bArray, const void* Value, TArray<uint8>& Bytes);
     static bool DecodeStruct(UScriptStruct* Type, bool bArray, TConstArrayView<uint8> Bytes, void* Value);
+    static int32 TransferElement(const FProperty* Property, void* Value, void* Data, int32 Count, bool bWrite);
     static FName ContainerType(const FProperty* Property);
     static bool EncodeContainer(const FProperty* Property, const void* Value, TArray<uint8>& Bytes);
     static bool DecodeContainer(const FProperty* Property, TConstArrayView<uint8> Bytes, void* Value);

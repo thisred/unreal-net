@@ -9,6 +9,54 @@
 
 namespace UnrealNetLootPageTest
 {
+inline bool CheckInvalidElementRequests(const FMapProperty* Map, void* Address, const TArray<uint8>& Original,
+                                        FString& Error)
+{
+    constexpr int32 Capacity = 65536;
+    constexpr int32 Header = 2 * sizeof(int32);
+    constexpr int32 KeySize = 1 + sizeof(int32);
+    TArray<uint8> Packet;
+    Packet.SetNumZeroed(Capacity);
+    auto Send = [&](int32 Op, int32 Size, bool bWrite)
+    {
+        FMemory::Memcpy(Packet.GetData(), &Op, sizeof(Op));
+        FMemory::Memcpy(Packet.GetData() + sizeof(Op), &Size, sizeof(Size));
+        return FOrbitScriptBuffer::TransferElement(Map, Address, Packet.GetData(), Packet.Num(), bWrite);
+    };
+    const uint8* Key = Original.GetData() + sizeof(int32);
+    uint8* Body = Packet.GetData() + Header;
+    FMemory::Memcpy(Body, Key, KeySize);
+    const int32 Length = Send(3, KeySize, false);
+    if (Length <= 1 || Length >= Capacity - Header - KeySize || Packet[0] != 10)
+    {
+        Error = TEXT("Could not read one tagged CatalogById value.");
+        return false;
+    }
+    FMemory::Memmove(Body + KeySize, Packet.GetData(), Length);
+    FMemory::Memcpy(Body, Key, KeySize);
+    auto Reject = [&](int32 Op, int32 Size, bool bWrite)
+    {
+        TArray<uint8> Current;
+        if (Send(Op, Size, bWrite) >= 0 || !FOrbitScriptBuffer::EncodeContainer(Map, Address, Current) ||
+            Current != Original)
+        {
+            Error = FString::Printf(TEXT("CatalogById accepted or applied invalid op=%d size=%d write=%d."), Op, Size,
+                                    int32(bWrite));
+            return false;
+        }
+        return true;
+    };
+    if (!Reject(6, KeySize, false) || !Reject(3, KeySize, true) || !Reject(6, KeySize + 1, true) ||
+        !Reject(6, -1, true) || !Reject(6, Capacity, true))
+        return false;
+    // A new key would expose an insertion made before the entire value was validated.
+    Body[1] ^= 0x40;
+    if (!Reject(4, KeySize + Length - 1, true) || !Reject(7, KeySize + Length + 1, true))
+        return false;
+    Body[0] = 0xff;
+    return Reject(7, KeySize + Length, true);
+}
+
 inline bool CheckInvalidMaps(AActor* Actor, FString& Error)
 {
     const auto* Map = FindFProperty<FMapProperty>(Actor->GetClass(), TEXT("CatalogById"));
@@ -51,11 +99,157 @@ inline bool CheckInvalidMaps(AActor* Actor, FString& Error)
         return false;
     Broken = Changed;
     Broken[Header] = 0xff;
-    return Reject(Broken, TEXT("an invalid key tag"));
+    return Reject(Broken, TEXT("an invalid key tag")) && CheckInvalidElementRequests(Map, Address, Original, Error);
 }
 
 inline bool ExtendSource(FString& Source)
 {
+    const TCHAR* LiveChecks = TEXT(R"CS(    private static bool RejectInvalidElement(Action write)
+    {
+        try
+        {
+            write();
+            return false;
+        }
+        catch (ArgumentException)
+        {
+            return true;
+        }
+    }
+
+    private bool CheckLiveMaps(int n)
+    {
+        var items = CatalogByIdLive;
+        var sample = MakeStack(n);
+        if (items.Count != 2 || !items.ContainsKey(-7) || items.TryGetValue(0, out _) ||
+            items.TryUpdate(0, sample) || items.Remove(0) || !items.TryAdd(0, sample) ||
+            items.TryAdd(0, MakeStack(-n)) || !items.TryGetValue(0, out var copy) || !MatchesStack(copy, n))
+        {
+            return false;
+        }
+        copy.Ids[0] = -n;
+        if (!MatchesStack(items[0], n) || !items.TryUpdate(0, MakeStack(-n)) ||
+            !MatchesStack(CatalogById[0], -n) || !items.Remove(0) || items.Remove(0))
+        {
+            return false;
+        }
+        items[int.MinValue] = sample;
+        items[int.MinValue] = MakeStack(-n);
+        if (!RejectInvalidElement(() => items.TryUpdate(int.MinValue, sample with { Weight = float.NaN })) ||
+            !MatchesStack(items[int.MinValue], -n) || items.Count != 3)
+        {
+            return false;
+        }
+
+        var scores = CatalogScoresLive;
+        var tiers = CatalogByTierLive;
+        return scores["金币✓"] == n && scores.TryAdd("道具Box", 0) && !scores.TryAdd("道具BOX", 1) &&
+            scores.TryUpdate("道具box", -n) && CatalogScores["道具Box"] == -n && scores.Remove("道具BOX") &&
+            RejectInvalidElement(() => scores.TryAdd("坏\0键", 1)) && scores.Count == 2 &&
+            MatchesStack(tiers[ELootTier.Epic], -n) && tiers.TryUpdate(ELootTier.Rare, sample) &&
+            MatchesStack(CatalogByTier[ELootTier.Rare], n) && tiers.Remove(ELootTier.Epic) &&
+            RejectInvalidElement(() => tiers.TryAdd((ELootTier)17, sample)) && tiers.Count == 1;
+    }
+
+    private bool CheckLiveIntegers(int n)
+    {
+        var counts = ItemCountsLive;
+        var flags = ItemFlagsLive;
+        var ids = PickupIdsLive;
+        if (!counts.TryAdd(0, 0) || counts.TryAdd(0, n) || !counts.TryGetValue(0, out int zero) || zero != 0 ||
+            !counts.TryUpdate(0, n) || ItemCounts[0] != n || !counts.Remove(0) || counts.ContainsKey(0) ||
+            !flags.Add(0) || flags.Add(0) || flags.TryReplace(0, -7) || !flags.Contains(0) ||
+            !flags.TryReplace(0, int.MinValue) || !ItemFlags.Contains(int.MinValue) ||
+            !flags.Remove(int.MinValue) || flags.Remove(int.MinValue))
+        {
+            return false;
+        }
+        ids.Add(n);
+        ids[1] = -1;
+        return ids.Count == 4 && ids.TryGet(3, out int last) && last == n && ids.RemoveAt(0) &&
+            PickupIds is [-1, 42, var value] && value == n;
+    }
+
+    private bool CheckLiveArrays(int n)
+    {
+        var bag = BackpackLive;
+        int size = bag.Count;
+        bag.Add(MakeStack(n + 1));
+        if (!bag.TryGet(size, out var item) || !MatchesStack(item, n + 1) || !bag.TrySet(size, MakeStack(-n)) ||
+            bag.TryGet(-1, out _) || bag.TrySet(bag.Count, item) || bag.RemoveAt(-1) || bag.RemoveAt(bag.Count) ||
+            !RejectInvalidElement(() => bag.TrySet(size, item with { Label = "坏\0值" })) ||
+            !MatchesStack(bag[size], -n) || !bag.RemoveAt(0) || bag.Count != size ||
+            !MatchesStack(Backpack[size - 1], -n))
+        {
+            return false;
+        }
+        var assets = CatalogAssetsLive;
+        CatalogAssets = [];
+        assets.Add(null);
+        assets.Add(GetLevel());
+        return assets.Count == 2 && assets.TryGet(0, out var empty) && empty == null &&
+            MatchesPickup(this, assets[1]) && assets.TrySet(0, GetLevel()) && assets.RemoveAt(1) &&
+            MatchesPickup(this, CatalogAssets[0]);
+    }
+
+    private bool CheckLiveObjects()
+    {
+        var sources = CatalogSourcesLive;
+        var links = CatalogLinksLive;
+        CatalogSources = [];
+        CatalogLinks = [];
+        return sources.Add(this) && !sources.Add(this) && sources.Contains(this) && sources.Add(null) &&
+            !sources.TryReplace(null, this) && sources.Count == 2 && sources.Remove(this) &&
+            sources.TryReplace(null, this) && !sources.Contains(null) && CatalogSources.Contains(this) &&
+            links.TryAdd("关卡", null) && links.TryGetValue("关卡", out var empty) && empty == null &&
+            links.TryUpdate("关卡", GetLevel()) && MatchesPickup(this, links["关卡"]) &&
+            links.Remove("关卡") && !links.TryGetValue("关卡", out _);
+    }
+
+    private int CheckLiveElements(int n)
+    {
+        var items = CatalogById;
+        var scores = CatalogScores;
+        var tiers = CatalogByTier;
+        var counts = ItemCounts;
+        var flags = ItemFlags;
+        var ids = PickupIds;
+        var bag = Backpack;
+        var assets = CatalogAssets;
+        var sources = CatalogSources;
+        var links = CatalogLinks;
+        try
+        {
+            if (!CheckLiveMaps(n))
+            {
+                return -2;
+            }
+            if (!CheckLiveIntegers(n))
+            {
+                return -3;
+            }
+            if (!CheckLiveArrays(n))
+            {
+                return -4;
+            }
+            return CheckLiveObjects() ? 0 : -5;
+        }
+        finally
+        {
+            CatalogById = items;
+            CatalogScores = scores;
+            CatalogByTier = tiers;
+            ItemCounts = counts;
+            ItemFlags = flags;
+            PickupIds = ids;
+            Backpack = bag;
+            CatalogAssets = assets;
+            CatalogSources = sources;
+            CatalogLinks = links;
+        }
+    }
+
+)CS");
     const TCHAR* Declaration = TEXT(R"CS([UStruct]
 public struct FLootPage
 {
@@ -195,13 +389,19 @@ public struct FLootPage
         {
             return -1;
         }
+        int result = CheckLiveElements(PropertyResult);
+        if (result != 0)
+        {
+            return result;
+        }
         OnLootPage(CatalogPage, CatalogByTier, CatalogScores, CatalogSources);
         return CatalogPage.Entries[0].Count;
     }
 
     private void ActivatePickup())CS");
+    const FString Methods = FString(LiveChecks) + Members;
     return Source.ReplaceInline(TEXT("[UClass]"), Declaration, ESearchCase::CaseSensitive) == 1 &&
-           Source.ReplaceInline(TEXT("    private void ActivatePickup()"), Members, ESearchCase::CaseSensitive) == 1;
+           Source.ReplaceInline(TEXT("    private void ActivatePickup()"), *Methods, ESearchCase::CaseSensitive) == 1;
 }
 } // namespace UnrealNetLootPageTest
 

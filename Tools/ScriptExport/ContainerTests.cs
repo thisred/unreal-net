@@ -54,9 +54,29 @@ internal static partial class SurfaceTests
         Reject("nullable object elements", typeof(ARequiredObjectList));
         Reject("Unsupported Blueprint argument", typeof(ANestedContainers));
         Reject("Wrap typed containers", typeof(ACollectionDelegate));
+        VerifyElementRoutes();
         VerifyFStringKeys();
         VerifyWriterLifetime();
         Console.WriteLine("PASS  typed UE container properties, frames, object pointers and recursive dependency checks.");
+    }
+
+    private static void VerifyElementRoutes()
+    {
+        string header = Program.Generate([typeof(ACollectionProbe), typeof(ANestedReward), typeof(AStackList)], report: false);
+        string[] properties = ["Assets", "Bundles", "Targets", "Textures", "Costs", "Inventory", "Items"];
+        const string route = "if (Kind == 15) return FOrbitScriptBuffer::TransferElement(";
+        if (header.Split(route).Length != properties.Length + 1)
+        {
+            throw new InvalidDataException("Expected one element route per live collection and none for scalar properties.");
+        }
+        foreach (string name in properties)
+        {
+            string field = $"FindFProperty<FProperty>(StaticClass(), TEXT(\"{name}\")), &this->{name}, Data, Count, bWrite);";
+            if (!header.Contains(route + field, StringComparison.Ordinal))
+            {
+                throw new InvalidDataException($"Missing single-element transfer on {name}.");
+            }
+        }
     }
 
     private static void VerifyFStringKeys()

@@ -81,6 +81,18 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
                         set { this.Write{{accessor}}(nameof(this.{{name}}), {{assigned}}); }
                     }
                 """;
+            if (ContainerSignature(property.Type, live: true) is { } view)
+            {
+                string viewName = LiveName(context, property);
+                source += $$"""
+
+
+                    public global::Orbit.Bindings.Live{{view}} {{viewName}}
+                    {
+                        get { return base.Open{{view}}(nameof(this.{{name}})); }
+                    }
+                """;
+            }
         }
         else
         {

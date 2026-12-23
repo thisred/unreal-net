@@ -1,13 +1,14 @@
 #include "OrbitScriptBuffer.h"
 
 #include "GameFramework/Actor.h"
+#include "OrbitElementCodec.h"
 #include "UObject/EnumProperty.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
 namespace
 {
-constexpr int32 MaxStructBytes = 65536;
+constexpr int32 MaxStructBytes = OrbitElements::MaxBytes;
 static_assert(PLATFORM_LITTLE_ENDIAN && sizeof(TCHAR) == 2);
 
 FString ObjectName(const FProperty* Field)
@@ -87,22 +88,6 @@ FString ContainerName(const FProperty* Property)
     }
     return {};
 }
-
-struct FOrbitPendingValue
-{
-    const FProperty* Field;
-    void* Address;
-
-    explicit FOrbitPendingValue(const FProperty* InField) : Field(InField), Address(Field->AllocateAndInitializeValue())
-    {
-    }
-    ~FOrbitPendingValue()
-    {
-        Field->DestroyAndFreeValue(Address);
-    }
-    FOrbitPendingValue(const FOrbitPendingValue&) = delete;
-    FOrbitPendingValue& operator=(const FOrbitPendingValue&) = delete;
-};
 
 struct FOrbitMember
 {
@@ -498,6 +483,13 @@ class FOrbitStructTransfer
   public:
     FOrbitStructTransfer(const void* Input, int32 Size) : Source(static_cast<const uint8*>(Input)), Remaining(Size) {}
 
+    int32 RunElement(const FProperty* Property, void* Value)
+    {
+        if (!TransferField(Property, Value, 0))
+            return -4;
+        return Source ? Remaining : Encoded.Num();
+    }
+
     bool RunContainer(const FProperty* Property, void* Address)
     {
         if (FOrbitScriptBuffer::ContainerType(Property).IsNone())
@@ -587,6 +579,27 @@ int32 TransferValue(UScriptStruct* Type, void* Address, bool bArray, void* Data,
         FMemory::Memcpy(Data, Encoded.GetData(), Encoded.Num());
     return Encoded.Num();
 }
+}
+
+bool OrbitElements::Decode(const FProperty* Property, TConstArrayView<uint8>& Input, void* Value)
+{
+    if (Input.IsEmpty())
+        return false;
+    FOrbitStructTransfer Reader(Input.GetData(), Input.Num());
+    const int32 Remaining = Reader.RunElement(Property, Value);
+    if (Remaining < 0)
+        return false;
+    Input = Input.Right(Remaining);
+    return true;
+}
+
+int32 OrbitElements::Encode(const FProperty* Property, void* Value, void* Output)
+{
+    FOrbitStructTransfer Writer(nullptr, MaxBytes);
+    const int32 Length = Writer.RunElement(Property, Value);
+    if (Length > 0)
+        FMemory::Memcpy(Output, Writer.TakeBytes().GetData(), Length);
+    return Length;
 }
 
 FName FOrbitScriptBuffer::ContainerType(const FProperty* Property)

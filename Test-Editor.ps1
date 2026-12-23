@@ -3,12 +3,13 @@
 param(
     [string] $Engine = 'C:\Program Files\Epic Games\UE_5.7',
     [switch] $VerifyShipping,
-    [switch] $MeasureContainers
+    [switch] $MeasureContainers,
+    [switch] $MeasureElements
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ($MeasureContainers) { $VerifyShipping = $true }
+if ($MeasureContainers -or $MeasureElements) { $VerifyShipping = $true }
 $cli = "$PSScriptRoot/unreal-net.ps1"
 $editor = "$Engine/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
 $folder = "$PSScriptRoot/out/Editor-$([guid]::NewGuid().ToString('N').Substring(0,8))"
@@ -164,6 +165,16 @@ Granted = Grant();
 '@
         [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('Granted = Grant();',$hook))
     }
+    if ($MeasureElements) {
+        Copy-Item -LiteralPath "$PSScriptRoot/Tools/Benchmarks/ElementBenchmark.cs" -Destination "$game/Managed/ElementBenchmark.cs"
+        $hook = @'
+Granted = Grant();
+#if GAME_PATCH
+        MeasureElements();
+#endif
+'@
+        [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('Granted = Grant();',$hook))
+    }
     & $cli verify $game
     $trace = "$game/out/Package/Windows/PlayLab/Binaries/Win64/Persistence.csv"
     $report = Get-Content -LiteralPath "$game/out/Verify.json" -Raw | ConvertFrom-Json
@@ -216,6 +227,44 @@ Granted = Grant();
         }
     }
     $rows | ConvertTo-Json | Set-Content -LiteralPath "$folder/Shipping.json" -Encoding utf8NoBOM
+    if ($MeasureElements) {
+        $metrics = "$game/out/Package/Windows/PlayLab/Binaries/Win64/Elements-$processId.csv"
+        $samples = @(Import-Csv -LiteralPath $metrics)
+        if ($samples.Count -ne 648 -or @($samples | Where-Object Process -ne $processId).Count) {
+            throw "Incomplete element benchmark in $metrics."
+        }
+        $summary = foreach ($size in 1,64,256) {
+            foreach ($container in 'Map','Array','Set') {
+                foreach ($operation in 'Read','Update','Add','Remove') {
+                    $case = "$container$operation"
+                    $values = foreach ($mode in 'Snapshot','Live') {
+                        $group = @($samples | Where-Object {
+                            [int]$_.Count -eq $size -and $_.Scenario -eq $case -and $_.Mode -eq $mode
+                        })
+                        if ($group.Count -ne 9 -or (($group.Round | Sort-Object) -join ',') -ne '1,2,3,4,5,6,7,8,9') {
+                            throw "Missing rounds for $size $case $mode."
+                        }
+                        [pscustomobject]@{
+                            Time = @($group | ForEach-Object { [double]$_.MicrosecondsPerOp } | Sort-Object)[4]
+                            Bytes = @($group | ForEach-Object { [double]$_.ManagedBytesPerOp } | Sort-Object)[4]
+                        }
+                    }
+                    [pscustomobject]@{
+                        Scenario = $case
+                        Items = $size
+                        SnapshotUs = $values[0].Time
+                        LiveUs = $values[1].Time
+                        Speedup = [Math]::Round($values[0].Time / $values[1].Time, 2)
+                        SnapshotBytes = $values[0].Bytes
+                        LiveBytes = $values[1].Bytes
+                    }
+                }
+            }
+        }
+        Copy-Item -LiteralPath $metrics -Destination "$folder/Elements.csv"
+        $summary | ConvertTo-Json | Set-Content -LiteralPath "$folder/Elements.json" -Encoding utf8NoBOM
+        $summary | Format-Table -AutoSize | Out-Host
+    }
     if ($MeasureContainers) {
         $metrics = "$game/out/Package/Windows/PlayLab/Binaries/Win64/Containers-$processId.csv"
         $samples = @(Import-Csv -LiteralPath $metrics)

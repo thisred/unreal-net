@@ -240,6 +240,9 @@ int32 AOrbitBlueprintActor::TransferScriptValue(int32 Slot, int32 Kind, void* Da
     const FProperty* Field = FindScriptProperty(Slot);
     if (!Field || (bWrite && Field->HasAnyPropertyFlags(CPF_BlueprintReadOnly)))
         return -2;
+    if (Kind == 15)
+        return FOrbitScriptBuffer::TransferElement(Field, Field->ContainerPtrToValuePtr<void>(this), Data, Count,
+                                                   bWrite);
     if (Kind == 14)
         return FOrbitScriptBuffer::TransferContainer(Field, Field->ContainerPtrToValuePtr<void>(this), Kind, Data,
                                                      Count, bWrite);

@@ -160,7 +160,12 @@ internal static partial class SurfaceTests
         }
         foreach (var (property, slot) in surface.LiveSlots)
         {
-            if (!output.Contains($"case {slot}: return FOrbitScriptBuffer::Transfer(this->{property}, Kind, Data, Count, bWrite);"))
+            string route = $"case {slot}:\n";
+            if (property == nameof(ABufferProbe.Loot))
+            {
+                route += "            if (Kind == 15) return FOrbitScriptBuffer::TransferElement(FindFProperty<FProperty>(StaticClass(), TEXT(\"Loot\")), &this->Loot, Data, Count, bWrite);\n";
+            }
+            if (!output.Contains(route + $"            return FOrbitScriptBuffer::Transfer(this->{property}, Kind, Data, Count, bWrite);"))
             {
                 throw new InvalidDataException($"Missing buffer route for {property}.");
             }
