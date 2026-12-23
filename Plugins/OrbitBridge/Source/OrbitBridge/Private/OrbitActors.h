@@ -24,6 +24,8 @@ enum class EScriptOperation : int32
 int32 CDECL SetScriptSink(uint32 Mount, FOrbitScriptSink Sink);
 int32 CDECL ReadScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, uint64* Out);
 int32 CDECL WriteScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, uint32 Bits);
+int32 CDECL TransferScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, int32 Kind, void* Data, int32 Count,
+                                uint8 Write);
 int32 CDECL InvokeScriptEvent(uint64 ActorKey, uint32 ScriptId, int32 Slot, int32 Argument, int32* Out);
 int32 CDECL CallParentDamage(uint64 ActorKey, uint32 ScriptId, float Amount, float* Out);
 int32 DispatchScript(uint64 ActorKey, uint32 ScriptId, EScriptOperation Operation, const FString* Text, float Delta,

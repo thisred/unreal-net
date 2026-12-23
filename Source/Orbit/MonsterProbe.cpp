@@ -12,6 +12,7 @@
 #include "OrbitPanel.h"
 #include "OrbitScriptTypes.h"
 #include "TimerManager.h"
+#include "UObject/EnumProperty.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UObjectArray.h"
 #include "UObject/UnrealType.h"
@@ -79,7 +80,79 @@ int32 WriteAndReadBlueprintHealth(AMonster& Monster, int32 Health)
     }
     return -1;
 }
+
+bool HasLootBindings(UClass* Type)
+{
+    const auto* Label = FindFProperty<FStrProperty>(Type, TEXT("LootLabel"));
+    const auto* Offset = FindFProperty<FStructProperty>(Type, TEXT("LootOffset"));
+    const auto* Counts = FindFProperty<FArrayProperty>(Type, TEXT("LootCounts"));
+    const auto* Source = FindFProperty<FObjectProperty>(Type, TEXT("LootSource"));
+    const auto* Stance = FindFProperty<FEnumProperty>(Type, TEXT("Stance"));
+    const FProperty* Fields[] = {Label, Offset, Counts, Source, Stance};
+    for (const FProperty* Field : Fields)
+    {
+        if (!Field || !Field->HasAnyPropertyFlags(CPF_BlueprintVisible) ||
+            Field->HasAnyPropertyFlags(CPF_BlueprintReadOnly))
+            return false;
+    }
+    const auto* Changed = FindFProperty<FMulticastDelegateProperty>(Type, TEXT("LootChanged"));
+    return Offset->Struct == TBaseStructure<FVector>::Get() && CastField<FIntProperty>(Counts->Inner) &&
+           Source->PropertyClass == AActor::StaticClass() && Stance->GetEnum() == StaticEnum<EMonsterStance>() &&
+           Changed && Changed->HasAnyPropertyFlags(CPF_BlueprintAssignable) && Changed->SignatureFunction &&
+           Changed->SignatureFunction->NumParms == 1 &&
+           FindFProperty<FIntProperty>(Changed->SignatureFunction.Get(), TEXT("Total"));
+}
+
+FString LootSnapshot(const AMonster& Monster)
+{
+    const auto& Offset = Monster.LootOffset;
+    const FString Counts =
+        FString::JoinBy(Monster.LootCounts, TEXT("|"), [](int32 Count) { return FString::FromInt(Count); });
+    return FString::Printf(TEXT("%s,%.17g|%.17g|%.17g,%s,%u,%d"), *Monster.LootLabel, Offset.X, Offset.Y, Offset.Z,
+                           *Counts, Monster.LootSource ? Monster.LootSource->GetUniqueID() : 0u,
+                           static_cast<int32>(Monster.Stance));
+}
 } // namespace
+
+void AOrbitMode::RecordLoot(int32 Total)
+{
+    ++LootCalls;
+    LootTotal = Total;
+}
+
+bool AOrbitMode::SampleLoot(AMonster& Monster, AActor& Source, bool bArmored, FString& Rows)
+{
+    UFunction* Function = Monster.FindFunction(TEXT("CollectLoot"));
+    if (!Function || !Function->HasAnyFunctionFlags(FUNC_BlueprintCallable) || Function->NumParms != 2)
+        return false;
+    const FIntProperty* Input = FindFProperty<FIntProperty>(Function, TEXT("Bonus"));
+    const FIntProperty* Result = CastField<FIntProperty>(Function->GetReturnProperty());
+    if (!Input || Input->HasAnyPropertyFlags(CPF_OutParm) || !Result)
+        return false;
+
+    const FString Before = LootSnapshot(Monster);
+    Monster.LootLabel = TEXT("\u5B9D\u7BB1\U0001F4E6");
+    Monster.LootOffset = FVector(1.25, -2.5, 65536.125);
+    Monster.LootCounts = {2, 3, 5};
+    Monster.LootSource = &Source;
+    Monster.Stance = EMonsterStance::Alert;
+    const int32 Bonus = bArmored ? 5 : 3;
+    FStructOnScope Args(Function);
+    Input->SetPropertyValue_InContainer(Args.GetStructMemory(), Bonus);
+    LootCalls = 0;
+    LootTotal = 0;
+    Monster.LootChanged.AddDynamic(this, &AOrbitMode::RecordLoot);
+    Monster.ProcessEvent(Function, Args.GetStructMemory());
+    Monster.LootChanged.RemoveDynamic(this, &AOrbitMode::RecordLoot);
+    const int32 Returned = Result->GetPropertyValue_InContainer(Args.GetStructMemory());
+    const uint32 Id = Monster.GetUniqueID();
+    Rows += FString::Printf(TEXT("%d,%u,%llu,%s,%u,%d,%s,%u,%d,%s,%d,%d,%d\n"), MonsterStep,
+                            FPlatformProcess::GetCurrentProcessId(), static_cast<uint64>(GFrameCounter),
+                            bArmored ? TEXT("Armored") : TEXT("Native"), Id,
+                            GUObjectArray.AllocateSerialNumber(static_cast<int32>(Id)), *Before, Source.GetUniqueID(),
+                            Bonus, *LootSnapshot(Monster), Returned, LootCalls, LootTotal);
+    return true;
+}
 
 void AOrbitMode::RecordParentDamage(AActor* DamagedActor, float Damage, const UDamageType*, AController*,
                                     AActor* DamageCauser)
@@ -93,15 +166,21 @@ void AOrbitMode::RecordParentDamage(AActor* DamagedActor, float Damage, const UD
 bool AOrbitMode::SampleMonsterEvents()
 {
     FString Rows;
+    FString Types;
     if (MonsterStep == HitV1)
+    {
         Rows = TEXT("Step,Pid,Frame,Source,ActorId,Serial,Class,Begins,Reloads,Before,NotifiedBefore,Assigned,Readback,"
                     "ScaleRead,ScaleAfter,Disabled,BlockedHit,Enabled,Computed,Hit,Health,ReadAfter,Notified,"
                     "VirtualResult,ParentCalls,ParentDamage,ParentArgs\n");
+        Types =
+            TEXT("Step,Pid,Frame,Source,ActorId,Serial,BeforeLabel,BeforeOffset,BeforeCounts,BeforeActor,BeforeStance,"
+                 "InputActor,Bonus,Label,Offset,Counts,Actor,Stance,Returned,Calls,Total\n");
+    }
     for (const bool bArmored : {false, true})
     {
         AMonster* Monster = bArmored ? ArmoredProbe.Get() : NativeProbe.Get();
         AActor* Causer = Monsters[0].Get();
-        if (!Monster || !Causer)
+        if (!Monster || !Causer || !SampleLoot(*Monster, *Causer, bArmored, Types))
             return false;
         const int32 Before = Monster->Health;
         const int32 NotifiedBefore = Monster->LastNotifiedHealth;
@@ -140,7 +219,10 @@ bool AOrbitMode::SampleMonsterEvents()
             Monster->LastNotifiedHealth, static_cast<double>(VirtualResult), ParentCalls,
             static_cast<double>(ParentDamage), bParentArgs ? 1 : 0);
     }
-    return FFileHelper::SaveStringToFile(Rows, *(MonsterProbeDir / TEXT("events.csv")),
+    return FFileHelper::SaveStringToFile(Types, *(MonsterProbeDir / TEXT("types.csv")),
+                                         FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(),
+                                         FILEWRITE_Append) &&
+           FFileHelper::SaveStringToFile(Rows, *(MonsterProbeDir / TEXT("events.csv")),
                                          FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(),
                                          FILEWRITE_Append);
 }
@@ -173,6 +255,8 @@ void AOrbitMode::RunMonsterProbe()
         ArmoredProbe = World->SpawnActor<AMonster>(Armored, FVector(-2000, 200, 0), FRotator::ZeroRotator);
         if (!NativeProbe.IsValid() || !ArmoredProbe.IsValid())
             return Fail(TEXT("Could not spawn event probes"));
+        if (!HasLootBindings(NativeProbe->GetClass()) || !HasLootBindings(ArmoredProbe->GetClass()))
+            return Fail(TEXT("Missing reflected loot properties or multicast delegate"));
         FFileHelper::SaveStringToFile(TEXT("Step,Pid,Frame,Map,Widgets,Mounted,PanelId,Source,ActorId,Serial,Class,"
                                            "MaxHealth,HitResult,Health,Ticks,Begins,Reloads\n"),
                                       *Csv, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
@@ -200,7 +284,8 @@ void AOrbitMode::RunMonsterProbe()
     }
     const bool bHit = MonsterStep == HitV1 || MonsterStep == HitV2 || MonsterStep == HitRestored;
     if (bHit && !SampleMonsterEvents())
-        return Fail(TEXT("Event probes missing, blocked hit changed state or event capture failed"));
+        return Fail(
+            TEXT("Event probes missing, invalid CollectLoot signature, blocked hit changed state or capture failed"));
     const TCHAR* Sources[] = {TEXT("Placed"), TEXT("Managed"), TEXT("UE")};
     FString Rows;
     for (int32 Index = 0; Index < Monsters.Num(); ++Index)

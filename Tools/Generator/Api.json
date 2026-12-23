@@ -6,10 +6,14 @@
   "AActor": [
     "K2_GetActorLocation", "K2_SetActorLocation", "GetActorScale3D", "SetActorScale3D",
     "GetActorForwardVector", "SetActorEnableCollision", "GetActorEnableCollision", "SetActorHiddenInGame",
-    "GetOwner", "SetOwner", "GetDistanceTo"
+    "GetOwner", "SetOwner", "GetDistanceTo", "GetHorizontalDistanceTo", "GetSquaredDistanceTo", "GetDotProductTo",
+    "K2_GetActorRotation", "K2_SetActorRotation", "GetActorRightVector", "GetActorUpVector", "GetVelocity",
+    "ActorHasTag", "GetActorTickInterval", "SetActorTickInterval", "IsActorTickEnabled", "SetActorTickEnabled",
+    "GetGameTimeSinceCreation", "GetLifeSpan", "SetLifeSpan", "GetAttachParentActor", "HasAuthority"
   ],
   "USceneComponent": [
     "K2_GetComponentLocation", "K2_SetRelativeLocation", "K2_GetComponentScale", "SetRelativeScale3D",
-    "SetVisibility", "IsVisible"
+    "SetVisibility", "IsVisible", "GetNumChildrenComponents", "DoesSocketExist", "K2_GetComponentRotation",
+    "GetForwardVector", "GetRightVector", "GetUpVector", "SetWorldScale3D"
   ]
 }

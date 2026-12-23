@@ -1,6 +1,6 @@
 namespace Orbit.Bindings;
 
-public abstract class ActorBehavior
+public abstract partial class ActorBehavior
 {
     internal AActor NativeActor { get; private set; } = null!;
     internal virtual void Attach(AActor actor)

@@ -30,6 +30,7 @@ class ORBITBRIDGE_API UOrbitScriptComponent : public UActorComponent
     void DetachActor(uint64 Key);
     virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const;
     virtual int32 WriteScriptValue(int32 Slot, uint32 Bits);
+    virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite);
     int32 DispatchBlueprint(int32 Slot, int32 Argument, int32& Out);
 
   protected:

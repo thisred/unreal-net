@@ -8,7 +8,7 @@ internal static class ActorEmitter
     [
         "SpawnTargetPoint", "ActorIsValid", "DestroyActor",
         "LoadActorClass", "SpawnActor", "FindSceneComponent", "ComponentIsValid", "GetActorClassPath", "SetScriptSink",
-        "ReadScriptValue", "WriteScriptValue", "InvokeScriptEvent", "CallParentDamage"
+        "ReadScriptValue", "WriteScriptValue", "InvokeScriptEvent", "CallParentDamage", "TransferScriptValue"
     ];
 
     private sealed record Conversion(string Parameters, string Native, string Declaration, string Body);
@@ -60,8 +60,25 @@ internal static class ActorEmitter
     {
         var (owner, name, result, args) = method;
         string managed = name.StartsWith("K2_", StringComparison.Ordinal) ? name[3..] : name;
+        string key = owner == "AActor" ? "Id.Key" : "_key";
         return (result, args) switch
         {
+            ("FRotator", []) => new("double* Out", $"const FRotator Rotation = Target->{name}();\n" +
+                "    Out[0] = Rotation.Pitch; Out[1] = Rotation.Yaw; Out[2] = Rotation.Roll;",
+                $"FRotator {managed}()", $"return _world.ReadValue<FRotator>({slot}, {key});"),
+            ("bool", ["FRotator", "bool"]) when owner == "AActor" && name == "K2_SetActorRotation" =>
+                new("const double* Rotation, uint8 Teleport, uint8* Out",
+                    "*Out = Target->K2_SetActorRotation(FRotator(Rotation[0], Rotation[1], Rotation[2]), Teleport != 0) ? 1 : 0;",
+                    "bool SetActorRotation(FRotator rotation, bool teleportPhysics = false)",
+                    $"return Rotate({slot}, rotation, teleportPhysics);"),
+            ("bool", ["FName"]) => new("const TCHAR* Text, int32 Length, uint8* Out",
+                "if (!Text || Length <= 0 || Length >= NAME_SIZE) return -2;\n" +
+                "    const FName Name(Length, Text, FNAME_Find);\n" +
+                $"    *Out = !Name.IsNone() && Target->{name}(Name) ? 1 : 0;",
+                $"bool {managed}(string name)", $"return _world.QueryName({slot}, {key}, name);"),
+            ("float" or "int32", []) => ReadNumber(name, result, key, slot),
+            ("void", ["float"]) when owner == "AActor" => new("float Value", $"Target->{name}(Value);",
+                $"void {managed}(float value)", $"WriteFloat({slot}, value);"),
             ("FVector", []) => new("FOrbitVector* Out", $"*Out = FromVector(Target->{name}());",
                 $"FVector {managed}()", $"return ReadVector({slot});"),
             ("void", ["FVector"]) => new("const FOrbitVector* Value", $"Target->{name}(ToVector(*Value));",
@@ -98,5 +115,12 @@ internal static class ActorEmitter
                 $"return ReadFloat({slot}, other);"),
             _ => throw new InvalidDataException($"No converter for {result} {owner}.{name}({string.Join(", ", args)}).")
         };
+    }
+
+    private static Conversion ReadNumber(string name, string result, string key, int slot)
+    {
+        string type = result == "int32" ? "int" : "float";
+        return new($"{result}* Out", $"*Out = Target->{name}();",
+            $"{type} {name}()", $"return _world.ReadValue<{type}>({slot}, {key});");
     }
 }

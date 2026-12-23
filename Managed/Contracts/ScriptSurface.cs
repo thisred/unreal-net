@@ -10,17 +10,36 @@ namespace Orbit.Contracts;
 internal sealed record ScriptProperty(PropertyInfo Property, string Name, string NativeType, string Default)
 {
     internal bool Live { get; init; }
+    internal bool Buffered { get; init; }
+    internal ScriptEnum? Enumeration { get; init; }
 }
+
+internal sealed record ScriptEnum(Type Type, (string Name, byte Value)[] Entries);
 
 internal enum FunctionKind
 {
     Callable,
     BlueprintNativeEvent,
-    BlueprintImplementableEvent
+    BlueprintImplementableEvent,
+    Delegate
 }
 
 internal sealed class ScriptSurface
 {
+    private static readonly HashSet<string> ReservedEnumNames = new(StringComparer.Ordinal)
+    {
+        "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break",
+        "case", "catch", "char", "char8_t", "char16_t", "char32_t", "class", "compl", "concept", "const",
+        "consteval", "constexpr", "constinit", "const_cast", "continue", "co_await", "co_return", "co_yield",
+        "decltype", "default", "delete", "do", "double", "dynamic_cast", "else", "enum", "explicit", "export",
+        "extern", "false", "float", "for", "friend", "goto", "if", "inline", "int", "long", "mutable",
+        "namespace", "new", "noexcept", "not", "not_eq", "nullptr", "operator", "or", "or_eq", "private",
+        "protected", "public", "register", "reinterpret_cast", "requires", "return", "short", "signed",
+        "sizeof", "static", "static_assert", "static_cast", "struct", "switch", "template", "this",
+        "thread_local", "throw", "true", "try", "typedef", "typeid", "typename", "union", "unsigned",
+        "using", "virtual", "void", "volatile", "wchar_t", "while", "xor", "xor_eq", "NULL", "TRUE", "FALSE"
+    };
+
     internal ulong Schema { get; }
     internal bool IsActor { get; }
     internal bool OverridesDamage { get; }
@@ -36,7 +55,7 @@ internal sealed class ScriptSurface
         {
             "ScriptType", "SendScriptEvent", "ReadScriptValue", "CallScriptFunction", "BeginPlay", "EndPlay",
             "TickComponent", "BindRegisteredActor", "DetachActor", "ReadReference", "SetScriptType", "ScriptBridge",
-            "WriteScriptValue", "InvokeScriptEvent", "DispatchManagedDamage", "CallParentDamage"
+            "WriteScriptValue", "TransferScriptValue", "InvokeScriptEvent", "DispatchManagedDamage", "CallParentDamage"
         };
         IsActor = type.IsDefined(typeof(UClassAttribute), false);
         bool component = type.IsDefined(typeof(OrbitScriptAttribute), false);
@@ -62,20 +81,26 @@ internal sealed class ScriptSurface
         }
         foreach (var member in type.GetMembers(flags).OrderBy(m => m.Name, StringComparer.Ordinal))
         {
-            if (member is PropertyInfo p && p.GetCustomAttribute<UPropertyAttribute>() is { } attr)
+            if (member is PropertyInfo p && p.IsDefined(typeof(UPropertyAttribute)))
             {
+                var attributes = p.GetCustomAttributes<UPropertyAttribute>().ToArray();
+                if (attributes.Length != 1)
+                {
+                    throw new InvalidDataException($"Expected exactly one property attribute on {type.Name}.{p.Name}.");
+                }
+                var attr = attributes[0];
                 if (p.GetMethod is not { IsPublic: true, IsStatic: false } || p.SetMethod == null ||
                     p.GetIndexParameters().Length != 0)
                 {
                     throw new InvalidDataException($"Expected readable and writable instance property {type.Name}.{p.Name}.");
                 }
-                var field = Describe(p, attr.DefaultValue);
+                var field = Describe(p, attr);
                 if (attr.BlueprintReadWrite)
                 {
                     if (!p.IsDefined(typeof(GeneratedBindingAttribute)) || !p.SetMethod.IsPublic ||
                         field.NativeType == "FOrbitComponentReference")
                     {
-                        throw new InvalidDataException($"Use a generated public partial int, bool or float property for {type.Name}.{p.Name}.");
+                        throw new InvalidDataException($"Use a supported generated public partial property for {type.Name}.{p.Name}.");
                     }
                     field = field with { Live = true };
                     LiveSlots.Add(p.Name, Properties.Count);
@@ -90,7 +115,7 @@ internal sealed class ScriptSurface
                     (method.ReturnType != typeof(int) && method.ReturnType != typeof(void)) ||
                     parameters.Length > 1 || parameters.Any(p => p.ParameterType != typeof(int)))
                 {
-                    throw new InvalidDataException($"Expected int {type.Name}.{method.Name}() or one int argument.");
+                    throw new InvalidDataException($"Expected int or void {type.Name}.{method.Name}() with zero or one int argument.");
                 }
                 CheckName(names, method.Name);
                 var kind = KindOf(method);
@@ -135,6 +160,13 @@ internal sealed class ScriptSurface
         foreach (var field in Properties)
         {
             shape.Append(field.Live ? "|live:" : "|read:").Append(field.NativeType).Append(':').Append(field.Name).Append('=').Append(field.Default);
+            if (field.Enumeration is { } enumeration)
+            {
+                foreach (var entry in enumeration.Entries)
+                {
+                    shape.Append(':').Append(entry.Name).Append('=').Append(entry.Value.ToString(CultureInfo.InvariantCulture));
+                }
+            }
         }
         foreach (var function in Functions)
         {
@@ -146,7 +178,20 @@ internal sealed class ScriptSurface
 
     internal static FunctionKind KindOf(MethodInfo method)
     {
-        var attribute = method.GetCustomAttribute<UFunctionAttribute>()!;
+        var attributes = method.GetCustomAttributes<UFunctionAttribute>().ToArray();
+        if (attributes.Length != 1)
+        {
+            throw new InvalidDataException($"Expected exactly one function or delegate attribute on {method.Name}.");
+        }
+        var attribute = attributes[0];
+        if (attribute is UDelegateAttribute)
+        {
+            if (attribute.BlueprintNativeEvent || attribute.BlueprintImplementableEvent || method.ReturnType != typeof(void))
+            {
+                throw new InvalidDataException($"Expected a void multicast delegate without Blueprint event flags on {method.Name}.");
+            }
+            return FunctionKind.Delegate;
+        }
         if (attribute.BlueprintNativeEvent && attribute.BlueprintImplementableEvent)
         {
             throw new InvalidDataException($"Conflicting Blueprint event modes on {method.Name}.");
@@ -190,11 +235,41 @@ internal sealed class ScriptSurface
         return name.Length > 0 && char.IsAsciiLetter(name[0]) && name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
     }
 
-    private static ScriptProperty Describe(PropertyInfo p, object? value)
+    private static ScriptProperty Describe(PropertyInfo p, UPropertyAttribute attribute)
     {
+        object? value = attribute.DefaultValue;
         if (p.PropertyType == typeof(USceneComponent) && value == null)
         {
             return new(p, p.Name, "FOrbitComponentReference", "");
+        }
+        if (attribute.BlueprintReadWrite && value == null)
+        {
+            var type = p.PropertyType;
+            if (type.IsEnum)
+            {
+                var enumeration = DescribeEnum(type);
+                return new(p, p.Name, type.Name, $"{type.Name}::{enumeration.Entries[0].Name}")
+                {
+                    Buffered = true,
+                    Enumeration = enumeration
+                };
+            }
+            if (type == typeof(string))
+            {
+                return new(p, p.Name, "FString", "") { Buffered = true };
+            }
+            if (type == typeof(FVector))
+            {
+                return new(p, p.Name, "FVector", "FVector::ZeroVector") { Buffered = true };
+            }
+            if (type == typeof(int[]))
+            {
+                return new(p, p.Name, "TArray<int32>", "") { Buffered = true };
+            }
+            if (type == typeof(AActor))
+            {
+                return new(p, p.Name, "TObjectPtr<AActor>", "nullptr") { Buffered = true };
+            }
         }
         if (value?.GetType() == p.PropertyType)
         {
@@ -217,5 +292,40 @@ internal sealed class ScriptSurface
             }
         }
         throw new InvalidDataException($"Unsupported type or mismatched default for {p.DeclaringType?.Name}.{p.Name}.");
+    }
+
+    internal static ScriptEnum DescribeEnum(Type type)
+    {
+        if (!type.IsEnum || !type.IsPublic || !type.IsDefined(typeof(UEnumAttribute), false) ||
+            type.GetEnumUnderlyingType() != typeof(byte) || type.Name.Length < 2 || type.Name[0] != 'E' || !IsEnumIdentifier(type.Name))
+        {
+            throw new InvalidDataException($"Expected a public [UEnum] with an E-prefixed name and byte storage: {type}.");
+        }
+        var names = type.GetEnumNames();
+        var values = (byte[])type.GetEnumValuesAsUnderlyingType();
+        if (values.Length == 0 || values[0] != 0)
+        {
+            throw new InvalidDataException($"{type.Name} must define a zero value.");
+        }
+        var entries = new (string Name, byte Value)[values.Length];
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < values.Length; i++)
+        {
+            string name = names[i];
+            // UHT appends a hidden maximum sentinel. FName also folds case.
+            if (!IsEnumIdentifier(name) || !seen.Add(name) || name.Equals("MAX", StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith("_MAX", StringComparison.OrdinalIgnoreCase) || values[i] == byte.MaxValue ||
+                (i > 0 && values[i] == values[i - 1]))
+            {
+                throw new InvalidDataException($"Invalid or duplicate UE enum entry {type.Name}.{name} = {values[i]}.");
+            }
+            entries[i] = (name, values[i]);
+        }
+        return new(type, entries);
+    }
+
+    private static bool IsEnumIdentifier(string name)
+    {
+        return IsIdentifier(name) && !name.Contains("__", StringComparison.Ordinal) && !ReservedEnumNames.Contains(name);
     }
 }

@@ -22,6 +22,7 @@ class ORBITBRIDGE_API AOrbitManagedActor : public AActor
     int32 ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const;
     virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const;
     virtual int32 WriteScriptValue(int32 Slot, uint32 Bits);
+    virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite);
     virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out);
     float DispatchManagedDamage(float Amount, const FDamageEvent& Event, AController* Controller, AActor* Causer);
 

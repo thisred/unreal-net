@@ -16,6 +16,41 @@ try {
     if (!(Test-Path $tool) -or !(Test-Path $surface) -or !(Test-Path $exporter)) { throw 'Run Generate.ps1 first.' }
     & dotnet $exporter --test
     if ($LASTEXITCODE) { throw 'Script export tests failed.' }
+    $invalid = New-Item -ItemType Directory -Force "$base/InvalidBindings"
+    @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../Managed/Contracts/Orbit.Contracts.csproj" />
+    <ProjectReference Include="../../../Tools/BehaviorGenerator/Orbit.BehaviorGenerator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>
+'@ | Set-Content "$invalid/Invalid.csproj"
+    @'
+using Orbit.Bindings;
+using Orbit.Contracts;
+namespace Invalid;
+
+public sealed partial class ARejected : AActor
+{
+    [UProperty(BlueprintReadWrite = true)] public partial long[] WideArray { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial AActor RequiredActor { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial string? NullableText { get; set; }
+    [UProperty(0, BlueprintReadWrite = true), OrbitProperty(0)] public partial int Duplicate { get; set; }
+    [UDelegate] public partial int ReturnValue(int count);
+    [UDelegate] public partial void WrongParameter(float count);
+}
+'@ | Set-Content "$invalid/Invalid.cs"
+    $diagnostics = & dotnet build "$invalid/Invalid.csproj" -c Release 2>&1 | Out-String
+    if (!$LASTEXITCODE) { throw 'Roslyn accepted unsupported live properties or delegates.' }
+    foreach ($member in 'WideArray','RequiredActor','NullableText','Duplicate','ReturnValue','WrongParameter') {
+        if ($diagnostics -notmatch "ORBIT001: ${member}:") { throw "Missing diagnostic for $member. $diagnostics" }
+    }
+    Write-Host 'PASS  Roslyn rejected six unsupported declarations before UHT.'
     & dotnet $exporter $base
     if ($LASTEXITCODE) { throw 'Could not regenerate script components.' }
     $expected = [IO.File]::ReadAllText("$PSScriptRoot/$header").ReplaceLineEndings("`n")
@@ -46,10 +81,10 @@ try {
         if ($LASTEXITCODE -eq 0 -or $details -notmatch $bad) { throw "Unexpected result for $bad. $details" }
     }
     $cases = @(
-        @{ Owner = 'AActor'; Add = 'GetActorRightVector'; Unsupported = 'GetTransform'; Move = 'K2_SetActorLocation' },
-        @{ Owner = 'USceneComponent'; Add = 'GetForwardVector'; Unsupported = 'GetRelativeTransform'; Move = 'K2_SetRelativeLocation' }
+        @{ Owner = 'AActor'; Add = 'GetActorRelativeScale3D'; Unsupported = 'GetTransform'; Move = 'K2_SetActorLocation' },
+        @{ Owner = 'USceneComponent'; Add = 'GetComponentVelocity'; Unsupported = 'GetRelativeTransform'; Move = 'K2_SetRelativeLocation' }
     )
-    $ueOnly = 'AActor_|USceneComponent_|SpawnTargetPoint|ActorIsValid|DestroyActor|LoadActorClass|SpawnActor|FindSceneComponent|ComponentIsValid|GetActorClassPath|SetScriptSink|ReadScriptValue|WriteScriptValue|InvokeScriptEvent|CallParentDamage'
+    $ueOnly = 'AActor_|USceneComponent_|SpawnTargetPoint|ActorIsValid|DestroyActor|LoadActorClass|SpawnActor|FindSceneComponent|ComponentIsValid|GetActorClassPath|SetScriptSink|ReadScriptValue|WriteScriptValue|InvokeScriptEvent|CallParentDamage|TransferScriptValue'
     foreach ($case in $cases) {
         $owner = $case.Owner
         $getter = $case.Add

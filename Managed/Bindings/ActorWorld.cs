@@ -48,6 +48,30 @@ public sealed unsafe partial class ActorWorld
         return _functions[slot];
     }
 
+    internal T ReadValue<T>(int slot, ulong key) where T : unmanaged
+    {
+        var call = (delegate* unmanaged[Cdecl]<ulong, void*, int>)Function(slot);
+        T value;
+        AActor.Check(call(key, &value));
+        return value;
+    }
+
+    internal bool QueryName(int slot, ulong key, string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (name.Length > 1023 || name.Contains('\0'))
+        {
+            throw new ArgumentException("Expected a UE name.", nameof(name));
+        }
+        var call = (delegate* unmanaged[Cdecl]<ulong, char*, int, byte*, int>)Function(slot);
+        byte result;
+        fixed (char* text = name)
+        {
+            AActor.Check(call(key, text, name.Length, &result));
+        }
+        return result != 0;
+    }
+
     public AActor SpawnTargetPoint(FVector position)
     {
         position.Validate();

@@ -38,6 +38,11 @@ int32 AOrbitManagedActor::WriteScriptValue(int32 Slot, uint32 Bits)
     return -2;
 }
 
+int32 AOrbitManagedActor::TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    return -2;
+}
+
 int32 AOrbitManagedActor::InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out)
 {
     return -2;

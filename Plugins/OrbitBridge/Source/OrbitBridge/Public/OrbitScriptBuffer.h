@@ -1,0 +1,30 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "UObject/ObjectPtr.h"
+#include "UObject/ReflectedTypeAccessors.h"
+#include <type_traits>
+
+class AActor;
+
+/** Counts are elements. A short read returns the required count without copying. Writes return zero on success. */
+struct ORBITBRIDGE_API FOrbitScriptBuffer
+{
+    static int32 Transfer(FString& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
+    static int32 Transfer(FVector& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
+    static int32 Transfer(TArray<int32>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
+    static int32 Transfer(TObjectPtr<AActor>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
+
+    template <typename T> static int32 Transfer(T& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+    {
+        static_assert(std::is_same_v<std::underlying_type_t<T>, uint8>);
+        uint8 Byte = static_cast<uint8>(Value);
+        const int32 Result = TransferEnum(StaticEnum<T>(), Byte, Kind, Data, Count, bWrite);
+        if (bWrite && Result == 0)
+            Value = static_cast<T>(Byte);
+        return Result;
+    }
+
+  private:
+    static int32 TransferEnum(const UEnum* Type, uint8& Byte, int32 Kind, void* Data, int32 Count, bool bWrite);
+};

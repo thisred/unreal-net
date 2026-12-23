@@ -73,7 +73,7 @@ public sealed partial class AGuard : AActor
 
 ### 让蓝图和 C# 共用属性、覆盖事件
 
-上例的 `MaxHealth` 是配置，绑定时和换版时各读一次。`Health` 保存在 UE 对象上。[Roslyn 生成器](Tools/BehaviorGenerator/BehaviorGenerator.cs) 为 `partial` 属性生成访问器，每次读写直接访问 UE。蓝图设置新值后，同一张图紧接着调用 C# 就能读到。换版时保留 UE 对象及其当前值。实时属性目前支持 `int`、`float` 和 `bool`。
+上例的 `MaxHealth` 是配置，绑定时和换版时各读一次。`Health` 保存在 UE 对象上。[Roslyn 生成器](Tools/BehaviorGenerator/BehaviorGenerator.cs) 为 `partial` 属性生成访问器，每次读写直接访问 UE。蓝图设置新值后，同一张图紧接着调用 C# 就能读到。换版时保留 UE 对象及其当前值。基础数值支持 `int`、`float` 和 `bool`，其他类型见下方掉落示例。
 
 打开 [BP_ArmoredMonster](Content/Orbit/Blueprints/BP_ArmoredMonster.uasset)，它继承自 `BP_Monster`。结合 [AMonster.cs](Managed/Game/AMonster.cs) 查看三张图。
 
@@ -88,6 +88,33 @@ public sealed partial class AGuard : AActor
 原生虚函数目前单独适配了 `AActor::TakeDamage`。UE 调用 `public override float TakeDamage(float damage)` 时，C# 可以用 `base.TakeDamage(damage)` 进入 UE 父实现一次，原始伤害事件、控制器和来源对象由原生调用栈保留。此示例用它单独验证虚函数分发，实际扣血走 `Hit`。
 
 脚本回调期间不能同步换版。`OnReload` 可以读实时值，恢复中的候选脚本不能通过生成的属性写入、调用蓝图事件或调用伤害父实现。其他场景操作产生的副作用仍需业务自行管理。`EndPlay` 时实时绑定已失效，需要保留的托管状态请在此前写入 `State`。
+
+### 用 C# 发放掉落并通知蓝图
+
+[AMonster.Loot.cs](Managed/Game/AMonster.Loot.cs) 演示了完整写法。让 `LootSource` 指向另一个已登记的 Actor，把 `Stance` 设为 `Alert`，再在蓝图上绑定 `LootChanged` 并调用 `CollectLoot`。成功时 C# 先写回属性，再广播总量。监听者此时就能读到新值。
+
+```csharp
+[UProperty(BlueprintReadWrite = true)]
+public partial int[] LootCounts { get; set; }
+
+[UProperty(BlueprintReadWrite = true)]
+public partial AActor? LootSource { get; set; }
+
+[UDelegate]
+public partial void LootChanged(int total);
+```
+
+| C# 实时属性 | UE 属性 | 读写约定 |
+|---|---|---|
+| `string` | `FString` | 空串有效，支持非 BMP 字符，拒绝内嵌 NUL 和孤立代理项 |
+| `FVector` | `FVector` | 三个有限的双精度数 |
+| `int[]` | `TArray<int32>` | getter 返回副本，修改后要赋回属性 |
+| `AActor?` | `TObjectPtr<AActor>` | 通过当前世界的登记句柄转换，空引用或已销毁的对象读为 `null`，未登记的有效对象会报错 |
+| 标记 `[UEnum]` 的枚举 | `UENUM(BlueprintType)` | 公开、E 开头、底层为 `byte`，必须含零值，拒绝别名和 255 |
+
+以上五种属性使用无参的 `[UProperty(BlueprintReadWrite = true)]`。字符串最多 65,536 个 UTF-16 代码单元，整数数组最多 65,536 项。枚举成员名和数值都参与接口校验。改枚举、字段类型或委托签名要重建原生包。当前支持的对象引用限于已登记的 Actor。
+
+`[UDelegate]` 会导出 `BlueprintAssignable` 动态多播委托，C# 用方法调用触发广播，UE 或蓝图负责订阅。参数支持零个或一个 `int`，返回类型为 `void`。此处的实包测试用 UE 的 `AddDynamic` 绑定监听器，验证字段类型、委托标记、参数和广播次数。
 
 ### 验证界面关闭后的热更
 
@@ -109,6 +136,10 @@ public sealed partial class AGuard : AActor
 | 蓝图收到的新血量 | 148 | 141 | 148 |
 | `TakeDamage(3)` 的返回值 | 4 | 5 | 4 |
 | 每次调用触发的原生伤害事件数 | 1 | 1 | 1 |
+| 原生怪物掉落总数，奖励参数为 3 | 13 | 16 | 13 |
+| 护甲怪物掉落总数，奖励参数为 5 | 15 | 20 | 15 |
+
+`types.csv` 记录两只怪物各三次采样。每轮先读取上轮的标签、向量、数组、来源对象和枚举，再从 UE 设置本轮输入。C# 读取数组 `[2, 3, 5]`，追加奖励乘以版本号，广播一次总数。脚本核对每个字段及两次换版前后的对象身份。
 
 ```powershell
 $evidence = (Get-Content out/MonsterRun.path -Raw).Trim()
@@ -145,9 +176,9 @@ if (view.World is { } world)
 - [ActorWorld](Managed/Bindings/ActorWorld.cs) 随世界会话启动和释放，关闭面板后仍可用。仅在 UE 游戏线程调用。UIKit 验证程序没有 UE 世界，`view.World` 为 `null`。
 - 使用完整的 `/Game/目录/资产名.资产名_C` 生成类路径。支持可实例化的 Actor 蓝图，保留原有 `SpawnTargetPoint`。类同步加载，在世界会话期间由 UE 强引用。找不到类或类不可实例化会抛出 `TypeLoadException`。蓝图的默认碰撞策略等设置可能阻止生成。
 - [原生注册表](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitActors.cpp) 用弱引用跟踪创建的 Actor 和组件，通过挂载代数和不复用的序号识别对象。UE 从其他路径销毁 Actor 时，销毁回调会撤销登记。卸载时清理其余目标，释放类缓存。
-- `GetClassPath()` 查询实际类路径。`GetRootComponent()` 返回根组件，`FindSceneComponent(name)` 按运行时名称区分大小写查找，缺失返回 `null`。支持 `USceneComponent` 及派生类共有的位置、缩放和可见性操作。设置位置和缩放采用相对坐标，查询返回世界值。父 Actor 销毁后，组件的 `IsValid()` 返回 `false`，读写抛出 `ObjectDisposedException`。
+- `GetClassPath()` 查询实际类路径。`GetRootComponent()` 返回根组件，`FindSceneComponent(name)` 按运行时名称区分大小写查找，缺失返回 `null`。支持 `USceneComponent` 及派生类共有的位置、旋转、缩放、方向、子组件数量、插槽查询和可见性操作。设置位置采用相对坐标，缩放可选相对值或世界值，查询返回世界值。父 Actor 销毁后，组件的 `IsValid()` 返回 `false`，读写抛出 `ObjectDisposedException`。
 - 同一 Actor 的 C# 代理仍被引用时，`FindActor` 和 `GetOwner` 复用该实例。销毁后 `FindActor` 返回 `null`，旧引用的读写、重复销毁或作为另一个调用的参数都会抛出 `ObjectDisposedException`。未登记的外部 Owner 不归此注册表管理，查询会报告不支持。
-- `FVector` 以三个 double 传递，位置单位为厘米。`SetActorLocation` 返回移动结果，可选 `teleport`。目前固定关闭 Sweep，没有暴露碰撞命中结果。接口还支持缩放、前向向量、碰撞开关、隐藏、Owner 设置和距离查询。
+- `FVector` 以三个 double 传递，位置单位为厘米。`SetActorLocation` 返回移动结果，可选 `teleport`。目前固定关闭 Sweep，没有暴露碰撞命中结果。`FRotator` 以度表示俯仰、偏航和翻滚。接口还支持缩放、方向、速度、碰撞、隐藏、Owner、标签、距离、点积、Tick 间隔和寿命。
 
 ### 接入自己的蓝图
 
@@ -215,7 +246,7 @@ public sealed class CounterScript : ActorScript<int>
 
 1. [OrbitPanel.h](Source/Orbit/OrbitPanel.h) 用 `UPROPERTY(meta=(OrbitBind))` 选择要导出的控件。[OrbitLayout.cpp](Source/Orbit/OrbitLayout.cpp) 以同名 FName 创建实际 UMG 实例。新增已支持类型的控件时，两处名字、类型要匹配。
 2. [UHT 扩展](Tools/UhtExport/OrbitExport.cs) 运行于 UE 自带的 .NET 8 构建工具。它从 UHT 读取项目字段、UMG 公开方法、属性访问器和无参事件，写入 `Intermediate/Bindings/surface.json`。例如进度条 GetPercent 从属性访问器获得。
-3. [Api.json](Tools/Generator/Api.json) 决定导出哪些方法。UMG 有 13 个方法、5 种按钮事件和 13 个控件。[ActorEmitter](Tools/Generator/ActorEmitter.cs) 为 11 个 AActor 方法和 6 个 USceneComponent 方法生成双端包装。另有 13 个固定入口负责类加载、实例化、查询、脚本属性读写、事件、父实现调用和生命周期。试着在 USceneComponent 清单加入 `GetForwardVector` 后执行 `./Generate.ps1`。未知签名或重复选择会在生成时被拒绝。
+3. [Api.json](Tools/Generator/Api.json) 决定导出哪些方法。UMG 有 13 个方法、5 种按钮事件和 13 个控件。[ActorEmitter](Tools/Generator/ActorEmitter.cs) 为 29 个 AActor 方法和 13 个 USceneComponent 方法生成双端包装。另有 14 个固定入口负责类加载、实例化、查询、脚本属性读写、事件、父实现调用和生命周期。试着在 USceneComponent 清单加入 `GetComponentVelocity` 后执行 `./Generate.ps1`。未知签名或重复选择会在生成时被拒绝。
 4. [生成器](Tools/Generator/Program.cs) 输出 [C# 代理](Managed/Bindings/OrbitBindings.g.cs) 和 [C++ 函数表](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitGenerated.inl)。两端校验同一份接口指纹。生成物随项目保留，不要手改。
 5. [OrbitBridge](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitBridge.cpp) 按名字查找控件并保存弱引用。C# 仅拿到带挂载代数的句柄，读写通过 [WidgetHandle](Managed/Bindings/WidgetHandle.cs) 的 Cdecl 函数指针进入原生访问器。按钮走常驻 UObject，再由当前面板分发 C# 事件。
 
@@ -235,9 +266,9 @@ public sealed class CounterScript : ActorScript<int>
 |---|---|
 | `./Build.ps1` | 重新导出、生成、构建、打包、自动验证，然后把验证通过的 V2 附到演示目录 |
 | `./Generate.ps1` | 从 C# 导出 Actor 和脚本组件，扫描 UHT，生成双端绑定 |
-| `./Verify-Monster.ps1` | 验证无 UI 换版、实时属性、蓝图覆盖与通知、原生父调用、重建 UI 和单独销毁 |
+| `./Verify-Monster.ps1` | 验证无 UI 换版、实时属性、掉落多播、蓝图覆盖与通知、原生父调用、重建 UI 和单独销毁 |
 | `dotnet build UnrealBindings.slnx -c Release` | 编译 C# 解决方案，默认使用已生成的绑定 |
-| `./Test-Generator.ps1` | 复测生成一致性、添加方法、UIKit 表隔离、重复成员、未知类型和 out 参数变化 |
+| `./Test-Generator.ps1` | 检查 Roslyn 错误诊断、类型和委托导出、生成一致性、添加方法、UIKit 表隔离和错误签名 |
 | `./Build.ps1 -SkipUE` | 仅用于托管层改动。对比原生绑定、生成的脚本组件头文件和已打包 EXE 的哈希，再更新托管端并复验 |
 | `./Verify.ps1` | 隔离一份现有包重新验证，默认不更新演示目录 |
 | `./Verify.ps1 -TestSchemaMismatch` | 第 28 步仅移除 QueryHeight 的导出标记，验证拒绝不兼容 DLL、旧版状态延续和回收。报告目录见 `out/SchemaRun.path` |
@@ -252,7 +283,7 @@ $ue = 'C:\Program Files\Epic Games\UE_5.7\Engine'
 & "$ue\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\Orbit.uproject" -unattended -nop4 -nosound -NullRHI -nosplash "-ExecCmds=Automation RunTests Orbit.Editor." "-TestExit=Automation Test Queue Empty" -stdout
 ```
 
-`ComponentReference` 在 Details 控件上模拟拖放，验证同蓝图的场景组件可以写入，跨蓝图同名组件和非场景组件会被拒绝。`BlueprintNodes` 在内存里连接、编译和执行含 `Charge` 的蓝图函数图，验证没有运行时宿主时返回 -1。Shipping 探针通过 UE 的 `ProcessEvent` 调用同一组 UFUNCTION，验证真实 C# 返回值。
+`ScriptBuffer` 检查五种类型的原生传输、短缓冲和无效输入。`ComponentReference` 在 Details 控件上模拟拖放，验证同蓝图的场景组件可以写入，跨蓝图同名组件和非场景组件会被拒绝。`BlueprintNodes` 在内存里连接、编译和执行含 `Charge` 的蓝图函数图，验证没有运行时宿主时返回 -1。Shipping 探针通过 UE 的 `ProcessEvent` 调用同一组 UFUNCTION，验证真实 C# 返回值。
 
 [最近一次运行路径](out/LastRun.path) 指向 `out/Test-*/Evidence`。打开 `report.html` 可逐步查看 30 张截图、蓝图类、组件和脚本读数。验证脚本在隔离包中先排除 Patch，经过真实的 Slate 命中测试、按下与抬起，先试损坏的 DLL，再在游戏运行中编译并投放 V2。对照进程号、7 个 UI 对象 ID、程序和资源哈希及每次切换后的弱引用。测试专用的主动 GC 只在设置 ORBIT_PROBE 的验证进程启用。
 

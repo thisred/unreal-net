@@ -182,6 +182,10 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
         var snapshot = script.CaptureState();
         if (snapshot is MonsterState monster)
         {
+            if (action == "BeginPlay" && script.NativeActor.ActorHasTag("OrbitPlacedMonster"))
+            {
+                File.WriteAllText(Path.Combine(evidence, "placed.txt"), key.Actor.ToString());
+            }
             var path = Path.Combine(evidence, "monsters.csv");
             if (!File.Exists(path))
             {

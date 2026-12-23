@@ -1,8 +1,12 @@
 #include "OrbitScriptComponent.h"
 
+#include "Containers/StringConv.h"
 #include "GameFramework/Actor.h"
 #include "OrbitActors.h"
 #include "OrbitManagedActor.h"
+#include "OrbitScriptBuffer.h"
+#include "Templates/AlignmentTemplates.h"
+#include "UObject/Class.h"
 
 UOrbitScriptComponent::UOrbitScriptComponent()
 {
@@ -129,6 +133,12 @@ int32 UOrbitScriptComponent::WriteScriptValue(int32 Slot, uint32 Bits)
     return Actor ? Actor->WriteScriptValue(Slot, Bits) : -2;
 }
 
+int32 UOrbitScriptComponent::TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    AOrbitManagedActor* Actor = GetManagedOwner();
+    return Actor ? Actor->TransferScriptValue(Slot, Kind, Data, Count, bWrite) : -2;
+}
+
 int32 UOrbitScriptComponent::InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out)
 {
     AOrbitManagedActor* Actor = GetManagedOwner();
@@ -170,6 +180,15 @@ int32 CDECL OrbitNative::WriteScriptValue(uint64 ActorKey, uint32 ScriptId, int3
     return Script ? Script->WriteScriptValue(Slot, Bits) : -1;
 }
 
+int32 CDECL OrbitNative::TransferScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, int32 Kind, void* Data,
+                                             int32 Count, uint8 Write)
+{
+    if (Write > 1)
+        return -2;
+    auto* Script = ResolveScript(ActorKey, ScriptId);
+    return Script ? Script->TransferScriptValue(Slot, Kind, Data, Count, Write != 0) : -1;
+}
+
 int32 CDECL OrbitNative::InvokeScriptEvent(uint64 ActorKey, uint32 ScriptId, int32 Slot, int32 Argument, int32* Out)
 {
     auto* Script = ResolveScript(ActorKey, ScriptId);
@@ -190,4 +209,122 @@ void UOrbitScriptComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
             UE_LOG(LogTemp, Error, TEXT("Orbit script %s failed to end (%d)."), *ScriptType, Result);
     }
     Super::EndPlay(EndPlayReason);
+}
+
+namespace
+{
+constexpr int32 MaxScriptElements = 65536;
+
+bool ValidBuffer(const void* Data, int32 Count)
+{
+    return Count >= 0 && Count <= MaxScriptElements && (!Count || Data);
+}
+
+template <typename T> int32 CopyElements(const T* Source, int32 Length, void* Data, int32 Count)
+{
+    if (Length > MaxScriptElements)
+        return -4;
+    if (Length && Length <= Count)
+        FMemory::Memcpy(Data, Source, Length * sizeof(T));
+    return Length;
+}
+
+bool ValidScriptString(const TCHAR* Text, int32 Length)
+{
+    static_assert(sizeof(TCHAR) == 2);
+    for (int32 Index = 0; Index < Length; ++Index)
+    {
+        if (!Text[Index] || StringConv::IsLowSurrogate(Text[Index]))
+            return false;
+        if (StringConv::IsHighSurrogate(Text[Index]) && (++Index == Length || !StringConv::IsLowSurrogate(Text[Index])))
+            return false;
+    }
+    return true;
+}
+} // namespace
+
+int32 FOrbitScriptBuffer::Transfer(FString& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    if (Kind != 1 || !ValidBuffer(Data, Count) || (Count && !IsAligned(Data, alignof(TCHAR))))
+        return -2;
+    const TCHAR* Text = bWrite ? static_cast<const TCHAR*>(Data) : *Value;
+    const int32 Length = bWrite ? Count : Value.Len();
+    if (Length > MaxScriptElements || !ValidScriptString(Text, Length))
+        return -4;
+    if (!bWrite)
+        return CopyElements(Text, Length, Data, Count);
+    Value = Count ? FString(Count, Text) : FString();
+    return 0;
+}
+
+int32 FOrbitScriptBuffer::Transfer(FVector& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    if (Kind != 2 || !ValidBuffer(Data, Count) || (bWrite && Count != 3))
+        return -2;
+    double XYZ[3];
+    if (bWrite)
+        FMemory::Memcpy(XYZ, Data, sizeof(XYZ));
+    else
+    {
+        XYZ[0] = Value.X;
+        XYZ[1] = Value.Y;
+        XYZ[2] = Value.Z;
+    }
+    if (!FMath::IsFinite(XYZ[0]) || !FMath::IsFinite(XYZ[1]) || !FMath::IsFinite(XYZ[2]))
+        return -4;
+    if (!bWrite)
+        return CopyElements(XYZ, 3, Data, Count);
+    Value = FVector(XYZ[0], XYZ[1], XYZ[2]);
+    return 0;
+}
+
+int32 FOrbitScriptBuffer::Transfer(TArray<int32>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    if (Kind != 3 || !ValidBuffer(Data, Count))
+        return -2;
+    if (!bWrite)
+        return CopyElements(Value.GetData(), Value.Num(), Data, Count);
+    Value.SetNumUninitialized(Count, EAllowShrinking::No);
+    if (Count)
+        FMemory::Memcpy(Value.GetData(), Data, Count * sizeof(int32));
+    return 0;
+}
+
+int32 FOrbitScriptBuffer::Transfer(TObjectPtr<AActor>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    if (Kind != 4 || !ValidBuffer(Data, Count) || (bWrite && Count != 1))
+        return -2;
+    uint64 Key = 0;
+    if (!bWrite)
+    {
+        AActor* Actor = Value.Get();
+        if (IsValid(Actor) && !Actor->IsActorBeingDestroyed())
+        {
+            Key = OrbitNative::FindActorKey(Actor);
+            if (!Key)
+                return -3;
+        }
+        return CopyElements(&Key, 1, Data, Count);
+    }
+    FMemory::Memcpy(&Key, Data, sizeof(Key));
+    AActor* Actor = Key ? OrbitNative::ResolveActor(Key) : nullptr;
+    if (Key && !Actor)
+        return -1;
+    Value = Actor;
+    return 0;
+}
+
+int32 FOrbitScriptBuffer::TransferEnum(const UEnum* Type, uint8& Byte, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    if (Kind != 5 || !Type || !ValidBuffer(Data, Count) || (bWrite && Count != 1))
+        return -2;
+    const uint8 Raw = bWrite ? *static_cast<uint8*>(Data) : Byte;
+    // UHT appends a MAX sentinel that has no corresponding C# enum member.
+    const int32 Index = Type->GetIndexByValue(Raw);
+    if (Index == INDEX_NONE || Index >= Type->NumEnums() - 1)
+        return -4;
+    if (!bWrite)
+        return CopyElements(&Raw, 1, Data, Count);
+    Byte = Raw;
+    return 0;
 }

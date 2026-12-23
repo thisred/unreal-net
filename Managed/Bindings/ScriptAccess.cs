@@ -1,6 +1,6 @@
 namespace Orbit.Bindings;
 
-internal sealed unsafe class ScriptAccess(ActorWorld world, ulong owner, uint id,
+internal sealed unsafe partial class ScriptAccess(ActorWorld world, ulong owner, uint id,
     Dictionary<string, int> properties, Dictionary<string, int> events)
 {
     internal bool Enabled { get; set; }

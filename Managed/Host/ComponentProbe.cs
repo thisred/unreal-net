@@ -23,7 +23,10 @@ internal static class ComponentProbe
         Expect<ArgumentException>(() => actor.FindSceneComponent("Signal\0Mesh"));
         Expect<ArgumentOutOfRangeException>(() => mesh.SetRelativeLocation(new FVector(0, double.NaN, 0)));
         var origin = actor.GetActorLocation();
-        if (root.GetComponentLocation() != origin || mesh.GetComponentLocation() != origin || mesh.IsVisible())
+        if (root.GetComponentLocation() != origin || mesh.GetComponentLocation() != origin || mesh.IsVisible() ||
+            root.GetNumChildrenComponents() < 1 || mesh.DoesSocketExist("OrbitMissingSocket") ||
+            root.GetComponentRotation() != actor.GetActorRotation() || root.GetForwardVector() != actor.GetActorForwardVector() ||
+            root.GetRightVector() != actor.GetActorRightVector() || root.GetUpVector() != actor.GetActorUpVector())
         {
             throw new InvalidOperationException("Unexpected Blueprint defaults after opening the panel.");
         }

@@ -157,6 +157,25 @@ public unsafe partial class AActor : ActorBehavior
         Check(call(Id.Key, actor?.Id.Key ?? 0));
     }
 
+    private bool Rotate(int slot, FRotator rotation, bool teleportPhysics)
+    {
+        rotation.Validate();
+        var call = (delegate* unmanaged[Cdecl]<ulong, FRotator*, byte, byte*, int>)_world.Function(slot);
+        byte result;
+        Check(call(Id.Key, &rotation, teleportPhysics ? (byte)1 : (byte)0, &result));
+        return result != 0;
+    }
+
+    private void WriteFloat(int slot, float value)
+    {
+        if (!float.IsFinite(value))
+        {
+            throw new ArgumentOutOfRangeException(nameof(value));
+        }
+        var call = (delegate* unmanaged[Cdecl]<ulong, float, int>)_world.Function(slot);
+        Check(call(Id.Key, value));
+    }
+
     private float ReadFloat(int slot, AActor other)
     {
         ArgumentNullException.ThrowIfNull(other);

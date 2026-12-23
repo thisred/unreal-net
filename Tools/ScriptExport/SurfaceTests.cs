@@ -42,7 +42,50 @@ internal static class SurfaceTests
         Reject("A-prefixed", typeof(AWrongBase));
         Reject("duplicate UE member", typeof(AReservedMember));
         VerifyEvents();
+        VerifyBufferAndDelegateExports();
         Console.WriteLine("PASS  deterministic Actor and component export, invalid properties, signatures, duplicates and missing markers.");
+    }
+
+    private static void VerifyBufferAndDelegateExports()
+    {
+        var surface = new ScriptSurface(typeof(ABufferProbe));
+        string output = Program.Generate([typeof(ABufferProbe), typeof(EProbeMode)]);
+        if (output != Program.Generate([typeof(ABufferProbe)]) ||
+            !output.Contains("UENUM(BlueprintType)\nenum class EProbeMode : uint8\n{\n    Idle = 0,\n    Active = 7,") ||
+            !output.Contains("FString Label;") || !output.Contains("FVector Waypoint = FVector::ZeroVector;") ||
+            !output.Contains("TArray<int32> Loot;") || !output.Contains("TObjectPtr<AActor> Ally = nullptr;") ||
+            !output.Contains("EProbeMode Mode = EProbeMode::Idle;") ||
+            !output.Contains("DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOrbitBufferProbe_Changed, int32, Total);") ||
+            !output.Contains("DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOrbitBufferProbe_Finished);") ||
+            !output.Contains("UPROPERTY(BlueprintAssignable,") || output.Contains("UFUNCTION(") ||
+            !output.Contains("this->Changed.Broadcast(Argument);") || !output.Contains("this->Finished.Broadcast();") ||
+            surface.EventSlots.Count != 2 || surface.LiveSlots.Count != 5 || output.Contains("WriteScriptValue("))
+        {
+            throw new InvalidDataException("Unexpected property or multicast delegate output.");
+        }
+        foreach (var (property, slot) in surface.LiveSlots)
+        {
+            if (!output.Contains($"case {slot}: return FOrbitScriptBuffer::Transfer(this->{property}, Kind, Data, Count, bWrite);"))
+            {
+                throw new InvalidDataException($"Missing buffer route for {property}.");
+            }
+        }
+        Reject("zero value", typeof(ENoZero));
+        Reject("duplicate UE enum entry", typeof(EAlias));
+        Reject("duplicate UE enum entry", typeof(EReserved));
+        Reject("duplicate UE enum entry", typeof(EOverflow));
+        Reject("duplicate UE enum entry", typeof(ECase));
+        Reject("duplicate UE enum entry", typeof(EKeyword));
+        Reject("E-prefixed", typeof(EReserved__Name));
+        Reject("E-prefixed", typeof(WrongPrefix));
+        Reject("byte storage", typeof(EInt32));
+        Reject("public [UEnum]", typeof(EUnmarked));
+        Reject("mismatched default", typeof(ABufferSnapshot));
+        Reject("exactly one property attribute", typeof(ADuplicateProperty));
+        Reject("void multicast delegate", typeof(AReturningDelegate));
+        Reject("void multicast delegate", typeof(AEventDelegate));
+        Reject("exactly one", typeof(ADuplicateDelegate));
+        Console.WriteLine("PASS  typed live properties, enum validation and dynamic multicast delegates.");
     }
 
     private static void VerifyEvents()
@@ -80,6 +123,113 @@ internal static class SurfaceTests
             return;
         }
         throw new InvalidDataException($"Accepted {types[0].Name} despite expected diagnostic '{expected}'.");
+    }
+}
+
+[UEnum]
+public enum EProbeMode : byte
+{
+    Active = 7,
+    Idle = 0
+}
+
+[UEnum]
+public enum ENoZero : byte { Active = 1 }
+
+[UEnum]
+public enum EAlias : byte { Idle = 0, Waiting = 0 }
+
+[UEnum]
+public enum EReserved : byte { Idle, Mode_MAX }
+
+[UEnum]
+public enum EOverflow : byte { Idle, Active = 255 }
+
+[UEnum]
+public enum ECase : byte { Idle, IDLE }
+
+[UEnum]
+public enum EKeyword : byte { @class }
+
+[UEnum]
+public enum EReserved__Name : byte { Idle }
+
+[UEnum]
+public enum WrongPrefix : byte { Idle }
+
+[UEnum]
+public enum EInt32 { Idle }
+
+public enum EUnmarked : byte { Idle }
+
+[UClass]
+public sealed class ABufferProbe : AActor
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)]
+    public string Label { get; set; } = "";
+
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)]
+    public FVector Waypoint { get; set; }
+
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)]
+    public int[] Loot { get; set; } = [];
+
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)]
+    public AActor? Ally { get; set; }
+
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)]
+    public EProbeMode Mode { get; set; }
+
+    [GeneratedBinding, UDelegate]
+    public void Changed(int total)
+    {
+    }
+
+    [GeneratedBinding, UDelegate]
+    public void Finished()
+    {
+    }
+}
+
+[UClass]
+public sealed class ABufferSnapshot : AActor
+{
+    [UProperty]
+    public int[] Values { get; set; } = [];
+}
+
+[UClass]
+public sealed class ADuplicateProperty : AActor
+{
+    [UProperty(0), OrbitProperty(0)]
+    public int Amount { get; set; }
+}
+
+[UClass]
+public sealed class AReturningDelegate : AActor
+{
+    [GeneratedBinding, UDelegate]
+    public int Changed()
+    {
+        return 0;
+    }
+}
+
+[UClass]
+public sealed class AEventDelegate : AActor
+{
+    [GeneratedBinding, UDelegate(BlueprintNativeEvent = true)]
+    public void Changed()
+    {
+    }
+}
+
+[UClass]
+public sealed class ADuplicateDelegate : AActor
+{
+    [GeneratedBinding, UDelegate, UFunction]
+    public void Changed()
+    {
     }
 }
 

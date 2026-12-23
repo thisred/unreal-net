@@ -145,6 +145,40 @@ function Assert-MonsterCallbacks($Samples, $Frames) {
     }
 }
 
+function Assert-MonsterLoot($Samples, $Callbacks, $PlacedId) {
+    if ($Samples.Count -ne 6) { throw 'Expected three pairs of typed property samples.' }
+    $empty = @{Label = ''; Offset = '0|0|0'; Counts = ''; Actor = '0'; Stance = '0'}
+    $previous = @{Native = $empty; Armored = $empty}
+    foreach ($index in 0..5) {
+        $row = $Samples[$index]
+        $reference = $Callbacks[$index]
+        $label = "Step $($reference.Step) $($reference.Source)"
+        foreach ($key in 'Step', 'Pid', 'Frame', 'Source', 'ActorId', 'Serial') {
+            if ($row.$key -cne $reference.$key) { throw "$label typed sample has a different $key." }
+        }
+        $prior = $previous[$row.Source]
+        foreach ($name in $empty.Keys) {
+            if (![string]::Equals($row."Before$name", $prior.$name, [StringComparison]::Ordinal)) {
+                throw "$label unexpected initial or restored $name. $row"
+            }
+        }
+        $version = if ($row.Step -ceq '3') { 2 } else { 1 }
+        $bonus = if ($row.Source -ceq 'Native') { 3 } else { 5 }
+        $total = 10 + $bonus * $version
+        $offset = "1.25|-2.5|$(65536 + $bonus).125"
+        if ($row.InputActor -cne $PlacedId -or $row.Bonus -cne "$bonus" -or
+            ![string]::Equals($row.Label, "宝箱📦/V$version", [StringComparison]::Ordinal) -or
+            $row.Offset -cne $offset -or $row.Counts -cne "2|3|5|$($bonus * $version)" -or
+            $row.Actor -cne $row.ActorId -or $row.Stance -cne '2') {
+            throw "$label expected updated string, vector, array, Actor and enum values. $row"
+        }
+        if ($row.Returned -cne "$total" -or $row.Calls -cne '1' -or $row.Total -cne "$total") {
+            throw "$label expected one LootChanged($total) and the same return value. $row"
+        }
+        $previous[$row.Source] = $row
+    }
+}
+
 function Write-MonsterReport([string] $Directory) {
     $report = Get-Content -LiteralPath "$Directory\results.json" -Raw | ConvertFrom-Json
     $data = $report | ConvertTo-Json -Depth 6 -Compress -EscapeHandling EscapeHtml
@@ -177,7 +211,10 @@ small{display:block;color:#aac5d8}strong{color:#75e8d9}footer{margin-top:22px}
 <p>镜头外另有两个实例。原生实例由 UE 直接改血量，装甲怪由蓝图改血量并立即读取 C# 的返回值。两者都先把倍率写成 1.25，再由 C# 读回并重置为 1。禁用伤害时血量不变。</p>
 <article><table><thead><tr><th>版本</th><th>实例</th><th>写入 → 读回</th><th>禁伤时血量</th><th>伤害</th><th>扣后血量</th><th>蓝图通知值</th><th>父类广播 → 返回</th></tr></thead><tbody id="callbacks"></tbody></table></article>
 <p>装甲怪的 ComputeDamage 调用 C# 父实现后再加 5，OnHealthChanged 把扣后血量写入蓝图可读属性。单独调用 TakeDamage(3) 时，UE 父类每次广播一次，保留原伤害值和来源。C# 覆盖方法再把版本号加到返回值。</p>
-<footer><a href="frames.csv">原生读数</a>　<a href="events.csv">属性与事件</a>　<a href="monsters.csv">C# 生命周期</a>　<a href="unloads.csv">旧版回收</a>　<a href="results.json">完整结果</a></footer>
+<h2>掉落物属性和多播委托</h2>
+<p>UE 先核对上轮保留的值，再写入「宝箱📦」、偏移量 (1.25, −2.5, 65536.125)、数量 [2, 3, 5]、关卡预放的怪物引用和 Alert。调用 CollectLoot 后，C# 写回五个属性，并通过 LootChanged 通知 UE。原生实例的奖励为 3，装甲怪为 5，V2 将追加的数量翻倍。</p>
+<article><table><thead><tr><th>版本</th><th>实例</th><th>标签</th><th>偏移量</th><th>数量</th><th>引用 ID</th><th>姿态</th><th>返回值 / 广播值</th><th>广播次数</th></tr></thead><tbody id="loot"></tbody></table></article>
+<footer><a href="frames.csv">原生读数</a>　<a href="events.csv">属性与事件</a>　<a href="types.csv">掉落物读数</a>　<a href="monsters.csv">C# 生命周期</a>　<a href="unloads.csv">旧版回收</a>　<a href="results.json">完整结果</a></footer>
 <script>
 const report=__MONSTER_DATA__, el=id=>document.getElementById(id);
 el("proof").textContent="Win64 Shipping　PID "+report.Pid+"　旧版回收 "+report.Unloads.at(-1).Collected+" / 2";
@@ -199,6 +236,14 @@ for(const c of report.Callbacks){
  const armored=c.Source==="Armored",row=el("callbacks").insertRow();
  for(const value of [+c.Step===3?"V2":+c.Step===5?"恢复 V1":"V1",armored?"装甲蓝图":"原生",
   c.Assigned+" → "+c.Readback,c.BlockedHit,c.Computed,c.Health,armored?c.Notified:"未实现",c.ParentDamage+" → "+c.VirtualResult]){
+  row.insertCell().textContent=value;
+ }
+}
+for(const item of report.Loot){
+ const row=el("loot").insertRow();
+ for(const value of [+item.Step===3?"V2":+item.Step===5?"恢复 V1":"V1",item.Source==="Armored"?"装甲蓝图":"原生",
+  item.Label,item.Offset.replaceAll("|",", "),item.Counts.replaceAll("|",", "),item.InputActor+" → "+item.Actor,
+  ["Idle","Alert","Defending"][+item.Stance],item.Returned+" / "+item.Total,item.Calls]){
   row.insertCell().textContent=value;
  }
 }
@@ -282,6 +327,7 @@ foreach ($log in 'error.txt', 'script-errors.txt') {
 $frames = @(Import-Csv -LiteralPath "$evidence\frames.csv")
 $events = @(Import-Csv -LiteralPath "$evidence\monsters.csv")
 $callbacks = @(Import-Csv -LiteralPath "$evidence\events.csv")
+$loot = @(Import-Csv -LiteralPath "$evidence\types.csv")
 $unloads = @(Import-Csv -LiteralPath "$evidence\unloads.csv" -Header 'Switches', 'Collected')
 $runtime = ConvertFrom-StringData (Get-Content -Raw -LiteralPath "$evidence\runtime.txt")
 if ($runtime.pid -cne "$gamePid" -or $runtime.rid -cne 'win-x64' -or $runtime.framework -notmatch '^\.NET 11\.') {
@@ -289,7 +335,12 @@ if ($runtime.pid -cne "$gamePid" -or $runtime.rid -cne 'win-x64' -or $runtime.fr
 }
 Assert-MonsterFrames $frames $gamePid
 Assert-MonsterEvents $events
+$placed = (Get-Content -LiteralPath "$evidence\placed.txt" -Raw).Trim()
+if (@($events | Where-Object { $_.Actor -ceq $placed -and $_.Event -ceq 'BeginPlay' -and $_.Health -ceq '180' }).Count -ne 1) {
+    throw 'C# did not resolve the preplaced monster by its UE tag.'
+}
 Assert-MonsterCallbacks $callbacks $frames
+Assert-MonsterLoot $loot $callbacks $frames[0].ActorId
 foreach ($photo in 'mounted.png', 'world.png', 'reopened.png') {
     if ((Get-Item -LiteralPath "$evidence\$photo").Length -lt 1024) { throw "Incomplete screenshot $photo" }
 }
@@ -314,8 +365,9 @@ if ((Compare-Object $before $after) -or (Compare-Object $before @(Get-MonsterMan
     Frames = $frames
     Events = $events
     Callbacks = $callbacks
+    Loot = $loot
     Unloads = $unloads
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$evidence\results.json"
 Write-MonsterReport $evidence
 $evidence | Set-Content -LiteralPath "$PSScriptRoot\out\MonsterRun.path"
-Write-Host "PASS  3 monsters, 2 event probes, 5 steps without UI, V1 -> V2 -> V1, live properties, Blueprint and native overrides, 2 contexts collected, rebuilt panel and explicit EndPlay. $evidence"
+Write-Host "PASS  3 monsters, 2 event probes, 5 steps without UI, V1 -> V2 -> V1, typed loot properties, multicast delegates, Blueprint and native overrides, 2 contexts collected, rebuilt panel and explicit EndPlay. $evidence"

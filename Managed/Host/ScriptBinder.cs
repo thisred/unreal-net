@@ -51,7 +51,7 @@ internal sealed class ScriptBinder(ActorWorld world)
             calls[i] = ScriptSurface.KindOf(method) switch
             {
                 FunctionKind.BlueprintNativeEvent => BindMethod(script, ScriptSurface.NativeImplementation(method)),
-                FunctionKind.BlueprintImplementableEvent => static _ => -1,
+                FunctionKind.BlueprintImplementableEvent or FunctionKind.Delegate => static _ => -1,
                 _ => BindMethod(script, method)
             };
         }

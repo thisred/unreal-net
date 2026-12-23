@@ -5,6 +5,11 @@ public sealed class UClassAttribute : Attribute
 {
 }
 
+[AttributeUsage(AttributeTargets.Enum)]
+public sealed class UEnumAttribute : Attribute
+{
+}
+
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class OrbitScriptAttribute : Attribute
 {
@@ -41,6 +46,12 @@ public class UFunctionAttribute : Attribute
 {
     public bool BlueprintNativeEvent { get; set; }
     public bool BlueprintImplementableEvent { get; set; }
+}
+
+/// <summary>Broadcasts a BlueprintAssignable dynamic multicast delegate on the UE instance.</summary>
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class UDelegateAttribute : UFunctionAttribute
+{
 }
 
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Method)]
