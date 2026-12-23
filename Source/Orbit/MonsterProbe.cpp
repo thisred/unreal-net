@@ -1,6 +1,7 @@
 #include "OrbitMode.h"
 
 #include "Blueprint/WidgetBlueprintLibrary.h"
+#include "Engine/DamageEvents.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "HAL/FileManager.h"
@@ -11,7 +12,9 @@
 #include "OrbitPanel.h"
 #include "OrbitScriptTypes.h"
 #include "TimerManager.h"
+#include "UObject/StructOnScope.h"
 #include "UObject/UObjectArray.h"
+#include "UObject/UnrealType.h"
 #include "UnrealClient.h"
 
 namespace
@@ -53,7 +56,94 @@ bool PrepareMonsters(UWorld* World, TArray<TWeakObjectPtr<AMonster>>& Monsters)
     Monsters.Add(Spawned);
     return true;
 }
+
+int32 WriteAndReadBlueprintHealth(AMonster& Monster, int32 Health)
+{
+    UFunction* Function = Monster.FindFunction(TEXT("SetAndReadHealth"));
+    if (!Function || Function->NumParms != 2 || Function->Script.IsEmpty() ||
+        Function->GetOwnerClass() != Monster.GetClass())
+        return -1;
+    const FIntProperty* Value = FindFProperty<FIntProperty>(Function, TEXT("Value"));
+    if (!Value || !Value->HasAnyPropertyFlags(CPF_Parm) || Value->HasAnyPropertyFlags(CPF_OutParm))
+        return -1;
+    // User-defined K2 functions can expose the result as an output pin rather than a C++ return parameter.
+    for (TFieldIterator<FIntProperty> It(Function); It; ++It)
+    {
+        if (It->HasAnyPropertyFlags(CPF_ReturnParm | CPF_OutParm))
+        {
+            FStructOnScope Args(Function);
+            Value->SetPropertyValue_InContainer(Args.GetStructMemory(), Health);
+            Monster.ProcessEvent(Function, Args.GetStructMemory());
+            return It->GetPropertyValue_InContainer(Args.GetStructMemory());
+        }
+    }
+    return -1;
+}
 } // namespace
+
+void AOrbitMode::RecordParentDamage(AActor* DamagedActor, float Damage, const UDamageType*, AController*,
+                                    AActor* DamageCauser)
+{
+    ++ParentCalls;
+    ParentDamage = Damage;
+    DamageVictim = DamagedActor;
+    DamageSource = DamageCauser;
+}
+
+bool AOrbitMode::SampleMonsterEvents()
+{
+    FString Rows;
+    if (MonsterStep == HitV1)
+        Rows = TEXT("Step,Pid,Frame,Source,ActorId,Serial,Class,Begins,Reloads,Before,NotifiedBefore,Assigned,Readback,"
+                    "ScaleRead,ScaleAfter,Disabled,BlockedHit,Enabled,Computed,Hit,Health,ReadAfter,Notified,"
+                    "VirtualResult,ParentCalls,ParentDamage,ParentArgs\n");
+    for (const bool bArmored : {false, true})
+    {
+        AMonster* Monster = bArmored ? ArmoredProbe.Get() : NativeProbe.Get();
+        AActor* Causer = Monsters[0].Get();
+        if (!Monster || !Causer)
+            return false;
+        const int32 Before = Monster->Health;
+        const int32 NotifiedBefore = Monster->LastNotifiedHealth;
+        const int32 Assigned = bArmored ? 160 : 90;
+        if (!bArmored)
+            Monster->Health = Assigned;
+        const int32 Readback = bArmored ? WriteAndReadBlueprintHealth(*Monster, Assigned) : Monster->QueryHealth();
+
+        Monster->DamageScale = 1.25f;
+        const int32 ScaleRead = Monster->ToggleDamage(0);
+        const float ScaleAfter = Monster->DamageScale;
+        const bool bDisabled = !Monster->bDamageEnabled;
+        const int32 BlockedHit = Monster->Hit(7);
+        if (Monster->Health != Assigned || Monster->LastNotifiedHealth != NotifiedBefore)
+            return false;
+        Monster->ToggleDamage(1);
+        const bool bEnabled = Monster->bDamageEnabled;
+        const int32 Computed = Monster->ComputeDamage(7);
+        const int32 HitResult = Monster->Hit(7);
+
+        // Only the engine's AActor::TakeDamage broadcasts this delegate with the original causer.
+        ParentCalls = 0;
+        AActor* Victim = Monster;
+        Victim->OnTakeAnyDamage.AddDynamic(this, &AOrbitMode::RecordParentDamage);
+        const float VirtualResult = Victim->TakeDamage(3.f, FDamageEvent(), nullptr, Causer);
+        Victim->OnTakeAnyDamage.RemoveDynamic(this, &AOrbitMode::RecordParentDamage);
+        const bool bParentArgs = DamageVictim.Get() == Victim && DamageSource.Get() == Causer;
+        const uint32 Id = Monster->GetUniqueID();
+        Rows += FString::Printf(
+            TEXT("%d,%u,%llu,%s,%u,%d,%s,%d,%d,%d,%d,%d,%d,%d,%.9g,%d,%d,%d,%d,%d,%d,%d,%d,%.9g,%d,%.9g,%d\n"),
+            MonsterStep, FPlatformProcess::GetCurrentProcessId(), static_cast<uint64>(GFrameCounter),
+            bArmored ? TEXT("Armored") : TEXT("Native"), Id, GUObjectArray.AllocateSerialNumber(static_cast<int32>(Id)),
+            *Monster->GetClass()->GetPathName(), Monster->QueryBegins(), Monster->QueryReloads(), Before,
+            NotifiedBefore, Assigned, Readback, ScaleRead, static_cast<double>(ScaleAfter), bDisabled ? 1 : 0,
+            BlockedHit, bEnabled ? 1 : 0, Computed, HitResult, Monster->Health, Monster->QueryHealth(),
+            Monster->LastNotifiedHealth, static_cast<double>(VirtualResult), ParentCalls,
+            static_cast<double>(ParentDamage), bParentArgs ? 1 : 0);
+    }
+    return FFileHelper::SaveStringToFile(Rows, *(MonsterProbeDir / TEXT("events.csv")),
+                                         FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(),
+                                         FILEWRITE_Append);
+}
 
 void AOrbitMode::RunMonsterProbe()
 {
@@ -75,6 +165,14 @@ void AOrbitMode::RunMonsterProbe()
     {
         if (!PrepareMonsters(World, Monsters))
             return Fail(TEXT("Expected a placed BP_Monster and a C# AMonster in ") + World->GetMapName());
+        UClass* Armored =
+            LoadClass<AMonster>(nullptr, TEXT("/Game/Orbit/Blueprints/BP_ArmoredMonster.BP_ArmoredMonster_C"));
+        if (!Armored || Armored->GetSuperClass() != Monsters[0]->GetClass())
+            return Fail(TEXT("Missing cooked BP_ArmoredMonster child of BP_Monster"));
+        NativeProbe = World->SpawnActor<AMonster>(FVector(-2000, -200, 0), FRotator::ZeroRotator);
+        ArmoredProbe = World->SpawnActor<AMonster>(Armored, FVector(-2000, 200, 0), FRotator::ZeroRotator);
+        if (!NativeProbe.IsValid() || !ArmoredProbe.IsValid())
+            return Fail(TEXT("Could not spawn event probes"));
         FFileHelper::SaveStringToFile(TEXT("Step,Pid,Frame,Map,Widgets,Mounted,PanelId,Source,ActorId,Serial,Class,"
                                            "MaxHealth,HitResult,Health,Ticks,Begins,Reloads\n"),
                                       *Csv, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
@@ -101,6 +199,8 @@ void AOrbitMode::RunMonsterProbe()
             return Fail(Error);
     }
     const bool bHit = MonsterStep == HitV1 || MonsterStep == HitV2 || MonsterStep == HitRestored;
+    if (bHit && !SampleMonsterEvents())
+        return Fail(TEXT("Event probes missing, blocked hit changed state or event capture failed"));
     const TCHAR* Sources[] = {TEXT("Placed"), TEXT("Managed"), TEXT("UE")};
     FString Rows;
     for (int32 Index = 0; Index < Monsters.Num(); ++Index)

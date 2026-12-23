@@ -109,6 +109,10 @@ internal sealed class WorldSession(string? probe, string? evidence) : IDisposabl
     internal void Reload(int version)
     {
         var oldScripts = Scripts;
+        if (oldScripts is { IsDispatching: true })
+        {
+            throw new InvalidOperationException("Defer reload until the current script callback returns.");
+        }
         var previous = _module;
         var oldPanel = _panel;
         var nextState = new ScanState
@@ -136,6 +140,10 @@ internal sealed class WorldSession(string? probe, string? evidence) : IDisposabl
         }
         catch
         {
+            if (Scripts != oldScripts)
+            {
+                Scripts?.Revoke();
+            }
             Scripts = oldScripts;
             if (evidence != null)
             {
@@ -146,6 +154,7 @@ internal sealed class WorldSession(string? probe, string? evidence) : IDisposabl
         }
 
         _module = candidate;
+        oldScripts?.Revoke();
         _panel = nextPanel;
         _state = nextState;
         Scripts?.RecordReloads();

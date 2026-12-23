@@ -8,6 +8,47 @@ public abstract class ActorBehavior
         NativeActor = actor;
     }
     internal Func<int, int>[] Calls { get; set; } = [];
+    internal ScriptAccess? Access { get; set; }
+
+    private protected ScriptAccess Native
+    {
+        get { return Access ?? throw new ObjectDisposedException(GetType().Name, "No live script binding."); }
+    }
+
+    protected int ReadInt32(string name)
+    {
+        return unchecked((int)Native.Read(name));
+    }
+
+    protected void WriteInt32(string name, int value)
+    {
+        Native.Write(name, unchecked((uint)value));
+    }
+
+    protected float ReadSingle(string name)
+    {
+        return BitConverter.UInt32BitsToSingle(Native.Read(name));
+    }
+
+    protected void WriteSingle(string name, float value)
+    {
+        Native.Write(name, BitConverter.SingleToUInt32Bits(value));
+    }
+
+    protected bool ReadBoolean(string name)
+    {
+        return Native.Read(name) != 0;
+    }
+
+    protected void WriteBoolean(string name, bool value)
+    {
+        Native.Write(name, value ? 1u : 0u);
+    }
+
+    protected int InvokeBlueprint(string name, int argument)
+    {
+        return Native.Invoke(name, argument);
+    }
 
     public virtual void BeginPlay()
     {

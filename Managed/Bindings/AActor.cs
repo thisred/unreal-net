@@ -31,6 +31,12 @@ public unsafe partial class AActor : ActorBehavior
         return _world.IsValid(Id);
     }
 
+    /// <summary>UE invokes this override. The base call forwards the active event, instigator and causer to AActor.</summary>
+    public virtual float TakeDamage(float damage)
+    {
+        return Native.CallParentDamage(damage);
+    }
+
     public void Destroy()
     {
         _world.Destroy(Id);

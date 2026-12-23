@@ -2,7 +2,7 @@
 
 Orbit 是独立的 UE 5.7 示例。UE 原生 UMG 负责控件与雷达绘制，C# 订阅事件、保存扫描进度、更新文字和样式。游戏进程内使用一套本地 CoreCLR 11，调用按代码顺序立即生效。
 
-Win64 Shipping 支持从 C# 生成 Actor 蓝图父类、挂载脚本组件，以及在关闭 UMG 面板后替换业务 DLL。iOS 模拟器覆盖 UIKit 与 C# 业务换版，UE 的 Actor 和组件只在 Windows 上验证运行。详见 [iOS 接入和复验步骤](iOS/README.md)。
+Win64 Shipping 支持从 C# 生成 Actor 蓝图父类、挂载脚本组件、实时读写属性、覆盖蓝图事件和原生 `TakeDamage`，以及在关闭 UMG 面板后替换业务 DLL。iOS 模拟器覆盖 UIKit 与 C# 业务换版，UE 的 Actor 和组件只在 Windows 上验证运行。详见 [iOS 接入和复验步骤](iOS/README.md)。
 
 ## 在 Windows 直接运行
 
@@ -44,21 +44,24 @@ using Orbit.Contracts;
 namespace Orbit.Game;
 
 [UClass]
-public sealed class AGuard : AActor<MonsterState>
+public sealed partial class AGuard : AActor
 {
     [UProperty(100)]
     public int MaxHealth { get; private set; }
 
+    [UProperty(0, BlueprintReadWrite = true)]
+    public partial int Health { get; set; }
+
     public override void BeginPlay()
     {
-        State.Health = MaxHealth;
+        Health = MaxHealth;
     }
 
     [UFunction]
     public int Hit(int damage)
     {
-        State.Health = Math.Max(0, State.Health - Math.Max(0, damage));
-        return State.Health;
+        Health = Math.Max(0, Health - Math.Max(0, damage));
+        return Health;
     }
 }
 ```
@@ -67,6 +70,24 @@ public sealed class AGuard : AActor<MonsterState>
 2. 运行 `./Generate.ps1` 并编译 `OrbitEditor Win64 Development`。生成器写出 [OrbitScriptTypes.h](Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h)，UHT 注册可作为蓝图父类的原生 Actor。创建蓝图时搜索 `Monster` 或新生成的 `Guard`。C# 的 sealed 只约束托管子类，生成的原生 Actor 允许蓝图继承。
 3. 在蓝图默认值中配置 `Max Health`，添加模型和碰撞体，从蓝图直接调用 `Hit`。内置 [BP_Monster](Content/Orbit/Blueprints/BP_Monster.uasset) 的父类路径为 `/Script/OrbitBridge.Monster`，默认血量从 100 调为 180。引擎内部使用默认子组件传递生命周期，无需手动挂脚本。
 4. 关卡中可以直接摆放蓝图。C# 代码也可调用 `world.SpawnActor<AMonster>(position)` 创建原生实例。泛型创建返回常驻的 `AActor` 代理，热更时按同一对象句柄重建 C# 行为实例。要使用蓝图中的网格和默认值，请按下一节加载蓝图类后创建。
+
+### 让蓝图和 C# 共用属性、覆盖事件
+
+上例的 `MaxHealth` 是配置，绑定时和换版时各读一次。`Health` 保存在 UE 对象上。[Roslyn 生成器](Tools/BehaviorGenerator/BehaviorGenerator.cs) 为 `partial` 属性生成访问器，每次读写直接访问 UE。蓝图设置新值后，同一张图紧接着调用 C# 就能读到。换版时保留 UE 对象及其当前值。实时属性目前支持 `int`、`float` 和 `bool`。
+
+打开 [BP_ArmoredMonster](Content/Orbit/Blueprints/BP_ArmoredMonster.uasset)，它继承自 `BP_Monster`。结合 [AMonster.cs](Managed/Game/AMonster.cs) 查看三张图。
+
+| 蓝图函数或事件 | C# 与蓝图如何协作 |
+|---|---|
+| `SetAndReadHealth` | 蓝图先写 `Health`，再调用 C# 的 `QueryHealth()` 读回 |
+| `ComputeDamage` | C# 声明 `[UFunction(BlueprintNativeEvent = true)] public partial int ComputeDamage(int damage);`。蓝图调用父节点进入当前 DLL 的 `ComputeDamage_Implementation`，再加 5。没有覆盖时直接执行 C# 默认实现 |
+| `OnHealthChanged` | C# 声明 `[UFunction(BlueprintImplementableEvent = true)] public partial void OnHealthChanged(int remaining);`。扣血后由 C# 调用，蓝图把收到的值写到 `LastNotifiedHealth` |
+
+普通导出节点和上述事件支持零个参数或一个 `int`，返回 `void` 或 `int`。默认实现必须与事件签名完全一致。类和带事件标记的方法都要写 `partial`。修改导出签名、事件类型、属性读写模式或增加原生覆盖时需重新生成和打包。只改 C# 实现可直接换 DLL。
+
+原生虚函数目前单独适配了 `AActor::TakeDamage`。UE 调用 `public override float TakeDamage(float damage)` 时，C# 可以用 `base.TakeDamage(damage)` 进入 UE 父实现一次，原始伤害事件、控制器和来源对象由原生调用栈保留。此示例用它单独验证虚函数分发，实际扣血走 `Hit`。
+
+脚本回调期间不能同步换版。`OnReload` 可以读实时值，恢复中的候选脚本不能通过生成的属性写入、调用蓝图事件或调用伤害父实现。其他场景操作产生的副作用仍需业务自行管理。`EndPlay` 时实时绑定已失效，需要保留的托管状态请在此前写入 `State`。
 
 ### 验证界面关闭后的热更
 
@@ -79,12 +100,22 @@ public sealed class AGuard : AActor<MonsterState>
 
 三次攻击的参数都是 7。脚本在关闭界面且第一次攻击完成后才编译 V2。测试检查进程号、顶层控件数量、Actor 编号和序号、Tick、BeginPlay、换版和旧上下文回收。重建 UI 后再单独销毁一只怪物。打开报告可切换三张实测截图。
 
+同一进程另创建两个镜头外的实例。每轮先检查上一轮血量是否保留，再分别设为 90 和 160，测试禁用伤害、恢复伤害、倍率和事件回调。原始记录在报告旁的 `events.csv`。
+
+| 验证项 | V1 | V2 | 回到 V1 |
+|---|---:|---:|---:|
+| 原生怪物扣血量 | 7 | 14 | 7 |
+| 护甲蓝图扣血量 | 12 | 19 | 12 |
+| 蓝图收到的新血量 | 148 | 141 | 148 |
+| `TakeDamage(3)` 的返回值 | 4 | 5 | 4 |
+| 每次调用触发的原生伤害事件数 | 1 | 1 | 1 |
+
 ```powershell
 $evidence = (Get-Content out/MonsterRun.path -Raw).Trim()
 Invoke-Item "$evidence/report.html"
 ```
 
-需要重新创建示例资产时，先编译编辑器，再运行 `./Tools/Assets/New-MonsterBlueprint.ps1 -Replace`。这会覆盖示例蓝图和地图。
+需要重新创建示例资产时，先编译编辑器，再运行 `./Tools/Assets/New-MonsterBlueprint.ps1 -Replace` 重建父蓝图和地图，随后用 `./Tools/Assets/New-ArmoredMonster.ps1 -Replace` 重建子蓝图。后者会在另一个编辑器进程重载子蓝图并执行三张图。两条命令都会覆盖对应的示例资产。
 
 ## 从 C# 创建 Actor 蓝图并访问场景组件
 
@@ -111,8 +142,8 @@ if (view.World is { } world)
 }
 ```
 
-- [ActorWorld](Managed/Bindings/ActorWorld.cs) 的生命周期和当前面板一致。仅在 UE 游戏线程调用。UIKit 验证程序没有 UE 世界，`view.World` 为 `null`。
-- 使用完整的 `/Game/目录/资产名.资产名_C` 生成类路径。支持可实例化的 Actor 蓝图，保留原有 `SpawnTargetPoint`。类同步加载，在面板挂载期间由 UE 强引用。找不到类或类不可实例化会抛出 `TypeLoadException`。蓝图的默认碰撞策略等设置可能阻止生成。
+- [ActorWorld](Managed/Bindings/ActorWorld.cs) 随世界会话启动和释放，关闭面板后仍可用。仅在 UE 游戏线程调用。UIKit 验证程序没有 UE 世界，`view.World` 为 `null`。
+- 使用完整的 `/Game/目录/资产名.资产名_C` 生成类路径。支持可实例化的 Actor 蓝图，保留原有 `SpawnTargetPoint`。类同步加载，在世界会话期间由 UE 强引用。找不到类或类不可实例化会抛出 `TypeLoadException`。蓝图的默认碰撞策略等设置可能阻止生成。
 - [原生注册表](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitActors.cpp) 用弱引用跟踪创建的 Actor 和组件，通过挂载代数和不复用的序号识别对象。UE 从其他路径销毁 Actor 时，销毁回调会撤销登记。卸载时清理其余目标，释放类缓存。
 - `GetClassPath()` 查询实际类路径。`GetRootComponent()` 返回根组件，`FindSceneComponent(name)` 按运行时名称区分大小写查找，缺失返回 `null`。支持 `USceneComponent` 及派生类共有的位置、缩放和可见性操作。设置位置和缩放采用相对坐标，查询返回世界值。父 Actor 销毁后，组件的 `IsValid()` 返回 `false`，读写抛出 `ObjectDisposedException`。
 - 同一 Actor 的 C# 代理仍被引用时，`FindActor` 和 `GetOwner` 复用该实例。销毁后 `FindActor` 返回 `null`，旧引用的读写、重复销毁或作为另一个调用的参数都会抛出 `ObjectDisposedException`。未登记的外部 Owner 不归此注册表管理，查询会报告不支持。
@@ -120,7 +151,7 @@ if (view.World is { } world)
 
 ### 接入自己的蓝图
 
-在 UE 编辑器中把 Actor 蓝图放入 [Content/Orbit/Blueprints](Content/Orbit/Blueprints)，或将其目录加入 [DirectoriesToAlwaysCook](Config/DefaultGame.ini)。项目已包含两个示例资产。需要重建时，先编译 `OrbitEditor Win64 Development`，再运行 [New-ScanBlueprints.ps1](Tools/Assets/New-ScanBlueprints.ps1)。已有文件需要显式指定 `-Replace`。脚本把已编译的 OrbitBridge 编辑器模块复制到临时项目，重载资产并验证组件。运行游戏不需要 Python。
+在 UE 编辑器中把 Actor 蓝图放入 [Content/Orbit/Blueprints](Content/Orbit/Blueprints)，或将其目录加入 [DirectoriesToAlwaysCook](Config/DefaultGame.ini)。扫描界面使用两个示例蓝图。需要重建时，先编译 `OrbitEditor Win64 Development`，再运行 [New-ScanBlueprints.ps1](Tools/Assets/New-ScanBlueprints.ps1)。已有文件需要显式指定 `-Replace`。脚本把已编译的 OrbitBridge 编辑器模块复制到临时项目，重载资产并验证组件。运行游戏不需要 Python。
 
 如要沿用扫描示例，请使用可移动根组件和名为 `SignalMesh` 的可移动子组件。它们是扫描界面的约定，通用 `SpawnActor` 没有这两个要求。更改 [V2.cs](Managed/Versions/V2.cs) 中的 `TargetClass`，运行 `./Build-Patch.ps1`，切到 V2 后重置。前提是目标资产已随包烘焙。添加全新 uasset 需要另行烘焙和分发。当前未实现动态挂载资源包、任意蓝图变量或自定义蓝图函数调用。
 
@@ -162,8 +193,8 @@ public sealed class CounterScript : ActorScript<int>
 
 关闭编辑器后执行 `./Generate.ps1`，再构建 `OrbitEditor Win64 Development` 并重开工程。发布时运行 `./Build.ps1`。生成器先扫描编译后的业务程序集，生成 [OrbitScriptTypes.h](Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h)，再交给 UHT 生成 UE 反射代码。
 
-- `[OrbitProperty]` 支持 `int`、`float`、`bool` 和同一个 Actor 上的 `USceneComponent`。标量标记要写同类型默认值，组件不写默认值。属性需要公开 getter，setter 可为 private。数值在首次绑定及换版时读取，不会逐帧同步。组件拿到的是可查询实时位置的代理。
-- `[OrbitFunction]` 支持公开实例方法，返回 `int`，参数为零个或一个 `int`。每个方法生成 `BlueprintCallable` 节点。绑定时创建委托，调用时按槽位分发。旧的通用 [Orbit Script Component](Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptComponent.h) 仍可按类名挂载未标记的脚本并用 `Send Script Event` 调用。
+- `[OrbitProperty]` 支持 `int`、`float`、`bool` 和同一个 Actor 上的 `USceneComponent`。标量标记要写同类型默认值，组件不写默认值。属性需要公开 getter，setter 可为 private。默认在首次绑定及换版时读取数值。实时标量需使用 `BlueprintReadWrite = true` 和 `partial` 属性。组件拿到的是可查询实时位置的代理。
+- `[OrbitFunction]` 支持公开实例方法，返回 `int` 或 `void`，参数为零个或一个 `int`。每个方法生成 `BlueprintCallable` 节点。绑定时创建委托，调用时按槽位分发。旧的通用 [Orbit Script Component](Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptComponent.h) 仍可按类名挂载未标记的脚本并用 `Send Script Event` 调用。
 - 类名、导出属性及其默认值、节点签名和参数名变化都应重新生成并构建原生包。只改方法实现可以热更。[ScriptBinder](Managed/Host/ScriptBinder.cs) 在恢复活动脚本之前校验接口指纹，拒绝与原生组件不兼容的候选 DLL。没有活动实例的脚本会在首次挂载时检查。
 
 ### 生命周期
@@ -184,7 +215,7 @@ public sealed class CounterScript : ActorScript<int>
 
 1. [OrbitPanel.h](Source/Orbit/OrbitPanel.h) 用 `UPROPERTY(meta=(OrbitBind))` 选择要导出的控件。[OrbitLayout.cpp](Source/Orbit/OrbitLayout.cpp) 以同名 FName 创建实际 UMG 实例。新增已支持类型的控件时，两处名字、类型要匹配。
 2. [UHT 扩展](Tools/UhtExport/OrbitExport.cs) 运行于 UE 自带的 .NET 8 构建工具。它从 UHT 读取项目字段、UMG 公开方法、属性访问器和无参事件，写入 `Intermediate/Bindings/surface.json`。例如进度条 GetPercent 从属性访问器获得。
-3. [Api.json](Tools/Generator/Api.json) 决定导出哪些方法。UMG 有 13 个方法、5 种按钮事件和 13 个控件。[ActorEmitter](Tools/Generator/ActorEmitter.cs) 为 11 个 AActor 方法和 6 个 USceneComponent 方法生成双端包装。另有 10 个固定入口负责类加载、实例化、查询、脚本属性读取、回调和生命周期。试着在 USceneComponent 清单加入 `GetForwardVector` 后执行 `./Generate.ps1`。未知签名或重复选择会在生成时被拒绝。
+3. [Api.json](Tools/Generator/Api.json) 决定导出哪些方法。UMG 有 13 个方法、5 种按钮事件和 13 个控件。[ActorEmitter](Tools/Generator/ActorEmitter.cs) 为 11 个 AActor 方法和 6 个 USceneComponent 方法生成双端包装。另有 13 个固定入口负责类加载、实例化、查询、脚本属性读写、事件、父实现调用和生命周期。试着在 USceneComponent 清单加入 `GetForwardVector` 后执行 `./Generate.ps1`。未知签名或重复选择会在生成时被拒绝。
 4. [生成器](Tools/Generator/Program.cs) 输出 [C# 代理](Managed/Bindings/OrbitBindings.g.cs) 和 [C++ 函数表](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitGenerated.inl)。两端校验同一份接口指纹。生成物随项目保留，不要手改。
 5. [OrbitBridge](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitBridge.cpp) 按名字查找控件并保存弱引用。C# 仅拿到带挂载代数的句柄，读写通过 [WidgetHandle](Managed/Bindings/WidgetHandle.cs) 的 Cdecl 函数指针进入原生访问器。按钮走常驻 UObject，再由当前面板分发 C# 事件。
 
@@ -204,7 +235,7 @@ public sealed class CounterScript : ActorScript<int>
 |---|---|
 | `./Build.ps1` | 重新导出、生成、构建、打包、自动验证，然后把验证通过的 V2 附到演示目录 |
 | `./Generate.ps1` | 从 C# 导出 Actor 和脚本组件，扫描 UHT，生成双端绑定 |
-| `./Verify-Monster.ps1` | 验证角色在 UI 关闭、现场编译补丁、恢复旧版、重建 UI 和单独销毁时的行为 |
+| `./Verify-Monster.ps1` | 验证无 UI 换版、实时属性、蓝图覆盖与通知、原生父调用、重建 UI 和单独销毁 |
 | `dotnet build UnrealBindings.slnx -c Release` | 编译 C# 解决方案，默认使用已生成的绑定 |
 | `./Test-Generator.ps1` | 复测生成一致性、添加方法、UIKit 表隔离、重复成员、未知类型和 out 参数变化 |
 | `./Build.ps1 -SkipUE` | 仅用于托管层改动。对比原生绑定、生成的脚本组件头文件和已打包 EXE 的哈希，再更新托管端并复验 |

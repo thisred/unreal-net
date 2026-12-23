@@ -88,8 +88,8 @@ internal static class Program
         }
         else
         {
-            code.AppendLine("UCLASS(BlueprintType, ClassGroup=(Orbit), meta=(BlueprintSpawnableComponent))");
-            code.AppendLine($"class ORBITBRIDGE_API {name} final : public UOrbitScriptComponent");
+            code.AppendLine("UCLASS(BlueprintType, Blueprintable, ClassGroup=(Orbit), meta=(BlueprintSpawnableComponent))");
+            code.AppendLine($"class ORBITBRIDGE_API {name} : public UOrbitScriptComponent");
         }
         code.AppendLine("{");
         code.AppendLine("    GENERATED_BODY()");
@@ -104,20 +104,47 @@ internal static class Program
         {
             string init = field.Default.Length == 0 ? "" : " = " + field.Default;
             code.AppendLine();
-            code.AppendLine($"    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = \"Orbit|{type.Name}\")");
+            string access = field.Live ? "BlueprintReadWrite" : "BlueprintReadOnly";
+            code.AppendLine($"    UPROPERTY(EditAnywhere, {access}, Category = \"Orbit|{type.Name}\")");
             code.AppendLine($"    {field.NativeType} {field.Name}{init};");
         }
         for (int i = 0; i < surface.Functions.Count; i++)
         {
             var method = surface.Functions[i];
             string parameter = ScriptSurface.ParameterName(method);
+            string args = parameter.Length == 0 ? "" : "int32 " + parameter;
+            string result = method.ReturnType == typeof(void) ? "void" : "int32";
+            var kind = ScriptSurface.KindOf(method);
+            string specifier = kind == FunctionKind.Callable ? "" : $"{kind}, ";
             code.AppendLine();
-            code.AppendLine($"    UFUNCTION(BlueprintCallable, Category = \"Orbit|{type.Name}\")");
-            code.AppendLine($"    int32 {method.Name}({(parameter.Length == 0 ? "" : "int32 " + parameter)})");
+            code.AppendLine($"    UFUNCTION(BlueprintCallable, {specifier}Category = \"Orbit|{type.Name}\")");
+            if (kind != FunctionKind.Callable)
+            {
+                code.AppendLine($"    {result} {method.Name}({args});");
+                if (kind == FunctionKind.BlueprintImplementableEvent)
+                {
+                    continue;
+                }
+                code.AppendLine($"    virtual {result} {method.Name}_Implementation({args})");
+            }
+            else
+            {
+                code.AppendLine($"    {result} {method.Name}({args})");
+            }
             code.AppendLine("    {");
-            code.AppendLine($"        return CallScriptFunction({i}, {(parameter.Length == 0 ? "0" : parameter)});");
+            string prefix = result == "void" ? "" : "return ";
+            code.AppendLine($"        {prefix}CallScriptFunction({i}, {(parameter.Length == 0 ? "0" : parameter)});");
             code.AppendLine("    }");
         }
+        if (surface.OverridesDamage)
+        {
+            code.AppendLine();
+            code.AppendLine("    virtual float TakeDamage(float Amount, const FDamageEvent& Event, AController* InstigatorController, AActor* Causer) override");
+            code.AppendLine("    {");
+            code.AppendLine("        return DispatchManagedDamage(Amount, Event, InstigatorController, Causer);");
+            code.AppendLine("    }");
+        }
+        EmitLiveBindings(code, surface);
         code.AppendLine();
         code.AppendLine("    virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const override");
         code.AppendLine("    {");
@@ -141,5 +168,45 @@ internal static class Program
         code.AppendLine("        }");
         code.AppendLine("    }");
         code.AppendLine("};");
+    }
+
+    private static void EmitLiveBindings(StringBuilder code, ScriptSurface surface)
+    {
+        if (surface.LiveSlots.Count > 0)
+        {
+            code.AppendLine();
+            code.AppendLine("    virtual int32 WriteScriptValue(int32 Slot, uint32 Bits) override");
+            code.AppendLine("    {");
+            code.AppendLine("        switch (Slot)");
+            code.AppendLine("        {");
+            foreach (int index in surface.LiveSlots.Values)
+            {
+                var field = surface.Properties[index];
+                string write = field.NativeType == "bool" ? $"{field.Name} = Bits != 0;" :
+                    $"FMemory::Memcpy(&{field.Name}, &Bits, sizeof(Bits));";
+                code.AppendLine($"        case {index}: {write} return 0;");
+            }
+            code.AppendLine("        default: return -2;");
+            code.AppendLine("        }");
+            code.AppendLine("    }");
+        }
+        if (surface.EventSlots.Count > 0)
+        {
+            code.AppendLine();
+            code.AppendLine("    virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override");
+            code.AppendLine("    {");
+            code.AppendLine("        switch (Slot)");
+            code.AppendLine("        {");
+            foreach (int index in surface.EventSlots.Values)
+            {
+                var method = surface.Functions[index];
+                string argument = method.GetParameters().Length == 0 ? "" : "Argument";
+                string prefix = method.ReturnType == typeof(void) ? "Out = 0; " : "Out = ";
+                code.AppendLine($"        case {index}: {prefix}{method.Name}({argument}); return 0;");
+            }
+            code.AppendLine("        default: return -2;");
+            code.AppendLine("        }");
+            code.AppendLine("    }");
+        }
     }
 }

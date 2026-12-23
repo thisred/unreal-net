@@ -10,6 +10,12 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
     private readonly Dictionary<Key, ActorBehavior> _active = [];
     private readonly ScriptBinder _binder = new(world);
     private readonly List<Key> _restored = [];
+    private int _callbackDepth;
+
+    internal bool IsDispatching
+    {
+        get { return _callbackDepth != 0; }
+    }
 
     private ActorBehavior Create(string name, AActor owner, uint id)
     {
@@ -43,6 +49,18 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
         {
             script.OnReload();
         }
+        foreach (var script in _active.Values)
+        {
+            script.Access!.Enabled = true;
+        }
+    }
+
+    internal void Revoke()
+    {
+        foreach (var script in _active.Values)
+        {
+            script.Access = null;
+        }
     }
 
     internal void RecordReloads()
@@ -59,6 +77,19 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
 
     internal int Dispatch(ulong owner, uint id, int operation, ReadOnlySpan<char> text, float deltaSeconds, int value)
     {
+        _callbackDepth++;
+        try
+        {
+            return DispatchCore(owner, id, operation, text, deltaSeconds, value);
+        }
+        finally
+        {
+            _callbackDepth--;
+        }
+    }
+
+    private int DispatchCore(ulong owner, uint id, int operation, ReadOnlySpan<char> text, float deltaSeconds, int value)
+    {
         var key = new Key(owner, id);
         if (operation == 0)
         {
@@ -68,6 +99,7 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
                 return -1;
             }
             var script = Create(text.ToString(), actor, id);
+            script.Access!.Enabled = true;
             _active.Add(key, script);
             try
             {
@@ -82,6 +114,7 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
             catch
             {
                 _active.Remove(key);
+                script.Access = null;
                 throw;
             }
         }
@@ -91,6 +124,13 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
         }
         switch (operation)
         {
+            case -1 when current is AActor actor:
+                float taken = actor.TakeDamage(deltaSeconds);
+                if (!float.IsFinite(taken))
+                {
+                    throw new InvalidOperationException("TakeDamage returned a non-finite value.");
+                }
+                return BitConverter.SingleToInt32Bits(taken);
             case 1:
                 current.Tick(deltaSeconds);
                 return 0;
@@ -108,6 +148,7 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
     private void End(Key key, ActorBehavior script, int reason)
     {
         _active.Remove(key);
+        script.Access = null;
         script.EndPlay(reason);
         Record(reason < 0 ? "Detached" : "EndPlay", key, script);
     }
@@ -147,7 +188,7 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
                 File.WriteAllText(path, "Event,Actor,Version,Ticks,Health,Begins,Reloads\n");
             }
             File.AppendAllText(path, FormattableString.Invariant(
-                $"{action},{key.Actor},{module.Game.Version},{monster.Ticks},{monster.Health},{monster.Begins},{monster.Reloads}\n"));
+                $"{action},{key.Actor},{module.Game.Version},{monster.Ticks},{monster.LastObservedHealth},{monster.Begins},{monster.Reloads}\n"));
             return;
         }
         if (snapshot is not ScanScriptState state)

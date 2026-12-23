@@ -14,52 +14,111 @@ class ORBITBRIDGE_API AMonster : public AOrbitManagedActor
         SetScriptType(TEXT("Orbit.Game.AMonster"));
     }
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Orbit|AMonster")
+    bool bDamageEnabled = true;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Orbit|AMonster")
+    float DamageScale = 1.0f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Orbit|AMonster")
+    int32 Health = 0;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Orbit|AMonster")
+    int32 LastNotifiedHealth = 0;
+
     UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Orbit|AMonster")
     int32 MaxHealth = 100;
 
-    UFUNCTION(BlueprintCallable, Category = "Orbit|AMonster")
-    int32 Hit(int32 Damage)
+    UFUNCTION(BlueprintCallable, BlueprintNativeEvent, Category = "Orbit|AMonster")
+    int32 ComputeDamage(int32 Damage);
+    virtual int32 ComputeDamage_Implementation(int32 Damage)
     {
         return CallScriptFunction(0, Damage);
     }
 
     UFUNCTION(BlueprintCallable, Category = "Orbit|AMonster")
+    int32 Hit(int32 Damage)
+    {
+        return CallScriptFunction(1, Damage);
+    }
+
+    UFUNCTION(BlueprintCallable, BlueprintImplementableEvent, Category = "Orbit|AMonster")
+    void OnHealthChanged(int32 Remaining);
+
+    UFUNCTION(BlueprintCallable, Category = "Orbit|AMonster")
     int32 QueryBegins()
-    {
-        return CallScriptFunction(1, 0);
-    }
-
-    UFUNCTION(BlueprintCallable, Category = "Orbit|AMonster")
-    int32 QueryHealth()
-    {
-        return CallScriptFunction(2, 0);
-    }
-
-    UFUNCTION(BlueprintCallable, Category = "Orbit|AMonster")
-    int32 QueryReloads()
     {
         return CallScriptFunction(3, 0);
     }
 
     UFUNCTION(BlueprintCallable, Category = "Orbit|AMonster")
-    int32 QueryTicks()
+    int32 QueryHealth()
     {
         return CallScriptFunction(4, 0);
+    }
+
+    UFUNCTION(BlueprintCallable, Category = "Orbit|AMonster")
+    int32 QueryReloads()
+    {
+        return CallScriptFunction(5, 0);
+    }
+
+    UFUNCTION(BlueprintCallable, Category = "Orbit|AMonster")
+    int32 QueryTicks()
+    {
+        return CallScriptFunction(6, 0);
+    }
+
+    UFUNCTION(BlueprintCallable, Category = "Orbit|AMonster")
+    int32 ToggleDamage(int32 Enable)
+    {
+        return CallScriptFunction(7, Enable);
+    }
+
+    virtual float TakeDamage(float Amount, const FDamageEvent& Event, AController* InstigatorController, AActor* Causer) override
+    {
+        return DispatchManagedDamage(Amount, Event, InstigatorController, Causer);
+    }
+
+    virtual int32 WriteScriptValue(int32 Slot, uint32 Bits) override
+    {
+        switch (Slot)
+        {
+        case 0: bDamageEnabled = Bits != 0; return 0;
+        case 1: FMemory::Memcpy(&DamageScale, &Bits, sizeof(Bits)); return 0;
+        case 2: FMemory::Memcpy(&Health, &Bits, sizeof(Bits)); return 0;
+        case 3: FMemory::Memcpy(&LastNotifiedHealth, &Bits, sizeof(Bits)); return 0;
+        default: return -2;
+        }
+    }
+
+    virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override
+    {
+        switch (Slot)
+        {
+        case 0: Out = ComputeDamage(Argument); return 0;
+        case 2: Out = 0; OnHealthChanged(Argument); return 0;
+        default: return -2;
+        }
     }
 
     virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const override
     {
         switch (Slot)
         {
-        case -1: Out = 0x8967B2688CCB7E9EULL; return 0;
-        case 0: Out = static_cast<uint32>(MaxHealth); return 0;
+        case -1: Out = 0x68090F9DB347E956ULL; return 0;
+        case 0: Out = bDamageEnabled ? 1 : 0; return 0;
+        case 1: Out = 0; FMemory::Memcpy(&Out, &DamageScale, sizeof(float)); return 0;
+        case 2: Out = static_cast<uint32>(Health); return 0;
+        case 3: Out = static_cast<uint32>(LastNotifiedHealth); return 0;
+        case 4: Out = static_cast<uint32>(MaxHealth); return 0;
         default: return -2;
         }
     }
 };
 
-UCLASS(BlueprintType, ClassGroup=(Orbit), meta=(BlueprintSpawnableComponent))
-class ORBITBRIDGE_API UOrbitScanTargetScriptComponent final : public UOrbitScriptComponent
+UCLASS(BlueprintType, Blueprintable, ClassGroup=(Orbit), meta=(BlueprintSpawnableComponent))
+class ORBITBRIDGE_API UOrbitScanTargetScriptComponent : public UOrbitScriptComponent
 {
     GENERATED_BODY()
   public:
@@ -108,7 +167,7 @@ class ORBITBRIDGE_API UOrbitScanTargetScriptComponent final : public UOrbitScrip
     {
         switch (Slot)
         {
-        case -1: Out = 0x72B04D9DB56D3E6BULL; return 0;
+        case -1: Out = 0xD963A99AD2E009D2ULL; return 0;
         case 0: Out = bCanCharge ? 1 : 0; return 0;
         case 1: Out = 0; FMemory::Memcpy(&Out, &ChargeScale, sizeof(float)); return 0;
         case 2: Out = static_cast<uint32>(MaxCharge); return 0;

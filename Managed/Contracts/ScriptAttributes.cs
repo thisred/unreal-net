@@ -13,6 +13,7 @@ public sealed class OrbitScriptAttribute : Attribute
 [AttributeUsage(AttributeTargets.Property)]
 public class UPropertyAttribute : Attribute
 {
+    public bool BlueprintReadWrite { get; set; }
     internal object? DefaultValue { get; }
 
     public UPropertyAttribute()
@@ -37,6 +38,13 @@ public class UPropertyAttribute : Attribute
 
 [AttributeUsage(AttributeTargets.Method)]
 public class UFunctionAttribute : Attribute
+{
+    public bool BlueprintNativeEvent { get; set; }
+    public bool BlueprintImplementableEvent { get; set; }
+}
+
+[AttributeUsage(AttributeTargets.Property | AttributeTargets.Method)]
+public sealed class GeneratedBindingAttribute : Attribute
 {
 }
 

@@ -1,3 +1,4 @@
+using System.Reflection;
 using Orbit.Bindings;
 using Orbit.Contracts;
 
@@ -18,14 +19,20 @@ internal sealed class ScriptBinder(ActorWorld world)
         }
 
         ulong owner = script.NativeActor.Id.Key;
-        if (Read(owner, id, -1, type.Name) != surface.Schema)
+        var access = new ScriptAccess(world, owner, id, surface.LiveSlots, surface.EventSlots);
+        if (access.Read(-1) != surface.Schema)
         {
             throw new InvalidDataException($"Blueprint property or function signature mismatch for {type.Name}.");
         }
+        script.Access = access;
         for (int i = 0; i < surface.Properties.Count; i++)
         {
             var field = surface.Properties[i];
-            ulong raw = Read(owner, id, i, field.Name);
+            if (field.Live)
+            {
+                continue;
+            }
+            ulong raw = access.Read(i);
             object value = field.NativeType switch
             {
                 "bool" => raw != 0,
@@ -41,27 +48,34 @@ internal sealed class ScriptBinder(ActorWorld world)
         for (int i = 0; i < calls.Length; i++)
         {
             var method = surface.Functions[i];
-            if (method.GetParameters().Length == 0)
+            calls[i] = ScriptSurface.KindOf(method) switch
             {
-                var invoke = method.CreateDelegate<Func<int>>(script);
-                calls[i] = _ => invoke();
-            }
-            else
-            {
-                calls[i] = method.CreateDelegate<Func<int, int>>(script);
-            }
+                FunctionKind.BlueprintNativeEvent => BindMethod(script, ScriptSurface.NativeImplementation(method)),
+                FunctionKind.BlueprintImplementableEvent => static _ => -1,
+                _ => BindMethod(script, method)
+            };
         }
         script.Calls = calls;
     }
 
-    private unsafe ulong Read(ulong owner, uint id, int slot, string name)
+    private static Func<int, int> BindMethod(ActorBehavior script, MethodInfo method)
     {
-        var read = (delegate* unmanaged[Cdecl]<ulong, uint, int, ulong*, int>)world.Function(ActorWorld.ReadScriptValueSlot);
-        ulong raw;
-        if (read(owner, id, slot, &raw) != 0)
+        bool argument = method.GetParameters().Length != 0;
+        if (method.ReturnType == typeof(void))
         {
-            throw new InvalidOperationException($"UE could not resolve {name} on script component {id}.");
+            if (argument)
+            {
+                var call = method.CreateDelegate<Action<int>>(script);
+                return value => { call(value); return 0; };
+            }
+            var invoke = method.CreateDelegate<Action>(script);
+            return _ => { invoke(); return 0; };
         }
-        return raw;
+        if (argument)
+        {
+            return method.CreateDelegate<Func<int, int>>(script);
+        }
+        var query = method.CreateDelegate<Func<int>>(script);
+        return _ => query();
     }
 }

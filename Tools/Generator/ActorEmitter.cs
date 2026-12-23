@@ -8,7 +8,7 @@ internal static class ActorEmitter
     [
         "SpawnTargetPoint", "ActorIsValid", "DestroyActor",
         "LoadActorClass", "SpawnActor", "FindSceneComponent", "ComponentIsValid", "GetActorClassPath", "SetScriptSink",
-        "ReadScriptValue"
+        "ReadScriptValue", "WriteScriptValue", "InvokeScriptEvent", "CallParentDamage"
     ];
 
     private sealed record Conversion(string Parameters, string Native, string Declaration, string Body);

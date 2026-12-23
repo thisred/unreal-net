@@ -13,6 +13,7 @@ using FOrbitScriptSink = int32(CDECL*)(uint32 Mount, uint64 ActorKey, uint32 Scr
 
 enum class EScriptOperation : int32
 {
+    TakeDamage = -1,
     Begin = 0,
     Tick = 1,
     End = 2,
@@ -22,6 +23,9 @@ enum class EScriptOperation : int32
 
 int32 CDECL SetScriptSink(uint32 Mount, FOrbitScriptSink Sink);
 int32 CDECL ReadScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, uint64* Out);
+int32 CDECL WriteScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, uint32 Bits);
+int32 CDECL InvokeScriptEvent(uint64 ActorKey, uint32 ScriptId, int32 Slot, int32 Argument, int32* Out);
+int32 CDECL CallParentDamage(uint64 ActorKey, uint32 ScriptId, float Amount, float* Out);
 int32 DispatchScript(uint64 ActorKey, uint32 ScriptId, EScriptOperation Operation, const FString* Text, float Delta,
                      int32 Value);
 

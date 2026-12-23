@@ -5,6 +5,8 @@
   <ItemGroup>
     <ProjectReference Include="../Bindings/Orbit.Bindings.csproj" />
     <ProjectReference Include="../Contracts/Orbit.Contracts.csproj" />
+    <ProjectReference Include="../../Tools/BehaviorGenerator/Orbit.BehaviorGenerator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup Condition="'$(PatchVersion)' == '2'">
     <Compile Remove="ScanRules.cs" />

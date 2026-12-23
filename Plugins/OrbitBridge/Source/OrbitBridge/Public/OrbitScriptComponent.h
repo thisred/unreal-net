@@ -29,8 +29,11 @@ class ORBITBRIDGE_API UOrbitScriptComponent : public UActorComponent
     bool BindRegisteredActor();
     void DetachActor(uint64 Key);
     virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const;
+    virtual int32 WriteScriptValue(int32 Slot, uint32 Bits);
+    int32 DispatchBlueprint(int32 Slot, int32 Argument, int32& Out);
 
   protected:
+    virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out);
     int32 CallScriptFunction(int32 Index, int32 Value);
     int32 ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const;
     virtual void BeginPlay() override;
@@ -41,10 +44,11 @@ class ORBITBRIDGE_API UOrbitScriptComponent : public UActorComponent
   private:
     friend class AOrbitManagedActor;
 
-    const AOrbitManagedActor* GetManagedOwner() const;
+    AOrbitManagedActor* GetManagedOwner() const;
 
     uint64 ActorKey = 0;
     uint32 AttemptedMount = 0;
     bool bDispatching = false;
+    int32 BlueprintDepth = 0;
     bool bTickFailed = false;
 };

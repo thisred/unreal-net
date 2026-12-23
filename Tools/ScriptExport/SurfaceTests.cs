@@ -41,7 +41,32 @@ internal static class SurfaceTests
         Reject("A-prefixed", typeof(MissingPrefix));
         Reject("A-prefixed", typeof(AWrongBase));
         Reject("duplicate UE member", typeof(AReservedMember));
+        VerifyEvents();
         Console.WriteLine("PASS  deterministic Actor and component export, invalid properties, signatures, duplicates and missing markers.");
+    }
+
+    private static void VerifyEvents()
+    {
+        var surface = new ScriptSurface(typeof(Game.AMonster));
+        string output = Program.Generate([typeof(Game.AMonster)]);
+        if (!surface.OverridesDamage || !surface.LiveSlots.ContainsKey(nameof(Game.AMonster.Health)) ||
+            surface.LiveSlots.ContainsKey(nameof(Game.AMonster.MaxHealth)) ||
+            !output.Contains("UFUNCTION(BlueprintCallable, BlueprintNativeEvent,") ||
+            !output.Contains("virtual int32 ComputeDamage_Implementation(int32 Damage)") ||
+            !output.Contains("UFUNCTION(BlueprintCallable, BlueprintImplementableEvent,") ||
+            !output.Contains("void OnHealthChanged(int32 Remaining);") ||
+            output.Contains("OnHealthChanged_Implementation") ||
+            !output.Contains("return DispatchManagedDamage(") ||
+            !output.Contains("Out = ComputeDamage(Argument);") ||
+            !output.Contains("OnHealthChanged(Argument);"))
+        {
+            throw new InvalidDataException("Incomplete generated Actor property, event or virtual dispatch.");
+        }
+        Reject("generated public partial", typeof(ASnapshotAsLive));
+        Reject("Conflicting Blueprint event", typeof(AConflictingEvents));
+        Reject("partial methods", typeof(AOrdinaryEvent));
+        Reject("Missing or invalid", typeof(ANoDefault));
+        Reject("Missing or invalid", typeof(AWideningDefault));
     }
 
     private static void Reject(string expected, params Type[] types)
@@ -68,6 +93,53 @@ public sealed class AProbeActor : AActor
     public int Strike(int damage)
     {
         return Strength - damage;
+    }
+}
+
+[UClass]
+public sealed class ASnapshotAsLive : AActor
+{
+    [UProperty(0, BlueprintReadWrite = true)]
+    public int Value { get; set; }
+}
+
+[UClass]
+public sealed class AConflictingEvents : AActor
+{
+    [UFunction(BlueprintNativeEvent = true, BlueprintImplementableEvent = true)]
+    public void Notify()
+    {
+    }
+}
+
+[UClass]
+public sealed class AOrdinaryEvent : AActor
+{
+    [UFunction(BlueprintNativeEvent = true)]
+    public void Notify()
+    {
+    }
+}
+
+[UClass]
+public sealed class ANoDefault : AActor
+{
+    [GeneratedBinding, UFunction(BlueprintNativeEvent = true)]
+    public void Notify()
+    {
+    }
+}
+
+[UClass]
+public sealed class AWideningDefault : AActor
+{
+    [GeneratedBinding, UFunction(BlueprintNativeEvent = true)]
+    public void Notify(int value)
+    {
+    }
+
+    private void Notify_Implementation(long value)
+    {
     }
 }
 

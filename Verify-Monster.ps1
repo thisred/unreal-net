@@ -68,26 +68,81 @@ function Assert-MonsterFrames($Rows, [int] $GamePid) {
 
 function Assert-MonsterEvents($Events) {
     $owners = @($Events | Group-Object Actor)
-    if ($owners.Count -ne 3) { throw 'Expected three managed monster instances.' }
-    if ((($Events | Where-Object Event -CEQ 'BeginPlay').Health | Sort-Object) -join ',' -cne '100,180,180') {
-        throw 'Expected one native and two Blueprint health defaults at BeginPlay.'
-    }
+    # Each path begins with the initial health and records both reloads before the next attack.
+    $paths = [Collections.Generic.List[string]]@('100,93,79', '180,173,159', '180,173,159', '100,83,76', '180,148,141')
+    if ($owners.Count -ne $paths.Count) { throw 'Expected three main monsters and two event probes.' }
     foreach ($owner in $owners) {
         $calls = $owner.Group
-        $max = [int]$calls[0].Health
         if (($calls.Event -join ',') -cnotin 'BeginPlay,Reload,Reload', 'BeginPlay,Reload,Reload,EndPlay' -or
             ($calls[0..2].Version -join ',') -cne '1,2,1' -or ($calls[0..2].Reloads -join ',') -cne '0,1,2' -or
-            $max -notin 100,180 -or $calls[1].Health -ne "$($max - 7)" -or $calls[2].Health -ne "$($max - 21)" -or
             [int]$calls[2].Ticks -le [int]$calls[1].Ticks -or $calls.Begins -cne '1') {
             throw "Incorrect monster lifecycle or state for $($owner.Name)."
         }
+        $path = $calls[0..2].Health -join ','
+        if (!$paths.Remove($path)) { throw "Unexpected health at BeginPlay and reloads for $($owner.Name) ($path)." }
+        $final = switch ($path) {
+            '100,93,79'   { '72' }
+            '180,173,159' { '152', '151' }
+            '100,83,76'   { '83' }
+            '180,148,141' { '148' }
+        }
         if ($calls.Count -eq 4 -and ($calls[3].Version -ne '1' -or $calls[3].Reloads -ne '2' -or
-            ($calls[3].Health -ne "$($max - 28)" -and !($max -eq 180 -and $calls[3].Health -eq '151')))) {
+            $calls[3].Health -cnotin $final)) {
             throw "Unexpected final state for $($owner.Name)."
         }
     }
     $destroyed = @($Events | Where-Object { $_.Event -ceq 'EndPlay' -and $_.Health -ceq '151' })
     if ($destroyed.Count -ne 1) { throw 'The UE-spawned monster must receive EndPlay exactly once.' }
+}
+
+function Assert-MonsterCallbacks($Samples, $Frames) {
+    if ($Samples.Count -ne 6) { throw 'Expected three pairs of callback samples.' }
+    $ids = @{}
+    $health = @{Native = 100; Armored = 180}
+    $notified = @{Native = 0; Armored = 0}
+    foreach ($index in 0..2) {
+        $step = 1 + 2 * $index
+        $reference = ($Frames | Where-Object Step -ceq "$step")[0]
+        $version = if ($step -eq 3) { 2 } else { 1 }
+        $pair = @($Samples | Where-Object Step -ceq "$step")
+        if (($pair.Source -join ',') -cne 'Native,Armored') { throw "Missing callback pair at step $step." }
+        foreach ($row in $pair) {
+            $source = $row.Source
+            $label = "Step $step $source"
+            $armored = $source -ceq 'Armored'
+            $class = if ($armored) { '/Game/Orbit/Blueprints/BP_ArmoredMonster.BP_ArmoredMonster_C' } else { '/Script/OrbitBridge.Monster' }
+            $key = "$($row.ActorId)/$($row.Serial)"
+            if (!$index) {
+                if ($key -notmatch '^[1-9]\d*/[1-9]\d*$' -or $ids.ContainsValue($key) -or $row.ActorId -in $Frames.ActorId) {
+                    throw "$label requires an independent live Actor."
+                }
+                $ids[$source] = $key
+            }
+            if ($row.Pid -cne $reference.Pid -or $row.Frame -cne $reference.Frame -or $ids[$source] -cne $key -or
+                $row.Class -cne $class -or $row.Begins -cne '1' -or $row.Reloads -cne "$index" -or
+                $row.Before -cne "$($health[$source])" -or $row.NotifiedBefore -cne "$($notified[$source])") {
+                throw "$label lost identity, state or event history. $row"
+            }
+            $assigned = if ($armored) { 160 } else { 90 }
+            if ($row.Assigned -cne "$assigned" -or $row.Readback -cne "$assigned" -or $row.ScaleRead -cne '125' -or
+                [double]::Parse($row.ScaleAfter, [Globalization.CultureInfo]::InvariantCulture) -ne 1 -or
+                $row.Disabled -cne '1' -or $row.BlockedHit -cne "$assigned" -or $row.Enabled -cne '1') {
+                throw "$label failed synchronous int, float, bool property access. $row"
+            }
+            $damage = 7 * $version + 5 * [int]$armored
+            $health[$source] = $assigned - $damage
+            if ($armored) { $notified[$source] = $health[$source] }
+            if ($row.Computed -cne "$damage" -or $row.Hit -cne "$($health[$source])" -or
+                $row.Health -cne $row.Hit -or $row.ReadAfter -cne $row.Hit -or $row.Notified -cne "$($notified[$source])") {
+                throw "$label failed the default, Blueprint override or notification path. $row"
+            }
+            if ($row.ParentCalls -cne '1' -or $row.ParentArgs -cne '1' -or
+                [double]::Parse($row.ParentDamage, [Globalization.CultureInfo]::InvariantCulture) -ne 3 -or
+                [double]::Parse($row.VirtualResult, [Globalization.CultureInfo]::InvariantCulture) -ne (3 + $version)) {
+                throw "$label expected one AActor damage broadcast and V$version override. $row"
+            }
+        }
+    }
 }
 
 function Write-MonsterReport([string] $Directory) {
@@ -118,7 +173,11 @@ small{display:block;color:#aac5d8}strong{color:#75e8d9}footer{margin-top:22px}
 <p>表格高亮与截图对应的采样。场景中的两只怪物来自同一份蓝图，C# 直接创建的原生怪物没有网格。</p>
 <article><table><thead><tr><th>步骤</th><th>版本</th><th>顶层控件</th><th>关卡预放</th><th>C# 创建</th><th>UE 动态创建</th></tr></thead><tbody id="samples"></tbody></table></article>
 <p>每格显示剩余血量与 Tick。界面重建后，测试对 UE 动态创建的怪物额外造成 1 点伤害，再将它销毁。该实例以 151 点血量执行了一次 EndPlay，另外两个实例继续运行。</p>
-<footer><a href="frames.csv">原生读数</a>　<a href="monsters.csv">C# 生命周期</a>　<a href="unloads.csv">旧版回收</a>　<a href="results.json">完整结果</a></footer>
+<h2>同一帧里的蓝图与 C# 调用</h2>
+<p>镜头外另有两个实例。原生实例由 UE 直接改血量，装甲怪由蓝图改血量并立即读取 C# 的返回值。两者都先把倍率写成 1.25，再由 C# 读回并重置为 1。禁用伤害时血量不变。</p>
+<article><table><thead><tr><th>版本</th><th>实例</th><th>写入 → 读回</th><th>禁伤时血量</th><th>伤害</th><th>扣后血量</th><th>蓝图通知值</th><th>父类广播 → 返回</th></tr></thead><tbody id="callbacks"></tbody></table></article>
+<p>装甲怪的 ComputeDamage 调用 C# 父实现后再加 5，OnHealthChanged 把扣后血量写入蓝图可读属性。单独调用 TakeDamage(3) 时，UE 父类每次广播一次，保留原伤害值和来源。C# 覆盖方法再把版本号加到返回值。</p>
+<footer><a href="frames.csv">原生读数</a>　<a href="events.csv">属性与事件</a>　<a href="monsters.csv">C# 生命周期</a>　<a href="unloads.csv">旧版回收</a>　<a href="results.json">完整结果</a></footer>
 <script>
 const report=__MONSTER_DATA__, el=id=>document.getElementById(id);
 el("proof").textContent="Win64 Shipping　PID "+report.Pid+"　旧版回收 "+report.Unloads.at(-1).Collected+" / 2";
@@ -136,6 +195,13 @@ const rows=stages.map((label,i)=>{
  }
  return row;
 });
+for(const c of report.Callbacks){
+ const armored=c.Source==="Armored",row=el("callbacks").insertRow();
+ for(const value of [+c.Step===3?"V2":+c.Step===5?"恢复 V1":"V1",armored?"装甲蓝图":"原生",
+  c.Assigned+" → "+c.Readback,c.BlockedHit,c.Computed,c.Health,armored?c.Notified:"未实现",c.ParentDamage+" → "+c.VirtualResult]){
+  row.insertCell().textContent=value;
+ }
+}
 for(const [i,file,label] of [[0,"mounted","初始界面"],[3,"world","无 UI · V2"],[6,"reopened","重建界面"]]){
  const button=document.createElement("button");button.textContent=label;el("photos").append(button);
  button.onclick=()=>{
@@ -215,6 +281,7 @@ foreach ($log in 'error.txt', 'script-errors.txt') {
 }
 $frames = @(Import-Csv -LiteralPath "$evidence\frames.csv")
 $events = @(Import-Csv -LiteralPath "$evidence\monsters.csv")
+$callbacks = @(Import-Csv -LiteralPath "$evidence\events.csv")
 $unloads = @(Import-Csv -LiteralPath "$evidence\unloads.csv" -Header 'Switches', 'Collected')
 $runtime = ConvertFrom-StringData (Get-Content -Raw -LiteralPath "$evidence\runtime.txt")
 if ($runtime.pid -cne "$gamePid" -or $runtime.rid -cne 'win-x64' -or $runtime.framework -notmatch '^\.NET 11\.') {
@@ -222,6 +289,7 @@ if ($runtime.pid -cne "$gamePid" -or $runtime.rid -cne 'win-x64' -or $runtime.fr
 }
 Assert-MonsterFrames $frames $gamePid
 Assert-MonsterEvents $events
+Assert-MonsterCallbacks $callbacks $frames
 foreach ($photo in 'mounted.png', 'world.png', 'reopened.png') {
     if ((Get-Item -LiteralPath "$evidence\$photo").Length -lt 1024) { throw "Incomplete screenshot $photo" }
 }
@@ -245,8 +313,9 @@ if ((Compare-Object $before $after) -or (Compare-Object $before @(Get-MonsterMan
     StableFiles = $before.Count
     Frames = $frames
     Events = $events
+    Callbacks = $callbacks
     Unloads = $unloads
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$evidence\results.json"
 Write-MonsterReport $evidence
 $evidence | Set-Content -LiteralPath "$PSScriptRoot\out\MonsterRun.path"
-Write-Host "PASS  3 monsters, 5 steps without UI, V1 -> V2 -> V1, 2 contexts collected, rebuilt panel and explicit EndPlay. $evidence"
+Write-Host "PASS  3 monsters, 2 event probes, 5 steps without UI, V1 -> V2 -> V1, live properties, Blueprint and native overrides, 2 contexts collected, rebuilt panel and explicit EndPlay. $evidence"

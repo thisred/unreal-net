@@ -7,12 +7,25 @@ using Orbit.Bindings;
 
 namespace Orbit.Contracts;
 
-internal sealed record ScriptProperty(PropertyInfo Property, string Name, string NativeType, string Default);
+internal sealed record ScriptProperty(PropertyInfo Property, string Name, string NativeType, string Default)
+{
+    internal bool Live { get; init; }
+}
+
+internal enum FunctionKind
+{
+    Callable,
+    BlueprintNativeEvent,
+    BlueprintImplementableEvent
+}
 
 internal sealed class ScriptSurface
 {
     internal ulong Schema { get; }
     internal bool IsActor { get; }
+    internal bool OverridesDamage { get; }
+    internal Dictionary<string, int> LiveSlots { get; } = new(StringComparer.Ordinal);
+    internal Dictionary<string, int> EventSlots { get; } = new(StringComparer.Ordinal);
     internal List<ScriptProperty> Properties { get; } = [];
     internal List<MethodInfo> Functions { get; } = [];
 
@@ -22,7 +35,8 @@ internal sealed class ScriptSurface
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "ScriptType", "SendScriptEvent", "ReadScriptValue", "CallScriptFunction", "BeginPlay", "EndPlay",
-            "TickComponent", "BindRegisteredActor", "DetachActor", "ReadReference", "SetScriptType", "ScriptBridge"
+            "TickComponent", "BindRegisteredActor", "DetachActor", "ReadReference", "SetScriptType", "ScriptBridge",
+            "WriteScriptValue", "InvokeScriptEvent", "DispatchManagedDamage", "CallParentDamage"
         };
         IsActor = type.IsDefined(typeof(UClassAttribute), false);
         bool component = type.IsDefined(typeof(OrbitScriptAttribute), false);
@@ -38,6 +52,9 @@ internal sealed class ScriptSurface
             {
                 names.Add(member.Name);
             }
+            var damage = type.GetMethod(nameof(AActor.TakeDamage), flags, [typeof(float)]);
+            OverridesDamage = damage != null && damage.DeclaringType == type &&
+                damage.GetBaseDefinition().DeclaringType == typeof(AActor);
         }
         else if (type.IsAssignableTo(typeof(AActor)))
         {
@@ -53,18 +70,43 @@ internal sealed class ScriptSurface
                     throw new InvalidDataException($"Expected readable and writable instance property {type.Name}.{p.Name}.");
                 }
                 var field = Describe(p, attr.DefaultValue);
+                if (attr.BlueprintReadWrite)
+                {
+                    if (!p.IsDefined(typeof(GeneratedBindingAttribute)) || !p.SetMethod.IsPublic ||
+                        field.NativeType == "FOrbitComponentReference")
+                    {
+                        throw new InvalidDataException($"Use a generated public partial int, bool or float property for {type.Name}.{p.Name}.");
+                    }
+                    field = field with { Live = true };
+                    LiveSlots.Add(p.Name, Properties.Count);
+                }
                 CheckName(names, field.Name);
                 Properties.Add(field);
             }
             if (member is MethodInfo method && method.IsDefined(typeof(UFunctionAttribute)))
             {
                 var parameters = method.GetParameters();
-                if (!method.IsPublic || method.IsStatic || method.IsGenericMethod || method.ReturnType != typeof(int) ||
+                if (!method.IsPublic || method.IsStatic || method.IsGenericMethod ||
+                    (method.ReturnType != typeof(int) && method.ReturnType != typeof(void)) ||
                     parameters.Length > 1 || parameters.Any(p => p.ParameterType != typeof(int)))
                 {
                     throw new InvalidDataException($"Expected int {type.Name}.{method.Name}() or one int argument.");
                 }
                 CheckName(names, method.Name);
+                var kind = KindOf(method);
+                if (kind != FunctionKind.Callable)
+                {
+                    if (!method.IsDefined(typeof(GeneratedBindingAttribute)))
+                    {
+                        throw new InvalidDataException($"Blueprint events must be partial methods: {type.Name}.{method.Name}.");
+                    }
+                    EventSlots.Add(method.Name, Functions.Count);
+                    if (kind == FunctionKind.BlueprintNativeEvent)
+                    {
+                        CheckName(names, method.Name + "_Implementation");
+                        _ = NativeImplementation(method);
+                    }
+                }
                 if (parameters.Length == 1 && (!IsIdentifier(parameters[0].Name ?? "") ||
                     string.Equals(parameters[0].Name, "ReturnValue", StringComparison.OrdinalIgnoreCase)))
                 {
@@ -88,16 +130,45 @@ internal sealed class ScriptSurface
         }
 
         // The native class and the candidate DLL must agree on both slot order and signatures.
-        var shape = new StringBuilder(IsActor ? "orbit-actor-v1/" : "orbit-script-v1/").Append(type.FullName);
+        var shape = new StringBuilder(IsActor ? "orbit-actor-v2/" : "orbit-script-v2/").Append(type.FullName)
+            .Append(OverridesDamage ? "|override:TakeDamage" : "");
         foreach (var field in Properties)
         {
-            shape.Append('|').Append(field.NativeType).Append(':').Append(field.Name).Append('=').Append(field.Default);
+            shape.Append(field.Live ? "|live:" : "|read:").Append(field.NativeType).Append(':').Append(field.Name).Append('=').Append(field.Default);
         }
         foreach (var function in Functions)
         {
-            shape.Append('|').Append(function.Name).Append('(').Append(ParameterName(function)).Append(')');
+            shape.Append('|').Append(KindOf(function)).Append(':').Append(function.ReturnType.Name).Append(':')
+                .Append(function.Name).Append('(').Append(ParameterName(function)).Append(')');
         }
         Schema = BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape.ToString())));
+    }
+
+    internal static FunctionKind KindOf(MethodInfo method)
+    {
+        var attribute = method.GetCustomAttribute<UFunctionAttribute>()!;
+        if (attribute.BlueprintNativeEvent && attribute.BlueprintImplementableEvent)
+        {
+            throw new InvalidDataException($"Conflicting Blueprint event modes on {method.Name}.");
+        }
+        if (attribute.BlueprintNativeEvent)
+        {
+            return FunctionKind.BlueprintNativeEvent;
+        }
+        return attribute.BlueprintImplementableEvent ? FunctionKind.BlueprintImplementableEvent : FunctionKind.Callable;
+    }
+
+    internal static MethodInfo NativeImplementation(MethodInfo method)
+    {
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.ExactBinding;
+        var implementation = method.DeclaringType!.GetMethod(method.Name + "_Implementation", flags,
+            method.GetParameters().Select(p => p.ParameterType).ToArray());
+        if (implementation == null || implementation.ReturnType != method.ReturnType ||
+            implementation.IsGenericMethod || implementation.IsDefined(typeof(UFunctionAttribute)))
+        {
+            throw new InvalidDataException($"Missing or invalid {method.DeclaringType.Name}.{method.Name}_Implementation.");
+        }
+        return implementation;
     }
 
     internal static string ParameterName(MethodInfo method)
