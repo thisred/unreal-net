@@ -10,7 +10,7 @@ internal static class ActorEmitter
         "LoadActorClass", "SpawnActor", "FindSceneComponent", "ComponentIsValid", "GetActorClassPath", "SetScriptSink",
         "ReadScriptValue", "WriteScriptValue", "InvokeScriptEvent", "CallParentDamage", "TransferScriptValue",
         "NewScriptFrame", "DeleteScriptFrame", "TransferScriptArgument", "InvokeScriptFrame", "ComponentKind",
-        "ObjectKind", "GetObjectName", "LoadMaterial", "GetComponentName", "AddComponent", "DestroyComponent"
+        "ObjectKind", "GetObjectName", "LoadAsset", "GetComponentName", "AddComponent", "DestroyComponent", "GetStaticMesh"
     ];
 
     internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body,
@@ -18,6 +18,15 @@ internal static class ActorEmitter
 
     internal static void EmitNative(StringBuilder code, WorldBinding[] methods)
     {
+        // UE 5.7 exposes StaticMesh as BlueprintReadOnly with an inline C++ getter, not a UFUNCTION.
+        code.AppendLine("""
+            static int32 CDECL GetStaticMesh(uint64 Key, uint64* Out)
+            {
+                UStaticMeshComponent* Target = Cast<UStaticMeshComponent>(ResolveActorComponent(Key));
+                if (!Target) return -1;
+                return TrackObject(Target->GetStaticMesh().Get(), Out);
+            }
+            """);
         foreach (var binding in methods)
         {
             Method method = binding.Method;
@@ -66,6 +75,19 @@ internal static class ActorEmitter
             }
             code.AppendLine("}");
         }
+        code.AppendLine("""
+
+            public unsafe partial class UStaticMeshComponent
+            {
+                public UStaticMesh? GetStaticMesh()
+                {
+                    ulong key;
+                    var call = (delegate* unmanaged[Cdecl]<ulong, ulong*, int>)_world.Function(ActorWorld.GetStaticMeshSlot);
+                    Check(call(_key, &key));
+                    return _world.GetObjectProxy<UStaticMesh>(key);
+                }
+            }
+            """);
     }
 
     internal static Conversion? TryConvert(Method method, int slot, EnumCatalog enums)

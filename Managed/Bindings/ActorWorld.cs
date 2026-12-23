@@ -157,31 +157,38 @@ public sealed unsafe partial class ActorWorld
         return IsValid(id) ? _actors.Get(this, id) : null;
     }
 
-    /// <summary>Synchronously loads a cooked material by its full asset path. UE must retain it across native GC.</summary>
     public UMaterialInterface LoadMaterial(string path)
+    {
+        return Load<UMaterialInterface>(path);
+    }
+
+    /// <summary>Synchronously load a cooked mesh, texture or material by package or object path.
+    /// The proxy is borrowed. Assign the asset to a UE owner to retain it across native GC.</summary>
+    public T Load<T>(string path) where T : UObject
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         if ((!path.StartsWith("/Game/", StringComparison.Ordinal) && !path.StartsWith("/Engine/", StringComparison.Ordinal)) ||
-            path.Contains('\0'))
+            path.Length > 1023 || path.Contains('\0'))
         {
-            throw new ArgumentException("Expected a material path like /Game/Materials/M_Ship.M_Ship.", nameof(path));
+            throw new ArgumentException("Expected an asset path like /Game/Models/Ship or /Game/Models/Ship.Ship.", nameof(path));
         }
-        var load = (delegate* unmanaged[Cdecl]<uint, char*, int, ulong*, int>)Function(LoadMaterialSlot);
+        var kind = UObject.AssetKind<T>();
+        var load = (delegate* unmanaged[Cdecl]<uint, byte, char*, int, ulong*, int>)Function(LoadAssetSlot);
         ulong key;
         fixed (char* text = path)
         {
-            int result = load(_mount, text, path.Length, &key);
+            int result = load(_mount, (byte)kind, text, path.Length, &key);
             if (result == -2)
             {
-                throw new ArgumentException("Invalid material asset path.", nameof(path));
+                throw new ArgumentException("Invalid UE asset path.", nameof(path));
             }
             if (result == -4)
             {
-                throw new TypeLoadException($"Could not load a material at '{path}'. Check the asset type and cooked assets.");
+                throw new TypeLoadException($"Could not load {typeof(T).Name} at '{path}'. Check the asset type and cooked assets.");
             }
             AActor.Check(result);
         }
-        return GetObjectProxy<UMaterialInterface>(key) ?? throw new InvalidOperationException("UE returned no material.");
+        return GetObjectProxy<T>(key) ?? throw new InvalidOperationException("UE returned no asset.");
     }
 
     internal bool IsValid(ActorId id)

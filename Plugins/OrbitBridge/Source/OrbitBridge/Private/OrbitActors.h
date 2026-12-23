@@ -62,7 +62,7 @@ UObject* ResolveTrackedObject(uint64 Key);
 int32 TrackObject(UObject* Object, uint64* Out);
 int32 CDECL ObjectKind(uint64 Key, uint8* Out);
 int32 CDECL GetObjectName(uint64 Key, TCHAR* Out, int32 Capacity);
-int32 CDECL LoadMaterial(uint32 Mount, const TCHAR* Path, int32 Length, uint64* Out);
+int32 CDECL LoadAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length, uint64* Out);
 uint64 FindActorKey(AActor* Actor);
 uint64 RegisterScriptActor(AActor* Actor, uint32 AttemptedMount);
 int32 CDECL SpawnTargetPoint(uint32 Mount, const FOrbitVector* Position, uint64* Out);

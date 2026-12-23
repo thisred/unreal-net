@@ -139,5 +139,12 @@ int32 UOrbitPanel::NativePaint(const FPaintArgs& Args, const FGeometry& Geometry
         Line(Center + Polar(Angle, 7), Center + Polar(Angle, 19), Star, 1.4f);
     }
     Light(Center, 4.5f, Star);
+    if (bShowPreview)
+    {
+        const FVector2f Size(290.f, 290.f);
+        const auto Preview = Geometry.ToPaintGeometry(Size, FSlateLayoutTransform(Shift + Center - Size * .5f));
+        FSlateDrawElement::MakeBox(Elements, Layer + 1, Preview, &PreviewBrush);
+        return Layer + 1;
+    }
     return Layer;
 }

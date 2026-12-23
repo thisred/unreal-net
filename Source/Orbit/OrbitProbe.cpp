@@ -9,6 +9,7 @@
 #include "Components/TextBlock.h"
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Framework/Application/SlateApplication.h"
@@ -18,6 +19,8 @@
 #include "HAL/PlatformProcess.h"
 #include "Input/HittestGrid.h"
 #include "Layout/WidgetPath.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "OrbitBridge.h"
@@ -225,9 +228,52 @@ FString ReadActorFields(UWorld* World)
                         Mesh && Mesh->IsVisible() ? 1 : 0, Center.X, Center.Y, Center.Z, Scale.X, Scale.Y, Scale.Z);
     Fields += ReadScriptFields(Target);
     Fields += ReadRuntimeComponentFields(Target);
+    UMaterialInterface* Material = Mesh ? Mesh->GetMaterial(0) : nullptr;
+    UTexture* Pattern = nullptr;
+    if (Material)
+        Material->GetTextureParameterValue(FHashedMaterialParameterInfo(TEXT("Pattern")), Pattern);
+    Fields += FString::Printf(TEXT(",%s,%s,%s,%d"), *GetPathNameSafe(Mesh ? Mesh->GetStaticMesh() : nullptr),
+                              *GetPathNameSafe(Material ? Material->GetMaterial() : nullptr), *GetPathNameSafe(Pattern),
+                              IsValid(Material) && Material->IsA<UMaterialInstanceDynamic>() ? 1 : 0);
     return Fields;
 }
 } // namespace
+
+void UOrbitPanel::RunPreviewProbe()
+{
+    // Between steps 14 and 15, keep the actor, transform and material instance fixed.
+    UStaticMeshComponent *Mesh = PreviewMesh.Get();
+    auto *Material = Mesh ? Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(0)) : nullptr;
+    if (!Material || !bShowPreview || PreviewMaterial.Get() != Material ||
+        !PreviewTransform.Equals(Mesh->GetComponentTransform()))
+    {
+        LastResult = -106;
+        PreviewStep = 5;
+        return;
+    }
+    switch (PreviewStep++)
+    {
+    case 0:
+        Material->SetTextureParameterValue(
+            TEXT("Pattern"), LoadObject<UTexture>(nullptr, TEXT("/Game/Orbit/Signals/T_SignalA.T_SignalA")));
+        break;
+    case 1:
+        FScreenshotRequest::RequestScreenshot(ProbeDir / TEXT("pattern-only.png"), true, false);
+        break;
+    case 2:
+        Material->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.f, .55f, .05f));
+        break;
+    case 3:
+        FScreenshotRequest::RequestScreenshot(ProbeDir / TEXT("tint-only.png"), true, false);
+        break;
+    case 4:
+        Material->SetTextureParameterValue(
+            TEXT("Pattern"), LoadObject<UTexture>(nullptr, TEXT("/Game/Orbit/Signals/T_SignalB.T_SignalB")));
+        Material->SetVectorParameterValue(TEXT("Color"), FLinearColor(.5f, .24f, 1.f));
+        break;
+    }
+    WaitFrames = 5;
+}
 
 void UOrbitPanel::RunProbe()
 {
@@ -238,6 +284,11 @@ void UOrbitPanel::RunProbe()
     {
         if (!FPaths::FileExists(Stem + TEXT(".go")))
         {
+            return;
+        }
+        if (Index == 15 && PreviewStep < 5)
+        {
+            RunPreviewProbe();
             return;
         }
         if (Index == 30)

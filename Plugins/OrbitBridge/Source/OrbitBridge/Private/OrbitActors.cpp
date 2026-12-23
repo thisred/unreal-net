@@ -10,8 +10,12 @@
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/CollisionProfile.h"
 #include "Engine/Level.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/TargetPoint.h"
+#include "Engine/Texture.h"
+#include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "Misc/PackageName.h"
@@ -90,21 +94,62 @@ bool CanUseObject(UObject* Object)
     UWorld* Owner = Object->GetWorld();
     if (ULevel* Level = Cast<ULevel>(Object))
         return Owner == World && World->ContainsLevel(Level);
-    // Cooked materials can be shared assets with no owning world.
+    // Cooked assets may be shared between worlds and have no owning world.
     return !Owner || Owner == World;
 }
 
-uint8 GetTrackedObjectKind(const UObject* Object)
+// Wire values are shared with NativeObjectKind in UObject.cs.
+enum class EOrbitObjectKind : uint8
+{
+    Invalid = 0,
+    Level = 1,
+    MaterialInterface = 2,
+    MaterialInstanceDynamic = 3,
+    PhysicalMaterial = 4,
+    StaticMesh = 5,
+    Texture = 6,
+    Texture2D = 7,
+    Material = 8
+};
+
+EOrbitObjectKind GetTrackedObjectKind(const UObject* Object)
 {
     if (Object->IsA<ULevel>())
-        return 1;
+        return EOrbitObjectKind::Level;
     if (Object->IsA<UMaterialInstanceDynamic>())
-        return 3;
+        return EOrbitObjectKind::MaterialInstanceDynamic;
+    if (Object->IsA<UMaterial>())
+        return EOrbitObjectKind::Material;
     if (Object->IsA<UMaterialInterface>())
-        return 2;
+        return EOrbitObjectKind::MaterialInterface;
     if (Object->IsA<UPhysicalMaterial>())
-        return 4;
-    return 0;
+        return EOrbitObjectKind::PhysicalMaterial;
+    if (Object->IsA<UStaticMesh>())
+        return EOrbitObjectKind::StaticMesh;
+    if (Object->IsA<UTexture2D>())
+        return EOrbitObjectKind::Texture2D;
+    if (Object->IsA<UTexture>())
+        return EOrbitObjectKind::Texture;
+    return EOrbitObjectKind::Invalid;
+}
+
+UClass* ResolveAssetClass(EOrbitObjectKind Kind)
+{
+    switch (Kind)
+    {
+    case EOrbitObjectKind::StaticMesh:
+        return UStaticMesh::StaticClass();
+    case EOrbitObjectKind::Texture:
+        return UTexture::StaticClass();
+    case EOrbitObjectKind::Texture2D:
+        return UTexture2D::StaticClass();
+    case EOrbitObjectKind::MaterialInterface:
+        return UMaterialInterface::StaticClass();
+    case EOrbitObjectKind::Material:
+        return UMaterial::StaticClass();
+    default:
+        return nullptr;
+    }
 }
 
 void SweepTrackedObjects()
@@ -446,7 +491,7 @@ int32 TrackObject(UObject* Object, uint64* Out)
         return 0;
     if (!CanUseObject(Object))
         return -1;
-    if (!GetTrackedObjectKind(Object))
+    if (GetTrackedObjectKind(Object) == EOrbitObjectKind::Invalid)
         return -3;
     const FObjectKey Ref(Object);
     if (const uint64* Existing = ObjectKeys.Find(Ref))
@@ -470,7 +515,7 @@ int32 CDECL ObjectKind(uint64 Key, uint8* Out)
     if (!IsInGameThread() || !Out)
         return -2;
     const UObject* Object = ResolveTrackedObject(Key);
-    *Out = Object ? GetTrackedObjectKind(Object) : 0;
+    *Out = Object ? static_cast<uint8>(GetTrackedObjectKind(Object)) : 0;
     return 0;
 }
 
@@ -491,7 +536,7 @@ int32 CDECL GetObjectName(uint64 Key, TCHAR* Out, int32 Capacity)
     return CopyObjectName(ResolveTrackedObject(Key), Out, Capacity);
 }
 
-int32 CDECL LoadMaterial(uint32 Mount, const TCHAR* Path, int32 Length, uint64* Out)
+int32 CDECL LoadAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length, uint64* Out)
 {
     if (!IsInGameThread() || !Path || !Out || Length <= 0 || Length >= NAME_SIZE)
         return -2;
@@ -503,22 +548,31 @@ int32 CDECL LoadMaterial(uint32 Mount, const TCHAR* Path, int32 Length, uint64* 
     int32 NullIndex;
     if (FStringView(Path, Length).FindChar(0, NullIndex))
         return -2;
-    const FString ObjectPath(Length, Path);
+    UClass* AssetClass = ResolveAssetClass(static_cast<EOrbitObjectKind>(Kind));
+    if (!AssetClass)
+        return -3;
+    FString ObjectPath(Length, Path);
     FString Package, AssetName;
-    if ((!ObjectPath.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) &&
-         !ObjectPath.StartsWith(TEXT("/Engine/"), ESearchCase::CaseSensitive)) ||
-        !ObjectPath.Split(TEXT("."), &Package, &AssetName) ||
-        !AssetName.Equals(FPackageName::GetShortName(Package), ESearchCase::CaseSensitive) ||
-        !FPackageName::IsValidObjectPath(ObjectPath))
+    if (!ObjectPath.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) &&
+        !ObjectPath.StartsWith(TEXT("/Engine/"), ESearchCase::CaseSensitive))
+        return -2;
+    if (!ObjectPath.Split(TEXT("."), &Package, &AssetName))
+    {
+        Package = ObjectPath;
+        ObjectPath += TEXT(".");
+        ObjectPath += FPackageName::GetShortName(Package);
+    }
+    else if (!AssetName.Equals(FPackageName::GetShortName(Package), ESearchCase::CaseSensitive))
+        return -2;
+    if (ObjectPath.Len() >= NAME_SIZE || !FPackageName::IsValidObjectPath(ObjectPath))
         return -2;
     if (!FPackageName::DoesPackageExist(Package))
         return -4;
 
-    UMaterialInterface* Material =
-        LoadObject<UMaterialInterface>(nullptr, ObjectPath, {}, LOAD_NoWarn | LOAD_Quiet | LOAD_NoRedirects);
+    UObject* Asset = StaticLoadObject(AssetClass, nullptr, ObjectPath, {}, LOAD_NoWarn | LOAD_Quiet | LOAD_NoRedirects);
     if (Mount != ActorMount || ActorWorld.Get() != World || World->bIsTearingDown)
         return -1;
-    return IsValid(Material) ? TrackObject(Material, Out) : -4;
+    return IsValid(Asset) && Asset->IsA(AssetClass) ? TrackObject(Asset, Out) : -4;
 }
 
 static int32 FindOrTrackComponent(uint64 ActorKey, UActorComponent* Component, uint64* Out)

@@ -1,5 +1,18 @@
 namespace Orbit.Bindings;
 
+internal enum NativeObjectKind : byte
+{
+    Invalid = 0,
+    Level = 1,
+    MaterialInterface = 2,
+    MaterialInstanceDynamic = 3,
+    PhysicalMaterial = 4,
+    StaticMesh = 5,
+    Texture = 6,
+    Texture2D = 7,
+    Material = 8
+}
+
 /// <summary>A borrowed UE object. Keeping this proxy alive does not prevent native garbage collection.</summary>
 public abstract unsafe partial class UObject
 {
@@ -14,15 +27,29 @@ public abstract unsafe partial class UObject
 
     internal static UObject CreateProxy(ActorWorld world, ulong key)
     {
-        return world.ReadValue<byte>(ActorWorld.ObjectKindSlot, key) switch
+        return world.ReadValue<NativeObjectKind>(ActorWorld.ObjectKindSlot, key) switch
         {
-            1 => new ULevel(world, key),
-            2 => new UMaterialInterface(world, key),
-            3 => new UMaterialInstanceDynamic(world, key),
-            4 => new UPhysicalMaterial(world, key),
-            0 => throw new ObjectDisposedException(nameof(UObject)),
+            NativeObjectKind.Level => new ULevel(world, key),
+            NativeObjectKind.MaterialInterface => new UMaterialInterface(world, key),
+            NativeObjectKind.MaterialInstanceDynamic => new UMaterialInstanceDynamic(world, key),
+            NativeObjectKind.PhysicalMaterial => new UPhysicalMaterial(world, key),
+            NativeObjectKind.StaticMesh => new UStaticMesh(world, key),
+            NativeObjectKind.Texture => new UTexture(world, key),
+            NativeObjectKind.Texture2D => new UTexture2D(world, key),
+            NativeObjectKind.Material => new UMaterial(world, key),
+            NativeObjectKind.Invalid => throw new ObjectDisposedException(nameof(UObject)),
             _ => throw new NotSupportedException("UE returned an unsupported object type.")
         };
+    }
+
+    internal static NativeObjectKind AssetKind<T>() where T : UObject
+    {
+        if (typeof(T) == typeof(UStaticMesh)) return NativeObjectKind.StaticMesh;
+        if (typeof(T) == typeof(UTexture)) return NativeObjectKind.Texture;
+        if (typeof(T) == typeof(UTexture2D)) return NativeObjectKind.Texture2D;
+        if (typeof(T) == typeof(UMaterialInterface)) return NativeObjectKind.MaterialInterface;
+        if (typeof(T) == typeof(UMaterial)) return NativeObjectKind.Material;
+        throw new NotSupportedException($"Asset loading is not supported for {typeof(T).Name}.");
     }
 
     internal ulong GetNativeKey(ActorWorld world)
@@ -36,7 +63,7 @@ public abstract unsafe partial class UObject
 
     public bool IsValid()
     {
-        return _world.IsConnected && _world.ReadValue<byte>(ActorWorld.ObjectKindSlot, _key) != 0;
+        return _world.IsConnected && _world.ReadValue<NativeObjectKind>(ActorWorld.ObjectKindSlot, _key) != NativeObjectKind.Invalid;
     }
 
     public string GetName()
@@ -83,6 +110,13 @@ public partial class UMaterialInterface : UObject
     }
 }
 
+public sealed partial class UMaterial : UMaterialInterface
+{
+    internal UMaterial(ActorWorld world, ulong key) : base(world, key)
+    {
+    }
+}
+
 public sealed partial class UMaterialInstanceDynamic : UMaterialInterface
 {
     internal UMaterialInstanceDynamic(ActorWorld world, ulong key) : base(world, key)
@@ -93,6 +127,27 @@ public sealed partial class UMaterialInstanceDynamic : UMaterialInterface
 public sealed partial class UPhysicalMaterial : UObject
 {
     internal UPhysicalMaterial(ActorWorld world, ulong key) : base(world, key)
+    {
+    }
+}
+
+public sealed partial class UStaticMesh : UObject
+{
+    internal UStaticMesh(ActorWorld world, ulong key) : base(world, key)
+    {
+    }
+}
+
+public partial class UTexture : UObject
+{
+    internal UTexture(ActorWorld world, ulong key) : base(world, key)
+    {
+    }
+}
+
+public sealed partial class UTexture2D : UTexture
+{
+    internal UTexture2D(ActorWorld world, ulong key) : base(world, key)
     {
     }
 }

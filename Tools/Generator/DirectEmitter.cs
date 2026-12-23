@@ -68,7 +68,8 @@ internal sealed class DirectEmitter(EnumCatalog enums)
 
     private static bool IsObjectPointer(string type)
     {
-        return type is "ULevel*" or "UMaterialInterface*" or "UMaterialInstanceDynamic*" or "UPhysicalMaterial*";
+        return type is "ULevel*" or "UMaterialInterface*" or "UMaterialInstanceDynamic*" or "UPhysicalMaterial*"
+            or "UStaticMesh*" or "UTexture*";
     }
 
     private static string? ManagedType(string type, EnumCatalog catalog)

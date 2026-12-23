@@ -106,6 +106,7 @@ internal sealed class WorldSession(string? probe, string? evidence) : IDisposabl
                 ComponentProbe.VerifyTransition(probe, previousMesh!, _state.Target!, _state.SignalMesh!, changed, expired);
                 if (changed)
                 {
+                    AssetProbe.VerifySwap(_world, _state.SignalMesh!, _module.Game.Version);
                     _typedProbe!.VerifySwap(probe, _state, previousOriginal, _module.Game.Version);
                 }
             }

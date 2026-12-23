@@ -25,7 +25,7 @@ public static class OrbitExport
     private static readonly string[] WorldClasses =
     [
         "AActor", "UActorComponent", "USceneComponent", "UPrimitiveComponent", "UBoxComponent", "UCameraComponent",
-        "UMaterialInstanceDynamic"
+        "UStaticMeshComponent", "UMaterialInstanceDynamic"
     ];
     private static readonly string[] ComponentLeaves = ["UStaticMeshComponent", "UChildActorComponent", "UCameraComponent", "UBoxComponent"];
 

@@ -39,10 +39,13 @@ summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#fact
 #materials button.on{outline:2px solid #67efdc;outline-offset:2px}
 #sensor:not([hidden]){display:flex;gap:18px;align-items:center;flex-wrap:wrap;background:#091827;border:1px solid #2a455f;border-radius:10px;margin:12px 0;padding:10px 14px;font-variant-numeric:tabular-nums}
 #sensor svg{width:130px;flex:none}#sensor b{font-size:17px;color:#8cfae7}#sensor small{overflow-wrap:anywhere}
+#stillFrames{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}
+#stillFrames a{background:#08121e;padding:12px;border-radius:9px;text-align:center}
+#stillFrames span{display:block;aspect-ratio:1;background-size:320% auto;background-position:15.909% 48.75%;margin:0 auto 8px;max-width:280px}
 </style>
 <header><span>ORBIT &nbsp; / &nbsp; WIN64 SHIPPING</span><span>UE 5.7 &nbsp; · &nbsp; CORECLR 11</span></header>
 <h1 id="heading">在同一块 UMG 面板上切换 C# 业务代码</h1>
-<p>先在 V1 扫描到 24%，再载入游戏启动后编译的 V2。切换保留读数，下一次扫描从 24% 到 49%。恢复 V1 后再扫一次到 61%。</p>
+<p id="intro">先在 V1 扫描到 24%，再载入游戏启动后编译的 V2。切换保留读数，下一次扫描从 24% 到 49%。恢复 V1 后再扫一次到 61%。</p>
 <div class="proof card" id="proof"></div>
 <div class="card">
 <div class="actions" id="actions"></div>
@@ -63,6 +66,7 @@ summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#fact
 <div><small>UE 创建的目标 · 累计能量</small><b id="external"></b></div>
 </div>
 <div id="settings" hidden></div>
+<div id="assets" style="font-size:14px;color:#aaf1ec" hidden></div>
 <div id="sensor" hidden>
 <svg viewBox="0 0 140 92" role="img" aria-label="按 UE 读数绘制的盒体俯视图和相机视角">
 <path d="M2 46H138 M44 4V88" stroke="#25415a" stroke-dasharray="3 4"/>
@@ -79,6 +83,11 @@ summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#fact
 <div id="actor" hidden></div>
 </div>
 <p id="facts"></p>
+<section class="card" id="stills" hidden>
+<b>静止模型上的材质测试</b>
+<p id="stillText"></p>
+<div id="stillFrames"></div>
+</section>
 <section class="card" id="queryPanel" hidden>
 <b>组件查询与热更前后的对象身份</b>
 <p id="queryNote">点步骤回看实测画面。蓝图上有根节点、网格和脚本，只有前两者属于场景组件。测试给网格和脚本加上同一标签，按类型分别查询。换版时三个句柄保持不变，重建时全部更换。</p>
@@ -90,7 +99,8 @@ summary{cursor:pointer}tr.current{background:#16423f}#status{color:#ddebf9}#fact
 </section>
 <section id="materialPanel" class="card" hidden>
 <b>SignalMesh 的材质换版</b>
-<p>点击任一记录回看换版时的游戏画面。V2 色块由 UE 读回的线性 RGB 转为 sRGB，仅表示参数值。V1 展示恢复的原材质名。</p>
+<a id="assetEvidence" hidden>原生目标点上的资源加载与清空记录</a>
+<p id="materialNote">点击任一记录回看换版时的游戏画面。V2 色块由 UE 读回的线性 RGB 转为 sRGB，仅表示参数值。V1 展示恢复的原材质名。</p>
 <div id="materials"></div><small id="gc"></small>
 <a href="materials.csv">材质读数</a>　<a href="types.txt">代理与数组检查</a>　<a href="material-gc.txt">旧材质失效记录</a>
 </section>
@@ -115,6 +125,7 @@ const hasComponents=Array.isArray(report.ComponentIdentities);
 const hasScripts=Array.isArray(report.ExternalFrames);
 const hasSettings=first.MaxCharge!=null;
 const hasSensor=first.FieldOfView!=null;
+const hasAssets=first.Pattern!=null;
 const schemaMismatch=report.RejectedScriptCase==="SchemaMismatch";
 const componentId=f=>f.ComponentId+"/"+f.ComponentSerial;
 const blueprint=f=>f.Blueprint.split(".")[0].split("/").at(-1);
@@ -126,6 +137,7 @@ if(hasActors){
  if(hasComponents)labels.push("蓝图","网格","组件 ID / 序号","可见","缩放","组件高度（cm）");
  if(hasScripts)labels.push("脚本组件","Tick","能量");
  if(hasSettings)labels.push("允许充能","倍率","蓝图上限","C# 上限","绑定组件","C# 高度（cm）");
+ if(hasAssets)labels.push("模型资源","基础材质","纹理参数 Pattern","材质类型");
  if(hasSensor)labels.push("盒体 ID / 序号","相机 ID / 序号","半尺寸（cm）","视野角");
  for(const label of labels){
   const th=document.createElement("th");th.textContent=label;el("columns").append(th);
@@ -151,6 +163,13 @@ if(hasScripts){
   el("records").append(tr);
  }
 }
+if(hasAssets){
+ el("heading").textContent="换掉模型和贴图，保留同一个 UE 组件";
+ el("intro").textContent="对比第 13、14、16 步的雷达画面。载入 V2 后，网格球换成斜纹立方体，扫描进度仍为 24%。切回 V1，球体和网格纹理恢复，组件编号与序号保持不变。";
+ el("materialNote").textContent="点击任一记录回看 UE 实际渲染的模型。下方色块仅示意材质参数。两张纹理已随包烘焙，无需替换资源包。";
+ el("assets").hidden=false;
+ el("assetEvidence").href="asset-loads.txt";el("assetEvidence").hidden=false;
+}
 for(const [label,value] of [["游戏进程",first.Pid],["UMG 面板",first.PanelId],["Slate 点击",frames.length-1],["旧上下文已回收",report.Unloads.at(-1).Collected+" / "+report.Unloads.length],["哈希未变的文件",report.StableFiles]]){
  const div=document.createElement("div");
  for(const [name,text] of [["small",label],["b",value]]){const t=document.createElement(name);t.textContent=text;div.append(t)}
@@ -164,6 +183,7 @@ for(const f of frames){
  if(hasComponents)values.push(blueprint(f),f.Mesh,componentId(f),+f.Visible?"是":"否",Number(f.ScaleX),Number(f.MeshZ));
  if(hasScripts)values.push(f.ScriptId+"/"+f.ScriptSerial,f.ScriptTicks,f.Charge);
  if(hasSettings)values.push(+f.CanCharge?"是":"否",Number(f.ChargeScale),f.MaxCharge,f.ScriptLimit,f.SignalSource,f.ScriptHeight/100);
+ if(hasAssets)values.push(f.MeshPath,f.BaseMaterial,f.Pattern,+f.IsDynamic?"动态实例":"静态材质");
  if(hasSensor)values.push(f.BoxId+"/"+f.BoxSerial,f.CameraId+"/"+f.CameraSerial,[f.ExtentX,f.ExtentY,f.ExtentZ].map(Number).join(" × "),Number(f.FieldOfView)+"°");
  for(const value of values){
  const td=document.createElement("td");td.textContent=value;tr.append(td)}
@@ -198,6 +218,15 @@ if(Array.isArray(report.ComponentQueries)){
   el("queries").append(row);querySteps.push({row,index});
  });
 }
+if(report.Preview){
+ const p=report.Preview;
+ el("stills").hidden=false;
+ el("stillText").textContent="第 14 步后固定视角、模型和材质实例。中心 "+p.Pixels+" 个像素中，换贴图后有 "+p.PatternChanges+" 个像素的蓝色通道变化超过 32，换颜色后有 "+p.TintChanges+" 个像素从偏蓝变为偏红。点击查看完整截图。";
+ for(const [path,title] of [["14.png","V2 · 斜纹"],["pattern-only.png","只换纹理 · 网格"],["tint-only.png","只改颜色 · 琥珀色"]]){
+  const link=document.createElement("a"),area=document.createElement("span");
+  link.href=path;area.style.backgroundImage="url("+path+")";link.append(area);link.append(title);el("stillFrames").append(link);
+ }
+}
 const materialSteps=[];
 if(Array.isArray(report.MaterialSwaps)){
  el("materialPanel").hidden=false;
@@ -210,7 +239,12 @@ if(Array.isArray(report.MaterialSwaps)){
   if(dynamic)swatch.style.background="rgb("+[m.R,m.G,m.B].map(srgb).join(",")+")";
   else swatch.style.background="repeating-linear-gradient(135deg,#244056 0 6px,#34546a 6px 12px)";
   label.textContent=dynamic?"RGB "+[m.R,m.G,m.B].join(" · "):m.Name;
-  button.title=m.Name;button.onclick=()=>show(index);
+  if(hasAssets){
+   button.textContent+="　"+frame.Mesh;
+   if(!dynamic)swatch.style.background="#62ecdf";
+   button.title=frame.MeshPath+" · "+frame.Pattern;
+  }else button.title=m.Name;
+  button.onclick=()=>show(index);
   button.append(swatch);button.append(label);el("materials").append(button);materialSteps.push({button,index});
  });
  el("gc").textContent="UE 回收后，"+report.ExpiredMaterials+" 个旧材质代理已失效，使用旧引用读写均被拒绝。";
@@ -218,7 +252,9 @@ if(Array.isArray(report.MaterialSwaps)){
 function show(i){
  for(const item of querySteps)item.row.classList.toggle("current",item.index===i);
  for(const item of materialSteps)item.button.classList.toggle("on",item.index===i);
- const f=frames[i];range.value=i;el("preview").src=String(i).padStart(2,"0")+".png";
+ const f=frames[i];
+ if(hasAssets)el("assets").textContent="UE 资源读回　"+f.Mesh+"　/　"+f.BaseMaterial.split(".").at(-1)+"　/　"+f.Pattern.split(".").at(-1)+"　·　"+(+f.IsDynamic?"动态实例":"静态材质");
+ range.value=i;el("preview").src=String(i).padStart(2,"0")+".png";
  if(hasSensor){
   el("sensor").hidden=false;
   const angle=Number(f.FieldOfView),half=angle*Math.PI/360;

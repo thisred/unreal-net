@@ -6,6 +6,8 @@
 class UButton;
 class UTextBlock;
 class UProgressBar;
+class USceneCaptureComponent2D;
+class UStaticMeshComponent;
 
 UCLASS()
 class UOrbitPanel final : public UUserWidget
@@ -24,6 +26,23 @@ class UOrbitPanel final : public UUserWidget
   private:
     void BuildView();
     void RunProbe();
+    void RunPreviewProbe();
+    void RefreshPreview();
+    void ReleasePreview();
+
+    UPROPERTY(Transient)
+    TObjectPtr<USceneCaptureComponent2D> PreviewCapture;
+
+    UPROPERTY(Transient)
+    FSlateBrush PreviewBrush;
+
+    TWeakObjectPtr<UStaticMeshComponent> PreviewMesh;
+    TWeakObjectPtr<UObject> PreviewAsset;
+    TWeakObjectPtr<UObject> PreviewMaterial;
+    TWeakObjectPtr<UObject> PreviewPattern;
+    FLinearColor PreviewTint = FLinearColor::White;
+    FTransform PreviewTransform;
+    bool bShowPreview = false;
 
     UPROPERTY(meta = (OrbitBind))
     TObjectPtr<UButton> Scan;
@@ -69,6 +88,7 @@ class UOrbitPanel final : public UUserWidget
     FString ProbeDir;
     TWeakObjectPtr<AActor> ExternalProbe;
     int32 ProbeStep = 0;
+    int32 PreviewStep = 0;
     int32 WaitFrames = 12;
     int32 LastResult = 0;
 };

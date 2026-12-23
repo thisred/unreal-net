@@ -79,7 +79,7 @@ function Assert-ComponentBindings($Model, $Managed, $Native, $Probe, $Report) {
         !$Native.Contains('default: return nullptr;') -or $Probe -cmatch 'ComponentKind|GetComponentName|ResolveComponentClass|AddComponent|DestroyComponent') {
         throw 'Incomplete component hierarchy, invalid fallback or UE component resolver in UIKit.'
     }
-    foreach ($type in 'UBoxComponent', 'UCameraComponent') {
+    foreach ($type in 'UBoxComponent', 'UCameraComponent', 'UStaticMeshComponent') {
         if (!$Native.Contains("$type* Target = Cast<$type>(ResolveActorComponent(Key));")) {
             throw "Native calls on $type must check the concrete UE component type."
         }
@@ -181,6 +181,8 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         'UCameraComponent void SetFieldOfView(float inFieldOfView)',
         'UCameraComponent void SetProjectionMode(ECameraProjectionMode inProjectionMode)',
         'UCameraComponent void SetAspectRatioAxisConstraint(EAspectRatioAxisConstraint inAspectRatioAxisConstraint)',
+        'UStaticMeshComponent bool SetStaticMesh(UStaticMesh? newMesh)',
+        'UStaticMeshComponent void GetLocalBounds(out FVector min, out FVector max)',
         'AActor ENetRole GetLocalRole()', 'AActor void SetPhysicsReplicationMode(EPhysicsReplicationMode replicationMode)',
         'UPrimitiveComponent ECollisionEnabled GetCollisionEnabled()', 'UPrimitiveComponent void SetCollisionEnabled(ECollisionEnabled newType)',
         'USceneComponent FTransform GetSocketTransform(string inSocketName, ERelativeTransformSpace transformSpace)',
@@ -195,17 +197,29 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         'UMaterialInstanceDynamic bool InitializeScalarParameterAndGetIndex(string parameterName, float value, out int outParameterIndex)',
         'UMaterialInstanceDynamic void SetScalarParameterValue(string parameterName, float value)',
         'UMaterialInstanceDynamic float GetScalarParameterValue(string parameterName)',
+        'UMaterialInstanceDynamic void SetTextureParameterValue(string parameterName, UTexture? value)',
+        'UMaterialInstanceDynamic UTexture? GetTextureParameterValue(string parameterName)',
         'UMaterialInstanceDynamic void SetVectorParameterValue(string parameterName, FLinearColor value)',
         'UMaterialInstanceDynamic FLinearColor GetVectorParameterValue(string parameterName)') {
         if ($expected -cnotin $automatic) { throw "Missing automatic binding $expected." }
     }
-    foreach ($expected in 'ObjectKind', 'GetObjectName', 'LoadMaterial', 'ComponentKind', 'GetComponentName', 'AddComponent', 'DestroyComponent') {
+    foreach ($expected in 'ObjectKind', 'GetObjectName', 'LoadAsset', 'ComponentKind', 'GetComponentName',
+        'AddComponent', 'DestroyComponent', 'GetStaticMesh') {
         $adapter = [regex]::Match($managed, "internal const int $($expected)Slot = (\d+);")
         if (!$adapter.Success -or $slots[$ui.Count + [int]$adapter.Groups[1].Value] -cne $expected) {
             throw "Missing or mismatched adapter $expected."
         }
     }
+    if (!$managed.Contains('public UStaticMesh? GetStaticMesh()') -or !$managed.Contains('_world.Function(ActorWorld.GetStaticMeshSlot)') -or
+        !$managed.Contains('_world.GetObjectProxy<UStaticMesh>(key)') -or !$managed.Contains('_world.GetObjectProxy<UTexture>(__key)') -or
+        !$managed.Contains('newMesh?.GetNativeKey(_world) ?? 0UL') -or !$managed.Contains('value?.GetNativeKey(_world) ?? 0UL') -or
+        $probe -cmatch 'GetStaticMesh|LoadAsset|UStaticMeshComponent_|TextureParameterValue') {
+        throw 'Missing typed asset proxies, wrong world dispatch or asset operations leaked into UIKit.'
+    }
     foreach ($expected in 'TrackObject(Target->CreateDynamicMaterialInstance(', 'Cast<UMaterialInstanceDynamic>(ResolveTrackedObject(Key))',
+        'TrackObject(Target->GetStaticMesh().Get(), Out)', 'Target->SetStaticMesh(Object0)',
+        'Cast<UStaticMesh>(ResolveTrackedObject(Arg0))', 'Cast<UTexture>(ResolveTrackedObject(Arg1))',
+        'Target->SetTextureParameterValue(', 'TrackObject(Target->K2_GetTextureParameterValue(',
         'Target->SetScalarParameterValue(', 'Target->K2_GetScalarParameterValue(', 'Target->SetVectorParameterValue(',
         'Target->K2_GetVectorParameterValue(', 'CopyWorldArray(Values, Buffer, Capacity, Count)', 'ReadPrimitiveFloats(Index, Data, Count, Values)') {
         if (!$native.Contains($expected)) { throw "Missing native object or array call $expected." }
@@ -359,7 +373,7 @@ public sealed partial class ARejected : AActor
     $second.args = @('bool')
     $second.parameterNames = @('bEnabled')
     $conflicts = @('UPrimitiveComponent.GetName', 'UBoxComponent.GetMass', 'UCameraComponent.AttachTo',
-        'UCameraComponent.DestroyComponent', 'UBoxComponent.Id', 'AActor.FindComponent')
+        'UCameraComponent.DestroyComponent', 'UBoxComponent.Id', 'AActor.FindComponent', 'UStaticMeshComponent.GetStaticMesh')
     $siblings = @('UBoxComponent.GetSyntheticSize', 'UCameraComponent.GetSyntheticSize')
     foreach ($key in $conflicts + $siblings) {
         $item = $template.PSObject.Copy()
@@ -414,7 +428,7 @@ public sealed partial class ARejected : AActor
         @{ Owner = 'AActor'; Add = 'GetActorRelativeScale3D'; Unsupported = 'GetComponentsByInterface'; Move = 'K2_SetActorLocation' },
         @{ Owner = 'USceneComponent'; Add = 'GetComponentVelocity'; Unsupported = 'GetPhysicsVolume'; Move = 'K2_SetRelativeLocation' }
     )
-    $ueOnly = 'AActor_|UActorComponent_|UPrimitiveComponent_|USceneComponent_|UCameraComponent_|UBoxComponent_|UMaterialInstanceDynamic_|SpawnTargetPoint|ActorIsValid|DestroyActor|LoadActorClass|SpawnActor|FindSceneComponent|ComponentIsValid|GetActorClassPath|SetScriptSink|ReadScriptValue|WriteScriptValue|InvokeScriptEvent|CallParentDamage|TransferScriptValue|NewScriptFrame|DeleteScriptFrame|TransferScriptArgument|InvokeScriptFrame|ComponentKind|GetComponentName|ResolveComponentClass|ObjectKind|GetObjectName|LoadMaterial|AddComponent|DestroyComponent'
+    $ueOnly = 'AActor_|UActorComponent_|UPrimitiveComponent_|USceneComponent_|UCameraComponent_|UBoxComponent_|UStaticMeshComponent_|UMaterialInstanceDynamic_|SpawnTargetPoint|ActorIsValid|DestroyActor|LoadActorClass|SpawnActor|FindSceneComponent|ComponentIsValid|GetActorClassPath|SetScriptSink|ReadScriptValue|WriteScriptValue|InvokeScriptEvent|CallParentDamage|TransferScriptValue|NewScriptFrame|DeleteScriptFrame|TransferScriptArgument|InvokeScriptFrame|ComponentKind|GetComponentName|ResolveComponentClass|ObjectKind|GetObjectName|LoadAsset|GetStaticMesh|AddComponent|DestroyComponent'
     foreach ($case in $cases) {
         $owner = $case.Owner
         $getter = $case.Add

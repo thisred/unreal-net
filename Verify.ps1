@@ -71,6 +71,35 @@ function Wait-OrbitOutput([string] $Path, [int] $TimeoutSeconds = 30) {
     throw "Timed out waiting for $Path"
 }
 
+function Test-OrbitMaterialPreview {
+    Add-Type -AssemblyName System.Drawing
+    $images = [Collections.Generic.List[Drawing.Bitmap]]::new()
+    try {
+        foreach ($name in '14', 'pattern-only', 'tint-only') {
+            $image = [Drawing.Bitmap]::new("$evidence\$name.png")
+            $images.Add($image)
+            if ($image.Width -ne 1280 -or $image.Height -ne 720) { throw "Unexpected screenshot size for $name." }
+        }
+        # The fixed 96 x 96 sample is entirely inside the V2 cube, away from the animated radar.
+        $patternChanges = $tintChanges = 0
+        for ($y = 308; $y -lt 404; $y++) {
+            for ($x = 292; $x -lt 388; $x++) {
+                $stripes = $images[0].GetPixel($x, $y)
+                $grid = $images[1].GetPixel($x, $y)
+                $amber = $images[2].GetPixel($x, $y)
+                if ([Math]::Abs([int]$stripes.B - $grid.B) -gt 32) { $patternChanges++ }
+                if ($grid.B -gt $grid.R -and $amber.R -gt $amber.B) { $tintChanges++ }
+            }
+        }
+        if ($patternChanges -lt 1800 -or $tintChanges -lt 7200) {
+            throw "Stationary preview did not update. Pattern $patternChanges and tint $tintChanges of 9216 pixels."
+        }
+        return [pscustomobject]@{ Pixels = 9216; PatternChanges = $patternChanges; TintChanges = $tintChanges }
+    } finally {
+        foreach ($image in $images) { $image.Dispose() }
+    }
+}
+
 function Get-OrbitRuntime {
     $modules = (Get-Process -Id $process.Id).Modules |
         Where-Object { $_.ModuleName -in 'hostfxr.dll', 'coreclr.dll', 'clrjit.dll' } |
@@ -98,7 +127,13 @@ function Assert-OrbitActor($Row, [int] $Percent, [int] $Count, [int] $Version,
         throw "Step $($Row.Step) replaced actor $($Identities[-1]) with $key during $($Row.Action)."
     }
 
-    $class, $mesh = if ($Row.Step -ge 25) { 'BP_ScanRelay', 'Cube' } else { 'BP_ScanTarget', 'Sphere' }
+    $class = if ($Row.Step -ge 25) { 'BP_ScanRelay' } else { 'BP_ScanTarget' }
+    $mesh, $pattern, $dynamic = if ($Version -eq 2) { 'Cube', 'T_SignalB', '1' } else { 'Sphere', 'T_SignalA', '0' }
+    if ($Row.MeshPath -cne "/Engine/BasicShapes/$mesh.$mesh" -or
+        $Row.BaseMaterial -cne '/Game/Orbit/Signals/M_Signal.M_Signal' -or
+        $Row.Pattern -cne "/Game/Orbit/Signals/$pattern.$pattern" -or $Row.IsDynamic -cne $dynamic) {
+        throw "Step $($Row.Step) unexpected assets on SignalMesh: $($Row.MeshPath), $($Row.BaseMaterial), $($Row.Pattern), dynamic=$($Row.IsDynamic)."
+    }
     if ($Row.Blueprint -cne "/Game/Orbit/Blueprints/$class.${class}_C" -or
         $Row.Component -cne 'SignalMesh' -or $Row.Mesh -cne $mesh -or
         [int]$Row.ComponentId -le 0 -or [int]$Row.ComponentSerial -le 0 -or
@@ -313,6 +348,7 @@ $columns = 'Pid', 'PanelId', 'ScanId', 'ResetId', 'SwapId', 'SignalId', 'Percent
     'Blueprint', 'Component', 'Mesh', 'ComponentId', 'ComponentSerial', 'Visible', 'MeshX', 'MeshY', 'MeshZ',
     'ScaleX', 'ScaleY', 'ScaleZ'
 $columns += $scriptColumns + $runtimeColumns
+$columns += 'MeshPath', 'BaseMaterial', 'Pattern', 'IsDynamic'
 $rejectionAction, $rejectionException, $rejectionLog = if ($TestSchemaMismatch) {
     'SchemaMismatch', 'InvalidDataException', 'schema-mismatch.log'
 } else {
@@ -474,6 +510,11 @@ try {
     $rows | Export-Csv -LiteralPath "$evidence\frames.csv"
 }
 
+$preview = Test-OrbitMaterialPreview
+$assets = @(Get-Content -LiteralPath "$evidence\asset-loads.txt")
+if (($assets -join ',') -cne 'Cube,M_Signal,T_SignalA,T_SignalB,restored,cleared') {
+    throw "Incomplete mesh, material and texture checks: $assets"
+}
 $nativeComponents = @(Get-Content -LiteralPath "$evidence\native-components.txt")
 if (($nativeComponents -join ',') -cne 'UCameraComponent,UBoxComponent,UChildActorComponent,UStaticMeshComponent,USceneComponent') {
     throw "Incomplete target point component lifecycle test: $nativeComponents"
@@ -571,6 +612,8 @@ if ($PublishPatch) {
     ComponentQueries = $queries
     RuntimeComponentIdentities = $runtimeIdentities
     NativeComponents = $nativeComponents
+    AssetLoads = $assets
+    Preview = $preview
     ExternalCleanup = $cleanup
     TypedChecks = $typed
     MaterialSwaps = $materials

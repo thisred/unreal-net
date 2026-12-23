@@ -6,14 +6,25 @@ namespace Orbit.Game;
 public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
 {
     private const uint Amber = 0xFFBD72;
-    private const string MaterialPath = "/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial";
     private ActorClass? _targetClass;
+    private UStaticMesh? _model;
+    private UMaterial? _baseMaterial;
+    private UTexture2D? _pattern;
     public int Version { get; } = ScanRules.Version;
     public ulong BindingSchema { get; } = OrbitPanel.Schema;
 
     public void Open()
     {
-        _targetClass = view.World?.LoadActorClass(ScanRules.TargetClass);
+        if (view.World is { } world)
+        {
+            _targetClass = world.LoadActorClass(ScanRules.TargetClass);
+            _model = world.Load<UStaticMesh>(ScanRules.MeshPath);
+            _baseMaterial = world.Load<UMaterial>("/Game/Orbit/Signals/M_Signal");
+            if (Version == 2)
+            {
+                _pattern = world.Load<UTexture2D>("/Game/Orbit/Signals/T_SignalB");
+            }
+        }
         view.Scan.OnClicked += Scan;
         view.Reset.OnClicked += Reset;
         Refresh();
@@ -95,14 +106,14 @@ public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
         try
         {
             var mesh = FindMesh(next);
-            var material = mesh.GetMaterial(0);
+            ApplyAppearance(mesh);
             if (state.Target is { } previous && previous.IsValid())
             {
                 previous.Destroy();
             }
             state.Target = next;
             state.SignalMesh = mesh;
-            state.OriginalMaterial = material;
+            state.OriginalMaterial = _baseMaterial;
             return next;
         }
         catch
@@ -130,45 +141,49 @@ public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
         if (state.SignalMesh is not { } mesh || !mesh.IsValid())
         {
             mesh = FindMesh(target);
-            state.OriginalMaterial = mesh.GetMaterial(0);
+            state.OriginalMaterial = _baseMaterial;
             state.SignalMesh = mesh;
         }
-        ApplyMaterial(world, mesh);
+        ApplyAppearance(mesh);
         double scale = ScanRules.MeshScale;
         mesh.SetRelativeTransform(new FTransform(new FVector(0, 0, ScanRules.MeshHeight), FQuat.Identity,
             new FVector(scale, scale, scale)));
         mesh.SetVisibility(state.Samples != 0);
     }
 
-    private static UPrimitiveComponent FindMesh(AActor actor)
+    private static UStaticMeshComponent FindMesh(AActor actor)
     {
-        foreach (var mesh in actor.GetComponents<UPrimitiveComponent>())
+        foreach (var mesh in actor.GetComponents<UStaticMeshComponent>())
         {
             if (mesh.GetName() == "SignalMesh")
             {
                 return mesh;
             }
         }
-        throw new InvalidOperationException("The scan Blueprint needs a primitive named SignalMesh.");
+        throw new InvalidOperationException("The scan Blueprint needs a static mesh component named SignalMesh.");
     }
 
-    private void ApplyMaterial(ActorWorld world, UPrimitiveComponent mesh)
+    private void ApplyAppearance(UStaticMeshComponent mesh)
     {
+        if (!ReferenceEquals(mesh.GetStaticMesh(), _model) && !mesh.SetStaticMesh(_model))
+        {
+            throw new InvalidOperationException("Could not replace the scan model.");
+        }
         var current = mesh.GetMaterial(0);
         if (Version == 1)
         {
-            if (!ReferenceEquals(current, state.OriginalMaterial))
+            if (!ReferenceEquals(current, _baseMaterial))
             {
-                mesh.SetMaterial(0, state.OriginalMaterial);
+                mesh.SetMaterial(0, _baseMaterial);
             }
             return;
         }
 
-        var active = current as UMaterialInstanceDynamic;
-        if (active == null || ReferenceEquals(active, state.OriginalMaterial))
+        if (current is not UMaterialInstanceDynamic active)
         {
-            active = mesh.CreateDynamicMaterialInstance(0, world.LoadMaterial(MaterialPath), "")
+            active = mesh.CreateDynamicMaterialInstance(0, _baseMaterial, "")
                 ?? throw new InvalidOperationException("SignalMesh has no material slot 0.");
+            active.SetTextureParameterValue("Pattern", _pattern);
         }
         active.SetVectorParameterValue("Color", new FLinearColor(0.5f, state.Percent / 100f, 1f));
     }

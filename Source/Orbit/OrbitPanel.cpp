@@ -26,6 +26,7 @@ void UOrbitPanel::NativeConstruct()
 
 void UOrbitPanel::NativeDestruct()
 {
+    ReleasePreview();
     FOrbitBridge::Unmount(MountId);
     MountId = 0;
     Super::NativeDestruct();
@@ -44,6 +45,8 @@ void UOrbitPanel::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
             Status->SetText(FText::FromString(Message));
         }
         LastResult = Value;
+        if (!LastResult)
+            RefreshPreview();
     }
     if (!ProbeDir.IsEmpty() && --WaitFrames <= 0)
     {

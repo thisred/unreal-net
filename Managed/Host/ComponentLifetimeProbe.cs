@@ -5,12 +5,13 @@ namespace Orbit.Host;
 
 internal static class ComponentLifetimeProbe
 {
-    internal static void VerifyNativeActor(string evidence, AActor actor, AActor other)
+    internal static void VerifyNativeActor(string evidence, ActorWorld world, AActor actor, AActor other)
     {
         var root = actor.GetRootComponent();
         var original = actor.GetComponents<UActorComponent>();
         var pivot = actor.AddComponent<USceneComponent>();
         var mesh = actor.AddComponent<UStaticMeshComponent>();
+        AssetProbe.VerifyNativeMesh(evidence, world, mesh);
         var child = actor.AddComponent<UChildActorComponent>();
         var box = actor.AddComponent<UBoxComponent>();
         var camera = actor.AddComponent<UCameraComponent>();

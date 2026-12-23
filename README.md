@@ -2,7 +2,7 @@
 
 **Orbit** 是这个仓库里的 UE 5.7 示例工程。[OrbitBridge](Plugins/OrbitBridge) 在 UE 游戏进程内启动 .NET 11 CoreCLR。UE 负责世界、蓝图、UMG 和渲染，C# 通过生成的强类型接口同步调用 UE 原生函数。游戏运行时可以替换整个 `Orbit.Game.dll`，保留场景中的 Actor、组件和显式保存的业务状态。
 
-在 Win64 Shipping 包里，先把扫描进度打到 **24%**，再加载 V2。进度仍是 **24%**，下一次点击从加 12 改为加 25，读数变成 **49%**。同一份补丁还会改变网格的缩放、高度和材质。另一个示例在关闭 UI 后给怪物换伤害算法，血量和对象身份继续保留。
+在 Win64 Shipping 包里，先把扫描进度打到 **24%**，再加载 V2。进度仍是 **24%**，下一次点击从加 12 改为加 25，读数变成 **49%**。雷达中心的青色网格球换成紫色斜纹立方体，同一个 `SignalMesh` 组件继续使用。另一个示例在关闭 UI 后给怪物换伤害算法，血量和对象身份继续保留。
 
 [快速开始](#快速开始) · [制作补丁](#制作补丁) · [热更边界](#热更边界) · [绑定覆盖范围](#查看哪些引擎方法可以直接调用) · [构建和复验](#构建和复验) · [iOS 进度](iOS/README.md)
 
@@ -13,7 +13,7 @@
 | 给现有蓝图挂载 C# 行为 | [ScanTargetScript.cs](Managed/Game/ScanTargetScript.cs) · [编辑器操作](#在蓝图里挂载-c-脚本) |
 | 从 C# 创建、挂接、销毁组件 | [运行时组件](#在运行时创建和销毁组件) · [实际脚本](Managed/Game/ScanTargetScript.cs) |
 | 按类型或标签查找组件 | [泛型查询示例](#按类型或标签查找组件) · [实包检查](Managed/Host/ComponentQueryProbe.cs) |
-| 读取组件数组、改材质颜色 | [动态材质示例](#从-c-读写网格材质) · [实包检查](Managed/Host/TypedBindingProbe.cs) |
+| 加载模型、设置贴图和材质 | [动态材质示例](#从-c-读写网格材质) · [实包检查](Managed/Host/TypedBindingProbe.cs) |
 | 跟踪 DLL 加载、状态恢复和卸载 | [GameModule.cs](Managed/Host/GameModule.cs) · [WorldSession.cs](Managed/Host/WorldSession.cs) |
 
 **平台进度**　Win64 已在 UE 5.7.4 Shipping 包中验证。iOS 模拟器使用 UIKit 验证同一份业务 DLL 的换版。UE iOS 原生部分已做 ARM64 独立编译和部分链接，尚未完成 UE iOS 整包运行或 iPhone 真机验证。
@@ -40,18 +40,18 @@ $ue = 'C:\Program Files\Epic Games\UE_5.7'
 
 | 操作 | 应看到的结果 |
 |---|---|
-| V1 点击两次 **Scan** | 信号 24%，次数 02 |
-| **Load V2 patch** | 标题变为 Pulsar sweep，雷达变紫，信号和次数不变 |
+| V1 点击两次 **Scan** | 信号 24%，次数 02，雷达中心出现青色网格球 |
+| **Load V2 patch** | 标题变为 Pulsar sweep，模型换成紫色斜纹立方体，信号和次数不变 |
 | 再点一次 **Scan** | 信号 49%，次数 03 |
 | **Restore V1** 后再点 **Scan** | 信号 61%，次数 04 |
 | 再次载入 V2，点 **Reset** 再点 **Scan** | 状态栏显示 `BP_ScanRelay`，缩放 1.5 倍，高度 163.75 cm |
-| **Restore V1** | 同一立方体恢复到 1 倍和 123.75 cm，恢复原材质 |
+| **Restore V1** | 同一组件换回网格球，恢复到 1 倍和 123.75 cm，蓝图仍为 `BP_ScanRelay` |
 
 **换版**保留当前实例，**Reset** 才会按当前版本创建新目标。扫描达到 100% 后按钮禁用，重置后恢复。重新启动游戏从 V1 开始。
 
 ### 查看实测记录
 
-完成默认构建后，用下面的命令打开本地报告。扫描报告包含 30 个步骤、6 次换版的材质读数和旧引用失效检查。UMG 覆盖了游戏视口，报告里的材质色块根据 UE 读回的参数绘制。怪物报告可对照面板关闭前后的血量、脚本事件和蓝图调用。
+完成默认构建后，用下面的命令打开本地报告。扫描报告包含 30 个步骤、6 次换版的材质读数和旧引用失效检查。雷达中心是 UE 对实际组件的场景捕获，报告中的材质色块根据 UE 读回的参数绘制。怪物报告可对照面板关闭前后的血量、脚本事件和蓝图调用。
 
 ```powershell
 Invoke-Item (Join-Path (Get-Content ./out/LastRun.path -Raw).Trim() 'report.html')
@@ -59,7 +59,7 @@ Invoke-Item (Join-Path (Get-Content ./out/MonsterRun.path -Raw).Trim() 'report.h
 Invoke-Item ./out/Bindings/index.html
 ```
 
-使用 `-SkipTest` 时只会生成第三份报告。当前绑定生成器从 7 个 UE 类的 413 个候选方法中生成 350 个，报告可以按类、C# 签名和跳过原因检索。这里统计的是生成并完成编译链接的方法数量，实包对其中的代表性方法做了运行验证。
+使用 `-SkipTest` 时只会生成第三份报告。当前绑定生成器从 8 个 UE 类的 425 个候选方法中生成 363 个，报告可以按类、C# 签名和跳过原因检索。这里统计的是生成并完成编译链接的方法数量，实包对其中的代表性方法做了运行验证。
 
 ## 制作补丁
 
@@ -89,10 +89,10 @@ view.Scan.SetIsEnabled(!complete);
 | 要修改的内容 | 如何让它生效 |
 |---|---|
 | 按钮回调、技能数值、伤害逻辑、已有蓝图事件的 C# 实现 | 保持接口兼容，运行 `./Build-Patch.ps1` 并在游戏内加载 V2 |
-| 换用包内已有的蓝图或材质 | 在 C# 中改资产路径并更新业务 DLL。示例中的 `TargetClass` 在下一次 **Reset** 时使用 |
+| 换用包内已有的模型、贴图、材质或蓝图 | 修改 C# 资产路径并更新业务 DLL。`MeshPath` 和材质在换版时生效，`TargetClass` 在下一次 **Reset** 时使用 |
 | 新增反射类型、改导出签名、枚举值、属性布局或 UE 函数表 | 关闭编辑器后重新生成并构建原生包，可直接运行 `./Build.ps1` |
 | 更改常驻宿主、共享契约或原生 UMG 布局 | 重新构建相应模块并重启游戏 |
-| 新蓝图、网格或材质资源 | 将资产纳入烘焙并重新分发。示例尚未实现运行时挂载资源包 |
+| 新蓝图、网格、贴图或材质资源 | 将资产纳入烘焙并重新分发。示例尚未实现运行时挂载资源包 |
 
 [GameModule](Managed/Host/GameModule.cs) 从 DLL 字节流加载程序集，为每个版本创建可回收的 `AssemblyLoadContext`，并校验程序集名、版本和绑定指纹。两个版本共享 [Bindings](Managed/Bindings) 和 [Contracts](Managed/Contracts)。[WorldSession](Managed/Host/WorldSession.cs) 复制扫描状态、恢复活动脚本并重新绑定面板，成功后才释放旧回调并请求卸载旧版本。面板关闭时仍可在游戏线程用 `FOrbitBridge::ReloadWorld` 换版。
 
@@ -246,7 +246,7 @@ Invoke-Item "$evidence/report.html"
 
 ## 从 C# 创建 Actor 蓝图并访问场景组件
 
-在 [ScanScreen](Managed/Game/ScanScreen.cs) 中，C# 用 `view.World` 创建真实的蓝图实例。切换 DLL 时复用当前 Actor 和组件，重新应用位置偏移、缩放和可见性。重置时用当前版本指定的类创建新对象，确认存在 `SignalMesh` 后再销毁旧对象。V1 指定球体 `BP_ScanTarget`，V2 指定立方体 `BP_ScanRelay`。
+在 [ScanScreen](Managed/Game/ScanScreen.cs) 中，C# 用 `view.World` 创建真实的蓝图实例。切换 DLL 时复用当前 Actor 和组件，重新应用位置偏移、缩放和可见性。重置时用当前版本指定的类创建新对象，确认存在 `SignalMesh` 后再销毁旧对象。V1 指定 `BP_ScanTarget`，V2 指定 `BP_ScanRelay`。显示的形状由业务 DLL 选择，与蓝图默认值分开。
 
 ```csharp
 if (view.World is { } world)
@@ -341,7 +341,7 @@ finally
 
 在 UE 编辑器中把 Actor 蓝图放入 [Content/Orbit/Blueprints](Content/Orbit/Blueprints)，或将其目录加入 [DirectoriesToAlwaysCook](Config/DefaultGame.ini)。扫描界面使用两个示例蓝图。需要重建时，先编译 `OrbitEditor Win64 Development`，再运行 [New-ScanBlueprints.ps1](Tools/Assets/New-ScanBlueprints.ps1)。已有文件需要显式指定 `-Replace`。脚本把已编译的 OrbitBridge 编辑器模块复制到临时项目，重载资产并验证组件。运行游戏不需要 Python。
 
-如要沿用扫描示例，请使用可移动根组件和名为 `SignalMesh` 的可移动 `UPrimitiveComponent` 子组件，例如带有材质槽 0 的静态网格。V2 在槽 0 创建动态材质，依赖已烘焙的 `/Engine/BasicShapes/BasicShapeMaterial`。这些要求来自 [ScanScreen](Managed/Game/ScanScreen.cs)，通用 `SpawnActor` 可以创建其他布局的蓝图。
+如要沿用扫描示例，请使用可移动根组件和名为 `SignalMesh` 的可移动 `UStaticMeshComponent` 子组件，保留材质槽 0。示例模型来自 `/Engine/BasicShapes`，材质和纹理来自 `/Game/Orbit/Signals`。这些要求来自 [ScanScreen](Managed/Game/ScanScreen.cs)，通用 `SpawnActor` 可以创建其他布局的蓝图。
 
 更改 [V2.cs](Managed/Versions/V2.cs) 中的 `TargetClass`，运行 `./Build-Patch.ps1`，切到 V2 后重置。前提是目标资产已随包烘焙。当前尚未支持任意蓝图变量或自定义蓝图函数调用。
 
@@ -411,7 +411,7 @@ public sealed class CounterScript : ActorScript<int>
 
 ### 查看哪些引擎方法可以直接调用
 
-运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 25 个入口用于对象登记、创建、脚本交互等固定操作。
+运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 26 个入口用于对象登记、创建、脚本交互等固定操作。
 
 | UE 5.7.4 声明类 | 扫描 | 必选 | 自动 | 跳过 |
 |---|---:|---:|---:|---:|
@@ -419,17 +419,18 @@ public sealed class CounterScript : ActorScript<int>
 | `UActorComponent` | 23 | 0 | 21 | 2 |
 | `USceneComponent` | 55 | 13 | 39 | 3 |
 | `UPrimitiveComponent` | 157 | 0 | 144 | 13 |
-| `UMaterialInstanceDynamic` | 26 | 0 | 8 | 18 |
+| `UStaticMeshComponent` | 12 | 0 | 11 | 1 |
+| `UMaterialInstanceDynamic` | 26 | 0 | 10 | 16 |
 | `UBoxComponent` | 3 | 0 | 3 | 0 |
 | `UCameraComponent` | 25 | 0 | 21 | 4 |
-| 合计 | 413 | 42 | 308 | 63 |
+| 合计 | 425 | 42 | 321 | 62 |
 
-统计只覆盖上述七类被 UHT 导出的候选方法。跳过的 63 项中，37 项缺少类型转换，18 项未向蓝图公开调用，5 项已弃用，另有 3 项由注册表或手写代理处理。例如 `GetComponentsByInterface` 需要 `TSubclassOf<UInterface>`，`GetTextureParameterValue` 需要纹理对象代理。UMG 的 13 个控件、13 个方法和 5 种事件单独计数。
+统计只覆盖上述八类被 UHT 导出的候选方法。跳过的 62 项中，35 项缺少类型转换，19 项未向蓝图公开调用，5 项已弃用，另有 3 项由注册表或手写代理处理。例如 `GetComponentsByInterface` 需要 `TSubclassOf<UInterface>`，`GetCameraView` 需要 `FMinimalViewInfo` 转换。UMG 的 13 个控件、13 个方法和 5 种事件单独计数。
 
 `UActorComponent` 的 21 个生成方法由场景组件和非场景组件共享。查询到网格时可以直接用 C# 类型匹配，从父节点或按名字查到的同一组件会复用仍存活的代理。
 
 ```csharp
-if (target.FindSceneComponent("SignalMesh") is UPrimitiveComponent mesh)
+if (target.FindSceneComponent("SignalMesh") is UStaticMeshComponent mesh)
 {
     var pose = mesh.GetRelativeTransform();
     mesh.SetRelativeTransform(pose with { Scale3D = new FVector(1.5, 1.5, 1.5) });
@@ -440,33 +441,43 @@ if (target.FindSceneComponent("SignalMesh") is UPrimitiveComponent mesh)
 
 [FTransform](Managed/Bindings/FTransform.cs) 按位置、XYZW 四元数、缩放传递 10 个 double。无旋转用 `FQuat.Identity`，默认的全零四元数会被拒绝。带命中参数的移动方法固定关闭 Sweep，省略 `FHitResult`。调用 `GetActorBounds` 等方法时可直接使用 `out`。
 
-[扫描业务](Managed/Game/ScanScreen.cs) 在两个版本中都调用自动生成的 `SetRelativeTransform`。[实包检查](Managed/Host/AutomaticBindingProbe.cs) 抽测 22 个自动方法，覆盖大坐标、视点、包围盒、网格层级、材质数量和碰撞配置。完整的 350 个方法通过编译、链接和双端槽位检查。生成器重排 UHT 输入后，双端代码、UIKit 表和报告须保持逐字节一致。
+[扫描业务](Managed/Game/ScanScreen.cs) 在两个版本中都调用自动生成的 `SetRelativeTransform`。[实包检查](Managed/Host/AutomaticBindingProbe.cs) 抽测 22 个自动方法，覆盖大坐标、视点、包围盒、网格层级、材质数量和碰撞配置。完整的 363 个方法通过编译、链接和双端槽位检查。生成器重排 UHT 输入后，双端代码、UIKit 表和报告须保持逐字节一致。
 
 ### 从 C# 读写网格材质
 
-[ScanScreen.ApplyMaterial](Managed/Game/ScanScreen.cs) 在 V2 上第一次刷新时为网格创建动态材质。后续扫描会修改同一实例的 `Color` 参数，绿色通道随进度变化。切回 V1 后，网格恢复在 [ScanState](Managed/Contracts/IScanScreen.cs) 中记录的原材质。以下片段可在已加载的示例场景中运行。
+[ScanScreen.ApplyAppearance](Managed/Game/ScanScreen.cs) 在 V2 首次刷新时把模型改为立方体、创建动态材质并将 `Pattern` 换成 `T_SignalB`。后续扫描会修改同一实例的 `Color` 参数，绿色通道随进度变化。切回 V1 后，网格恢复在 [ScanState](Managed/Contracts/IScanScreen.cs) 中记录的基准材质 `M_Signal`，使用其默认纹理 `T_SignalA`。以下片段可在已加载的示例场景中运行。
 
 ```csharp
-if (target.FindSceneComponent("SignalMesh") is UPrimitiveComponent mesh)
+if (target.FindSceneComponent("SignalMesh") is UStaticMeshComponent mesh)
 {
     string[] slots = mesh.GetMaterialSlotNames();
     ECollisionEnabled collision = mesh.GetCollisionEnabled();
-    var parent = world.LoadMaterial("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial");
+    var model = world.Load<UStaticMesh>("/Engine/BasicShapes/Cube");
+    var parent = world.Load<UMaterial>("/Game/Orbit/Signals/M_Signal");
+    var texture = world.Load<UTexture2D>("/Game/Orbit/Signals/T_SignalB");
+    mesh.SetStaticMesh(model);
     var active = mesh.CreateDynamicMaterialInstance(0, parent, "");
     if (active != null)
     {
         active.SetVectorParameterValue("Color", new FLinearColor(0.5f, 0.24f, 1f));
+        active.SetTextureParameterValue("Pattern", texture);
         FLinearColor value = active.GetVectorParameterValue("Color");
+        UTexture? pattern = active.GetTextureParameterValue("Pattern");
+        UStaticMesh? current = mesh.GetStaticMesh();
     }
 }
 ```
 
-- [UObject 代理](Managed/Bindings/UObject.cs) 覆盖关卡、材质接口、动态材质和物理材质。`GetMaterial` 可以返回 `UMaterialInstanceDynamic`，空对象读为 `null`。同一世界中同一原生对象复用仍存活的代理。托管引用不会阻止 UE 回收对象，跨世界或失效句柄不能继续传给 UE。
-- `LoadMaterial` 在游戏线程同步加载已烘焙的 `/Game/` 或 `/Engine/` 资产。示例打包时额外烘焙 `/Engine/BasicShapes`。业务调用需确保资源已随包发布，并由 UE 保留需要长期存活的对象。
+- [UObject 代理](Managed/Bindings/UObject.cs) 覆盖关卡、静态网格、纹理、材质、动态材质和物理材质。`GetMaterial` 可以返回 `UMaterialInstanceDynamic`，空对象读为 `null`。同一世界中同一原生对象复用仍存活的代理。托管引用不会阻止 UE 回收对象，跨世界或失效句柄不能继续传给 UE。
+- [ActorWorld.Load<T>](Managed/Bindings/ActorWorld.cs) 在游戏线程同步加载已烘焙的 `UStaticMesh`、`UMaterial`、`UMaterialInterface`、`UTexture` 和 `UTexture2D`。可用包名或同名完整路径，例如 `/Game/Orbit/Signals/T_SignalB` 和 `/Game/Orbit/Signals/T_SignalB.T_SignalB`。`LoadMaterial` 仍可使用。错误路径格式抛出 `ArgumentException`，缺失或类型不匹配抛出 `TypeLoadException`，不支持的代理类型抛出 `NotSupportedException`。
+- [资源探针](Managed/Host/AssetProbe.cs) 在原生目标点上添加网格组件，设置模型、材质和两张纹理，读回后清空模型。结果在 `asset-loads.txt`。`GetStaticMesh()` 通过 UE 属性的 C++ getter 适配，计入固定入口。
+- [示例资产](Content/Orbit/Signals) 已随仓库提供。[打包设置](Config/DefaultGame.ini) 包含静态网格和演示材质目录。需要重建时在 Windows 运行 `./Tools/Assets/New-SignalAssets.ps1 -Replace`，再重新烘焙。切换 DLL 只能选用客户端已有的资产。
 - [数组](Managed/Bindings/WorldArrays.cs) 支持 Actor、场景组件、图元组件的对象数组和名称数组返回。独立的 `out` 数组直接映射为返回值。每次返回快照，栈缓冲不足时至多重取一次，最多 65,536 个句柄或含长度前缀的 UTF-16 单元。自定义图元数据支持有限的 `float[]`，超出 UE 容量时整次拒绝。
-- [枚举表](Tools/Generator/EnumCatalog.cs) 由 UHT 读取，当前为实际绑定方法生成 15 个枚举。公开成员的名称和值参与接口指纹。C# 和 C++ 按允许的实际数值校验输入，包括非连续值。隐藏值只保留返回的原数值。位标志和 UHT 无法确定数值的枚举暂不导出。
+- [枚举表](Tools/Generator/EnumCatalog.cs) 由 UHT 读取，当前为实际绑定方法生成 17 个枚举。公开成员的名称和值参与接口指纹。C# 和 C++ 按允许的实际数值校验输入，包括非连续值。隐藏值只保留返回的原数值。位标志和 UHT 无法确定数值的枚举暂不导出。
 
-[实包探针](Managed/Host/TypedBindingProbe.cs) 用 65 个 Actor 验证数组扩容和引用顺序，用碰撞通道及 Tick 组验证枚举。执行 `./Verify.ps1` 后打开本轮的 `report.html`，可以点击 6 次换版的材质读数回看对应截图。窗口中的 UMG 覆盖场景，色块来自材质参数读回，未包含光照和后处理。
+[实包探针](Managed/Host/TypedBindingProbe.cs) 用 65 个 Actor 验证数组扩容和引用顺序，用碰撞通道及 Tick 组验证枚举。执行 `./Verify.ps1` 后打开本轮的 `report.html`，可以点击 6 次换版的材质读数回看对应截图。[雷达预览](Source/Orbit/OrbitPreview.cpp) 用场景捕获显示网格本身。目标首次可见、模型或材质实例更换、变换改变、动态材质的 `Pattern` 或 `Color` 更新都会触发重绘。`frames.csv` 的 `MeshPath`、`BaseMaterial`、`Pattern` 和 `IsDynamic` 来自 C++ 独立读取。
+
+在第 14 步和第 15 步之间，实包探针固定相机、模型及材质实例，单独替换 `Pattern`，再单独改变 `Color`，截图后恢复参数。验证脚本对比雷达中心 96 × 96 像素。`pattern-only.png`、`tint-only.png` 是额外的静止画面检查，不计入 30 步操作。
 
 ## 构建和复验
 

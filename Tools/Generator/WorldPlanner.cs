@@ -10,7 +10,7 @@ internal static class WorldPlanner
     private static readonly HashSet<string> Proxies = new(StringComparer.Ordinal)
     {
         "AActor", "UActorComponent", "USceneComponent", "UPrimitiveComponent", "UBoxComponent", "UCameraComponent",
-        "UMaterialInstanceDynamic"
+        "UStaticMeshComponent", "UMaterialInstanceDynamic"
     };
 
     internal static bool IsWorld(Method method)
@@ -59,7 +59,7 @@ internal static class WorldPlanner
             "AActor.GetRootComponent", "AActor.IsValid", "AActor.Destroy", "AActor.GetClassPath",
             "AActor.FindSceneComponent", "AActor.TakeDamage", "AActor.Id", "AActor.AddComponent", "AActor.FindComponent",
             "UActorComponent.IsValid", "UActorComponent.NativeKey", "UActorComponent.GetName", "UActorComponent.Id",
-            "UActorComponent.DestroyComponent", "USceneComponent.AttachTo"
+            "UActorComponent.DestroyComponent", "USceneComponent.AttachTo", "UStaticMeshComponent.GetStaticMesh"
         };
         // A pinned derived method can precede its base. Siblings may still declare the same name.
         var related = Proxies.ToDictionary(proxy => proxy, proxy => Proxies.Where(other =>
