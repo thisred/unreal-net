@@ -5,14 +5,17 @@
 class AActor;
 class USceneComponent;
 class UWorld;
+struct FOrbitCallFrame;
 
 namespace OrbitNative
 {
 using FOrbitScriptSink = int32(CDECL*)(uint32 Mount, uint64 ActorKey, uint32 ScriptId, int32 Operation,
-                                       const TCHAR* Text, int32 Length, float Delta, int32 Value);
+                                       const TCHAR* Text, int32 Length, float Delta, int32 Value,
+                                       FOrbitCallFrame* Frame);
 
 enum class EScriptOperation : int32
 {
+    CallFrame = -2,
     TakeDamage = -1,
     Begin = 0,
     Tick = 1,
@@ -28,8 +31,13 @@ int32 CDECL TransferScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, in
                                 uint8 Write);
 int32 CDECL InvokeScriptEvent(uint64 ActorKey, uint32 ScriptId, int32 Slot, int32 Argument, int32* Out);
 int32 CDECL CallParentDamage(uint64 ActorKey, uint32 ScriptId, float Amount, float* Out);
+FOrbitCallFrame* CDECL NewScriptFrame();
+void CDECL DeleteScriptFrame(FOrbitCallFrame* Frame);
+int32 CDECL TransferScriptArgument(FOrbitCallFrame* Frame, int32 Index, int32 Kind, void* Data, int32 Count,
+                                   uint8 Write);
+int32 CDECL InvokeScriptFrame(uint64 ActorKey, uint32 ScriptId, int32 Slot, FOrbitCallFrame* Frame);
 int32 DispatchScript(uint64 ActorKey, uint32 ScriptId, EScriptOperation Operation, const FString* Text, float Delta,
-                     int32 Value);
+                     int32 Value, FOrbitCallFrame* Frame = nullptr);
 
 struct FOrbitVector
 {

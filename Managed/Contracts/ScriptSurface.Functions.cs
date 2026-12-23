@@ -1,0 +1,114 @@
+using System.Globalization;
+using System.Reflection;
+using System.Text;
+using Orbit.Bindings;
+
+namespace Orbit.Contracts;
+
+internal sealed partial class ScriptSurface
+{
+    internal static bool UsesFrame(MethodInfo method)
+    {
+        var parameters = method.GetParameters();
+        return method.ReturnType != typeof(int) && method.ReturnType != typeof(void) ||
+            parameters.Length > 1 || parameters.Length == 1 && parameters[0].ParameterType != typeof(int);
+    }
+
+    internal static string NativeType(Type type)
+    {
+        if (type.IsByRef)
+        {
+            type = type.GetElementType()!;
+        }
+        if (type.IsEnum)
+        {
+            return type.Name;
+        }
+        if (type == typeof(void)) return "void";
+        if (type == typeof(int)) return "int32";
+        if (type == typeof(float)) return "float";
+        if (type == typeof(bool)) return "bool";
+        if (type == typeof(string)) return "FString";
+        if (type == typeof(int[])) return "TArray<int32>";
+        if (type == typeof(FVector)) return "FVector";
+        if (type == typeof(AActor)) return "AActor*";
+        throw new InvalidDataException($"Unsupported Blueprint argument or return type {type}.");
+    }
+
+    private void AppendFunction(StringBuilder shape, MethodInfo method, NullabilityInfoContext nullability)
+    {
+        var parameters = method.GetParameters();
+        var kind = KindOf(method);
+        bool multicast = kind == FunctionKind.Delegate;
+        if (!method.IsPublic || method.IsStatic || method.IsGenericMethod || method.IsSpecialName ||
+            method.ReturnType.IsByRef || parameters.Length > (multicast ? 8 : 16))
+        {
+            throw new InvalidDataException($"Invalid Blueprint signature on {method.DeclaringType!.Name}.{method.Name}.");
+        }
+
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ReturnValue" };
+        foreach (var p in parameters)
+        {
+            string name = ParameterName(p);
+            if (!IsEnumIdentifier(name) || !names.Add(name) || !multicast &&
+                Properties.Any(field => field.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidDataException($"Invalid Blueprint parameter name '{name}' on {method.Name}.");
+            }
+            if (p.IsIn || p.IsOut && !p.ParameterType.IsByRef || multicast && p.ParameterType.IsByRef)
+            {
+                throw new InvalidDataException($"Invalid Blueprint parameter direction on {method.Name}.{name}.");
+            }
+        }
+        shape.Append('|').Append(kind).Append(':');
+        if (!UsesFrame(method))
+        {
+            // Keep the ABI of existing int-only scripts and Blueprint assets.
+            shape.Append(method.ReturnType.Name).Append(':').Append(method.Name).Append('(')
+                .Append(parameters.Length == 0 ? "" : ParameterName(parameters[0])).Append(')');
+            return;
+        }
+
+        shape.Append("frame:");
+        AppendType(shape, method.ReturnParameter, nullability);
+        shape.Append(':').Append(method.Name).Append('(');
+        foreach (var p in parameters)
+        {
+            shape.Append(p.IsOut ? "out:" : p.ParameterType.IsByRef ? "ref:" : "value:");
+            AppendType(shape, p, nullability);
+            shape.Append(':').Append(ParameterName(p)).Append(';');
+        }
+        shape.Append(')');
+    }
+
+    private void AppendType(StringBuilder shape, ParameterInfo p, NullabilityInfoContext nullability)
+    {
+        Type type = p.ParameterType.IsByRef ? p.ParameterType.GetElementType()! : p.ParameterType;
+        shape.Append(NativeType(type));
+        if (type.IsEnum)
+        {
+            if (!Enumerations.TryGetValue(type, out var enumeration))
+            {
+                enumeration = DescribeEnum(type);
+                Enumerations.Add(type, enumeration);
+            }
+            AppendEnum(shape, enumeration);
+        }
+        else if (type.IsClass)
+        {
+            bool nullable = nullability.Create(p).ReadState == NullabilityState.Nullable;
+            if (nullable != (type == typeof(AActor)))
+            {
+                throw new InvalidDataException($"Expected string, int[] or AActor? on {p.Member.Name}.");
+            }
+        }
+    }
+
+    private static void AppendEnum(StringBuilder shape, ScriptEnum enumeration)
+    {
+        foreach (var entry in enumeration.Entries)
+        {
+            shape.Append(':').Append(entry.Name).Append('=').Append(entry.Value.ToString(CultureInfo.InvariantCulture));
+        }
+    }
+}

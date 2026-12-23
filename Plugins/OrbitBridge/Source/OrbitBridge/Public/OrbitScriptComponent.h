@@ -6,6 +6,7 @@
 #include "OrbitScriptComponent.generated.h"
 
 class AOrbitManagedActor;
+struct FOrbitCallFrame;
 
 UCLASS(BlueprintType, ClassGroup = (Orbit), meta = (BlueprintSpawnableComponent))
 class ORBITBRIDGE_API UOrbitScriptComponent : public UActorComponent
@@ -32,10 +33,13 @@ class ORBITBRIDGE_API UOrbitScriptComponent : public UActorComponent
     virtual int32 WriteScriptValue(int32 Slot, uint32 Bits);
     virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite);
     int32 DispatchBlueprint(int32 Slot, int32 Argument, int32& Out);
+    int32 DispatchBlueprint(int32 Slot, FOrbitCallFrame& Frame);
 
   protected:
     virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out);
+    virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame);
     int32 CallScriptFunction(int32 Index, int32 Value);
+    int32 CallScriptFrame(int32 Index, FOrbitCallFrame& Frame);
     int32 ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const;
     virtual void BeginPlay() override;
     virtual void TickComponent(float DeltaTime, ELevelTick TickType,
@@ -51,5 +55,6 @@ class ORBITBRIDGE_API UOrbitScriptComponent : public UActorComponent
     uint32 AttemptedMount = 0;
     bool bDispatching = false;
     int32 BlueprintDepth = 0;
+    FOrbitCallFrame* ActiveFrame = nullptr;
     bool bTickFailed = false;
 };

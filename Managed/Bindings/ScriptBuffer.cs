@@ -7,56 +7,23 @@ internal enum ScriptValueKind
     Vector = 2,
     IntArray = 3,
     Actor = 4,
-    Enum = 5
+    Enum = 5,
+    Int32 = 6,
+    Single = 7,
+    Boolean = 8
 }
 
 internal sealed unsafe partial class ScriptAccess
 {
-    internal int ReadBuffer(string name, ScriptValueKind kind, void* data, int capacity)
+    internal int Transfer(string name, ScriptValueKind kind, void* data, int count, bool write)
     {
-        int count = Transfer(name, kind, data, capacity, false);
-        if (count > ActorBehavior.MaxPropertyElements)
+        if (write)
         {
-            throw new InvalidOperationException($"UE value {name} exceeds the transfer limit.");
+            CheckEnabled();
         }
-        return count;
-    }
-
-    internal void ReadExact(string name, ScriptValueKind kind, void* data, int count)
-    {
-        if (ReadBuffer(name, kind, data, count) != count)
-        {
-            throw new InvalidOperationException($"Unexpected UE value length for {name}.");
-        }
-    }
-
-    internal void WriteBuffer(string name, ScriptValueKind kind, void* data, int count)
-    {
-        CheckEnabled();
-        if ((uint)count > ActorBehavior.MaxPropertyElements)
-        {
-            throw new ArgumentOutOfRangeException(name, $"Cannot transfer more than {ActorBehavior.MaxPropertyElements} elements.");
-        }
-        if (Transfer(name, kind, data, count, true) != 0)
-        {
-            throw new InvalidOperationException($"Unexpected UE write result for {name}.");
-        }
-    }
-
-    private int Transfer(string name, ScriptValueKind kind, void* data, int count, bool write)
-    {
         var transfer = (delegate* unmanaged[Cdecl]<ulong, uint, int, int, void*, int, byte, int>)
             world.Function(ActorWorld.TransferScriptValueSlot);
-        int result = transfer(owner, id, properties[name], (int)kind, data, count, write ? (byte)1 : (byte)0);
-        if (result == -4)
-        {
-            throw new ArgumentException($"Invalid {kind} value for {name}.", name);
-        }
-        if (result < 0)
-        {
-            AActor.Check(result);
-        }
-        return result;
+        return transfer(owner, id, properties[name], (int)kind, data, count, write ? (byte)1 : (byte)0);
     }
 
     internal AActor? ResolveActor(ulong key)
@@ -65,101 +32,58 @@ internal sealed unsafe partial class ScriptAccess
     }
 }
 
-public abstract unsafe partial class ActorBehavior
+public abstract partial class ActorBehavior
 {
     /// <summary>Maximum UTF-16 code units or array elements per live property.</summary>
     public const int MaxPropertyElements = 65536;
 
     protected string ReadString(string name)
     {
-        const int capacity = 128;
-        char* local = stackalloc char[capacity];
-        int length = Native.ReadBuffer(name, ScriptValueKind.String, local, capacity);
-        if (length <= capacity)
-        {
-            return new string(local, 0, length);
-        }
-        return string.Create(length, (Native, name), static (chars, state) =>
-        {
-            fixed (char* text = chars)
-            {
-                state.Native.ReadExact(state.name, ScriptValueKind.String, text, chars.Length);
-            }
-        });
+        return new ScriptValue(Native, name).ReadString();
     }
 
     protected void WriteString(string name, string value)
     {
-        ArgumentNullException.ThrowIfNull(value);
-        fixed (char* text = value)
-        {
-            Native.WriteBuffer(name, ScriptValueKind.String, text, value.Length);
-        }
+        new ScriptValue(Native, name).WriteString(value);
     }
 
     protected int[] ReadIntArray(string name)
     {
-        int length = Native.ReadBuffer(name, ScriptValueKind.IntArray, null, 0);
-        if (length == 0)
-        {
-            return [];
-        }
-        var values = new int[length];
-        fixed (int* data = values)
-        {
-            Native.ReadExact(name, ScriptValueKind.IntArray, data, length);
-        }
-        return values;
+        return new ScriptValue(Native, name).ReadIntArray();
     }
 
     protected void WriteIntArray(string name, int[] value)
     {
-        ArgumentNullException.ThrowIfNull(value);
-        fixed (int* data = value)
-        {
-            Native.WriteBuffer(name, ScriptValueKind.IntArray, data, value.Length);
-        }
+        new ScriptValue(Native, name).WriteIntArray(value);
     }
 
     protected FVector ReadLiveVector(string name)
     {
-        FVector value;
-        Native.ReadExact(name, ScriptValueKind.Vector, &value, 3);
-        return value;
+        return new ScriptValue(Native, name).ReadLiveVector();
     }
 
     protected void WriteLiveVector(string name, FVector value)
     {
-        value.Validate();
-        Native.WriteBuffer(name, ScriptValueKind.Vector, &value, 3);
+        new ScriptValue(Native, name).WriteLiveVector(value);
     }
 
     protected AActor? ReadActorReference(string name)
     {
-        ulong key;
-        Native.ReadExact(name, ScriptValueKind.Actor, &key, 1);
-        return Native.ResolveActor(key);
+        return new ScriptValue(Native, name).ReadActorReference();
     }
 
     protected void WriteActorReference(string name, AActor? value)
     {
-        ulong key = value?.Id.Key ?? 0;
-        if (value != null && key == 0)
-        {
-            throw new ArgumentException("The actor has no UE identity.", name);
-        }
-        Native.WriteBuffer(name, ScriptValueKind.Actor, &key, 1);
+        new ScriptValue(Native, name).WriteActorReference(value);
     }
 
     protected byte ReadEnumByte(string name)
     {
-        byte value;
-        Native.ReadExact(name, ScriptValueKind.Enum, &value, 1);
-        return value;
+        return new ScriptValue(Native, name).ReadEnumByte();
     }
 
     protected void WriteEnumByte(string name, byte value)
     {
-        Native.WriteBuffer(name, ScriptValueKind.Enum, &value, 1);
+        new ScriptValue(Native, name).WriteEnumByte(value);
     }
 }

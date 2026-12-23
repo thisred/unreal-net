@@ -26,7 +26,7 @@ public static class Entry
                     _session = new WorldSession(probe, probe ?? Environment.GetEnvironmentVariable("ORBIT_MONSTER_PROBE"));
                     if (WidgetHandle.World is { } world)
                     {
-                        delegate* unmanaged[Cdecl]<uint, ulong, uint, int, char*, int, float, int, int> callback = &DispatchScript;
+                        delegate* unmanaged[Cdecl]<uint, ulong, uint, int, char*, int, float, int, nint, int> callback = &DispatchScript;
                         var install = (delegate* unmanaged[Cdecl]<uint, nint, int>)world.Function(ActorWorld.SetScriptSinkSlot);
                         if (install(mount, (nint)callback) != 0)
                         {
@@ -105,7 +105,7 @@ public static class Entry
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe int DispatchScript(uint mount, ulong owner, uint id, int operation, char* text,
-        int length, float deltaSeconds, int value)
+        int length, float deltaSeconds, int value, nint frame)
     {
         try
         {
@@ -114,7 +114,7 @@ public static class Entry
             {
                 return -1;
             }
-            return scripts.Dispatch(owner, id, operation, new ReadOnlySpan<char>(text, length), deltaSeconds, value);
+            return scripts.Dispatch(owner, id, operation, new ReadOnlySpan<char>(text, length), deltaSeconds, value, frame);
         }
         catch (Exception ex)
         {

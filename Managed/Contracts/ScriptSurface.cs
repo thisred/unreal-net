@@ -24,7 +24,7 @@ internal enum FunctionKind
     Delegate
 }
 
-internal sealed class ScriptSurface
+internal sealed partial class ScriptSurface
 {
     private static readonly HashSet<string> ReservedEnumNames = new(StringComparer.Ordinal)
     {
@@ -47,6 +47,7 @@ internal sealed class ScriptSurface
     internal Dictionary<string, int> EventSlots { get; } = new(StringComparer.Ordinal);
     internal List<ScriptProperty> Properties { get; } = [];
     internal List<MethodInfo> Functions { get; } = [];
+    internal Dictionary<Type, ScriptEnum> Enumerations { get; } = [];
 
     internal ScriptSurface(Type type)
     {
@@ -55,7 +56,8 @@ internal sealed class ScriptSurface
         {
             "ScriptType", "SendScriptEvent", "ReadScriptValue", "CallScriptFunction", "BeginPlay", "EndPlay",
             "TickComponent", "BindRegisteredActor", "DetachActor", "ReadReference", "SetScriptType", "ScriptBridge",
-            "WriteScriptValue", "TransferScriptValue", "InvokeScriptEvent", "DispatchManagedDamage", "CallParentDamage"
+            "WriteScriptValue", "TransferScriptValue", "InvokeScriptEvent", "DispatchManagedDamage", "CallParentDamage",
+            "CallScriptFrame", "InvokeScriptFrame", "DispatchBlueprintFrame"
         };
         IsActor = type.IsDefined(typeof(UClassAttribute), false);
         bool component = type.IsDefined(typeof(OrbitScriptAttribute), false);
@@ -110,13 +112,6 @@ internal sealed class ScriptSurface
             }
             if (member is MethodInfo method && method.IsDefined(typeof(UFunctionAttribute)))
             {
-                var parameters = method.GetParameters();
-                if (!method.IsPublic || method.IsStatic || method.IsGenericMethod ||
-                    (method.ReturnType != typeof(int) && method.ReturnType != typeof(void)) ||
-                    parameters.Length > 1 || parameters.Any(p => p.ParameterType != typeof(int)))
-                {
-                    throw new InvalidDataException($"Expected int or void {type.Name}.{method.Name}() with zero or one int argument.");
-                }
                 CheckName(names, method.Name);
                 var kind = KindOf(method);
                 if (kind != FunctionKind.Callable)
@@ -131,11 +126,6 @@ internal sealed class ScriptSurface
                         CheckName(names, method.Name + "_Implementation");
                         _ = NativeImplementation(method);
                     }
-                }
-                if (parameters.Length == 1 && (!IsIdentifier(parameters[0].Name ?? "") ||
-                    string.Equals(parameters[0].Name, "ReturnValue", StringComparison.OrdinalIgnoreCase)))
-                {
-                    throw new InvalidDataException($"Invalid Blueprint parameter name on {type.Name}.{method.Name}.");
                 }
                 Functions.Add(method);
             }
@@ -162,16 +152,14 @@ internal sealed class ScriptSurface
             shape.Append(field.Live ? "|live:" : "|read:").Append(field.NativeType).Append(':').Append(field.Name).Append('=').Append(field.Default);
             if (field.Enumeration is { } enumeration)
             {
-                foreach (var entry in enumeration.Entries)
-                {
-                    shape.Append(':').Append(entry.Name).Append('=').Append(entry.Value.ToString(CultureInfo.InvariantCulture));
-                }
+                Enumerations.TryAdd(enumeration.Type, enumeration);
+                AppendEnum(shape, enumeration);
             }
         }
+        var nullability = new NullabilityInfoContext();
         foreach (var function in Functions)
         {
-            shape.Append('|').Append(KindOf(function)).Append(':').Append(function.ReturnType.Name).Append(':')
-                .Append(function.Name).Append('(').Append(ParameterName(function)).Append(')');
+            AppendFunction(shape, function, nullability);
         }
         Schema = BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape.ToString())));
     }
@@ -206,25 +194,27 @@ internal sealed class ScriptSurface
     internal static MethodInfo NativeImplementation(MethodInfo method)
     {
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.ExactBinding;
-        var implementation = method.DeclaringType!.GetMethod(method.Name + "_Implementation", flags,
-            method.GetParameters().Select(p => p.ParameterType).ToArray());
+        var parameters = method.GetParameters();
+        var implementation = method.DeclaringType!.GetMethod(method.Name + "_Implementation", 0, flags, null,
+            parameters.Select(p => p.ParameterType).ToArray(), null);
         if (implementation == null || implementation.ReturnType != method.ReturnType ||
-            implementation.IsGenericMethod || implementation.IsDefined(typeof(UFunctionAttribute)))
+            implementation.IsDefined(typeof(UFunctionAttribute)) ||
+            !parameters.Select(p => (p.IsIn, p.IsOut)).SequenceEqual(implementation.GetParameters().Select(p => (p.IsIn, p.IsOut))))
         {
             throw new InvalidDataException($"Missing or invalid {method.DeclaringType.Name}.{method.Name}_Implementation.");
         }
         return implementation;
     }
 
-    internal static string ParameterName(MethodInfo method)
+    internal static string ParameterName(ParameterInfo parameter)
     {
-        var name = method.GetParameters().SingleOrDefault()?.Name;
-        return name == null ? "" : char.ToUpperInvariant(name[0]) + name[1..];
+        string? name = parameter.Name;
+        return string.IsNullOrEmpty(name) ? "" : char.ToUpperInvariant(name[0]) + name[1..];
     }
 
     private static void CheckName(HashSet<string> names, string name)
     {
-        if (!IsIdentifier(name) || !names.Add(name))
+        if (!IsEnumIdentifier(name) || !names.Add(name))
         {
             throw new InvalidDataException($"Invalid or duplicate UE member name '{name}'.");
         }

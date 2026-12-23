@@ -78,14 +78,14 @@ int32 CDECL SetScriptSink(uint32 Mount, FOrbitScriptSink Sink)
 }
 
 int32 DispatchScript(uint64 ActorKey, uint32 ScriptId, EScriptOperation Operation, const FString* Text, float Delta,
-                     int32 Value)
+                     int32 Value, FOrbitCallFrame* Frame)
 {
     // EndPlay still belongs to the retiring mount after its world handles have been invalidated.
     if (!IsInGameThread() || !ScriptSink || (ActorKey >> 32) != ScriptMount ||
         (Operation != EScriptOperation::End && !ResolveActor(ActorKey)))
         return -1;
     return ScriptSink(ScriptMount, ActorKey, ScriptId, static_cast<int32>(Operation), Text ? **Text : nullptr,
-                      Text ? Text->Len() : 0, Delta, Value);
+                      Text ? Text->Len() : 0, Delta, Value, Frame);
 }
 
 bool MountActors(UWorld* World, uint32 Mount)

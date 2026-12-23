@@ -1,0 +1,92 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Misc/TVariant.h"
+#include "UObject/ReflectedTypeAccessors.h"
+#include <type_traits>
+
+class AActor;
+
+/** One synchronous call. Slots 0..15 are arguments and slot 16 is the return value. */
+struct ORBITBRIDGE_API FOrbitCallFrame
+{
+    bool Put(int32 Index, const FString& Value);
+    bool Put(int32 Index, const FVector& Value);
+    bool Put(int32 Index, const TArray<int32>& Value);
+    bool Put(int32 Index, AActor* Value);
+    bool Put(int32 Index, int32 Value);
+    bool Put(int32 Index, float Value);
+    bool Put(int32 Index, bool Value);
+
+    template <typename T>
+        requires std::is_enum_v<T>
+    bool Put(int32 Index, T Value)
+    {
+        static_assert(std::is_same_v<std::underlying_type_t<T>, uint8>);
+        return PutEnum(Index, StaticEnum<T>(), static_cast<uint8>(Value));
+    }
+
+    bool Get(int32 Index, AActor*& Out) const;
+
+    template <typename T> bool Get(int32 Index, T& Out) const
+    {
+        if constexpr (std::is_enum_v<T>)
+        {
+            static_assert(std::is_same_v<std::underlying_type_t<T>, uint8>);
+            uint8 Byte;
+            if (!GetEnum(Index, StaticEnum<T>(), Byte))
+                return false;
+            Out = static_cast<T>(Byte);
+        }
+        else
+        {
+            const T* Value = Find<T>(Index);
+            if (!Value)
+                return false;
+            Out = *Value;
+        }
+        return true;
+    }
+
+    int32 Transfer(int32 Index, int32 Kind, void* Data, int32 Count, bool bWrite);
+
+    /** A Blueprint thunk can report a default return even though its managed parent failed. */
+    int32 PreserveFailure(int32 Result)
+    {
+        if (!Error)
+            Error = Result;
+        return Error;
+    }
+
+  private:
+    struct FEnumValue
+    {
+        const UEnum* Type;
+        uint8 Byte;
+    };
+
+    // Variant indices are the managed argument kinds. Actor slots hold only the current world's opaque key.
+    using FValue =
+        TVariant<FEmptyVariantState, FString, FVector, TArray<int32>, uint64, FEnumValue, int32, float, bool>;
+    FValue Slots[17];
+    int32 Error = 0;
+
+    template <typename T> const T* Find(int32 Index) const
+    {
+        return !Error && static_cast<uint32>(Index) < UE_ARRAY_COUNT(Slots) ? Slots[Index].TryGet<T>() : nullptr;
+    }
+
+    template <typename T> bool Store(int32 Index, const T& Value)
+    {
+        if (Error || static_cast<uint32>(Index) >= UE_ARRAY_COUNT(Slots))
+            return false;
+        FValue& Slot = Slots[Index];
+        if (!Slot.IsType<FEmptyVariantState>() && !Slot.IsType<T>())
+            return false;
+        Slot.Set<T>(Value);
+        return true;
+    }
+
+    bool PutEnum(int32 Index, const UEnum* Type, uint8 Byte);
+    bool GetEnum(int32 Index, const UEnum* Type, uint8& Out) const;
+};

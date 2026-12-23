@@ -1,0 +1,158 @@
+using System.Text;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+
+namespace Orbit.BehaviorGenerator;
+
+public sealed partial class BehaviorGenerator
+{
+    private static string TypeName(ITypeSymbol type)
+    {
+        return type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat
+            .WithMiscellaneousOptions(SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier |
+                SymbolDisplayMiscellaneousOptions.EscapeKeywordIdentifiers | SymbolDisplayMiscellaneousOptions.UseSpecialTypes));
+    }
+
+    private static bool UsesFrame(IMethodSymbol method)
+    {
+        return method.ReturnType.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Void) ||
+            method.Parameters.Length > 1 ||
+            method.Parameters.Any(p => p.RefKind != RefKind.None || p.Type.SpecialType != SpecialType.System_Int32);
+    }
+
+    private static bool TryEmitFunction(IMethodSymbol method, AttributeData attribute, SourceProductionContext context, out string source)
+    {
+        source = "";
+        bool multicast = attribute.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UDelegateAttribute";
+        bool native = Flag(attribute, "BlueprintNativeEvent");
+        bool blueprint = Flag(attribute, "BlueprintImplementableEvent");
+        bool entry = native || blueprint || multicast;
+        if (native && blueprint || multicast && (native || blueprint || !method.ReturnsVoid) ||
+            entry != method.IsPartialDefinition || method.RefKind != RefKind.None || method.IsGenericMethod ||
+            !method.ContainingType.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is ClassDeclarationSyntax c && c.Modifiers.Any(SyntaxKind.PartialKeyword)))
+        {
+            Error(context, method, "Use a partial class, a concrete [UFunction] method or a single partial Blueprint event or void delegate.");
+            return false;
+        }
+        if ((!method.ReturnsVoid && Accessor(method.ReturnType) == null) ||
+            method.Parameters.Length > (multicast ? 8 : 16) ||
+            method.Parameters.Any(p => p.RefKind is not (RefKind.None or RefKind.Ref or RefKind.Out) ||
+                multicast && p.RefKind != RefKind.None || p.IsParams || p.HasExplicitDefaultValue ||
+                Accessor(p.Type) == null || p.Name.StartsWith("__orbit", StringComparison.Ordinal)))
+        {
+            Error(context, method, "Unsupported UE signature. Use up to 16 value/ref/out parameters, or up to eight value parameters for a delegate.");
+            return false;
+        }
+
+        string name = Escape(method.Name);
+        if (!UsesFrame(method))
+        {
+            string argument = method.Parameters.Length == 0 ? "0" : Escape(method.Parameters[0].Name);
+            string parameter = method.Parameters.Length == 0 ? "" : "int " + argument;
+            string result = method.ReturnsVoid ? "" : "return ";
+            source = $$"""
+                public partial {{TypeName(method.ReturnType)}} {{name}}({{parameter}})
+                    {
+                        {{result}}this.InvokeBlueprint(nameof({{name}}), {{argument}});
+                    }
+                """;
+            return true;
+        }
+
+        var code = new StringBuilder();
+        if (entry)
+        {
+            EmitEvent(code, method, name);
+        }
+        if (!entry || native)
+        {
+            if (entry)
+            {
+                code.AppendLine("    [global::Orbit.Contracts.GeneratedBinding]");
+            }
+            EmitCallback(code, method, native);
+        }
+        source = code.ToString();
+        return true;
+    }
+
+    private static string Modifier(IParameterSymbol parameter)
+    {
+        return parameter.RefKind switch
+        {
+            RefKind.Ref => "ref ",
+            RefKind.Out => "out ",
+            _ => ""
+        };
+    }
+
+    private static string Read(ITypeSymbol type, int slot)
+    {
+        string accessor = Accessor(type)!;
+        string cast = accessor == "EnumByte" ? $"({TypeName(type)})" : "";
+        return $"{cast}__orbitFrame[{slot}].Read{accessor}()";
+    }
+
+    private static void Write(StringBuilder code, ITypeSymbol type, int slot, string expression)
+    {
+        string accessor = Accessor(type)!;
+        string cast = accessor == "EnumByte" ? "(byte)" : "";
+        code.AppendLine($"        __orbitFrame[{slot}].Write{accessor}({cast}{expression});");
+    }
+
+    private static void EmitEvent(StringBuilder code, IMethodSymbol method, string name)
+    {
+        string parameters = string.Join(", ", method.Parameters.Select(p => Modifier(p) + TypeName(p.Type) + " " + Escape(p.Name)));
+        code.AppendLine($"public partial {TypeName(method.ReturnType)} {name}({parameters})");
+        code.AppendLine("    {");
+        code.AppendLine($"        using var __orbitFrame = this.BeginBlueprintCall(nameof(this.{name}));");
+        foreach (var p in method.Parameters.Where(p => p.RefKind != RefKind.Out))
+        {
+            Write(code, p.Type, p.Ordinal, Escape(p.Name));
+        }
+        code.AppendLine("        __orbitFrame.Invoke();");
+        if (!method.ReturnsVoid)
+        {
+            code.AppendLine($"        var __orbitResult = {Read(method.ReturnType, 16)};");
+        }
+        // Complete all conversions before writing any caller-owned ref or out parameter.
+        foreach (var p in method.Parameters.Where(p => p.RefKind != RefKind.None))
+        {
+            code.AppendLine($"        var __orbitOut{p.Ordinal} = {Read(p.Type, p.Ordinal)};");
+        }
+        foreach (var p in method.Parameters.Where(p => p.RefKind != RefKind.None))
+        {
+            code.AppendLine($"        {Escape(p.Name)} = __orbitOut{p.Ordinal};");
+        }
+        if (!method.ReturnsVoid)
+        {
+            code.AppendLine("        return __orbitResult;");
+        }
+        code.AppendLine("    }");
+    }
+
+    private static void EmitCallback(StringBuilder code, IMethodSymbol method, bool native)
+    {
+        code.AppendLine($"    private void __OrbitCall_{method.Name}(global::Orbit.Bindings.ScriptFrame __orbitFrame)");
+        code.AppendLine("    {");
+        foreach (var p in method.Parameters)
+        {
+            string init = p.RefKind == RefKind.Out ? "" : " = " + Read(p.Type, p.Ordinal);
+            code.AppendLine($"        {TypeName(p.Type)} arg{p.Ordinal}{init};");
+        }
+        string target = native ? method.Name + "_Implementation" : Escape(method.Name);
+        string args = string.Join(", ", method.Parameters.Select(p => Modifier(p) + "arg" + p.Ordinal));
+        string result = method.ReturnsVoid ? "" : "var __orbitResult = ";
+        code.AppendLine($"        {result}this.{target}({args});");
+        foreach (var p in method.Parameters.Where(p => p.RefKind != RefKind.None))
+        {
+            Write(code, p.Type, p.Ordinal, "arg" + p.Ordinal);
+        }
+        if (!method.ReturnsVoid)
+        {
+            Write(code, method.ReturnType, 16, "__orbitResult");
+        }
+        code.AppendLine("    }");
+    }
+}

@@ -45,10 +45,27 @@ internal sealed class ScriptBinder(ActorWorld world)
         }
 
         var calls = new Func<int, int>[surface.Functions.Count];
+        var frameCalls = new Action<ScriptFrame>?[surface.Functions.Count];
         for (int i = 0; i < calls.Length; i++)
         {
             var method = surface.Functions[i];
-            calls[i] = ScriptSurface.KindOf(method) switch
+            var kind = ScriptSurface.KindOf(method);
+            if (ScriptSurface.UsesFrame(method))
+            {
+                calls[i] = static _ => -1;
+                if (kind is FunctionKind.Callable or FunctionKind.BlueprintNativeEvent)
+                {
+                    var thunk = type.GetMethod("__OrbitCall_" + method.Name, BindingFlags.NonPublic | BindingFlags.Instance |
+                        BindingFlags.ExactBinding, [typeof(ScriptFrame)]);
+                    if (thunk == null || !thunk.IsDefined(typeof(GeneratedBindingAttribute)))
+                    {
+                        throw new InvalidDataException($"Missing generated binding for {type.Name}.{method.Name}.");
+                    }
+                    frameCalls[i] = thunk.CreateDelegate<Action<ScriptFrame>>(script);
+                }
+                continue;
+            }
+            calls[i] = kind switch
             {
                 FunctionKind.BlueprintNativeEvent => BindMethod(script, ScriptSurface.NativeImplementation(method)),
                 FunctionKind.BlueprintImplementableEvent or FunctionKind.Delegate => static _ => -1,
@@ -56,6 +73,7 @@ internal sealed class ScriptBinder(ActorWorld world)
             };
         }
         script.Calls = calls;
+        script.FrameCalls = frameCalls;
     }
 
     private static Func<int, int> BindMethod(ActorBehavior script, MethodInfo method)

@@ -3,6 +3,7 @@
 #include "Containers/StringConv.h"
 #include "GameFramework/Actor.h"
 #include "OrbitActors.h"
+#include "OrbitCallFrame.h"
 #include "OrbitManagedActor.h"
 #include "OrbitScriptBuffer.h"
 #include "Templates/AlignmentTemplates.h"
@@ -111,6 +112,22 @@ int32 UOrbitScriptComponent::CallScriptFunction(int32 Index, int32 Value)
                                        static_cast<OrbitNative::EScriptOperation>(First + Index), nullptr, 0.f, Value);
 }
 
+int32 UOrbitScriptComponent::CallScriptFrame(int32 Index, FOrbitCallFrame& Frame)
+{
+    if (!IsInGameThread())
+        return -1;
+    int32 Result = -1;
+    if (ActorKey && !bDispatching && !IsBeingDestroyed() && Index >= 0)
+    {
+        TGuardValue<bool> Guard(bDispatching, true);
+        Result = OrbitNative::DispatchScript(ActorKey, GetUniqueID(), OrbitNative::EScriptOperation::CallFrame, nullptr,
+                                             0.f, Index, &Frame);
+    }
+    if (ActiveFrame)
+        ActiveFrame->PreserveFailure(Result);
+    return Result;
+}
+
 int32 UOrbitScriptComponent::ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const
 {
     if (Reference.ComponentName.IsNone())
@@ -145,6 +162,12 @@ int32 UOrbitScriptComponent::InvokeScriptEvent(int32 Slot, int32 Argument, int32
     return Actor ? Actor->InvokeScriptEvent(Slot, Argument, Out) : -2;
 }
 
+int32 UOrbitScriptComponent::InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame)
+{
+    AOrbitManagedActor* Actor = GetManagedOwner();
+    return Actor ? Actor->InvokeScriptFrame(Slot, Frame) : -2;
+}
+
 int32 UOrbitScriptComponent::DispatchBlueprint(int32 Slot, int32 Argument, int32& Out)
 {
     if (!ActorKey || BlueprintDepth >= 16)
@@ -153,6 +176,16 @@ int32 UOrbitScriptComponent::DispatchBlueprint(int32 Slot, int32 Argument, int32
     TGuardValue<int32> Depth(BlueprintDepth, BlueprintDepth + 1);
     TGuardValue<bool> AllowParent(bDispatching, false);
     return InvokeScriptEvent(Slot, Argument, Out);
+}
+
+int32 UOrbitScriptComponent::DispatchBlueprint(int32 Slot, FOrbitCallFrame& Frame)
+{
+    if (!ActorKey || BlueprintDepth >= 16)
+        return -1;
+    TGuardValue<int32> Depth(BlueprintDepth, BlueprintDepth + 1);
+    TGuardValue<bool> AllowParent(bDispatching, false);
+    TGuardValue<FOrbitCallFrame*> Scope(ActiveFrame, &Frame);
+    return Frame.PreserveFailure(InvokeScriptFrame(Slot, Frame));
 }
 
 static UOrbitScriptComponent* ResolveScript(uint64 ActorKey, uint32 ScriptId)
@@ -193,6 +226,30 @@ int32 CDECL OrbitNative::InvokeScriptEvent(uint64 ActorKey, uint32 ScriptId, int
 {
     auto* Script = ResolveScript(ActorKey, ScriptId);
     return Script && Out ? Script->DispatchBlueprint(Slot, Argument, *Out) : -1;
+}
+
+FOrbitCallFrame* CDECL OrbitNative::NewScriptFrame()
+{
+    return IsInGameThread() ? new FOrbitCallFrame : nullptr;
+}
+
+void CDECL OrbitNative::DeleteScriptFrame(FOrbitCallFrame* Frame)
+{
+    delete Frame;
+}
+
+int32 CDECL OrbitNative::TransferScriptArgument(FOrbitCallFrame* Frame, int32 Index, int32 Kind, void* Data,
+                                                int32 Count, uint8 Write)
+{
+    if (!IsInGameThread() || !Frame || Write > 1)
+        return -2;
+    return Frame->Transfer(Index, Kind, Data, Count, Write != 0);
+}
+
+int32 CDECL OrbitNative::InvokeScriptFrame(uint64 ActorKey, uint32 ScriptId, int32 Slot, FOrbitCallFrame* Frame)
+{
+    auto* Script = ResolveScript(ActorKey, ScriptId);
+    return Script && Frame ? Script->DispatchBlueprint(Slot, *Frame) : -1;
 }
 
 void UOrbitScriptComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -240,6 +297,13 @@ bool ValidScriptString(const TCHAR* Text, int32 Length)
             return false;
     }
     return true;
+}
+
+bool ValidScriptEnum(const UEnum* Type, uint8 Byte)
+{
+    // UHT appends a MAX sentinel that has no corresponding C# enum member.
+    const int32 Index = Type ? Type->GetIndexByValue(Byte) : INDEX_NONE;
+    return Index != INDEX_NONE && Index < Type->NumEnums() - 1;
 }
 } // namespace
 
@@ -319,12 +383,158 @@ int32 FOrbitScriptBuffer::TransferEnum(const UEnum* Type, uint8& Byte, int32 Kin
     if (Kind != 5 || !Type || !ValidBuffer(Data, Count) || (bWrite && Count != 1))
         return -2;
     const uint8 Raw = bWrite ? *static_cast<uint8*>(Data) : Byte;
-    // UHT appends a MAX sentinel that has no corresponding C# enum member.
-    const int32 Index = Type->GetIndexByValue(Raw);
-    if (Index == INDEX_NONE || Index >= Type->NumEnums() - 1)
+    if (!ValidScriptEnum(Type, Raw))
         return -4;
     if (!bWrite)
         return CopyElements(&Raw, 1, Data, Count);
     Byte = Raw;
     return 0;
+}
+
+bool FOrbitCallFrame::Put(int32 Index, const FString& Value)
+{
+    return Value.Len() <= MaxScriptElements && ValidScriptString(*Value, Value.Len()) && Store(Index, Value);
+}
+
+bool FOrbitCallFrame::Put(int32 Index, const FVector& Value)
+{
+    return !Value.ContainsNaN() && Store(Index, Value);
+}
+
+bool FOrbitCallFrame::Put(int32 Index, const TArray<int32>& Value)
+{
+    return Value.Num() <= MaxScriptElements && Store(Index, Value);
+}
+
+bool FOrbitCallFrame::Put(int32 Index, AActor* Value)
+{
+    const uint64 Key = Value ? OrbitNative::FindActorKey(Value) : 0;
+    return (!Value || Key) && Store(Index, Key);
+}
+
+bool FOrbitCallFrame::Get(int32 Index, AActor*& Out) const
+{
+    const auto* Key = Find<uint64>(Index);
+    if (!Key)
+        return false;
+    AActor* Actor = *Key ? OrbitNative::ResolveActor(*Key) : nullptr;
+    if (*Key && !Actor)
+        return false;
+    Out = Actor;
+    return true;
+}
+
+bool FOrbitCallFrame::Put(int32 Index, int32 Value)
+{
+    return Store(Index, Value);
+}
+
+bool FOrbitCallFrame::Put(int32 Index, float Value)
+{
+    return FMath::IsFinite(Value) && Store(Index, Value);
+}
+
+bool FOrbitCallFrame::Put(int32 Index, bool Value)
+{
+    return Store(Index, Value);
+}
+
+bool FOrbitCallFrame::PutEnum(int32 Index, const UEnum* Type, uint8 Byte)
+{
+    const auto* Previous = Find<FEnumValue>(Index);
+    if ((Previous && Previous->Type && Type != Previous->Type) || !ValidScriptEnum(Type, Byte))
+        return false;
+    return Store(Index, FEnumValue{Type, Byte});
+}
+
+bool FOrbitCallFrame::GetEnum(int32 Index, const UEnum* Type, uint8& Out) const
+{
+    const auto* Value = Find<FEnumValue>(Index);
+    if (!Value || (Value->Type && Value->Type != Type) || !ValidScriptEnum(Type, Value->Byte))
+        return false;
+    Out = Value->Byte;
+    return true;
+}
+
+int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    if (Error)
+        return Error;
+    if (static_cast<uint32>(Index) >= UE_ARRAY_COUNT(Slots) || !ValidBuffer(Data, Count) || Kind < 1 || Kind > 8)
+        return -2;
+    FValue& Slot = Slots[Index];
+    const bool bEmpty = Slot.IsType<FEmptyVariantState>();
+    if (bEmpty ? !bWrite : Slot.GetIndex() != static_cast<SIZE_T>(Kind))
+        return -2;
+
+    auto Buffer = [&]<typename T>() {
+        if (bEmpty)
+            Slot.Emplace<T>();
+        const int32 Result = FOrbitScriptBuffer::Transfer(Slot.Get<T>(), Kind, Data, Count, bWrite);
+        if (bEmpty && Result < 0)
+            Slot.Emplace<FEmptyVariantState>();
+        return Result;
+    };
+    if (Kind == 1)
+        return Buffer.operator()<FString>();
+    if (Kind == 2)
+        return Buffer.operator()<FVector>();
+    if (Kind == 3)
+        return Buffer.operator()<TArray<int32>>();
+
+    if (bWrite && Count != 1)
+        return -2;
+    if (Kind == 4)
+    {
+        uint64 Key;
+        if (bWrite)
+            FMemory::Memcpy(&Key, Data, sizeof(Key));
+        else
+            Key = Slot.Get<uint64>();
+        if (Key && !OrbitNative::ResolveActor(Key))
+            return -1;
+        if (!bWrite)
+            return CopyElements(&Key, 1, Data, Count);
+        Slot.Set<uint64>(Key);
+        return 0;
+    }
+    if (Kind == 5)
+    {
+        if (!bWrite)
+            return CopyElements(&Slot.Get<FEnumValue>().Byte, 1, Data, Count);
+        const uint8 Byte = *static_cast<uint8*>(Data);
+        // A managed input first acquires its specific enum type at the generated native Get<T> site.
+        const UEnum* Type = bEmpty ? nullptr : Slot.Get<FEnumValue>().Type;
+        if (Byte == MAX_uint8 || (Type && !ValidScriptEnum(Type, Byte)))
+            return -4;
+        Slot.Set<FEnumValue>(FEnumValue{Type, Byte});
+        return 0;
+    }
+    if (Kind == 8)
+    {
+        if (!bWrite)
+        {
+            const uint8 Byte = Slot.Get<bool>() ? 1 : 0;
+            return CopyElements(&Byte, 1, Data, Count);
+        }
+        const uint8 Byte = *static_cast<uint8*>(Data);
+        if (Byte > 1)
+            return -4;
+        Slot.Set<bool>(Byte != 0);
+        return 0;
+    }
+    if (Kind == 6)
+    {
+        if (!bWrite)
+            return CopyElements(&Slot.Get<int32>(), 1, Data, Count);
+        int32 Value;
+        FMemory::Memcpy(&Value, Data, sizeof(Value));
+        Slot.Set<int32>(Value);
+        return 0;
+    }
+    if (!bWrite)
+        return CopyElements(&Slot.Get<float>(), 1, Data, Count);
+    float Value;
+    FMemory::Memcpy(&Value, Data, sizeof(Value));
+    return Put(Index, Value) ? 0 : -4;
 }

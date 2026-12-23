@@ -21,9 +21,13 @@ class AOrbitMode final : public AGameModeBase
     void RunMonsterProbe();
     bool SampleMonsterEvents();
     bool SampleLoot(AMonster& Monster, AActor& Source, bool bArmored, FString& Rows);
+    bool SampleRewardCall(AMonster& Monster, AActor& Source, bool bArmored, FString& Rows);
 
     UFUNCTION()
     void RecordLoot(int32 Total);
+
+    UFUNCTION()
+    void RecordReward(const FString& Display, int32 Total, const TArray<int32>& Rewards);
 
     UFUNCTION()
     void RecordParentDamage(AActor* DamagedActor, float Damage, const UDamageType* DamageType,
@@ -39,6 +43,10 @@ class AOrbitMode final : public AGameModeBase
     int32 ParentCalls = 0;
     int32 LootCalls = 0;
     int32 LootTotal = 0;
+    int32 RewardCalls = 0;
+    int32 RewardTotal = 0;
+    FString RewardLabel;
+    TArray<int32> RewardCounts;
     TWeakObjectPtr<UOrbitPanel> ProbePanel;
     int32 MonsterStep = -1;
 };

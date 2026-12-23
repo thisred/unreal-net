@@ -3,7 +3,7 @@ using Orbit.Contracts;
 
 namespace Orbit.ScriptExport;
 
-internal static class SurfaceTests
+internal static partial class SurfaceTests
 {
     internal static void Run()
     {
@@ -31,7 +31,7 @@ internal static class SurfaceTests
 
         Reject("mismatched default", typeof(WrongDefaultScript));
         Reject("readable and writable", typeof(ReadOnlyScript));
-        Reject("Expected int", typeof(WrongSignatureScript));
+        Reject("Unsupported Blueprint argument", typeof(WrongSignatureScript));
         Reject("Invalid Blueprint parameter", typeof(ReservedParameterScript));
         Reject("duplicate UE member", typeof(DuplicateMemberScript));
         Reject("Duplicate generated UE class", typeof(ProbeScript), typeof(ProbeScript));
@@ -43,6 +43,7 @@ internal static class SurfaceTests
         Reject("duplicate UE member", typeof(AReservedMember));
         VerifyEvents();
         VerifyBufferAndDelegateExports();
+        VerifyFunctionFrames();
         Console.WriteLine("PASS  deterministic Actor and component export, invalid properties, signatures, duplicates and missing markers.");
     }
 
@@ -361,7 +362,7 @@ public sealed class ReadOnlyScript : ActorScript<int>
 public sealed class WrongSignatureScript : ActorScript<int>
 {
     [OrbitFunction]
-    public int Add(float points)
+    public int Add(double points)
     {
         return (int)points;
     }

@@ -22,6 +22,11 @@ int32 AOrbitManagedActor::CallScriptFunction(int32 Index, int32 Value)
     return IsValid(ScriptBridge) ? ScriptBridge->CallScriptFunction(Index, Value) : -1;
 }
 
+int32 AOrbitManagedActor::CallScriptFrame(int32 Index, FOrbitCallFrame& Frame)
+{
+    return IsValid(ScriptBridge) ? ScriptBridge->CallScriptFrame(Index, Frame) : -1;
+}
+
 int32 AOrbitManagedActor::ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const
 {
     return IsValid(ScriptBridge) ? ScriptBridge->ReadReference(Reference, Out) : -1;
@@ -44,6 +49,11 @@ int32 AOrbitManagedActor::TransferScriptValue(int32 Slot, int32 Kind, void* Data
 }
 
 int32 AOrbitManagedActor::InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out)
+{
+    return -2;
+}
+
+int32 AOrbitManagedActor::InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame)
 {
     return -2;
 }

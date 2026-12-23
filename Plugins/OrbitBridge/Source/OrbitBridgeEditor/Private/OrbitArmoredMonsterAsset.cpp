@@ -14,6 +14,7 @@
 #include "K2Node_FunctionResult.h"
 #include "K2Node_VariableSet.h"
 #include "Kismet/KismetMathLibrary.h"
+#include "Kismet/KismetStringLibrary.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/AutomationTest.h"
@@ -30,6 +31,7 @@ constexpr TCHAR PackagePath[] = TEXT("/Game/Orbit/Blueprints/BP_ArmoredMonster")
 const FName DamageName(TEXT("ComputeDamage"));
 const FName NotifyName(TEXT("OnHealthChanged"));
 const FName WriteName(TEXT("SetAndReadHealth"));
+const FName DecorateName(TEXT("DecorateLoot"));
 
 template <typename T> T* SingleNode(UEdGraph* Graph)
 {
@@ -127,6 +129,52 @@ bool AddHealthFunction(UBlueprint* Blueprint)
            Link(Query, K2::PN_ReturnValue, Result, K2::PN_ReturnValue);
 }
 
+bool ImplementLootLabel(UBlueprint* Blueprint)
+{
+    UFunction* Build = UKismetStringLibrary::StaticClass()->FindFunctionByName(TEXT("BuildString_Int"));
+    if (!Build || !AMonster::StaticClass()->FindFunctionByName(DecorateName))
+        return false;
+    UEdGraph* Graph =
+        FBlueprintEditorUtils::CreateNewGraph(Blueprint, DecorateName, UEdGraph::StaticClass(), K2::StaticClass());
+    FBlueprintEditorUtils::AddFunctionGraph(Blueprint, Graph, false, AMonster::StaticClass());
+    auto* Entry = SingleNode<UK2Node_FunctionEntry>(Graph);
+    auto* Result = SingleNode<UK2Node_FunctionResult>(Graph);
+    if (!Entry || !Result)
+        return false;
+    // K2 seeds a parent call for BlueprintCallable overrides, even when the event has no parent implementation.
+    if (auto* Parent = SingleNode<UK2Node_CallParentFunction>(Graph))
+    {
+        Parent->DestroyNode();
+        if (!Link(Entry, K2::PN_Then, Result, K2::PN_Execute))
+            return false;
+    }
+    Result->NodePosX = 832;
+    UK2Node_CallFunction* Format = Call(*Graph, Build, 352, 128);
+    UEdGraphPin* Prefix = Format->FindPin(TEXT("Prefix"), EGPD_Input);
+    if (!Prefix)
+        return false;
+    Graph->GetSchema()->TrySetDefaultValue(*Prefix, TEXT("#"));
+    return Link(Entry, TEXT("Label"), Format, TEXT("AppendTo")) && Link(Entry, TEXT("Total"), Format, TEXT("InInt")) &&
+           Link(Format, K2::PN_ReturnValue, Result, K2::PN_ReturnValue);
+}
+
+bool VerifyLootLabel(AMonster* Instance)
+{
+    UFunction* Function = Instance->GetClass()->FindFunctionByName(DecorateName, EIncludeSuperFlag::ExcludeSuper);
+    if (!Function || Function->Script.IsEmpty())
+        return false;
+    auto* Label = FindFProperty<FStrProperty>(Function, TEXT("Label"));
+    auto* Total = FindFProperty<FIntProperty>(Function, TEXT("Total"));
+    auto* Result = CastField<FStrProperty>(Function->GetReturnProperty());
+    if (!Label || !Total || !Result)
+        return false;
+    FStructOnScope Data(Function);
+    Label->SetPropertyValue_InContainer(Data.GetStructMemory(), TEXT("\u5B9D\u7BB1\U0001F4E6/V2"));
+    Total->SetPropertyValue_InContainer(Data.GetStructMemory(), 20);
+    Instance->ProcessEvent(Function, Data.GetStructMemory());
+    return Result->GetPropertyValue_InContainer(Data.GetStructMemory()) == TEXT("\u5B9D\u7BB1\U0001F4E6/V2#20");
+}
+
 bool VerifyGraphs(UBlueprint* Blueprint, UClass* Parent)
 {
     UClass* Class = Blueprint ? Blueprint->GeneratedClass.Get() : nullptr;
@@ -158,7 +206,7 @@ bool VerifyGraphs(UBlueprint* Blueprint, UClass* Parent)
     const bool Passed =
         Health && Last && Invoke(DamageName, TEXT("Damage"), 7, 4) && Invoke(NotifyName, TEXT("Remaining"), 117, 0) &&
         Last->GetPropertyValue_InContainer(Instance) == 117 && Invoke(WriteName, TEXT("Value"), 145, -1) &&
-        Health->GetPropertyValue_InContainer(Instance) == 145;
+        Health->GetPropertyValue_InContainer(Instance) == 145 && VerifyLootLabel(Instance);
     Instance->Destroy();
     return Passed;
 }
@@ -191,7 +239,8 @@ bool FOrbitArmoredAsset::RunTest(const FString&)
         if (!TestNotNull(TEXT("Created child Blueprint"), Blueprint) ||
             !TestTrue(TEXT("Override ComputeDamage"), OverrideDamage(Blueprint)) ||
             !TestTrue(TEXT("Implement OnHealthChanged"), ImplementNotification(Blueprint)) ||
-            !TestTrue(TEXT("Add SetAndReadHealth"), AddHealthFunction(Blueprint)))
+            !TestTrue(TEXT("Add SetAndReadHealth"), AddHealthFunction(Blueprint)) ||
+            !TestTrue(TEXT("Implement DecorateLoot"), ImplementLootLabel(Blueprint)))
             return false;
         FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
         FKismetEditorUtilities::CompileBlueprint(Blueprint);
@@ -210,7 +259,7 @@ bool FOrbitArmoredAsset::RunTest(const FString&)
         AddError(TEXT("Use OrbitArmored=Reload or OrbitArmored=Create with an empty destination."));
         return false;
     }
-    UE_LOG(LogTemp, Display, TEXT("Verified BP_ArmoredMonster %s graphs"), *Step);
+    UE_LOG(LogTemp, Display, TEXT("Verified BP_ArmoredMonster %s graphs including DecorateLoot"), *Step);
     return true;
 }
 

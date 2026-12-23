@@ -8,7 +8,19 @@ public abstract partial class ActorBehavior
         NativeActor = actor;
     }
     internal Func<int, int>[] Calls { get; set; } = [];
-    internal ScriptAccess? Access { get; set; }
+    internal Action<ScriptFrame>?[] FrameCalls { get; set; } = [];
+    internal ScriptAccess? Access
+    {
+        get;
+        set
+        {
+            if (field != null && field != value)
+            {
+                field.Enabled = false;
+            }
+            field = value;
+        }
+    }
 
     private protected ScriptAccess Native
     {
@@ -48,6 +60,11 @@ public abstract partial class ActorBehavior
     protected int InvokeBlueprint(string name, int argument)
     {
         return Native.Invoke(name, argument);
+    }
+
+    protected ScriptFrame BeginBlueprintCall(string name)
+    {
+        return Native.CreateFrame(name);
     }
 
     public virtual void BeginPlay()

@@ -1,6 +1,9 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([string] $Package = "$PSScriptRoot\out\Package\Windows")
+param(
+    [string] $Package = "$PSScriptRoot\out\Package\Windows",
+    [switch] $TestCallFailure
+)
 
 $ErrorActionPreference = 'Stop'
 $Package = [IO.Path]::GetFullPath($Package)
@@ -179,6 +182,52 @@ function Assert-MonsterLoot($Samples, $Callbacks, $PlacedId) {
     }
 }
 
+function Assert-RewardCalls($Calls, $Loot) {
+    if ($Calls.Count -ne 6) { throw 'Expected six reflected reward calls.' }
+    foreach ($index in 0..5) {
+        $row = $Calls[$index]
+        $reference = $Loot[$index]
+        foreach ($key in 'Step', 'Pid', 'Frame', 'Source', 'ActorId', 'Serial') {
+            if ($row.$key -cne $reference.$key) { throw "Call $index mismatched $key." }
+        }
+        $blueprint = [int]($row.Source -ceq 'Armored')
+        $expectedLabel = $reference.Label
+        if ($blueprint) { $expectedLabel += "#$($reference.Total)" }
+        if ($row.Initial -cne "$([int]$reference.Bonus * 2)" -or $row.Quantity -cne $reference.Total -or
+            $row.Rewards -cne $reference.Counts -or $row.Blueprint -cne "$blueprint" -or
+            ![string]::Equals($row.Returned, $expectedLabel, [StringComparison]::Ordinal) -or
+            ![string]::Equals($row.Display, $expectedLabel, [StringComparison]::Ordinal) -or
+            $row.Total -cne $reference.Total -or $row.ArrayMatches -cne '1' -or $row.Calls -cne '1') {
+            throw "Reward call $index lost a return value, ref/out argument or delegate payload. $row"
+        }
+    }
+}
+
+function Install-FailingRewardPatch {
+    # Inject after the method computes ref/out, before its return is marshalled. The source tree stays unchanged.
+    $source = Get-Content -LiteralPath "$PSScriptRoot\Managed\Game\AMonster.Rewards.cs" -Raw
+    $match = 'quantity = (int)total;'
+    if ($source.Split([string[]]@($match), [StringSplitOptions]::None).Length -ne 2) { throw 'Expected one reward assignment.' }
+    $source.Replace($match, $match + ' if (itemLabel == "ProbeInvalidOutput") { return "bad\0output"; }') |
+        Set-Content -LiteralPath "$run\AMonster.Rewards.cs" -NoNewline
+    @'
+<Project>
+  <Target Name="ReplaceRewardScript" BeforeTargets="CoreCompile" Condition="'$(MSBuildProjectName)' == 'Orbit.Game'">
+    <ItemGroup>
+      <Compile Remove="AMonster.Rewards.cs" />
+      <Compile Include="$(MSBuildThisFileDirectory)AMonster.Rewards.cs" />
+    </ItemGroup>
+  </Target>
+</Project>
+'@ | Set-Content -LiteralPath "$run\Failure.targets"
+    & dotnet build "$PSScriptRoot\Managed\Game\Orbit.Game.csproj" -c Release -p:PatchVersion=2 `
+        "-p:CustomAfterMicrosoftCommonTargets=$run\Failure.targets" --artifacts-path "$run\NewBuild" *> "$evidence\patch-build.log"
+    if ($LASTEXITCODE) { throw 'Failed building the isolated failure fixture.' }
+    New-Item -ItemType Directory -Force (Split-Path -Parent $patch) | Out-Null
+    Copy-Item "$run\NewBuild\bin\Orbit.Game\release\Orbit.Game.dll" -Destination $patch
+    'Reject invalid UTF-16' | Set-Content -LiteralPath "$evidence\test-failure"
+}
+
 function Write-MonsterReport([string] $Directory) {
     $report = Get-Content -LiteralPath "$Directory\results.json" -Raw | ConvertFrom-Json
     $data = $report | ConvertTo-Json -Depth 6 -Compress -EscapeHandling EscapeHtml
@@ -214,7 +263,10 @@ small{display:block;color:#aac5d8}strong{color:#75e8d9}footer{margin-top:22px}
 <h2>掉落物属性和多播委托</h2>
 <p>UE 先核对上轮保留的值，再写入「宝箱📦」、偏移量 (1.25, −2.5, 65536.125)、数量 [2, 3, 5]、关卡预放的怪物引用和 Alert。调用 CollectLoot 后，C# 写回五个属性，并通过 LootChanged 通知 UE。原生实例的奖励为 3，装甲怪为 5，V2 将追加的数量翻倍。</p>
 <article><table><thead><tr><th>版本</th><th>实例</th><th>标签</th><th>偏移量</th><th>数量</th><th>引用 ID</th><th>姿态</th><th>返回值 / 广播值</th><th>广播次数</th></tr></thead><tbody id="loot"></tbody></table></article>
-<footer><a href="frames.csv">原生读数</a>　<a href="events.csv">属性与事件</a>　<a href="types.csv">掉落物读数</a>　<a href="monsters.csv">C# 生命周期</a>　<a href="unloads.csv">旧版回收</a>　<a href="results.json">完整结果</a></footer>
+<h2>同一次调用里的参数和返回值</h2>
+<p>UE 通过反射调用 ResolveLoot。C# 让 RollLoot 计算奖励，把总量写回 ref 参数，把明细写到 out 数组。装甲怪还会执行 DecorateLoot 蓝图，把数量拼在名称后。最后一列对照 UE 收到的多播数据。</p>
+<article><table><thead><tr><th>版本</th><th>实例</th><th>ref 数量</th><th>out 明细</th><th>字符串返回值</th><th>多播校验</th></tr></thead><tbody id="calls"></tbody></table></article>
+<footer><a href="frames.csv">原生读数</a>　<a href="events.csv">属性与事件</a>　<a href="types.csv">掉落物读数</a>　<a href="calls.csv">函数参数和返回值</a>　<a href="monsters.csv">C# 生命周期</a>　<a href="unloads.csv">旧版回收</a>　<a href="results.json">完整结果</a></footer>
 <script>
 const report=__MONSTER_DATA__, el=id=>document.getElementById(id);
 el("proof").textContent="Win64 Shipping　PID "+report.Pid+"　旧版回收 "+report.Unloads.at(-1).Collected+" / 2";
@@ -244,6 +296,14 @@ for(const item of report.Loot){
  for(const value of [+item.Step===3?"V2":+item.Step===5?"恢复 V1":"V1",item.Source==="Armored"?"装甲蓝图":"原生",
   item.Label,item.Offset.replaceAll("|",", "),item.Counts.replaceAll("|",", "),item.InputActor+" → "+item.Actor,
   ["Idle","Alert","Defending"][+item.Stance],item.Returned+" / "+item.Total,item.Calls]){
+  row.insertCell().textContent=value;
+ }
+}
+for(const c of report.RewardCalls){
+ const row=el("calls").insertRow();
+ const match=c.Returned===c.Display && c.Quantity===c.Total && +c.ArrayMatches===1;
+ for(const value of [+c.Step===3?"V2":+c.Step===5?"恢复 V1":"V1",+c.Blueprint?"装甲蓝图":"原生",
+  c.Initial+" → "+c.Quantity,c.Rewards.replaceAll("|",", "),c.Returned,c.Calls+" 次 · "+(match?"一致":"不一致")]){
   row.insertCell().textContent=value;
  }
 }
@@ -308,7 +368,11 @@ try {
         throw 'Expected V1 to be running with the UI closed and no patch installed.'
     }
     $compileStart = [datetime]::UtcNow
-    & "$PSScriptRoot\Build-Patch.ps1" -Destination "$bin\Managed" -Artifacts "$run\NewBuild" *> "$evidence\patch-build.log"
+    if ($TestCallFailure) {
+        Install-FailingRewardPatch
+    } else {
+        & "$PSScriptRoot\Build-Patch.ps1" -Destination "$bin\Managed" -Artifacts "$run\NewBuild" *> "$evidence\patch-build.log"
+    }
     $compileEnd = [datetime]::UtcNow
     $v2 = (Get-FileHash $patch).Hash
     if ($v1 -eq $v2 -or $process.HasExited -or $compileStart -le $started) { throw 'Expected a new patch while V1 is running.' }
@@ -321,13 +385,24 @@ try {
     }
     $process.Dispose()
 }
-foreach ($log in 'error.txt', 'script-errors.txt') {
-    if (Test-Path -LiteralPath "$evidence\$log") { throw (Get-Content -Raw -LiteralPath "$evidence\$log") }
+if (Test-Path -LiteralPath "$evidence\error.txt") { throw (Get-Content -Raw -LiteralPath "$evidence\error.txt") }
+$errors = "$evidence\script-errors.txt"
+if ($TestCallFailure) {
+    $failures = @(Select-String -Path $errors -Pattern '^Script .* callback ')
+    if ($failures.Count -ne 2 -or $failures[0].Line -notmatch 'callback -2 failed: .*Invalid String value for argument 16' -or
+        $failures[1].Line -notmatch 'callback -2 failed: .*InvalidOperationException' -or
+        (Get-Content -LiteralPath "$evidence\preserved.txt" -Raw).Trim() -cne '37,123|456') {
+        throw 'Expected exactly the nested return conversion failure and its propagation, preserving both original outputs.'
+    }
+    Write-Host 'PASS  nested failure preserved ref 37 and out [123, 456].'
+} elseif (Test-Path -LiteralPath $errors) {
+    throw (Get-Content -Raw -LiteralPath $errors)
 }
 $frames = @(Import-Csv -LiteralPath "$evidence\frames.csv")
 $events = @(Import-Csv -LiteralPath "$evidence\monsters.csv")
 $callbacks = @(Import-Csv -LiteralPath "$evidence\events.csv")
 $loot = @(Import-Csv -LiteralPath "$evidence\types.csv")
+$calls = @(Import-Csv -LiteralPath "$evidence\calls.csv")
 $unloads = @(Import-Csv -LiteralPath "$evidence\unloads.csv" -Header 'Switches', 'Collected')
 $runtime = ConvertFrom-StringData (Get-Content -Raw -LiteralPath "$evidence\runtime.txt")
 if ($runtime.pid -cne "$gamePid" -or $runtime.rid -cne 'win-x64' -or $runtime.framework -notmatch '^\.NET 11\.') {
@@ -341,6 +416,7 @@ if (@($events | Where-Object { $_.Actor -ceq $placed -and $_.Event -ceq 'BeginPl
 }
 Assert-MonsterCallbacks $callbacks $frames
 Assert-MonsterLoot $loot $callbacks $frames[0].ActorId
+Assert-RewardCalls $calls $loot
 foreach ($photo in 'mounted.png', 'world.png', 'reopened.png') {
     if ((Get-Item -LiteralPath "$evidence\$photo").Length -lt 1024) { throw "Incomplete screenshot $photo" }
 }
@@ -366,8 +442,11 @@ if ((Compare-Object $before $after) -or (Compare-Object $before @(Get-MonsterMan
     Events = $events
     Callbacks = $callbacks
     Loot = $loot
+    RewardCalls = $calls
+    TestedFailure = [bool]$TestCallFailure
     Unloads = $unloads
 } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath "$evidence\results.json"
 Write-MonsterReport $evidence
-$evidence | Set-Content -LiteralPath "$PSScriptRoot\out\MonsterRun.path"
+$output = if ($TestCallFailure) { 'CallFailureRun.path' } else { 'MonsterRun.path' }
+$evidence | Set-Content -LiteralPath "$PSScriptRoot\out\$output"
 Write-Host "PASS  3 monsters, 2 event probes, 5 steps without UI, V1 -> V2 -> V1, typed loot properties, multicast delegates, Blueprint and native overrides, 2 contexts collected, rebuilt panel and explicit EndPlay. $evidence"

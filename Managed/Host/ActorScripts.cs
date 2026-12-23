@@ -75,12 +75,12 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
         _restored.Clear();
     }
 
-    internal int Dispatch(ulong owner, uint id, int operation, ReadOnlySpan<char> text, float deltaSeconds, int value)
+    internal int Dispatch(ulong owner, uint id, int operation, ReadOnlySpan<char> text, float deltaSeconds, int value, nint frame)
     {
         _callbackDepth++;
         try
         {
-            return DispatchCore(owner, id, operation, text, deltaSeconds, value);
+            return DispatchCore(owner, id, operation, text, deltaSeconds, value, frame);
         }
         finally
         {
@@ -88,7 +88,7 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
         }
     }
 
-    private int DispatchCore(ulong owner, uint id, int operation, ReadOnlySpan<char> text, float deltaSeconds, int value)
+    private int DispatchCore(ulong owner, uint id, int operation, ReadOnlySpan<char> text, float deltaSeconds, int value, nint frame)
     {
         var key = new Key(owner, id);
         if (operation == 0)
@@ -124,6 +124,17 @@ internal sealed class ActorScripts(GameModule module, ActorWorld world, string? 
         }
         switch (operation)
         {
+            case -2:
+                if (frame == 0 || (uint)value >= (uint)current.FrameCalls.Length ||
+                    current.FrameCalls[value] is not { } invoke || current.Access is not { } access)
+                {
+                    return -1;
+                }
+                using (var arguments = new ScriptFrame(access, frame))
+                {
+                    invoke(arguments);
+                }
+                return 0;
             case -1 when current is AActor actor:
                 float taken = actor.TakeDamage(deltaSeconds);
                 if (!float.IsFinite(taken))

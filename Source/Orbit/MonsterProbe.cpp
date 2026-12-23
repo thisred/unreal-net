@@ -154,6 +154,73 @@ bool AOrbitMode::SampleLoot(AMonster& Monster, AActor& Source, bool bArmored, FS
     return true;
 }
 
+void AOrbitMode::RecordReward(const FString& Display, int32 Total, const TArray<int32>& Rewards)
+{
+    ++RewardCalls;
+    RewardLabel = Display;
+    RewardTotal = Total;
+    RewardCounts = Rewards;
+}
+
+bool AOrbitMode::SampleRewardCall(AMonster& Monster, AActor& Source, bool bArmored, FString& Rows)
+{
+    UFunction* Function = Monster.FindFunction(TEXT("ResolveLoot"));
+    UFunction* Decorate = Monster.FindFunction(TEXT("DecorateLoot"));
+    if (!Function || !Function->HasAnyFunctionFlags(FUNC_BlueprintCallable) || Function->NumParms != 7 || !Decorate ||
+        bArmored != !Decorate->Script.IsEmpty())
+        return false;
+    const auto* Label = FindFProperty<FStrProperty>(Function, TEXT("ItemLabel"));
+    const auto* Weights = FindFProperty<FStructProperty>(Function, TEXT("Weights"));
+    const auto* Actor = FindFProperty<FObjectProperty>(Function, TEXT("SourceActor"));
+    const auto* Mode = FindFProperty<FEnumProperty>(Function, TEXT("Mode"));
+    const auto* Quantity = FindFProperty<FIntProperty>(Function, TEXT("Quantity"));
+    const auto* Rewards = FindFProperty<FArrayProperty>(Function, TEXT("Rewards"));
+    const auto* Result = CastField<FStrProperty>(Function->GetReturnProperty());
+    if (!Label || !Weights || Weights->Struct != TBaseStructure<FVector>::Get() || !Actor ||
+        Actor->PropertyClass != AActor::StaticClass() || !Mode || Mode->GetEnum() != StaticEnum<EMonsterStance>() ||
+        !Quantity || !Quantity->HasAllPropertyFlags(CPF_OutParm | CPF_ReferenceParm) || !Rewards ||
+        !Rewards->HasAnyPropertyFlags(CPF_OutParm) || Rewards->HasAnyPropertyFlags(CPF_ReferenceParm) ||
+        !CastField<FIntProperty>(Rewards->Inner) || !Result)
+        return false;
+
+    const FVector InputWeights(2.25, 3.5, 5.125);
+    const int32 Initial = bArmored ? 10 : 6;
+    FStructOnScope Args(Function);
+    void* Data = Args.GetStructMemory();
+    Label->SetPropertyValue_InContainer(Data, TEXT("\u5B9D\u7BB1\U0001F4E6"));
+    *Weights->ContainerPtrToValuePtr<FVector>(Data) = InputWeights;
+    Actor->SetObjectPropertyValue_InContainer(Data, &Source);
+    *Mode->ContainerPtrToValuePtr<EMonsterStance>(Data) = EMonsterStance::Alert;
+    Quantity->SetPropertyValue_InContainer(Data, Initial);
+    RewardCalls = 0;
+    Monster.LootResolved.AddDynamic(this, &AOrbitMode::RecordReward);
+    Monster.ProcessEvent(Function, Data);
+    Monster.LootResolved.RemoveDynamic(this, &AOrbitMode::RecordReward);
+
+    const FString Returned = Result->GetPropertyValue_InContainer(Data);
+    const int32 Updated = Quantity->GetPropertyValue_InContainer(Data);
+    const auto& Values = *Rewards->ContainerPtrToValuePtr<TArray<int32>>(Data);
+    const FString Counts = FString::JoinBy(Values, TEXT("|"), [](int32 Count) { return FString::FromInt(Count); });
+    const uint32 Id = Monster.GetUniqueID();
+    Rows += FString::Printf(
+        TEXT("%d,%u,%llu,%s,%u,%d,%d,%d,%s,%s,%d,%s,%d,%d,%d\n"), MonsterStep, FPlatformProcess::GetCurrentProcessId(),
+        static_cast<uint64>(GFrameCounter), bArmored ? TEXT("Armored") : TEXT("Native"), Id,
+        GUObjectArray.AllocateSerialNumber(static_cast<int32>(Id)), Initial, Updated, *Counts, *Returned, RewardCalls,
+        *RewardLabel, RewardTotal, RewardCounts == Values ? 1 : 0, Decorate->Script.IsEmpty() ? 0 : 1);
+
+    if (bArmored && MonsterStep == HitV2 && IFileManager::Get().FileExists(*(MonsterProbeDir / TEXT("test-failure"))))
+    {
+        int32 Original = 37;
+        TArray<int32> Existing = {123, 456};
+        const FString Failed = Monster.ResolveLoot(TEXT("ProbeInvalidOutput"), InputWeights, &Source,
+                                                   EMonsterStance::Alert, Original, Existing);
+        if (!Failed.IsEmpty() || Original != 37 || Existing != TArray<int32>{123, 456})
+            return false;
+        return FFileHelper::SaveStringToFile(TEXT("37,123|456"), *(MonsterProbeDir / TEXT("preserved.txt")));
+    }
+    return true;
+}
+
 void AOrbitMode::RecordParentDamage(AActor* DamagedActor, float Damage, const UDamageType*, AController*,
                                     AActor* DamageCauser)
 {
@@ -167,6 +234,7 @@ bool AOrbitMode::SampleMonsterEvents()
 {
     FString Rows;
     FString Types;
+    FString Calls;
     if (MonsterStep == HitV1)
     {
         Rows = TEXT("Step,Pid,Frame,Source,ActorId,Serial,Class,Begins,Reloads,Before,NotifiedBefore,Assigned,Readback,"
@@ -175,12 +243,15 @@ bool AOrbitMode::SampleMonsterEvents()
         Types =
             TEXT("Step,Pid,Frame,Source,ActorId,Serial,BeforeLabel,BeforeOffset,BeforeCounts,BeforeActor,BeforeStance,"
                  "InputActor,Bonus,Label,Offset,Counts,Actor,Stance,Returned,Calls,Total\n");
+        Calls = TEXT("Step,Pid,Frame,Source,ActorId,Serial,Initial,Quantity,Rewards,Returned,Calls,Display,Total,"
+                     "ArrayMatches,Blueprint\n");
     }
     for (const bool bArmored : {false, true})
     {
         AMonster* Monster = bArmored ? ArmoredProbe.Get() : NativeProbe.Get();
         AActor* Causer = Monsters[0].Get();
-        if (!Monster || !Causer || !SampleLoot(*Monster, *Causer, bArmored, Types))
+        if (!Monster || !Causer || !SampleLoot(*Monster, *Causer, bArmored, Types) ||
+            !SampleRewardCall(*Monster, *Causer, bArmored, Calls))
             return false;
         const int32 Before = Monster->Health;
         const int32 NotifiedBefore = Monster->LastNotifiedHealth;
@@ -219,7 +290,10 @@ bool AOrbitMode::SampleMonsterEvents()
             Monster->LastNotifiedHealth, static_cast<double>(VirtualResult), ParentCalls,
             static_cast<double>(ParentDamage), bParentArgs ? 1 : 0);
     }
-    return FFileHelper::SaveStringToFile(Types, *(MonsterProbeDir / TEXT("types.csv")),
+    return FFileHelper::SaveStringToFile(Calls, *(MonsterProbeDir / TEXT("calls.csv")),
+                                         FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(),
+                                         FILEWRITE_Append) &&
+           FFileHelper::SaveStringToFile(Types, *(MonsterProbeDir / TEXT("types.csv")),
                                          FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM, &IFileManager::Get(),
                                          FILEWRITE_Append) &&
            FFileHelper::SaveStringToFile(Rows, *(MonsterProbeDir / TEXT("events.csv")),
