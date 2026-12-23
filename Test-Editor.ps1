@@ -2,11 +2,13 @@
 [CmdletBinding()]
 param(
     [string] $Engine = 'C:\Program Files\Epic Games\UE_5.7',
-    [switch] $VerifyShipping
+    [switch] $VerifyShipping,
+    [switch] $MeasureContainers
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ($MeasureContainers) { $VerifyShipping = $true }
 $cli = "$PSScriptRoot/unreal-net.ps1"
 $editor = "$Engine/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
 $folder = "$PSScriptRoot/out/Editor-$([guid]::NewGuid().ToString('N').Substring(0,8))"
@@ -152,6 +154,16 @@ Granted = Grant();
 '@
     [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('Granted = Grant();',$body))
     & $cli build $game -Engine $Engine
+    if ($MeasureContainers) {
+        Copy-Item -LiteralPath "$PSScriptRoot/Tools/Benchmarks/ContainerBenchmark.cs" -Destination "$game/Managed/ContainerBenchmark.cs"
+        $hook = @'
+Granted = Grant();
+#if GAME_PATCH
+        MeasureContainers();
+#endif
+'@
+        [IO.File]::WriteAllText($source,[IO.File]::ReadAllText($source).Replace('Granted = Grant();',$hook))
+    }
     & $cli verify $game
     $trace = "$game/out/Package/Windows/PlayLab/Binaries/Win64/Persistence.csv"
     $report = Get-Content -LiteralPath "$game/out/Verify.json" -Raw | ConvertFrom-Json
@@ -204,5 +216,29 @@ Granted = Grant();
         }
     }
     $rows | ConvertTo-Json | Set-Content -LiteralPath "$folder/Shipping.json" -Encoding utf8NoBOM
+    if ($MeasureContainers) {
+        $metrics = "$game/out/Package/Windows/PlayLab/Binaries/Win64/Containers-$processId.csv"
+        $samples = @(Import-Csv -LiteralPath $metrics)
+        if ($samples.Count -ne 108 -or @($samples | Where-Object Process -ne $processId).Count) {
+            throw "Incomplete container results in $metrics."
+        }
+        $summary = foreach ($size in 1,64,256) {
+            foreach ($scenario in 'MapRead','MapWrite','PageRead','PageWrite') {
+                $group = @($samples | Where-Object { [int]$_.Count -eq $size -and $_.Scenario -eq $scenario })
+                if ($group.Count -ne 9 -or (($group.Round | Sort-Object) -join ',') -ne '1,2,3,4,5,6,7,8,9') {
+                    throw "Missing rounds for $size $scenario."
+                }
+                [pscustomobject]@{
+                    Scenario = $scenario
+                    Items = $size
+                    MedianUs = @($group | ForEach-Object { [double]$_.MicrosecondsPerOp } | Sort-Object)[4]
+                    ManagedBytes = @($group | ForEach-Object { [double]$_.ManagedBytesPerOp } | Sort-Object)[4]
+                }
+            }
+        }
+        Copy-Item -LiteralPath $metrics -Destination "$folder/Containers.csv"
+        $summary | ConvertTo-Json | Set-Content -LiteralPath "$folder/Containers.json" -Encoding utf8NoBOM
+        $summary | Format-Table -AutoSize | Out-Host
+    }
     Write-Host "PASS: Saved parent, derived Blueprint, UFunctions and event overrides in Shipping, V1 -> V2 -> V1. $folder/Shipping.json"
 }

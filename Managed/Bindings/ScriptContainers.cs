@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 
 namespace Orbit.Bindings;
 
@@ -19,18 +20,19 @@ public readonly partial struct ScriptValue
 {
     public T ReadContainer<T, TCodec>() where T : class where TCodec : IScriptElement<T>
     {
-        var reader = new ScriptStructReader(ReadStruct(ScriptValueKind.Container), _access);
-        var result = TCodec.Read(ref reader);
-        reader.EnsureComplete();
-        return result;
+        return ReadPacket(ScriptValueKind.Container, static (bytes, access) =>
+        {
+            var reader = new ScriptStructReader(bytes, access);
+            var result = TCodec.Read(ref reader);
+            reader.EnsureComplete();
+            return result;
+        });
     }
 
     public void WriteContainer<T, TCodec>(T value) where T : class where TCodec : IScriptElement<T>
     {
         ArgumentNullException.ThrowIfNull(value);
-        var writer = new ScriptStructWriter(_access);
-        TCodec.Write(writer, value);
-        WriteStruct(writer.Bytes, ScriptValueKind.Container);
+        WritePacket(ScriptValueKind.Container, value, static (writer, items) => TCodec.Write(writer, items));
     }
 }
 
@@ -147,7 +149,9 @@ public static class ScriptContainers
         public static Dictionary<TKey, TValue> Read(ref ScriptStructReader reader)
         {
             int count = reader.ReadCount(5);
-            var result = new Dictionary<TKey, TValue>(Comparer<TKey>());
+            // A malformed count must not force a large allocation for a user-defined value type.
+            int capacity = Math.Min(count, 512 * 1024 / (Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>()));
+            var result = new Dictionary<TKey, TValue>(capacity, Comparer<TKey>());
             for (int i = 0; i < count; i++)
             {
                 if (!result.TryAdd(TKeyCodec.Read(ref reader), TValueCodec.Read(ref reader)))
@@ -161,10 +165,11 @@ public static class ScriptContainers
         public static void Write(ScriptStructWriter writer, Dictionary<TKey, TValue> value)
         {
             writer.WriteContainerCount(value.Count);
-            var keys = new HashSet<TKey>(Comparer<TKey>());
+            var comparer = Comparer<TKey>();
+            var keys = ReferenceEquals(value.Comparer, comparer) ? null : new HashSet<TKey>(comparer);
             foreach (var entry in value)
             {
-                if (!keys.Add(entry.Key))
+                if (keys != null && !keys.Add(entry.Key))
                 {
                     throw new ArgumentException("Duplicate UE map key.", nameof(value));
                 }
@@ -179,7 +184,7 @@ public static class ScriptContainers
         public static HashSet<T> Read(ref ScriptStructReader reader)
         {
             int count = reader.ReadCount(2);
-            var result = new HashSet<T>(Comparer<T>());
+            var result = new HashSet<T>(count, Comparer<T>());
             for (int i = 0; i < count; i++)
             {
                 if (!result.Add(TCodec.Read(ref reader)))
@@ -193,10 +198,11 @@ public static class ScriptContainers
         public static void Write(ScriptStructWriter writer, HashSet<T> value)
         {
             writer.WriteContainerCount(value.Count);
-            var seen = new HashSet<T>(Comparer<T>());
+            var comparer = Comparer<T>();
+            var seen = ReferenceEquals(value.Comparer, comparer) ? null : new HashSet<T>(comparer);
             foreach (var item in value)
             {
-                if (!seen.Add(item))
+                if (seen != null && !seen.Add(item))
                 {
                     throw new ArgumentException("Duplicate UE set element.", nameof(value));
                 }

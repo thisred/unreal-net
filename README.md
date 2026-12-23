@@ -232,6 +232,16 @@ public Dictionary<EItemGrade, FItemStack> IndexLoot(int itemId, FItemStack item,
 
 编辑器用 [UUserDefinedStruct](Tools/Editor/UnrealNetEditor/Private/UnrealNetStructs.cpp) 提供可展开的蓝图属性。`prepare` 为原生类生成 `USTRUCT(BlueprintType)`。两种路径共用[按成员传输的读写协议](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitStructBuffer.cpp)，UE 完整校验后才替换实例值。C# 构造函数里的初始化值不会成为蓝图默认值。
 
+### 测量实时容器属性的读写开销
+
+在 Win64 上运行 `./Test-Editor.ps1 -MeasureContainers`。脚本会完成编辑器验证、Shipping 打包和 V1 → V2 → V1 热更。在 V2 中，[测试代码](Tools/Benchmarks/ContainerBenchmark.cs)只对生成的父蓝图实例计时，退出时恢复原值。
+
+- `MapRead` 和 `MapWrite` 测量一次完整的 `Dictionary<int, FItemStack>` 属性读或写。`PageRead` 和 `PageWrite` 测量 `FLootPage`，其中数组和字典各有相同数量的道具。
+- 每种属性分别测试 1、64 和 256 件道具。预热一轮后再测九轮，每轮轮换用例顺序。数据准备、写后核对和文件输出都在计时区间外。
+- `out/Editor-*/Containers.csv` 保存每轮原始数据，`Containers.json` 汇总中位数。`MedianUs` 是每次操作的微秒数，`ManagedBytes` 只统计调用线程的托管分配，不含 UE 原生内存。
+
+结构体和容器属性在一次原生调用中读回，临时字节缓冲区在调用结束时归还。C# 仍然获得独立快照。UE 在单次传输内复用嵌套结构体的字段顺序。若一帧内要改多个道具，先取一次快照，在本地改完后整体写回。
+
 ### 不重启编辑器新增蓝图函数和事件
 
 在上面的 `AMyPickup` 类里加入以下成员。保留 `partial`，生成器会补上两种事件的调用代码。

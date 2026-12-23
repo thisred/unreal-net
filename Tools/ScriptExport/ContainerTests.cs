@@ -55,6 +55,7 @@ internal static partial class SurfaceTests
         Reject("Unsupported Blueprint argument", typeof(ANestedContainers));
         Reject("Wrap typed containers", typeof(ACollectionDelegate));
         VerifyFStringKeys();
+        VerifyWriterLifetime();
         Console.WriteLine("PASS  typed UE container properties, frames, object pointers and recursive dependency checks.");
     }
 
@@ -64,15 +65,72 @@ internal static partial class SurfaceTests
         var prices = new Dictionary<string, int> { ["éItem"] = 1, ["ÉItem"] = 2 };
         ScriptContainers.Map<string, int, ScriptContainers.Text, ScriptContainers.Integer>.Write(new ScriptStructWriter(), prices);
         prices.Add("éITEM", 3);
+        RejectDuplicateKeys(() => ScriptContainers.Map<string, int, ScriptContainers.Text, ScriptContainers.Integer>
+            .Write(new ScriptStructWriter(), prices));
+        var names = new HashSet<string>(StringComparer.Ordinal) { "Epic", "EPIC" };
+        RejectDuplicateKeys(() => ScriptContainers.Set<string, ScriptContainers.Text>.Write(new ScriptStructWriter(), names));
+        var labels = new Dictionary<string, int>(ReferenceEqualityComparer.Instance)
+        {
+            [new string('x', 2)] = 1,
+            [new string('x', 2)] = 2
+        };
+        RejectDuplicateKeys(() => ScriptContainers.Map<string, int, ScriptContainers.Text, ScriptContainers.Integer>
+            .Write(new ScriptStructWriter(), labels));
+    }
+
+    private static void RejectDuplicateKeys(Action write)
+    {
         try
         {
-            ScriptContainers.Map<string, int, ScriptContainers.Text, ScriptContainers.Integer>.Write(new ScriptStructWriter(), prices);
+            write();
         }
         catch (ArgumentException error) when (error.ParamName == "value")
         {
             return;
         }
-        throw new InvalidDataException("Expected FString map keys differing only by ASCII case to collide.");
+        throw new InvalidDataException("Expected duplicate UE keys to fail before calling native code.");
+    }
+
+    private sealed class InterruptedWrite(ScriptStructWriter writer) : Exception
+    {
+        internal ScriptStructWriter Writer { get; } = writer;
+    }
+
+    private readonly struct ThrowingCodec : IScriptStructCodec<FItemStack>
+    {
+        public static FItemStack Read(ref ScriptStructReader reader)
+        {
+            throw new NotSupportedException();
+        }
+
+        public static void Write(ScriptStructWriter writer, FItemStack value)
+        {
+            writer.WriteInt32(42);
+            throw new InterruptedWrite(writer);
+        }
+    }
+
+    private static void VerifyWriterLifetime()
+    {
+        var owned = new ScriptStructWriter();
+        owned.WriteString(new string('x', 100));
+        try
+        {
+            default(ScriptValue).WriteStructArray<FItemStack, ThrowingCodec>([default]);
+        }
+        catch (InterruptedWrite error)
+        {
+            owned.WriteInt32(7);
+            try
+            {
+                error.Writer.WriteInt32(8);
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+        }
+        throw new InvalidDataException("A codec retained access to a returned UE buffer.");
     }
 }
 

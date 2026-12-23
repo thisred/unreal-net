@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace Orbit.Bindings;
 
 /// <summary>A generated binding reads or writes one typed value within a synchronous call.</summary>
@@ -164,38 +166,64 @@ public readonly unsafe partial struct ScriptValue
 
     public T ReadStruct<T, TCodec>() where T : struct where TCodec : IScriptStructCodec<T>
     {
-        return ScriptStructReader.Decode<T, TCodec>(ReadStruct(), _access);
+        return ReadPacket(ScriptValueKind.Struct, ScriptStructReader.Decode<T, TCodec>);
     }
 
     public void WriteStruct<T, TCodec>(T value) where T : struct where TCodec : IScriptStructCodec<T>
     {
-        var writer = new ScriptStructWriter(_access);
-        TCodec.Write(writer, value);
-        WriteStruct(writer.Bytes);
+        WritePacket(ScriptValueKind.Struct, value, static (writer, item) => TCodec.Write(writer, item));
     }
 
     public T[] ReadStructArray<T, TCodec>() where T : struct where TCodec : IScriptStructCodec<T>
     {
-        return ScriptStructReader.DecodeArray<T, TCodec>(ReadStruct(ScriptValueKind.StructArray), _access);
+        return ReadPacket(ScriptValueKind.StructArray, ScriptStructReader.DecodeArray<T, TCodec>);
     }
 
     public void WriteStructArray<T, TCodec>(T[] value) where T : struct where TCodec : IScriptStructCodec<T>
     {
         ArgumentNullException.ThrowIfNull(value);
-        var writer = new ScriptStructWriter(_access);
-        writer.WriteArray<T, TCodec>(value);
-        WriteStruct(writer.Bytes, ScriptValueKind.StructArray);
+        WritePacket(ScriptValueKind.StructArray, value, static (writer, items) => writer.WriteArray<T, TCodec>(items));
     }
 
-    internal byte[] ReadStruct(ScriptValueKind kind = ScriptValueKind.Struct)
+    internal byte[] ReadStruct()
     {
-        int length = ReadBuffer(kind, null, 0);
-        var bytes = new byte[length];
-        fixed (byte* data = bytes)
+        // ReadScriptStruct returns a reader that outlives the transfer.
+        return ReadPacket(ScriptValueKind.Struct, static (bytes, _) => bytes.ToArray());
+    }
+
+    private TResult ReadPacket<TResult>(ScriptValueKind kind, Func<ReadOnlySpan<byte>, ScriptAccess, TResult> decode)
+    {
+        // A length probe would encode the entire live UE property again.
+        const int capacity = ActorBehavior.MaxPropertyElements;
+        var bytes = ArrayPool<byte>.Shared.Rent(capacity);
+        int length = 0;
+        try
         {
-            ReadExact(kind, data, length);
+            fixed (byte* data = bytes)
+            {
+                length = ReadBuffer(kind, data, capacity);
+            }
+            return decode(bytes.AsSpan(0, length), _access);
         }
-        return bytes;
+        finally
+        {
+            bytes.AsSpan(0, length).Clear();
+            ArrayPool<byte>.Shared.Return(bytes);
+        }
+    }
+
+    private void WritePacket<T>(ScriptValueKind kind, T value, Action<ScriptStructWriter, T> encode)
+    {
+        var writer = new ScriptStructWriter(_access);
+        try
+        {
+            encode(writer, value);
+            WriteStruct(writer.Bytes, kind);
+        }
+        finally
+        {
+            writer.Release();
+        }
     }
 
     internal void WriteStruct(ReadOnlySpan<byte> bytes, ScriptValueKind kind = ScriptValueKind.Struct)

@@ -148,7 +148,7 @@ class FOrbitStructTransfer
             return false;
         if (Source)
         {
-            TArray<TCHAR> Text;
+            TArray<TCHAR, TInlineAllocator<64>> Text;
             Text.SetNumUninitialized(Length);
             return Bytes(Text.GetData(), Length * sizeof(TCHAR)) &&
                    FOrbitScriptBuffer::Transfer(Value, 1, Text.GetData(), Length, true) == 0;
@@ -258,13 +258,12 @@ class FOrbitStructTransfer
         }
         Map.EmptyValues(Count);
         FOrbitPendingValue Key(Property->KeyProp);
-        FOrbitPendingValue Value(Property->ValueProp);
         for (int32 Index = 0; Index < Count; ++Index)
         {
-            if (!TransferField(Key.Field, Key.Address, Depth) || !TransferField(Value.Field, Value.Address, Depth))
+            if (!TransferField(Key.Field, Key.Address, Depth))
                 return false;
-            Map.AddPair(Key.Address, Value.Address);
-            if (Map.Num() != Index + 1)
+            void* Value = Map.FindOrAdd(Key.Address);
+            if (Map.Num() != Index + 1 || !TransferField(Property->ValueProp, Value, Depth))
                 return false;
         }
         return true;
@@ -382,8 +381,8 @@ class FOrbitStructTransfer
         {
             if (const auto* Inner = CastField<FStructProperty>(Array->Inner))
                 return Depth < 16 && Inner->Struct && Tag(11) &&
-                       TransferElements(Inner->Struct, static_cast<FScriptArray*>(Address), Describe(Inner->Struct),
-                                        Depth + 1);
+                       TransferElements(Inner->Struct, static_cast<FScriptArray*>(Address),
+                                        NestedMembers(Inner->Struct), Depth + 1);
             return Array->Inner->IsA<FIntProperty>() && TransferArray(*static_cast<TArray<int32>*>(Address));
         }
         const auto* Struct = CastField<FStructProperty>(Field);
@@ -393,8 +392,7 @@ class FOrbitStructTransfer
         {
             if (Depth >= 16 || !Tag(10))
                 return false;
-            const auto Nested = Describe(Struct->Struct);
-            return TransferMembers(Nested, static_cast<uint8*>(Address), Depth + 1);
+            return TransferMembers(NestedMembers(Struct->Struct), static_cast<uint8*>(Address), Depth + 1);
         }
         auto& V = *static_cast<FVector*>(Address);
         return Tag(2) && Bytes(&V.X, sizeof(double)) && Bytes(&V.Y, sizeof(double)) && Bytes(&V.Z, sizeof(double)) &&
@@ -402,6 +400,17 @@ class FOrbitStructTransfer
     }
 
     using FMembers = TArray<FOrbitMember, TInlineAllocator<8>>;
+
+    // Recursive traversal can grow this list while visiting a parent. Never retain fields across reinstancing.
+    TArray<TPair<UScriptStruct*, TUniquePtr<FMembers>>, TInlineAllocator<4>> Layouts;
+
+    const FMembers& NestedMembers(UScriptStruct* Type)
+    {
+        for (const auto& Layout : Layouts)
+            if (Layout.Key == Type)
+                return *Layout.Value;
+        return *Layouts.Emplace_GetRef(Type, MakeUnique<FMembers>(Describe(Type))).Value;
+    }
 
     static FMembers Describe(UScriptStruct* Type)
     {
@@ -498,8 +507,19 @@ class FOrbitStructTransfer
         FOrbitPendingValue Pending(Property);
         if (!TransferContainerBody(Property, Pending.Address, 0) || Remaining)
             return false;
-        if (Address)
-            Property->CopyCompleteValue(Address, Pending.Address);
+        if (!Address)
+            return true;
+        if (const auto* Map = CastField<FMapProperty>(Property))
+            FScriptMapHelper(Map, Address).MoveAssign(Pending.Address);
+        else if (const auto* Array = CastField<FArrayProperty>(Property))
+            FScriptArrayHelper(Array, Address).MoveAssign(Pending.Address);
+        else
+        {
+            FScriptSetHelper Set(CastFieldChecked<FSetProperty>(Property), Address);
+            // Unlike FScriptMapHelper, FScriptSetHelper::MoveAssign does not destroy old elements.
+            Set.EmptyElements();
+            Set.MoveAssign(Pending.Address);
+        }
         return true;
     }
 

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
 
@@ -193,22 +194,50 @@ public ref partial struct ScriptStructReader
 /// <summary>Builds one bounded, little-endian UE struct value before writing the live property.</summary>
 public sealed partial class ScriptStructWriter
 {
-    private byte[] _buffer = new byte[64];
+    private byte[] _buffer;
     private int _length;
-    private readonly ScriptAccess? _access;
+    private ScriptAccess? _access;
+    private readonly int _threadId;
 
     public ScriptStructWriter()
     {
+        _buffer = new byte[64];
     }
 
     internal ScriptStructWriter(ScriptAccess access)
     {
+        _threadId = Environment.CurrentManagedThreadId;
         _access = access;
+        _buffer = ArrayPool<byte>.Shared.Rent(ActorBehavior.MaxPropertyElements);
+    }
+
+    // A custom codec may keep the writer. The borrowed storage belongs only to this synchronous call.
+    private void CheckAccess()
+    {
+        ObjectDisposedException.ThrowIf(_buffer.Length == 0, this);
+        if (_threadId != 0 && _threadId != Environment.CurrentManagedThreadId)
+        {
+            throw new InvalidOperationException("A borrowed UE writer is only valid on its calling thread.");
+        }
+    }
+
+    internal void Release()
+    {
+        var buffer = _buffer;
+        _buffer = [];
+        _access = null;
+        buffer.AsSpan(0, _length).Clear();
+        _length = 0;
+        ArrayPool<byte>.Shared.Return(buffer);
     }
 
     internal ReadOnlySpan<byte> Bytes
     {
-        get { return _buffer.AsSpan(0, _length); }
+        get
+        {
+            CheckAccess();
+            return _buffer.AsSpan(0, _length);
+        }
     }
 
     public void WriteStructArray<T, TCodec>(T[]? values) where T : struct where TCodec : IScriptStructCodec<T>
@@ -232,6 +261,7 @@ public sealed partial class ScriptStructWriter
 
     private Span<byte> Reserve(int size)
     {
+        CheckAccess();
         if (size > ActorBehavior.MaxPropertyElements - _length)
         {
             throw new ArgumentOutOfRangeException(nameof(size), "UE struct exceeds the transfer limit.");
@@ -242,7 +272,9 @@ public sealed partial class ScriptStructWriter
             Array.Resize(ref _buffer, Math.Min(ActorBehavior.MaxPropertyElements, Math.Max(end, _buffer.Length * 2)));
         }
         _length = end;
-        return _buffer.AsSpan(end - size, size);
+        var range = _buffer.AsSpan(end - size, size);
+        range.Clear();
+        return range;
     }
 
     private Span<byte> Append(ScriptValueKind kind, int size)

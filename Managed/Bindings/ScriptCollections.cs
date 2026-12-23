@@ -29,34 +29,36 @@ public readonly partial struct ScriptValue
 {
     public Dictionary<int, int> ReadIntMap()
     {
-        var reader = new ScriptStructReader(ReadStruct(ScriptValueKind.IntMap), _access);
-        var value = reader.ReadMapBody();
-        reader.EnsureComplete();
-        return value;
+        return ReadPacket(ScriptValueKind.IntMap, static (bytes, access) =>
+        {
+            var reader = new ScriptStructReader(bytes, access);
+            var value = reader.ReadMapBody();
+            reader.EnsureComplete();
+            return value;
+        });
     }
 
     public void WriteIntMap(Dictionary<int, int> value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        var writer = new ScriptStructWriter();
-        writer.WriteMapBody(value);
-        WriteStruct(writer.Bytes, ScriptValueKind.IntMap);
+        WritePacket(ScriptValueKind.IntMap, value, static (writer, entries) => writer.WriteMapBody(entries));
     }
 
     public HashSet<int> ReadIntSet()
     {
-        var reader = new ScriptStructReader(ReadStruct(ScriptValueKind.IntSet), _access);
-        var value = reader.ReadSetBody();
-        reader.EnsureComplete();
-        return value;
+        return ReadPacket(ScriptValueKind.IntSet, static (bytes, access) =>
+        {
+            var reader = new ScriptStructReader(bytes, access);
+            var value = reader.ReadSetBody();
+            reader.EnsureComplete();
+            return value;
+        });
     }
 
     public void WriteIntSet(HashSet<int> value)
     {
         ArgumentNullException.ThrowIfNull(value);
-        var writer = new ScriptStructWriter();
-        writer.WriteSetBody(value);
-        WriteStruct(writer.Bytes, ScriptValueKind.IntSet);
+        WritePacket(ScriptValueKind.IntSet, value, static (writer, entries) => writer.WriteSetBody(entries));
     }
 }
 
