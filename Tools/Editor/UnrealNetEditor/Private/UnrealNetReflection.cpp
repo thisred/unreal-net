@@ -56,7 +56,8 @@ UClass* FUnrealNetClassSpec::NativeRoot() const
             return AOrbitBlueprintCharacter::StaticClass();
         if (ActorBase == EUnrealNetActorBase::PlayerController)
             return AOrbitBlueprintPlayerController::StaticClass();
-        return HasExplicitRoot() ? AOrbitBlueprintRootActor::StaticClass() : AOrbitBlueprintActor::StaticClass();
+        return HasExplicitRoot() || HasNamedRoot() ? AOrbitBlueprintRootActor::StaticClass()
+                                                   : AOrbitBlueprintActor::StaticClass();
     }
 }
 
@@ -565,7 +566,7 @@ bool LinkLayout(FUnrealNetClassSpec& Spec, const FLayoutMap& Parents, FString& E
     if (!Parent || Parent->Kind != Spec.Kind || Parent->ActorBase != Spec.ActorBase ||
         !HasPrefix(Spec.Fields, Parent->Fields) ||
         !HasPrefix(Spec.Functions, Parent->Functions) || !HasPrefix(Spec.Components, Parent->Components) ||
-        Spec.HasExplicitRoot() != Parent->HasExplicitRoot())
+        Spec.HasExplicitRoot() != Parent->HasExplicitRoot() || !UnrealNetDefaults::Inherits(Spec, *Parent))
     {
         Error = TEXT("Mismatched C# class or inherited slots: ") + Spec.ManagedName + TEXT(" -> ") + Spec.ManagedParent;
         return false;
@@ -714,6 +715,12 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
             return false;
         }
         const auto& Next = Proposed.FindChecked(Pair.Key);
+        if ((Pair.Value.HasNamedRoot() || Next.HasNamedRoot()) &&
+            !Pair.Value.RootName.IsEqual(Next.RootName, ENameCase::CaseSensitive))
+        {
+            Error = TEXT("Changing an existing C# actor root requires prepare: ") + Pair.Key;
+            return false;
+        }
         if (Pair.Value.Kind != Next.Kind || Pair.Value.ActorBase != Next.ActorBase || Pair.Value.NativeName != Next.NativeName ||
             Pair.Value.ManagedParent != Next.ManagedParent || Pair.Value.bAbstract != Next.bAbstract)
         {
@@ -979,21 +986,24 @@ bool ApplyLayouts(FLayoutMap& Proposed, FClassMap& Replaced, FUnrealNetAssetWrit
                 return false;
         }
     }
-    // A shared enum or inner struct can affect multiple Blueprints. Capture
-    // all users before changing any type, including child overrides.
+    // Snapshot actor overrides against the original superclass CDO. Compiling
+    // a parent first would make inherited defaults look like local edits.
+    bool bActorSettings = false;
     for (const auto& Pair : Proposed)
     {
         if (!Changed.Contains(Pair.Key))
             continue;
+        const auto* Previous = ActiveLayouts.Find(Pair.Key);
+        bActorSettings |= Pair.Value.HasActorSettings() || (Previous && Previous->HasActorSettings());
         const auto* Replacement = Replaced.Find(Pair.Key);
         if (Replacement && !*Replacement)
             continue; // A new dynamic class has no existing generated assets.
-        const auto* Previous = ActiveLayouts.Find(Pair.Key);
         if (Previous && (!UnrealNetEnums::PrepareChanges(*Previous, Pair.Value, Writes, Error) ||
                          (!Replacement && !UnrealNetStructs::PrepareChanges(*Previous, Pair.Value, Writes, Error))))
             return false;
     }
-    if (Writes.HasMigrations())
+    const bool bPrepareAll = bActorSettings || Writes.HasMigrations();
+    if (bPrepareAll)
         for (const auto& Pair : Proposed)
             if (Changed.Contains(Pair.Key) && !DynamicClasses.FindChecked(Pair.Key)->PrepareUpdate(Pair.Value, Error))
                 return false;
@@ -1011,7 +1021,7 @@ bool ApplyLayouts(FLayoutMap& Proposed, FClassMap& Replaced, FUnrealNetAssetWrit
         if (!Changed.Contains(Pair.Key))
             continue;
         auto& Class = *DynamicClasses.FindChecked(Pair.Key);
-        if (!(Writes.HasMigrations() ? Class.ApplyUpdate(Error) : Class.Update(Pair.Value, Error)))
+        if (!(bPrepareAll ? Class.ApplyUpdate(Error) : Class.Update(Pair.Value, Error)))
             return false;
     }
     if (!Writes.SaveStructs(Error))

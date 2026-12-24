@@ -1,0 +1,42 @@
+#requires -Version 7.2
+[CmdletBinding()]
+param([Parameter(Mandatory)][string] $Project)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+. "$PSScriptRoot/../CLI/Build.ps1"
+
+# Check the real editor output first. Mutate only isolated copies of the manifest
+# so a negative case can never leave a saved Blueprint or project DLL out of sync.
+$root = (Resolve-Path -LiteralPath $Project).Path
+$live = "$root/Binaries/UnrealNet/Win64/Managed"
+$work = $live
+$factories = @(Assert-UnrealNetBlueprints)
+if ('ADefaultsProbe' -cnotin $factories.nativeName) { throw 'Missing saved ActorDefaults factory.' }
+$manifest = Get-Content -Raw -LiteralPath "$live/EditorTypes.json"
+$work = Join-Path "$root/Intermediate/UnrealNet" "CookCheck-$([guid]::NewGuid().ToString('N'))"
+[IO.Directory]::CreateDirectory($work) | Out-Null
+
+function Test-RejectedLayout([string] $Reason, [scriptblock] $Edit) {
+    $snapshot = $manifest | ConvertFrom-Json
+    $actor = $snapshot.actors | Where-Object nativeName -CEQ 'ADefaultsProbe'
+    & $Edit $actor
+    $snapshot | ConvertTo-Json -Depth 64 | Set-Content -LiteralPath "$work/EditorTypes.json"
+    try { $null = Assert-UnrealNetBlueprints } catch {
+        if (!$_.Exception.Message.Contains($Reason, [StringComparison]::Ordinal)) { throw }
+        return
+    }
+    throw "Cook incorrectly accepted a change to $Reason."
+}
+
+try {
+    Test-RejectedLayout 'differs in tags[0]' { param($a) $a.actorDefaults.tags[0] = 'Unexpected' }
+    Test-RejectedLayout 'differs in tags' { param($a) $a.actorDefaults.tags = @() }
+    Test-RejectedLayout 'differs in rootName' { param($a) $a.actorDefaults.rootName = 'WrongRoot' }
+    Test-RejectedLayout 'differs in tickGroup' { param($a) $a.actorDefaults.tickGroup = 'PrePhysics' }
+    Test-RejectedLayout 'Actor defaults have changed' { param($a) $a.PSObject.Properties.Remove('actorDefaults') }
+} finally {
+    [IO.File]::Delete("$work/EditorTypes.json")
+    [IO.Directory]::Delete($work)
+}
+Write-Host 'PASS saved ActorDefaults factory and stale layout rejection.'

@@ -285,6 +285,7 @@ internal sealed partial class ScriptSurface
                 Functions.Add(method);
             }
         }
+        ActorDefaults = ResolveActorDefaults(type, parent?.ActorDefaults);
         if (!IsUClass && !script)
         {
             if (Properties.Count + Functions.Count != 0)
@@ -314,6 +315,11 @@ internal sealed partial class ScriptSurface
         // Resolve conditions after collecting every property so declaration order is immaterial.
         if (metadata != null) ApplyMetadata(metadata);
         if (DeclaresNetworking) ValidateRepNotifies(type);
+        // An SCS root is also a Blueprint variable. The native root can still
+        // use a name that overlaps a reflected field, function or former alias.
+        RootNameConflict = ActorDefaults?.RootName is { } rootName &&
+            !rootName.Equals("OrbitRoot", StringComparison.OrdinalIgnoreCase) &&
+            (names.Contains(rootName) || ReservedComponentNames.Contains(rootName));
 
         // The native class and the candidate DLL must agree on both slot order and signatures.
         string prefix = IsObject ? "orbit-object-v1/" : IsActor ? "orbit-actor-v2/" :
@@ -329,6 +335,7 @@ internal sealed partial class ScriptSurface
         }
         if (DefaultPawn) shape.Append("|default:Pawn");
         if (DefaultPlayerController) shape.Append("|default:PlayerController");
+        ActorDefaults?.AppendTo(shape);
         if (OverridesDamage) shape.Append("|override:TakeDamage");
         foreach (var field in Properties.Skip(InheritedPropertyCount))
         {

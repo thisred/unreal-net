@@ -56,20 +56,19 @@ internal static partial class SurfaceTests
 
         Type[] related = [typeof(ASimpleParent), typeof(ASimpleChild), typeof(ASimpleSibling),
             typeof(UEditorEmpty), typeof(UEditorChild), typeof(UTypedSibling)];
-        VerifyDynamicReferences(related);
+        VerifyDynamicReferences([.. related, typeof(AMetadataSibling)]);
         Type[] withDefault = [typeof(ASimpleParent), typeof(ASimpleChild), typeof(ADefaultSibling),
             typeof(UEditorEmpty), typeof(UEditorChild), typeof(UEditorSibling)];
-        VerifyDynamicReferences(withDefault);
+        VerifyDynamicReferences([.. withDefault, typeof(AMetadataSibling)]);
         VerifyDynamicReferences(typeof(UEditorNotebook), typeof(UChildNotebook), typeof(UClampedNotebook));
         VerifyUnusedStruct(typeof(FEditorHostTarget), typeof(AZEditorHost), typeof(AMiddleEditorHost), typeof(ALeafEditorHost));
         // Block both trees when a single sibling needs native code, including incoming dependencies.
         VerifyNativeReferences(
-            [typeof(ASimpleParent), typeof(ASimpleChild), typeof(AMetadataSibling)],
             [typeof(ASimpleParent), typeof(ASimpleChild), typeof(ADamageSibling)],
             [typeof(ASimpleParent), typeof(ASimpleChild), typeof(APreviewSibling)],
-            [.. withDefault, typeof(AMetadataSibling)],
+            [.. withDefault, typeof(AMetadataSibling), typeof(ADamageSibling)],
             [.. withDefault, typeof(UNativeComponentSibling)],
-            [.. related, typeof(AMetadataSibling)],
+            [.. related, typeof(AMetadataSibling), typeof(APreviewSibling)],
             [typeof(ADeclaringClassCollision)], [typeof(UDeclaringObjectCollision)],
             [typeof(UDeclaringComponentCollision)], [typeof(UDeclaringSceneCollision)]);
         Console.WriteLine("PASS  dynamic editor inheritance, complete slots, abstract roots, stable hashes and native family fallback.");
@@ -104,7 +103,7 @@ internal static partial class SurfaceTests
 {
     [UProperty] public USceneComponent? Anchor { get; private set; }
 }
-[UClass, ActorDefaults] public sealed class AMetadataSibling : ASimpleParent { }
+[UClass, ActorDefaults(Tags = new[] { "Sibling" })] public sealed class AMetadataSibling : ASimpleParent { }
 [UClass] public sealed class ADamageSibling : ASimpleParent
 {
     public override float TakeDamage(float amount) => base.TakeDamage(amount);

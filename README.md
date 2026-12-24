@@ -86,7 +86,8 @@ public partial int StackCount { get; set; }
 | 新增直接继承 [UActorComponent 或 USceneComponent](#用-c-定义-actorcomponent-和-scenecomponent) 的简单组件，修改其反射属性 | 停止 PIE，点「编译 C#」。需要在「添加组件」里使用时，再点「创建 C# 派生蓝图…」 |
 | 给 Actor [声明默认组件](#在-c-里声明默认组件和绑定-enhanced-input)、调整 `Parent` 挂点 | 停止 PIE，点「编译 C#」。创建 Actor 时可以用 `Root = true` 指定场景根 |
 | 调整 `[UProperty]` 分类、提示、数值范围、编辑条件或实例可见性 | 停止 PIE，点「编译 C#」，保留同名同类型的值 |
-| 新增 `[ActorDefaults]`、`[CameraDefaults]` 或组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
+| 新建 `[ActorDefaults]`，修改标签和 Tick 分组 | 停止 PIE，点「编译 C#」。命名根组件 `RootName` 在建类时指定，已有根的变更见[下文](#在-c-里声明默认组件和绑定-enhanced-input) |
+| 新增 `[CameraDefaults]` 或组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
 | 反射属性、函数、事件、委托、[结构体](#用结构体保存好友分组)或容器引用 [自定义 Actor](#直接引用自定义-actor)、[组件](#直接引用自定义组件) 或 [UObject](#让蓝图直接引用具体的-uobject-类型) | 简单类停止 PIE 后点「编译 C#」，支持嵌套结构体、自引用和双向引用。关联到必须由 UHT 注册的类时仍需 `prepare` |
 | 添加 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 或切换默认玩家 | 停止 PIE，点「编译 C#」，重新播放。原生角色默认参数和伤害重写仍需 `prepare` |
 | 重写原生伤害，删除或改名已有类，更换父类，切换抽象与具体类，改变绑定范围 | 关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
@@ -130,7 +131,7 @@ var score = pickup.GetScript<ARewardBase>()?.Score(3);
 - 用 `SpawnActor<T>`、`World.NewObject<T>` 或 `AddComponent<T>` 创建实例时选具体类。查询脚本或组件时可以用抽象基类。
 - 修改父类后再次编译，插件按父类到子类的顺序更新蓝图。已编辑的同名同类型属性保留原值，新增属性使用声明的默认值。已发布函数要改引脚时，先增加新函数并迁移调用方。
 - 点 **创建 C# 派生蓝图…**，输入 `AScorePickup`。插件保存 `Generated/CS_RewardBase` 和 `Generated/CS_ScorePickup`，并创建可编辑的 `BP_ScorePickup`。将生成的两组 `.uasset` 和 `.json` 连同子蓝图一起提交。无需为抽象类或其他分支单独创建子蓝图。
-- 同一棵继承树中只要有一个类需要原生注册，例如使用了 `[ActorDefaults]`，整棵树及与它通过反射强类型引用相连的类都要运行 `prepare`。仅在普通 C# 方法中使用具体类型不受此限制。发布前重新 `build`。
+- 同一棵继承树中只要有一个类需要原生注册，例如重写原生伤害处理，整棵树及与它通过反射强类型引用相连的类都要运行 `prepare`。仅在普通 C# 方法中使用具体类型不受此限制。发布前重新 `build`。
 
 [Test-DynamicHierarchy.ps1](Tools/Tests/Test-DynamicHierarchy.ps1) 覆盖四类继承树、父类字段迁移、PIE 换版、蓝图保存和冷启动。加 `-WithNativeBase` 会先用 `prepare` 生成两层 Actor 父类，再在编辑器中添加第三层。加 `-WithShipping` 还会打包 Win64 Shipping，加载烘焙后的子蓝图并验证 `V1 → V2 → V1`。
 
@@ -997,7 +998,7 @@ public sealed partial class UFriendList : UObject
 
 - **保存**　为 `UFriendList` 创建派生蓝图，插件会一并保存 `CS_FriendState`、`CS_FriendList`、`Generated/Structs/UE_FFriendGroup` 和枚举资产。把这些文件及自动生成的类描述一起提交。Win64 Shipping 中可以直接把 `World.NewObject<UFriendState>()` 的结果加入分组。
 - **引用范围**　结构体成员、数组元素、字典的值、集合元素都可以指向自定义类。嵌套结构体也会收集这些依赖。类可以通过结构体引用自身，结构体之间按值递归仍会被拒绝。
-- **修改已有分组**　[增删成员](#修改已有结构体)时，类型不变的 `Members` 数组保留原有引用。若引用目标或所属类使用 `[ActorDefaults]` 等原生声明，关闭编辑器运行 `prepare -Open`。只改方法体仍可热更。
+- **修改已有分组**　[增删成员](#修改已有结构体)时，类型不变的 `Members` 数组保留原有引用。若引用目标或所属类需要原生伤害重写，关闭编辑器运行 `prepare -Open`。只改方法体仍可热更。
 
 ### 让蓝图调用 C# 对象并接收通知
 
@@ -1546,7 +1547,8 @@ public sealed partial class ARoom : AActor
 }
 ```
 
-- `[ActorDefaults]` 在 UE 构造时设置标签和 Tick 分组。脚本组件也使用指定的分组。`RootName` 适用于普通 Actor，角色等已有原生根组件的类型保留引擎的根组件。
+- `[ActorDefaults]` 同时设置 Actor 和脚本组件的 Tick 分组。生成的蓝图继承父类的标签，子类可追加标签、覆盖分组。停止 PIE 后修改标签或分组，点「编译 C#」，再保存受影响的蓝图和地图。实例自行添加的标签和改过的分组会保留。
+- `RootName` 在普通 Actor 的第一个 `[UClass]` 上设置，不能与 `[DefaultComponent(Root = true)]` 同时使用。动态注册时请用不与成员重名的 ASCII 标识符，特殊名称走原生构造。已有蓝图的根不能直接删除、改名或替换。迁移前先备份并处理旧蓝图及引用，重新 `prepare` 不会自动重写这些资产。
 - `[ActorClassProperty]` 生成 `TSubclassOf<AActor>`。绑定和热更时会读取蓝图或实例上的选择。未选择、无法生成或不满足指定父类约束时得到 `null`。
 - `ClampMin` 和 `ClampMax` 控制详情面板中数值的编辑范围。`VisibleInstanceOnly` 让 C# 写入运行状态，蓝图和实例详情面板只读。使用 `[EditorPreview("Room", LightScaleProperty = nameof(LightScale))]` 可按关卡实例调整预览灯光倍率。
 
@@ -1565,7 +1567,7 @@ public partial float BoostSpeed { get; set; }
 
 `EditCondition` 接受本类或父类的另一个反射布尔属性，也可用 `"!" + nameof(UseBoost)` 取反。数值范围只控制编辑器输入。实例只读属性用 `VisibleInstanceOnly = true`，不能与编辑条件或范围同时使用。以上配置用于类属性，结构体内部成员暂不支持。
 
-这些声明会改变原生类，修改后运行 `prepare` 或 `build`。已有蓝图迁移时要保留属性结构、根组件名和事件签名，并根据项目设置 Core Redirects。PowerShift 的全部原生反射类型都已移出游戏模块，因而采用[整个脚本包的重定向](Samples/PowerShiftManaged/Config/DefaultEngine.ini)。混合项目应只重定向迁移的类型，避免改变其他原生类的解析位置。
+上例包含仍需原生注册的声明，修改后运行 `prepare` 或 `build`。已有蓝图迁移时要保留属性结构、根组件名和事件签名，并根据项目设置 Core Redirects。PowerShift 的全部原生反射类型都已移出游戏模块，因而采用[整个脚本包的重定向](Samples/PowerShiftManaged/Config/DefaultEngine.ini)。混合项目应只重定向迁移的类型，避免改变其他原生类的解析位置。
 
 ### 跨 Actor 调用、音效和自动回放
 

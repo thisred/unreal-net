@@ -124,8 +124,9 @@ internal static partial class SurfaceTests
     [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public Dictionary<int, FEditorRosterGroup> Teams { get; set; } = [];
 }
 [UClass] public sealed class UEditorRosterChild : UEditorRoster { }
-[UClass, ActorDefaults] public sealed class ANativeRosterReader : AActor
+[UClass, ActorDefaults(TickGroup = ScriptTickGroup.PostPhysics)] public sealed class ANativeRosterReader : AActor
 {
+    public override float TakeDamage(float amount) => base.TakeDamage(amount);
     [UFunction] public FEditorRosterGroup ReadRoster() => default;
 }
 

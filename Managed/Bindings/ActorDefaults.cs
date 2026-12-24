@@ -10,7 +10,7 @@ public enum ScriptTickGroup
     PostUpdateWork
 }
 
-/// <summary>Native constructor defaults for a generated actor. Rebuild the class after changing these settings.</summary>
+/// <summary>Actor defaults applied by the native constructor or a generated editor Blueprint.</summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class ActorDefaultsAttribute : Attribute
 {

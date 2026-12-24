@@ -37,7 +37,6 @@ internal sealed class EditorSchema
         _classes.Add(type, surface);
         if (hasPreview || surface.OverridesDamage || surface.DeclaresNetworking ||
             type.IsDefined(typeof(CharacterDefaultsAttribute), false) ||
-            type.IsDefined(typeof(ActorDefaultsAttribute), false) ||
             surface.ActorClasses.Count != 0 || !CanDescribe(type, surface))
             _nativeClasses.Add(type);
     }
@@ -51,6 +50,14 @@ internal sealed class EditorSchema
 
         // Blueprint asset names and generated struct members need suffix space in FName.
         const int nameSize = 1024;
+        // An SCS root requires a variable name. Preserve other valid FNames
+        // (including names with hyphens) through the native constructor path.
+        if (surface.ActorDefaults?.RootName is { } root &&
+            (surface.RootNameConflict || Reserved(root) || root.Length >= nameSize - 64 ||
+             root.Equals("Tags", StringComparison.OrdinalIgnoreCase) ||
+             root.Equals("ExecuteUbergraph", StringComparison.OrdinalIgnoreCase) ||
+             char.IsAsciiDigit(root[0]) || root.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_')))
+            return false;
         if (type.Name.Length >= nameSize - 64 ||
             surface.Components.Any(c => c.Name.Length >= nameSize - 64 || Reserved(c.Name) ||
                 c.Property.IsDefined(typeof(CameraDefaultsAttribute), false)) ||
@@ -148,6 +155,12 @@ internal sealed class EditorSchema
                 pair.Value.IsComponent ? (pair.Value.IsSceneComponent ? "SceneComponent" : "ActorComponent") : null,
             actorBase = pair.Value.ActorBase == ScriptActorBase.Actor ? null : pair.Value.ActorBase?.ToString(),
             defaultPlayer = pair.Value.DefaultPawn || pair.Value.DefaultPlayerController ? true : (bool?)null,
+            actorDefaults = pair.Value.ActorDefaults is { } defaults ? new
+            {
+                rootName = defaults.RootName ?? "",
+                tags = defaults.Tags,
+                tickGroup = defaults.TickGroup.ToString()
+            } : null,
             parent = pair.Value.ManagedBase?.FullName,
             @abstract = pair.Key.IsAbstract ? true : (bool?)null,
             references = pair.Value.ObjectReferences.Count == 0 ? null :

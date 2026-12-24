@@ -118,6 +118,10 @@ if ($staged.Count -ne 1 -or $staged[0].name -cne 'CandidateLab.ACandidateLabBeac
 }
 [IO.File]::WriteAllText($source, "$original`n#error invalid source")
 Test-Candidate patch CompilerError
+$defaults = '[ActorDefaults(RootName = "BeaconRoot", Tags = new[] { "Beacon.Scan" }, TickGroup = ScriptTickGroup.PrePhysics)]'
+[IO.File]::WriteAllText($source, $original.Replace($declaration, "$defaults`n$declaration"))
+Test-Candidate patch '[UnrealNet:StopPIE] ACandidateLabBeacon.ActorDefaults'
+Test-Candidate compile
 [IO.File]::WriteAllText($source, $original.Replace('UProperty(0,', 'UProperty(20,'))
 Test-Candidate patch '[UnrealNet:StopPIE] ACandidateLabBeacon.DistanceMoved'
 Publish-TestLayout

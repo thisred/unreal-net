@@ -145,6 +145,7 @@ struct FInstanceValues
 {
     FValues Managed;
     FValues ChildVariables;
+    TOptional<UnrealNetDefaults::FActorOverrides> ActorOverrides;
 };
 using FPreviewState = TMap<FString, FInstanceValues>;
 
@@ -301,9 +302,10 @@ bool InstancesAndDefaults(UClass* Type, TArray<UObject*>& Objects, FString& Erro
     return true;
 }
 
-bool CaptureInstances(const TArray<UClass*>& Types, const FUnrealNetClassSpec& Spec, FPreviewState& State,
-                      FString& Error)
+bool CaptureInstances(const TArray<UClass*>& Types, const FUnrealNetClassSpec& Spec, const FUnrealNetClassSpec& Next,
+                      FPreviewState& State, FString& Error)
 {
+    const bool bActorSettings = Spec.HasActorSettings() || Next.HasActorSettings();
     for (UClass* Type : Types)
     {
         TArray<UObject*> Objects;
@@ -314,9 +316,15 @@ bool CaptureInstances(const TArray<UClass*>& Types, const FUnrealNetClassSpec& S
             if (!IsValid(Object))
                 continue;
             const bool bDefaults = Object->HasAnyFlags(RF_ClassDefaultObject);
-            if (bDefaults && Type == Types[0])
+            const bool bDeclaringCDO = bDefaults && Type == Types[0];
+            if (bDeclaringCDO && !bActorSettings)
                 continue;
             FInstanceValues& Instance = State.Add(Object->GetPathName());
+            if (bActorSettings && !Instance.ActorOverrides.Emplace().Capture(
+                                      *CastChecked<AActor>(Object), bDeclaringCDO ? &Spec : nullptr, Error))
+                return false;
+            if (bDeclaringCDO)
+                continue;
             if (!CaptureChildVariables(Types[0], Object, Instance, Error))
                 return false;
             FValues& Saved = Instance.Managed;
@@ -438,6 +446,9 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
                                           ? Type->GetDefaultObject()
                                           : (Type == Class ? nullptr : Type->GetSuperClass()->GetDefaultObject());
             const FInstanceValues* Instance = State.Find(Object->GetPathName());
+            if (Instance && Instance->ActorOverrides.IsSet() &&
+                !Instance->ActorOverrides->Apply(*CastChecked<AActor>(Object), bDefaults && Type == Class ? &Spec : nullptr, Error))
+                return false;
             if (Instance && !RestoreChildVariables(Class, Object, *Instance, Error))
                 return false;
             const FValues* Saved = Instance ? &Instance->Managed : nullptr;
@@ -680,7 +691,7 @@ bool FUnrealNetDynamicClass::PrepareUpdate(const FUnrealNetClassSpec& Spec, FStr
     Pending = MakeUnique<FUnrealNetDynamicUpdate>();
     Pending->Candidate = Spec;
     Pending->OriginalVariables = Blueprint->NewVariables;
-    if (!CaptureInstances(Types, Previous, Pending->OriginalInstances, Error))
+    if (!CaptureInstances(Types, Previous, Spec, Pending->OriginalInstances, Error))
     {
         Pending.Reset();
         return false;
@@ -692,7 +703,7 @@ bool FUnrealNetDynamicClass::ApplyUpdate(FString& Error)
 {
     check(Pending);
     const auto& Spec = Pending->Candidate;
-    return ((Active.Components.IsEmpty() && Spec.Components.IsEmpty()) ||
+    return ((!Active.HasConstructionNodes() && !Spec.HasConstructionNodes()) ||
             UnrealNetDefaults::Sync(Blueprint.Get(), Spec, Error)) &&
            UnrealNetFunctions::Sync(Blueprint.Get(), Active.Declared(), Spec.Declared(), Error) &&
            ApplyLayout(Blueprint.Get(), Spec, Pending->OriginalVariables, Pending->OriginalInstances, Error);
@@ -712,7 +723,7 @@ bool FUnrealNetDynamicClass::Rollback(FString& Error)
     if (!Pending)
         return true;
     if (Active.Schema &&
-        ((!Active.Components.IsEmpty() || !Pending->Candidate.Components.IsEmpty()) &&
+        ((Active.HasConstructionNodes() || Pending->Candidate.HasConstructionNodes()) &&
              !UnrealNetDefaults::Sync(Blueprint.Get(), Active, Error) ||
          !UnrealNetFunctions::Sync(Blueprint.Get(), Pending->Candidate.Declared(), Active.Declared(), Error) ||
          !ApplyLayout(Blueprint.Get(), Active, Pending->OriginalVariables, Pending->OriginalInstances, Error)))

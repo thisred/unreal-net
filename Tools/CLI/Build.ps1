@@ -44,6 +44,14 @@ function Assert-UnrealNetSlots([string] $Kind, $Saved, $Expected, [switch] $Pref
                 Assert-UnrealNetSlots "$Kind slot $i entry" $actual.$key $member.Value
             } elseif ($key -ceq 'parameters') {
                 Assert-UnrealNetSlots "$Kind slot $i parameter" $actual.$key $member.Value
+            } elseif ($key -ceq 'tags') {
+                $tags = $property.Value
+                if ($tags -isnot [array] -or $member.Value -isnot [array] -or $tags.Count -ne $member.Value.Count) {
+                    throw "$Kind slot $i differs in tags."
+                }
+                for ($j = 0; $j -lt $tags.Count; $j++) {
+                    if (![object]::Equals($tags[$j], $member.Value[$j])) { throw "$Kind slot $i differs in tags[$j]." }
+                }
             } elseif (![object]::Equals($actual.$key, $member.Value)) {
                 throw "$Kind slot $i differs in $key."
             }
@@ -229,6 +237,12 @@ function Assert-UnrealNetBlueprints {
                 throw 'The saved class type or schema has changed.'
             }
             Assert-UnrealNetSlots Property $layout.fields $expected.fields
+            if ($layout.PSObject.Properties['actorDefaults'] -or $expected.PSObject.Properties['actorDefaults']) {
+                if (!$layout.PSObject.Properties['actorDefaults'] -or !$expected.PSObject.Properties['actorDefaults']) {
+                    throw 'Actor defaults have changed.'
+                }
+                Assert-UnrealNetSlots ActorDefaults (,$layout.actorDefaults) (,$expected.actorDefaults)
+            }
             if ($layout.PSObject.Properties['defaultComponents'] -or $expected.PSObject.Properties['defaultComponents']) {
                 if (!$layout.PSObject.Properties['defaultComponents'] -or !$expected.PSObject.Properties['defaultComponents']) {
                     throw 'Default component declarations have changed.'
