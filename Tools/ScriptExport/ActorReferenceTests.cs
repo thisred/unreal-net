@@ -44,8 +44,8 @@ namespace Orbit.ScriptExport
                 if (!header.Contains($"FOrbitScriptBuffer::TransferTypedObject(FOrbitScriptBuffer::FindDeclaredProperty(StaticClass(), TEXT(\"{name}\")), &this->{name},"))
                     throw new InvalidDataException($"Missing typed Actor transfer for {name}.");
 
-            // Check a simple Actor target in isolation, including one referenced only by a loose nested struct.
-            VerifyNativeReferences(scripts, [typeof(ARefCall), typeof(ARefTarget)],
+            VerifyDynamicReferences(typeof(ARefCall), typeof(ARefTarget));
+            VerifyNativeReferences(scripts, [typeof(ActorReferenceScript), typeof(ARefTarget)],
                 [typeof(ARefNested), typeof(ARefTarget)], [typeof(FRefGroup), typeof(ARefTarget)]);
 
             Reject("not included in this export", typeof(ARefCall), typeof(Other.ARefTarget));

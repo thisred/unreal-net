@@ -59,9 +59,9 @@ namespace Orbit.ScriptExport
                 if (!header.Contains($"FOrbitScriptBuffer::TransferTypedObject(FOrbitScriptBuffer::FindDeclaredProperty(StaticClass(), TEXT(\"{name}\")), &this->{name},"))
                     throw new InvalidDataException($"Missing reflected component transfer for {name}.");
 
-            // The hub already needs native defaults. Verify each reference alone also forces a native class or struct.
-            VerifyNativeReferences(scripts, [typeof(ARefComponentCall), typeof(URefLogicBase)],
-                [typeof(ARefComponentField), typeof(URefMountBase)],
+            VerifyDynamicReferences(typeof(ARefComponentCall), typeof(URefLogicBase));
+            VerifyDynamicReferences(typeof(ARefComponentField), typeof(URefMountBase));
+            VerifyNativeReferences(scripts,
                 [typeof(ARefComponentGroup), typeof(URefLogicBase), typeof(URefMountBase)],
                 [typeof(FComponentLinkGroup), typeof(URefLogicBase), typeof(URefMountBase)]);
             Reject("Referenced managed component", typeof(ARefComponentCall), typeof(Other.URefLogicBase));

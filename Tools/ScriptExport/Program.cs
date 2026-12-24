@@ -306,7 +306,7 @@ internal static class Program
         var ordered = ScriptSurface.OrderedStructures(structs.Values);
         var references = entries.SelectMany(entry => entry.Surface.ObjectReferences)
             .Concat(ordered.SelectMany(s => s.Fields).Select(f => f.ManagedObjectType).OfType<Type>()).ToHashSet();
-        editor?.RequireNativeReferences(references, ordered);
+        editor?.IncludeStructures(ordered);
         // Keep native UObject parent declarations in the shipping header without treating
         // inheritance as an incoming typed reference in the editor.
         references.UnionWith(entries.Where(e => e.Surface.IsObject).Select(e => e.Surface.ManagedBase).OfType<Type>());

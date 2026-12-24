@@ -67,6 +67,7 @@ internal static partial class SurfaceTests
         VerifyManagedObjectFunctions();
         VerifyEditorObjects();
         VerifyEditorInheritance();
+        VerifyEditorReferences();
         VerifyTypedObjectProperties();
         VerifyTypedObjectCalls();
         VerifyTypedActorReferences();
@@ -216,7 +217,7 @@ internal static partial class SurfaceTests
         using var manifest = JsonDocument.Parse(editor.Serialize(scripts));
         if (manifest.RootElement.GetProperty("actors").GetArrayLength() != 0 ||
             manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))))
-            throw new InvalidDataException("Actors referencing managed object classes must stay in the native header.");
+            throw new InvalidDataException("A legacy script must keep the whole linked group in the native header.");
 
         Reject("not included in this export", typeof(ALinkOwner));
         Reject("not included in this export", typeof(UFirstLink));
@@ -256,7 +257,7 @@ internal static partial class SurfaceTests
         using var manifest = JsonDocument.Parse(editor.Serialize(scripts));
         if (manifest.RootElement.GetProperty("actors").GetArrayLength() != 0 ||
             manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))))
-            throw new InvalidDataException("Actors with concrete object pins or nested object fields need native code.");
+            throw new InvalidDataException("Nested object fields must keep the linked classes in the native header.");
 
         foreach (var owner in new[] { typeof(ALinkFunction), typeof(ALinkArray), typeof(FLinkBundle), typeof(ALinkBundleOwner) })
             Reject("not included in this export", owner);
@@ -287,15 +288,13 @@ internal static partial class SurfaceTests
     private static void VerifyObjectInheritance()
     {
         Type[] scripts = [typeof(UChildProbe), typeof(UOpenProbe), typeof(UZBaseProbe)];
-        var editor = new EditorSchema();
-        string header = Program.Generate(scripts, editor, report: false);
-        using var manifest = JsonDocument.Parse(editor.Serialize(scripts));
+        VerifyDynamicReferences(scripts);
+        string header = Program.Generate(scripts, report: false);
         var root = new ScriptSurface(typeof(UZBaseProbe));
         var parent = new ScriptSurface(typeof(UOpenProbe));
         var child = new ScriptSurface(typeof(UChildProbe));
         if (header != Program.Generate(scripts.Reverse(), report: false) ||
-            !parent.ObjectReferences.Contains(typeof(UZBaseProbe)) || manifest.RootElement.TryGetProperty("objects", out _) ||
-            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))) ||
+            !parent.ObjectReferences.Contains(typeof(UZBaseProbe)) ||
             root.ManagedBase != null || parent.ManagedBase != typeof(UZBaseProbe) || child.ManagedBase != typeof(UOpenProbe) ||
             child.InheritedPropertyCount != parent.Properties.Count || child.InheritedFunctionCount != parent.Functions.Count ||
             !child.Properties.Select(p => p.Name).SequenceEqual(["Weight", "Title", "Age", "Label"]) ||

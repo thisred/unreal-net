@@ -28,11 +28,16 @@ internal sealed class EditorSchema
 
     internal void Include(Type type, ScriptSurface surface, bool hasPreview)
     {
-        if (!surface.IsUClass) return;
+        if (!surface.IsUClass)
+        {
+            // Legacy script components are always emitted as native classes.
+            _nativeClasses.UnionWith(surface.ObjectReferences);
+            return;
+        }
         _classes.Add(type, surface);
         if (hasPreview || (surface.IsActor && surface.ActorBase != ScriptActorBase.Actor) || surface.OverridesDamage ||
             type.IsDefined(typeof(ActorDefaultsAttribute), false) || surface.Components.Count != 0 ||
-            surface.ActorClasses.Count != 0 || surface.ObjectReferences.Count != 0 || !CanDescribe(type, surface))
+            surface.ActorClasses.Count != 0 || !CanDescribe(type, surface))
             RequireNative(type);
     }
 
@@ -53,25 +58,44 @@ internal sealed class EditorSchema
 
     internal void RequireNative(Type type) => _nativeClasses.Add(type);
 
-    private Type Root(Type type)
+    internal void IncludeStructures(IEnumerable<ScriptStruct> ordered)
     {
-        while (_classes[type].ManagedBase is { } parent) type = parent;
-        return type;
-    }
-
-    internal void RequireNativeReferences(IEnumerable<Type> targets, IEnumerable<ScriptStruct> ordered)
-    {
-        // A generated pointer requires a native target even when the target has no fields of its own.
-        foreach (var target in targets) RequireNative(target);
-
-        // A standalone struct may be the only consumer. Children precede parents, so this also
-        // retains indirect managed references without moving unrelated editor structs into staticHash.
+        // Structs with typed pointers need native fields, even if no class uses the struct.
+        // Children precede parents, so standalone outer structs also enter the native hash.
         foreach (var structure in ordered)
         {
-            if (structure.Fields.Any(field => field.ManagedObjectType != null ||
-                field.Structure != null && _nativeStructs.Contains(field.Structure.Type)))
+            foreach (var field in structure.Fields)
+            {
+                if (field.ManagedObjectType is { } target) RequireNative(target);
+                else if (field.Structure == null || !_nativeStructs.Contains(field.Structure.Type)) continue;
                 _nativeStructs.Add(structure.Type);
+            }
         }
+    }
+
+    private HashSet<Type> NativeClosure()
+    {
+        // All reflected references must resolve against the same class registry. Walk in
+        // both directions so that a native requirement on any member covers its entire
+        // inheritance tree and all consumers. Self-links and cycles are legal.
+        var adjacent = _classes.Keys.ToDictionary(type => type, _ => new List<Type>());
+        void Link(Type source, Type target)
+        {
+            adjacent[source].Add(target);
+            adjacent[target].Add(source);
+        }
+
+        foreach (var (type, surface) in _classes)
+        {
+            if (surface.ManagedBase is { } parent) Link(type, parent);
+            foreach (var target in surface.ObjectReferences) Link(type, target);
+        }
+        var native = new HashSet<Type>(_nativeClasses);
+        var pending = new Queue<Type>(native);
+        while (pending.TryDequeue(out var next))
+            foreach (var neighbor in adjacent[next])
+                if (native.Add(neighbor)) pending.Enqueue(neighbor);
+        return native;
     }
 
     private static object DescribeFunction(MethodInfo method)
@@ -106,10 +130,8 @@ internal sealed class EditorSchema
 
     internal string Serialize(IEnumerable<Type> scripts)
     {
-        // No native class can derive from an editor-only parent. Keep parents, siblings
-        // and descendants together regardless of which member required native code.
-        var nativeRoots = _nativeClasses.Select(Root).ToHashSet();
-        var dynamicClasses = _classes.Where(pair => !nativeRoots.Contains(Root(pair.Key))).ToDictionary();
+        var native = NativeClosure();
+        var dynamicClasses = _classes.Where(pair => !native.Contains(pair.Key)).ToDictionary();
         // Native scripts pull in their own enums and structs. Editor-only declarations must not invalidate the native header.
         string header = Program.Generate(scripts.Where(type => _nativeStructs.Contains(type) ||
             !type.IsEnum && !type.IsDefined(typeof(UStructAttribute), false) && !dynamicClasses.ContainsKey(type)), report: false);
@@ -122,6 +144,8 @@ internal sealed class EditorSchema
                 pair.Value.IsComponent ? (pair.Value.IsSceneComponent ? "SceneComponent" : "ActorComponent") : null,
             parent = pair.Value.ManagedBase?.FullName,
             @abstract = pair.Key.IsAbstract ? true : (bool?)null,
+            references = pair.Value.ObjectReferences.Count == 0 ? null :
+                pair.Value.ObjectReferences.Select(target => target.FullName).Order(StringComparer.Ordinal),
             schema = pair.Value.Schema.ToString("X16"),
             enums = pair.Value.Enumerations.Count == 0 ? null :
                 pair.Value.Enumerations.Values.OrderBy(e => e.Type.Name, StringComparer.Ordinal).Select(e => new

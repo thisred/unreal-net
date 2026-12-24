@@ -54,15 +54,17 @@ internal static partial class SurfaceTests
             !Program.Generate(family, report: false).Contains("class UZBaseProbe;"))
             throw new InvalidDataException("Inherited functions, type dependencies or native forward declarations changed.");
 
-        // Block the whole family when a single sibling needs native code, including incoming dependencies.
+        Type[] related = [typeof(ASimpleParent), typeof(ASimpleChild), typeof(ASimpleSibling),
+            typeof(UEditorEmpty), typeof(UEditorChild), typeof(UTypedSibling)];
+        VerifyDynamicReferences(related);
+        // Block both trees when a single sibling needs native code, including incoming dependencies.
         VerifyNativeReferences(
             [typeof(ASimpleParent), typeof(ASimpleChild), typeof(AMetadataSibling)],
             [typeof(ASimpleParent), typeof(ASimpleChild), typeof(ADamageSibling)],
             [typeof(ASimpleParent), typeof(ASimpleChild), typeof(APreviewSibling)],
             [typeof(ASimpleParent), typeof(ASimpleChild), typeof(ADefaultSibling), typeof(UEditorEmpty), typeof(UEditorChild), typeof(UEditorSibling)],
-            [typeof(ASimpleParent), typeof(ASimpleChild), typeof(ASimpleSibling), typeof(UEditorEmpty), typeof(UEditorChild), typeof(UTypedSibling)],
+            [.. related, typeof(AMetadataSibling)],
             [typeof(UEditorNotebook), typeof(UChildNotebook), typeof(UClampedNotebook)],
-            [typeof(UZBaseProbe), typeof(UPureObjectChild), typeof(UOpenProbe)],
             [typeof(AZEditorHost), typeof(AMiddleEditorHost), typeof(ALeafEditorHost), typeof(FEditorHostTarget)],
             [typeof(ADeclaringClassCollision)], [typeof(UDeclaringObjectCollision)],
             [typeof(UDeclaringComponentCollision)], [typeof(UDeclaringSceneCollision)]);

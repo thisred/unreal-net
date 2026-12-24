@@ -68,9 +68,11 @@ internal static partial class SurfaceTests
             throw new InvalidDataException("Editor components lost property defaults, nested types or reflected method slots.");
 
         // Isolate each dependency so a different native requirement cannot hide a missing exclusion.
+        VerifyDynamicReferences(typeof(UEditorTypedField), typeof(UEditorEmpty));
+        VerifyDynamicReferences(typeof(UEditorTypedCall), typeof(UEditorEmpty));
+        VerifyDynamicReferences(typeof(UEditorTypedActor), typeof(ARefTarget));
         VerifyNativeReferences([typeof(ADefaultSocketOwner), typeof(UEditorSocket)], [typeof(UEditorSelector)], [typeof(UEditorLimits)],
-            [typeof(UEditorTypedField), typeof(UEditorEmpty)], [typeof(UEditorTypedCall), typeof(UEditorEmpty)],
-            [typeof(FEditorComponentLinks), typeof(UEditorEmpty)], [typeof(UEditorTypedActor), typeof(ARefTarget)]);
+            [typeof(FEditorComponentLinks), typeof(UEditorEmpty)]);
         Reject("Duplicate generated UE class", typeof(UOrbitBlueprintComponent));
         Reject("Duplicate generated UE class", typeof(UOrbitBlueprintSceneComponent));
         Console.WriteLine("PASS  dynamic component manifest, reflected slots, native dependencies and byte-compatible actor layouts.");

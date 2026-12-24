@@ -56,9 +56,10 @@ internal static partial class SurfaceTests
             functions[6].GetProperty("kind").GetString() != "BlueprintImplementableEvent")
             throw new InvalidDataException("Editor object properties, dependent types or event slots changed.");
 
+        VerifyDynamicReferences(typeof(UObjectDirectLink), typeof(UEmptyProbe));
+        VerifyDynamicReferences(typeof(AObjectPinOwner), typeof(UEmptyProbe));
         VerifyNativeReferences([typeof(UInventoryProbe)], [typeof(UObjectLimits)], [typeof(UObjectFieldConflict)],
             [typeof(UObjectCallConflict)], [typeof(UObjectGraphConflict)], [typeof(UObjectScalarPin)], [typeof(UObjectFramePin)],
-            [typeof(UObjectDirectLink), typeof(UEmptyProbe)], [typeof(AObjectPinOwner), typeof(UEmptyProbe)],
             [typeof(UObjectNestedLink), typeof(UEmptyProbe)], [typeof(FObjectLinkGroup), typeof(UEmptyProbe)]);
         Reject("Duplicate generated UE class", typeof(UOrbitBlueprintObject));
         Console.WriteLine("PASS  dynamic UObject layouts, K2 naming, typed dependencies, nested structs and native fallback.");
