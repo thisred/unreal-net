@@ -109,10 +109,23 @@ function Assert-UnrealNetBlueprints {
 function Build-UnrealNetGame {
     Assert-UnrealNetBlueprints
     $uat = "$Engine/Engine/Build/BatchFiles/RunUAT.bat"
-    $options = @('BuildCookRun', "-project=$($uproject.FullName)", '-nop4','-unattended','-utf8output',
+    $options = @('BuildCookRun', "-project=$($uproject.FullName)", '-nop4','-unattended','-utf8output','-WaitForUATMutex','-UbtArgs=-WaitMutex',
         '-platform=Win64','-clientconfig=Shipping','-build','-cook','-SkipCookingEditorContent',
         '-stage','-pak','-iostore','-package','-archive',"-archivedirectory=$root/out/Package",'-nodebuginfo')
-    & $uat @options
+    $lobby = if ($features.Count) { Get-UnrealNetLobbyMap }
+    # UAT merges archives. An old monolithic pak can hide missing assets, or cause UE
+    # to auto-mount a previous feature before the new catalog is even consulted.
+    $windows = [IO.Path]::GetFullPath("$root/out/Package/Windows")
+    if ([IO.Directory]::Exists($windows) -and ($features.Count -or [IO.File]::Exists("$managed/Orbit.Features.json"))) {
+        $previous = [IO.Path]::GetFullPath("$root/out/Previous-$([guid]::NewGuid().ToString('N'))")
+        if ((Get-Item -LiteralPath $windows).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Refusing to rotate a linked archive: $windows"
+        }
+        [IO.Directory]::Move($windows, $previous)
+        Write-Host "Preserved previous Windows archive at $previous"
+    }
+    if ([IO.File]::Exists($stateFile)) { [IO.File]::Delete($stateFile) }
+    Invoke-UnrealNetCookWithChunks -ProjectRoot $root -Features $features -LobbyMap $lobby -Cook { & $uat @options }
     if ($LASTEXITCODE -or !(Test-Path -LiteralPath $player)) { throw 'UE Win64 Shipping build failed.' }
     Install-UnrealNetHost
     Write-Host "Ready: $player"
@@ -123,6 +136,7 @@ function Install-UnrealNetHost {
     if ($LASTEXITCODE) { throw 'Publishing standalone host failed.' }
     Copy-Item -LiteralPath "${gameBuild}1/bin/$name/release/Orbit.Game.dll" -Destination $managed -Force
     Install-UnrealNetRuntime
+    Publish-UnrealNetFeatures
     foreach ($assembly in 'Orbit.Bindings','Orbit.Contracts') {
         if ((Get-FileHash -LiteralPath "$work/References/$assembly.dll").Hash -ne
             (Get-FileHash -LiteralPath "$managed/$assembly.dll").Hash) { throw "Inconsistent $assembly." }

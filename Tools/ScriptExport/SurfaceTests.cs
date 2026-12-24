@@ -60,7 +60,40 @@ internal static partial class SurfaceTests
         VerifyPlayerClasses();
         VerifyActorDefaults();
         VerifyScenePreview();
+        VerifyModuleExport();
         Console.WriteLine("PASS  deterministic Actor and component export, invalid properties, signatures, duplicates and missing markers.");
+    }
+
+    private static void VerifyModuleExport()
+    {
+        // The test assembly contains intentionally invalid scripts. Only export the valid probes.
+        string game = typeof(Game.AMonster).Assembly.Location;
+        string probes = typeof(APreviewProbe).Assembly.Location;
+        Type[] Load(string first, string second)
+        {
+            var all = Program.LoadTypes([first, second]);
+            var selected = all.Where(t => t.FullName == typeof(Game.AMonster).FullName ||
+                t.FullName == typeof(APreviewProbe).FullName).ToArray();
+            return Program.SelectScripts(selected);
+        }
+
+        var scripts = Load(game, probes);
+        string header = Program.Generate(scripts, report: false);
+        if (scripts.Length != 2 || header != Program.Generate(Load(probes, game), report: false) ||
+            !header.Contains("AMonster::StaticClass()") || !header.Contains("APreviewProbe::StaticClass()") ||
+            PreviewExport.Collect(scripts).Values.Single().Name != "Beacon")
+            throw new InvalidDataException("Aggregated reflection and preview export lost a script or depended on DLL order.");
+
+        static void RejectModule(Action run, string diagnostic)
+        {
+            try { run(); }
+            catch (InvalidDataException error) when (error.Message.Contains(diagnostic, StringComparison.Ordinal)) { return; }
+            throw new InvalidDataException($"Expected module diagnostic '{diagnostic}'.");
+        }
+        RejectModule(() => Program.LoadTypes([game, game]), "Duplicate or reserved assembly");
+        RejectModule(() => Program.LoadTypes([game, typeof(AActor).Assembly.Location]), "Duplicate or reserved assembly");
+        RejectModule(() => Program.SelectScripts([.. scripts, typeof(Game.AMonster)]), "Ambiguous managed script");
+        Console.WriteLine("PASS  multi-assembly reflection, shared type identity, order independence and ambiguous routes.");
     }
 
     private static void VerifyEditorFunctions()

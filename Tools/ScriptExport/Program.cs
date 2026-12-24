@@ -12,7 +12,7 @@ internal static class Program
     {
         try
         {
-            IEnumerable<Type> types;
+            Type[] types;
             string root;
             switch (args)
             {
@@ -20,14 +20,11 @@ internal static class Program
                     root = project;
                     types = [];
                     break;
-                case ["--assembly" or "--previews", var file, var project]:
+                case ["--assembly" or "--previews", var file, var project, .. var modules]:
                     root = project;
-                    string path = Path.GetFullPath(file);
-                    if (!File.Exists(path))
-                    {
-                        throw new FileNotFoundException($"Missing game assembly '{path}'.");
-                    }
-                    types = new GameAssemblyContext(path).LoadFromAssemblyPath(path).GetTypes();
+                    types = modules is ["--entry" or "--shared", ..]
+                        ? LoadFeatures(file, modules)
+                        : LoadTypes([file, .. modules]);
                     if (args[0] == "--previews")
                     {
                         PreviewExport.Write(types, root);
@@ -44,12 +41,9 @@ internal static class Program
                     break;
 #endif
                 default:
-                    throw new InvalidDataException("Expected --assembly <game.dll> <project-root> or --empty <project-root>.");
+                    throw new InvalidDataException("Expected --assembly or --previews <game.dll> <destination> [module.dll ...], or --empty <project-root>.");
             }
-            var scripts = types.Where(t =>
-                t.IsDefined(typeof(OrbitScriptAttribute), false) || t.IsAssignableTo(typeof(ActorScript)) ||
-                t.IsDefined(typeof(UClassAttribute), false) || t.IsAssignableTo(typeof(AActor)) ||
-                t.IsDefined(typeof(UEnumAttribute), false) || t.IsDefined(typeof(UStructAttribute), false)).ToArray();
+            var scripts = SelectScripts(types);
             var editor = args[0] == "--assembly" ? new EditorSchema() : null;
             string output = Generate(scripts, editor);
             if (editor != null)
@@ -67,6 +61,25 @@ internal static class Program
         }
     }
 
+    internal static Type[] SelectScripts(Type[] types)
+    {
+        var scripts = types.Where(t =>
+            t.IsDefined(typeof(OrbitScriptAttribute), false) || t.IsAssignableTo(typeof(ActorScript)) ||
+            t.IsDefined(typeof(UClassAttribute), false) || t.IsAssignableTo(typeof(AActor)) ||
+            t.IsDefined(typeof(UEnumAttribute), false) || t.IsDefined(typeof(UStructAttribute), false)).ToArray();
+        // Native routes have no assembly qualifier. Even a non-script type could shadow a script.
+        var routes = scripts.Select(t => t.FullName).ToHashSet(StringComparer.Ordinal);
+        foreach (var group in types.Where(t => routes.Contains(t.FullName)).GroupBy(t => t.FullName))
+        {
+            if (group.Count() > 1)
+            {
+                string owners = string.Join(", ", group.Select(t => t.Assembly.GetName().Name));
+                throw new InvalidDataException($"Ambiguous managed script '{group.Key}' in {owners}.");
+            }
+        }
+        return scripts;
+    }
+
     private static void WriteIfChanged(string path, string content)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -76,11 +89,79 @@ internal static class Program
         }
     }
 
-    private sealed class GameAssemblyContext(string path) : AssemblyLoadContext
+    private static Type[] LoadFeatures(string lobby, string[] modules)
     {
-        private readonly AssemblyDependencyResolver _dependencies = new(path);
+        var files = new List<string> { lobby };
+        var entries = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Orbit.Game" };
+        var owners = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["Orbit.Game"] = "Orbit.Game" };
+        string owner = "";
+        for (int i = 0; i < modules.Length; i += 2)
+        {
+            if (i + 1 >= modules.Length) throw new InvalidDataException("Missing module path.");
+            var file = modules[i + 1];
+            var name = Path.GetFileNameWithoutExtension(file);
+            switch (modules[i])
+            {
+                case "--shared": owner = ""; break;
+                case "--entry": owner = name; entries.Add(name); break;
+                case "--private" when owner.Length > 0: break;
+                default: throw new InvalidDataException($"Unexpected module role {modules[i]}.");
+            }
+            if (!owners.TryAdd(name, owner)) throw new InvalidDataException($"Duplicate gameplay library {name}.");
+            files.Add(file);
+        }
 
-        protected override Assembly? Load(AssemblyName name)
+        var types = LoadTypes(files.ToArray(), out var assemblies);
+        foreach (var assembly in assemblies)
+        {
+            var name = assembly.GetName().Name!;
+            if (!owners.TryGetValue(name, out var group)) throw new InvalidDataException($"Unexpected assembly {name}.");
+            foreach (var reference in assembly.GetReferencedAssemblies())
+            {
+                if (owners.TryGetValue(reference.Name!, out var dependency) && dependency.Length != 0 && group != dependency)
+                    throw new InvalidDataException($"{name} cannot reference another gameplay package ({reference.Name}).");
+            }
+            var local = types.Where(t => t.Assembly == assembly).ToArray();
+            if (group.Length == 0 && SelectScripts(local).Length != 0)
+                throw new InvalidDataException($"Shared library {name} cannot own world scripts or UE reflection declarations.");
+            var candidates = local.Where(t => t.IsVisible && t.IsClass && !t.IsAbstract &&
+                !t.ContainsGenericParameters && t.IsAssignableTo(typeof(IGameEntry))).ToArray();
+            if (entries.Contains(name)
+                ? candidates.Length != 1 || candidates[0].GetConstructor(Type.EmptyTypes) == null
+                : candidates.Length != 0)
+                throw new InvalidDataException($"Expected one public, parameterless IGameEntry per entry project and none in libraries. Check {name}.");
+        }
+        return types;
+    }
+
+    internal static Type[] LoadTypes(string[] files) => LoadTypes(files, out _);
+
+    private static Type[] LoadTypes(string[] files, out Assembly[] assemblies)
+    {
+        var paths = files.Select(Path.GetFullPath).ToArray();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in paths)
+        {
+            if (!File.Exists(path))
+                throw new FileNotFoundException($"Missing game assembly '{path}'.");
+            var name = AssemblyName.GetAssemblyName(path);
+            if (GameAssemblyContext.Shared(name) != null || !names.Add(name.Name!))
+                throw new InvalidDataException($"Duplicate or reserved assembly '{name.Name}' at '{path}'.");
+        }
+
+        // Load all explicitly selected modules before resolving their types. Their references
+        // then use the very same assemblies we scan, even when their build directories differ.
+        var context = new GameAssemblyContext(paths);
+        assemblies = paths.Select(context.LoadFromAssemblyPath).ToArray();
+        return assemblies.SelectMany(a => a.GetTypes()).ToArray();
+    }
+
+    private sealed class GameAssemblyContext(string[] paths) : AssemblyLoadContext
+    {
+        private readonly AssemblyDependencyResolver[] _dependencies =
+            paths.Select(path => new AssemblyDependencyResolver(path)).ToArray();
+
+        internal static Assembly? Shared(AssemblyName name)
         {
             // The exporter's reflection checks require identical attribute and base type identities.
             foreach (var shared in new[] { typeof(AActor).Assembly, typeof(ActorScript).Assembly })
@@ -90,8 +171,17 @@ internal static class Program
                     return shared;
                 }
             }
-            string? file = _dependencies.ResolveAssemblyToPath(name);
-            return file == null ? null : LoadFromAssemblyPath(file);
+            return null;
+        }
+
+        protected override Assembly? Load(AssemblyName name)
+        {
+            if (Shared(name) is { } shared) return shared;
+            foreach (var resolver in _dependencies)
+            {
+                if (resolver.ResolveAssemblyToPath(name) is { } path) return LoadFromAssemblyPath(path);
+            }
+            return null;
         }
     }
 

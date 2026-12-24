@@ -15,6 +15,10 @@ internal sealed partial class WorldSession
         using var scope = _world?.EnterCallback();
         if (_world != null)
         {
+#if ORBIT_STANDALONE
+            if (GameplayCatalog.Current is { } catalog)
+                _world.TravelToFeature = id => catalog.Travel(_world, id);
+#endif
             Scripts = new ActorScripts(_module, _world);
             _world.ActorScripts = Scripts.Actors;
             _module.Game.StartWorld(_world);
@@ -41,13 +45,15 @@ internal sealed partial class WorldSession
     {
         if (Scripts is { IsDispatching: true })
             throw new InvalidOperationException("Defer the method update until the script callback returns.");
-        return _module.Methods.Update(_module.Game.GetType().Assembly, slot);
+        return _module.UpdateMethods(slot);
     }
 #endif
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal void Reload(int version)
     {
+        if (_module.IsFeature)
+            throw new InvalidOperationException("Exit the gameplay world before replacing a package.");
         var oldScripts = Scripts;
         if (oldScripts is { IsDispatching: true })
         {
@@ -122,7 +128,11 @@ internal sealed partial class WorldSession
         finally
         {
             Scripts = null;
-            if (_world != null) _world.ActorScripts = null;
+            if (_world != null)
+            {
+                _world.TravelToFeature = null;
+                _world.ActorScripts = null;
+            }
             _module.Retire();
         }
     }

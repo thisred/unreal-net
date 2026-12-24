@@ -162,7 +162,7 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
     $trailingAdapters = @('UpdateComponentTag', 'ReadHudSize', 'SubmitHud', 'SetPhysicsAxisLocks', 'SetNavigationRelevance',
         'PlaySound2D', 'AddRuntimeInputMapping', 'SetControllerInput',
         'HasLaunchFlag', 'GetSavedDirectory', 'RequestGameScreenshot', 'SendPlayerKey', 'RequestGameExit',
-        'ReadActorClassProperty')
+        'ReadActorClassProperty', 'ReadMapPackageName', 'MountIoStoreChunk', 'OpenGameLevel')
     $next = $adapters - $trailingAdapters.Count
     if ($next -ne 58) { throw 'The original world adapter prefix must retain its 58 slots.' }
     foreach ($row in $report.methods | Sort-Object slot) {

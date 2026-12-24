@@ -34,6 +34,7 @@
 #include "OrbitQueries.h"
 #include "OrbitScriptComponent.h"
 #include "OrbitScriptTypes.h"
+#include "OrbitTravel.h"
 #include "OrbitWorldArrays.h"
 #include "OrbitWorldSubsystem.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"

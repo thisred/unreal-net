@@ -102,6 +102,9 @@ function Stop-UnrealNetGame([Diagnostics.Process] $Process) {
 }
 
 function Publish-UnrealNetModule([int] $Version, [string] $Destination) {
+    if ($Version -eq 2 -and ($features.Count -or [IO.File]::Exists("$managed/Orbit.Features.json"))) {
+        throw 'V1/V2 patching is for single-entry projects. For gameplay packages use method updates in PIE or rebuild the package.'
+    }
     Build-UnrealNetModule $Version | Out-Host
     Export-UnrealNetScripts $Version "$work/Check" | Out-Host
     if ($editorMode) {
@@ -119,7 +122,10 @@ function Publish-UnrealNetModule([int] $Version, [string] $Destination) {
         } elseif ((Get-FileHash -LiteralPath $types).Hash -ne (Get-FileHash -LiteralPath "$managed/EditorTypes.json").Hash) {
             throw 'UE reflection types changed. Stop PIE and use Compile C# in the editor.'
         }
-        if ($Version -eq 1) { Export-UnrealNetPreviews }
+        if ($Version -eq 1) {
+            Export-UnrealNetPreviews
+            Publish-UnrealNetFeatures -IndexRoot $Destination -Refresh
+        }
     } elseif ((Get-FileHash -LiteralPath "$work/Check/$header").Hash -ne (Get-FileHash -LiteralPath "$root/$header").Hash) {
         throw 'UE reflection types changed. Stop and rebuild the game.'
     }

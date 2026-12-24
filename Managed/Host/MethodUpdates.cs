@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Runtime.Loader;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -11,20 +12,23 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Orbit.Host;
 
-// One compiler per loaded editor DLL. The worker only sees source and metadata, never the
-// live game assembly or UE objects. Replacing the module discards even an unfinished edit.
-internal sealed class MethodUpdates(byte[] image)
+// One batch per active game module. Neither the worker nor its pending result owns a
+// live assembly or UE object. Replacing the module discards even an unfinished edit.
+internal sealed class MethodUpdates
 {
-    private Task<Action<Assembly>?>? _pending;
-    private CSharpCompilation _current = null!;
-    private EmitBaseline? _baseline;
-    private string _project = null!;
-    private string _projectText = null!;
-    private readonly HashSet<string> _files = new(StringComparer.OrdinalIgnoreCase);
+    private sealed record Delta(string Name, Guid ModuleId, Action<Assembly> Apply);
+
+    private readonly MethodCompiler[] _compilers;
+    private Task<Delta?>? _pending;
+
+    internal MethodUpdates(byte[] image) => _compilers = [new MethodCompiler(image)];
+
+    internal MethodUpdates(IReadOnlyDictionary<string, byte[]> images) =>
+        _compilers = images.Select(pair => new MethodCompiler(pair.Value, images)).ToArray();
 
     // The editor starts once (0), then polls (1) on the game thread. Return 1 while
     // compiling, 2 for no changes and 0 only after the runtime accepted the delta.
-    internal int Update(Assembly game, int slot)
+    internal int Update(Assembly game, int slot, IReadOnlyDictionary<string, Assembly>? libraries = null)
     {
         if (slot == 0 && _pending == null)
         {
@@ -38,13 +42,44 @@ internal sealed class MethodUpdates(byte[] image)
         if (!_pending.IsCompleted) return 1;
         var task = _pending;
         _pending = null;
-        var apply = task.GetAwaiter().GetResult();
-        if (apply == null) return 2;
-        apply(game);
+        var delta = task.GetAwaiter().GetResult();
+        if (delta == null) return 2;
+        var target = game.GetName().Name == delta.Name ? game : libraries?.GetValueOrDefault(delta.Name);
+        if (target == null || target.GetName().Name != delta.Name || target.ManifestModule.ModuleVersionId != delta.ModuleId ||
+            AssemblyLoadContext.GetLoadContext(target) != AssemblyLoadContext.GetLoadContext(game))
+            throw new InvalidOperationException($"The loaded module no longer matches {delta.Name}. Restart PIE.");
+        delta.Apply(target);
         return 0;
     }
 
-    private Action<Assembly>? Compile()
+    private Delta? Compile()
+    {
+        Delta? delta = null;
+        foreach (var compiler in _compilers)
+        {
+            var apply = compiler.Compile();
+            if (apply == null) continue;
+            // CoreCLR cannot roll back an accepted delta. Validate the entire batch first.
+            if (delta != null)
+                throw new InvalidOperationException($"Changes span {delta.Name} and {compiler.Name}. " +
+                    "Apply one assembly at a time or stop PIE and compile C#. Nothing was applied.");
+            delta = new Delta(compiler.Name, compiler.ModuleId, apply);
+        }
+        return delta;
+    }
+}
+
+internal sealed class MethodCompiler(byte[] image, IReadOnlyDictionary<string, byte[]>? images = null)
+{
+    internal string Name { get; private set; } = null!;
+    internal Guid ModuleId { get; private set; }
+    private CSharpCompilation _current = null!;
+    private EmitBaseline? _baseline;
+    private string _project = null!;
+    private string _projectText = null!;
+    private readonly HashSet<string> _files = new(StringComparer.OrdinalIgnoreCase);
+
+    internal Action<Assembly>? Compile()
     {
         if (_baseline == null) Initialize();
         string folder = Path.GetDirectoryName(_project)!;
@@ -130,6 +165,9 @@ internal sealed class MethodUpdates(byte[] image)
     private void Initialize()
     {
         var pe = new PEReader(new MemoryStream(image, writable: false));
+        var metadata = pe.GetMetadataReader();
+        Name = metadata.GetString(metadata.GetAssemblyDefinition().Name);
+        ModuleId = metadata.GetGuid(metadata.GetModuleDefinition().Mvid);
         var entry = pe.ReadDebugDirectory().SingleOrDefault(d => d.Type == DebugDirectoryEntryType.EmbeddedPortablePdb);
         if (entry.DataSize == 0)
             throw new InvalidOperationException("Missing editor debug information. Recompile C# before PIE.");
@@ -163,8 +201,12 @@ internal sealed class MethodUpdates(byte[] image)
         }
         var trees = documents.Where(d => d.Key.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
             .Select(d => CSharpSyntaxTree.ParseText(d.Value, args.ParseOptions, d.Key));
-        var references = args.MetadataReferences.Select(r => MetadataReference.CreateFromFile(r.Reference, r.Properties));
-        _current = CSharpCompilation.Create("Orbit.Game", trees, references, args.CompilationOptions);
+        // A later editor build may have overwritten a ProjectReference on disk.
+        var references = args.MetadataReferences.Select(r =>
+            images != null && images.TryGetValue(Path.GetFileNameWithoutExtension(r.Reference), out var dependency)
+                ? MetadataReference.CreateFromImage(dependency, r.Properties)
+                : MetadataReference.CreateFromFile(r.Reference, r.Properties));
+        _current = CSharpCompilation.Create(Name, trees, references, args.CompilationOptions);
         Check(_current.GetDiagnostics());
 
         StandaloneSignatureHandle Locals(MethodDefinitionHandle method)

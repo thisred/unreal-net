@@ -1,5 +1,7 @@
 # unreal-net · 在 Unreal Engine 中用 C# 写游戏逻辑
 
+**[多玩法接入与本地安装测试](Docs/GameplayFeatures.md)**　UE 5.9 Win64 可以把玩法入口、私有 C# 库和专属 IoStore 分块放到基础包外，在运行中的大厅安装后进入。
+
 **[Power Shift · UE 5.9 双工程对照](Docs/PowerShift/README.md)**　用同一套资源分别运行 [原生 C++](Samples/PowerShiftNative) 和 [C#](Samples/PowerShiftManaged) 三间机关解谜。可以对照门的运动、压力板逻辑和同一局游戏中的 DLL 热更新。
 
 新项目从 [FirstGame](Samples/FirstGame) 开始。它只有一个 UE C++ 游戏模块、一个 C# 入口和一个 C# Actor。想先看 UMG、蓝图和怪物战斗，可以直接[运行 Orbit 示例](#快速开始)。

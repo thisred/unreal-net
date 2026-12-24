@@ -20,12 +20,11 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
 
     private ActorBehavior Create(string name, AActor owner, uint id)
     {
-        var assembly = module.Game.GetType().Assembly;
-        var type = assembly.GetType(name, throwOnError: true)!;
-        if (type.Assembly != assembly || (!type.IsAssignableTo(typeof(ActorScript)) && !type.IsAssignableTo(typeof(AActor))) ||
+        var type = module.ResolveScript(name);
+        if ((!type.IsAssignableTo(typeof(ActorScript)) && !type.IsAssignableTo(typeof(AActor))) ||
             type.IsAbstract || type.ContainsGenericParameters)
         {
-            throw new TypeLoadException($"Expected a concrete Orbit.Game actor script named '{name}'.");
+            throw new TypeLoadException($"Expected a concrete actor script named '{name}' in the active module.");
         }
         var script = (ActorBehavior)Activator.CreateInstance(type)!;
         script.Attach(owner);

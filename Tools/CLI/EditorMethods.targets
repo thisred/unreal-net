@@ -1,7 +1,7 @@
 <Project>
   <!-- Keep the editor's source, generated trees and compilation settings in the same
        image as its IL. Publishing or restoring a DLL also restores its exact baseline. -->
-  <Target Name="OrbitEditorMethods" BeforeTargets="CoreCompile" Condition="'$(AssemblyName)' == 'Orbit.Game'">
+  <Target Name="OrbitEditorMethods" BeforeTargets="CoreCompile" Condition="'$(MSBuildProjectExtension)' == '.csproj' and '$(OutputType)' == 'Library'">
     <ItemGroup>
       <_OrbitOption Include="/target:library;/debug:embedded;/optimize-;/langversion:$(LangVersion)" />
       <_OrbitOption Include="/define:$(DefineConstants.Replace(';', ','))" />

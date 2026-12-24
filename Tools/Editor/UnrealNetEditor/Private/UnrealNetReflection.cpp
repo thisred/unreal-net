@@ -483,10 +483,17 @@ bool FUnrealNetReflection::Publish(const FString& Candidate, FString& Error)
     const FString Stage = Root / TEXT("Stage") / Candidate;
     const FString Types = TEXT("EditorTypes.json");
     const FString DLL = TEXT("Orbit.Game.dll");
+    const FString Catalog = TEXT("Orbit.Features.json");
     FLayoutMap Proposed;
     if (!ReadLayouts(Stage / Types, Proposed, Error) || !ValidateChanges(Proposed, Error))
         return false;
     auto& Files = IFileManager::Get();
+    const bool bFeatures = Files.FileExists(*(Stage / Catalog));
+    if (bFeatures && Files.Copy(*(Stage / TEXT("PreviousFeatures.json")), *(Root / Catalog)) != COPY_OK)
+    {
+        Error = TEXT("Could not back up the gameplay catalog. Run prepare again.");
+        return false;
+    }
     if (!Files.FileExists(*(Stage / DLL)) || Files.Copy(*(Stage / TEXT("Previous.json")), *(Root / Types)) != COPY_OK)
     {
         Error = TEXT("Incomplete C# candidate. Run prepare again.");
@@ -499,9 +506,12 @@ bool FUnrealNetReflection::Publish(const FString& Candidate, FString& Error)
         RestoreLayouts(Created);
         return false;
     }
-    if (!Files.Move(*(Root / Types), *(Stage / Types), true) ||
+    // Each catalog references a complete, immutable build. Publish its pointer alongside the lobby.
+    if ((bFeatures && !Files.Move(*(Root / Catalog), *(Stage / Catalog), true)) ||
+        !Files.Move(*(Root / Types), *(Stage / Types), true) ||
         !Files.Move(*(Root / DLL), *(Stage / DLL), true))
     {
+        if (bFeatures) Files.Move(*(Root / Catalog), *(Stage / TEXT("PreviousFeatures.json")), true);
         Files.Move(*(Root / Types), *(Stage / TEXT("Previous.json")), true);
         RestoreLayouts(Created);
         Error = TEXT("Could not activate the C# module. Check write access.");
@@ -510,6 +520,7 @@ bool FUnrealNetReflection::Publish(const FString& Candidate, FString& Error)
     Writes.Commit();
     CommitLayouts(MoveTemp(Proposed));
     Files.Delete(*(Stage / TEXT("Previous.json")));
+    if (bFeatures) Files.Delete(*(Stage / TEXT("PreviousFeatures.json")));
     Files.DeleteDirectory(*Stage, false, false);
     return true;
 }

@@ -8,15 +8,19 @@ namespace Orbit.Host;
 internal sealed partial class GameModule : AssemblyLoadContext
 {
     internal IGameEntry Game { get; private set; } = null!;
+    private Dictionary<string, byte[]>? _images;
+    private readonly Dictionary<string, Assembly> _libraries = new(StringComparer.OrdinalIgnoreCase);
+    internal bool IsFeature => _libraries.Count != 0;
 #if ORBIT_EDITOR
-    internal MethodUpdates Methods { get; private set; } = null!;
+    private MethodUpdates Methods { get; set; } = null!;
+    internal int UpdateMethods(int slot) => Methods.Update(Game.GetType().Assembly, slot, _libraries);
 #endif
 
     private GameModule() : base(isCollectible: true)
     {
     }
 
-    protected override Assembly? Load(AssemblyName assemblyName)
+    internal static Assembly? HostAssembly(AssemblyName assemblyName)
     {
         // hostfxr can load the contracts outside AssemblyLoadContext.Default.
         foreach (Assembly shared in new[] { typeof(IGameEntry).Assembly, typeof(ActorWorld).Assembly })
@@ -29,30 +33,91 @@ internal sealed partial class GameModule : AssemblyLoadContext
         return null;
     }
 
+    protected override Assembly? Load(AssemblyName assemblyName)
+    {
+        if (HostAssembly(assemblyName) is { } shared) return shared;
+#if ORBIT_STANDALONE
+        if (GameplayCatalog.ResolveShared(assemblyName) is { } common) return common;
+#endif
+        if (assemblyName.Name is { } name)
+        {
+            if (_libraries.TryGetValue(name, out var library)) return library;
+            if (_images?.ContainsKey(name) == true) return LoadPrivate(name);
+        }
+        return null;
+    }
+
+    private Assembly LoadPrivate(string name)
+    {
+        if (_libraries.TryGetValue(name, out var library)) return library;
+        var assembly = LoadFromStream(new MemoryStream(_images![name], writable: false));
+        if (assembly.GetName().Name != name)
+            throw new InvalidDataException($"Gameplay DLL identity mismatch: {name}.");
+        _libraries.Add(name, assembly);
+        return assembly;
+    }
+
+    internal Type ResolveScript(string name)
+    {
+        if (!IsFeature)
+        {
+            var entry = Game.GetType().Assembly;
+            var script = entry.GetType(name, throwOnError: true)!;
+            return script.Assembly == entry ? script : throw new TypeLoadException($"Unexpected forwarded type '{name}'.");
+        }
+        Type? found = null;
+        foreach (var library in _libraries.Values)
+        {
+            var type = library.GetType(name);
+            if (type == null || type.Assembly != library) continue;
+            if (found != null) throw new TypeLoadException($"Ambiguous gameplay script '{name}'.");
+            found = type;
+        }
+        return found ?? throw new TypeLoadException($"No script '{name}' in the active gameplay package.");
+    }
+
     static partial void ResolveDirectory(int version, ref string directory);
 
-    internal static GameModule Create(int version)
+    private Assembly LoadGame(int version)
     {
+#if ORBIT_STANDALONE
+        if (WidgetHandle.World is { } world && GameplayCatalog.Current is { } catalog &&
+            catalog.Resolve(world) is { } feature)
+        {
+            if (version != 1) throw new InvalidOperationException("Legacy patches cannot replace gameplay packages.");
+            _images = catalog.ReadCode(world, feature);
+            var entry = LoadPrivate(feature.Entry);
+            foreach (var name in _images.Keys) LoadPrivate(name);
+#if ORBIT_EDITOR
+            Methods = new MethodUpdates(_images);
+#endif
+            _images = null;
+            return entry;
+        }
+#endif
         var directory = Path.GetDirectoryName(typeof(GameModule).Assembly.Location)!;
         ResolveDirectory(version, ref directory);
         string path = Path.Combine(directory, version == 2 ? "Patch" : "", "Orbit.Game.dll");
         using var stream = File.OpenRead(path);
+#if ORBIT_EDITOR
+        // A later compile may replace the file. Always build deltas against the loaded image.
+        var image = new byte[stream.Length];
+        stream.ReadExactly(image);
+        var game = LoadFromStream(new MemoryStream(image));
+        Methods = new MethodUpdates(image);
+#else
+        var game = LoadFromStream(stream);
+#endif
+        if (game.GetName().Name != "Orbit.Game") throw new InvalidDataException("Expected Orbit.Game.");
+        return game;
+    }
+
+    internal static GameModule Create(int version)
+    {
         var context = new GameModule();
         try
         {
-#if ORBIT_EDITOR
-            // A later compile may replace the file. Always build deltas against the loaded image.
-            var image = new byte[stream.Length];
-            stream.ReadExactly(image);
-            var game = context.LoadFromStream(new MemoryStream(image));
-            context.Methods = new MethodUpdates(image);
-#else
-            var game = context.LoadFromStream(stream);
-#endif
-            if (game.GetName().Name != "Orbit.Game")
-            {
-                throw new InvalidDataException("Expected Orbit.Game.");
-            }
+            var game = context.LoadGame(version);
 #if ORBIT_STANDALONE
             var types = game.GetExportedTypes().Where(type => type.IsClass && !type.IsAbstract &&
                 !type.ContainsGenericParameters && type.IsAssignableTo(typeof(IGameEntry))).ToArray();
@@ -81,6 +146,8 @@ internal sealed partial class GameModule : AssemblyLoadContext
     internal void Retire()
     {
         Game = null!;
+        _images = null;
+        _libraries.Clear();
         Unload();
     }
 }

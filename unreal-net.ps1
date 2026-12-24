@@ -52,11 +52,14 @@ $artifacts = & "$sdkRoot/Tools/CLI/BuildCache.ps1" "$work/Build"
 $exporter = "$artifacts/bin/Orbit.ScriptExport/release/Orbit.ScriptExport.dll"
 $properties = @('-p:OrbitStandalone=true', "-p:OrbitBindingsFile=$bindings")
 if (!(Test-Path -LiteralPath $gameProject -PathType Leaf)) { throw "Missing $gameProject. Use init to create a project." }
+. "$sdkRoot/Tools/CLI/Features.ps1"
+. "$sdkRoot/Tools/CLI/Chunks.ps1"
 . "$sdkRoot/Tools/CLI/Generate.ps1"
 . "$sdkRoot/Tools/CLI/Session.ps1"
 [IO.Directory]::CreateDirectory($work) | Out-Null
 $lock = [IO.File]::Open("$work/Command.lock", 'OpenOrCreate', 'ReadWrite', 'None')
 try {
+    $features = @(if ($Command -notin 'run','stop') { Get-UnrealNetFeatureGraph })
     switch ($Command) {
         actor {
             if ($Candidate) { Assert-UnrealNetPackage }
