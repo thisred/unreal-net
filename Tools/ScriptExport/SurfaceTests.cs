@@ -68,6 +68,7 @@ internal static partial class SurfaceTests
         VerifyEditorObjects();
         VerifyEditorInheritance();
         VerifyEditorReferences();
+        VerifyEditorStructReferences();
         VerifyTypedObjectProperties();
         VerifyTypedObjectCalls();
         VerifyTypedActorReferences();
@@ -257,7 +258,7 @@ internal static partial class SurfaceTests
         using var manifest = JsonDocument.Parse(editor.Serialize(scripts));
         if (manifest.RootElement.GetProperty("actors").GetArrayLength() != 0 ||
             manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))))
-            throw new InvalidDataException("Nested object fields must keep the linked classes in the native header.");
+            throw new InvalidDataException("The native-only property on ULinkDirectory must keep the linked classes in the native header.");
 
         foreach (var owner in new[] { typeof(ALinkFunction), typeof(ALinkArray), typeof(FLinkBundle), typeof(ALinkBundleOwner) })
             Reject("not included in this export", owner);

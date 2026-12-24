@@ -45,8 +45,9 @@ namespace Orbit.ScriptExport
                     throw new InvalidDataException($"Missing typed Actor transfer for {name}.");
 
             VerifyDynamicReferences(typeof(ARefCall), typeof(ARefTarget));
-            VerifyNativeReferences(scripts, [typeof(ActorReferenceScript), typeof(ARefTarget)],
-                [typeof(ARefNested), typeof(ARefTarget)], [typeof(FRefGroup), typeof(ARefTarget)]);
+            VerifyDynamicReferences(typeof(ARefNested), typeof(ARefTarget));
+            VerifyUnusedStruct(typeof(FRefGroup), typeof(ARefTarget));
+            VerifyNativeReferences(scripts, [typeof(ActorReferenceScript), typeof(ARefTarget)]);
 
             Reject("not included in this export", typeof(ARefCall), typeof(Other.ARefTarget));
             Reject("not included in this export", typeof(FRefGroup));

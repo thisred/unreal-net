@@ -69,10 +69,64 @@ internal static partial class SurfaceTests
             throw new InvalidDataException("Typed inherited fields, event pins or collections changed during editor export.");
 
         // A single incoming native dependency must reach the other families through the hub.
-        VerifyNativeReferences([.. linked, typeof(LinkScript)], [.. linked, typeof(FRefGroup)],
-            [.. linked, typeof(ARefComponentGroup)], [.. linked, typeof(ComponentReferenceScript)]);
+        VerifyDynamicReferences([.. linked, typeof(ARefComponentGroup)]);
+        VerifyNativeReferences([.. linked, typeof(LinkScript)], [.. linked, typeof(ComponentReferenceScript)]);
         Console.WriteLine("PASS  dynamic typed references, inherited event pins, containers, cycles and transitive native fallback.");
     }
+
+    private static void VerifyUnusedStruct(Type structure, params Type[] targets)
+    {
+        Type[] scripts = [.. targets, structure];
+        if (Manifest(targets) != Manifest(scripts) ||
+            !Program.Generate(scripts, report: false).Contains($"struct ORBITBRIDGE_API {structure.Name}"))
+            throw new InvalidDataException($"Unused {structure} must remain in the full header without affecting the editor.");
+    }
+
+    private static void VerifyEditorStructReferences()
+    {
+        Type[] scripts = [typeof(ARefTarget), typeof(UEmptyProbe), typeof(URefLogicBase), typeof(URefMountBase),
+            typeof(UEditorRoster), typeof(UEditorRosterChild)];
+        VerifyDynamicReferences(scripts);
+        string json = Manifest(scripts);
+        if (json != Manifest([.. scripts, typeof(FEditorRosterGroup), typeof(FObjectLinkGroup), typeof(FComponentLinkGroup)]))
+            throw new InvalidDataException("Explicit struct discovery changed the owner manifest.");
+        using var document = JsonDocument.Parse(json);
+        var owners = document.RootElement.GetProperty("objects").EnumerateArray()
+            .Where(o => o.GetProperty("nativeName").GetString() != nameof(UEmptyProbe)).ToArray();
+        foreach (var owner in owners)
+        {
+            var expected = scripts.Where(t => t != typeof(UEditorRosterChild)).Select(t => t.FullName).Order(StringComparer.Ordinal);
+            var structures = owner.GetProperty("structs").EnumerateArray().ToArray();
+            var tokens = structures.SelectMany(s => s.GetProperty("fields").EnumerateArray())
+                .Select(f => f.GetProperty("type").GetString()).ToHashSet();
+            if (!owner.GetProperty("references").EnumerateArray().Select(r => r.GetString()).SequenceEqual(expected) ||
+                owner.GetProperty("fields")[0].GetProperty("kind").GetString() != "TMap<int32,FEditorRosterGroup>" ||
+                structures[^1].GetProperty("name").GetString() != nameof(FEditorRosterGroup) ||
+                !tokens.IsSupersetOf(["TArray<TObjectPtr<UEditorRoster>>", "TObjectPtr<URefMountBase>",
+                    "TMap<FString,TObjectPtr<URefLogicBase>>", "TSet<TObjectPtr<UEmptyProbe>>", "TObjectPtr<ARefTarget>"]))
+                throw new InvalidDataException("Missing typed struct dependencies or inherited slots.");
+        }
+        // Either a native target or a native consumer forces the whole group back to UHT.
+        VerifyNativeReferences([.. scripts, typeof(ActorReferenceScript)], [.. scripts, typeof(ANativeRosterReader)]);
+        Console.WriteLine("PASS  dynamic typed structs, nested collections, inherited self references and native fallback.");
+    }
+}
+
+[UStruct] public struct FEditorRosterGroup
+{
+    [UProperty] public FRefGroup Actors { get; set; }
+    [UProperty] public FComponentLinkGroup Components { get; set; }
+    [UProperty] public FObjectLinkGroup Objects { get; set; }
+    [UProperty] public UEditorRoster?[] Owners { get; set; }
+}
+[UClass] public class UEditorRoster : UObject
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public Dictionary<int, FEditorRosterGroup> Teams { get; set; } = [];
+}
+[UClass] public sealed class UEditorRosterChild : UEditorRoster { }
+[UClass, ActorDefaults] public sealed class ANativeRosterReader : AActor
+{
+    [UFunction] public FEditorRosterGroup ReadRoster() => default;
 }
 
 [UClass] public class AEditorLinks : AActor

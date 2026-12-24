@@ -13,7 +13,6 @@ internal sealed class EditorSchema
     private static readonly JsonSerializerOptions Options = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     private readonly Dictionary<Type, ScriptSurface> _classes = [];
     private readonly HashSet<Type> _nativeClasses = [];
-    private readonly HashSet<Type> _nativeStructs = [];
 
     // Shared reflected members of the four Blueprint roots and reserved K2 pins in ReadSignature.
     private static readonly HashSet<string> BlueprintMembers = new(StringComparer.OrdinalIgnoreCase)
@@ -58,21 +57,6 @@ internal sealed class EditorSchema
 
     internal void RequireNative(Type type) => _nativeClasses.Add(type);
 
-    internal void IncludeStructures(IEnumerable<ScriptStruct> ordered)
-    {
-        // Structs with typed pointers need native fields, even if no class uses the struct.
-        // Children precede parents, so standalone outer structs also enter the native hash.
-        foreach (var structure in ordered)
-        {
-            foreach (var field in structure.Fields)
-            {
-                if (field.ManagedObjectType is { } target) RequireNative(target);
-                else if (field.Structure == null || !_nativeStructs.Contains(field.Structure.Type)) continue;
-                _nativeStructs.Add(structure.Type);
-            }
-        }
-    }
-
     private HashSet<Type> NativeClosure()
     {
         // All reflected references must resolve against the same class registry. Walk in
@@ -88,6 +72,7 @@ internal sealed class EditorSchema
         foreach (var (type, surface) in _classes)
         {
             if (surface.ManagedBase is { } parent) Link(type, parent);
+            // ScriptSurface includes references from nested struct members and their containers.
             foreach (var target in surface.ObjectReferences) Link(type, target);
         }
         var native = new HashSet<Type>(_nativeClasses);
@@ -132,8 +117,9 @@ internal sealed class EditorSchema
     {
         var native = NativeClosure();
         var dynamicClasses = _classes.Where(pair => !native.Contains(pair.Key)).ToDictionary();
-        // Native scripts pull in their own enums and structs. Editor-only declarations must not invalidate the native header.
-        string header = Program.Generate(scripts.Where(type => _nativeStructs.Contains(type) ||
+        // Native owners pull in their full struct graph. An unused struct must not
+        // force the classes it can hold into the native registry.
+        string header = Program.Generate(scripts.Where(type =>
             !type.IsEnum && !type.IsDefined(typeof(UStructAttribute), false) && !dynamicClasses.ContainsKey(type)), report: false);
         string staticHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header)));
         var classes = dynamicClasses.OrderBy(pair => pair.Key.FullName, StringComparer.Ordinal).Select(pair => new
