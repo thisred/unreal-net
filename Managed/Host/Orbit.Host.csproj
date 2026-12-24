@@ -21,7 +21,13 @@
   <ItemGroup Condition="'$(OrbitStandalone)' != 'true'">
     <Compile Remove="DevelopmentReload.cs" />
   </ItemGroup>
-  <ItemGroup>
+  <!-- A standalone game already compiled against these exact binaries before UE cooked.
+       Do not rebuild them on publish: even the repository revision may have changed. -->
+  <ItemGroup Condition="'$(OrbitHostReferences)' != ''">
+    <Reference Include="Orbit.Contracts" HintPath="$(OrbitHostReferences)/Orbit.Contracts.dll" Private="true" />
+    <Reference Include="Orbit.Bindings" HintPath="$(OrbitHostReferences)/Orbit.Bindings.dll" Private="true" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(OrbitHostReferences)' == ''">
     <ProjectReference Include="../Contracts/Orbit.Contracts.csproj" />
     <ProjectReference Include="../Bindings/Orbit.Bindings.csproj" />
   </ItemGroup>
