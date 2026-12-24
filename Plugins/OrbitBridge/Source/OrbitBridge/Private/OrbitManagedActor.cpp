@@ -206,9 +206,9 @@ bool FOrbitBlueprintFunction::Matches(const UFunction* Function) const
 
 void AOrbitBlueprintActor::ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
                                            const TArray<FOrbitBlueprintFunction>& Functions,
-                                           const TMap<FName, FOrbitBlueprintEnum>& Enums)
+                                           const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass)
 {
-    SetScriptType(*FOrbitBlueprintBinding::Configure(this, Name, Schema, Slots, Functions, Enums));
+    SetScriptType(*FOrbitBlueprintBinding::Configure(this, Name, Schema, Slots, Functions, Enums, DeclaringClass));
 }
 
 const FString& AOrbitBlueprintActor::GetManagedName() const

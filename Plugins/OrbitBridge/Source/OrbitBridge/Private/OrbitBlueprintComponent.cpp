@@ -4,9 +4,9 @@
 
 void UOrbitBlueprintComponent::ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
                                                const TArray<FOrbitBlueprintFunction>& Functions,
-                                               const TMap<FName, FOrbitBlueprintEnum>& Enums)
+                                               const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass)
 {
-    ScriptType = FOrbitBlueprintBinding::Configure(this, Name, Schema, Slots, Functions, Enums);
+    ScriptType = FOrbitBlueprintBinding::Configure(this, Name, Schema, Slots, Functions, Enums, DeclaringClass);
 }
 
 const FString& UOrbitBlueprintComponent::GetManagedName() const
@@ -57,9 +57,9 @@ int32 UOrbitBlueprintComponent::TransferScriptValue(int32 Slot, int32 Kind, void
 
 void UOrbitBlueprintSceneComponent::ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
                                                     const TArray<FOrbitBlueprintFunction>& Functions,
-                                                    const TMap<FName, FOrbitBlueprintEnum>& Enums)
+                                                    const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass)
 {
-    ScriptType = FOrbitBlueprintBinding::Configure(this, Name, Schema, Slots, Functions, Enums);
+    ScriptType = FOrbitBlueprintBinding::Configure(this, Name, Schema, Slots, Functions, Enums, DeclaringClass);
 }
 
 const FString& UOrbitBlueprintSceneComponent::GetManagedName() const

@@ -4,9 +4,9 @@
 
 void UOrbitBlueprintObject::ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
                                             const TArray<FOrbitBlueprintFunction>& Functions,
-                                            const TMap<FName, FOrbitBlueprintEnum>& Enums)
+                                            const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass)
 {
-    FOrbitBlueprintBinding::Configure(this, Name, Schema, Slots, Functions, Enums);
+    FOrbitBlueprintBinding::Configure(this, Name, Schema, Slots, Functions, Enums, DeclaringClass);
 }
 
 const FString& UOrbitBlueprintObject::GetManagedName() const

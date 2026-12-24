@@ -14,7 +14,7 @@ class ORBITBRIDGE_API UOrbitBlueprintObject : public UOrbitManagedObject
   public:
     void ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
                          const TArray<FOrbitBlueprintFunction>& Functions,
-                         const TMap<FName, FOrbitBlueprintEnum>& Enums);
+                         const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass = nullptr);
     const FString& GetManagedName() const;
     uint64 GetManagedSchema() const;
     virtual const TCHAR* OrbitManagedType() const override { return *GetManagedName(); }
@@ -36,6 +36,9 @@ class ORBITBRIDGE_API UOrbitBlueprintObject : public UOrbitManagedObject
 
   private:
     friend struct FOrbitBlueprintBinding;
+
+    UPROPERTY()
+    TObjectPtr<UClass> ManagedDeclaringClass;
 
     UPROPERTY()
     FString ManagedClassName;

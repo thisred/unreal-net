@@ -12,10 +12,15 @@ struct FOrbitBlueprintBinding
     template <typename T>
     static const FString& Configure(T* Instance, const FString& Name, uint64 Schema, const TArray<FName>& Slots,
                                     const TArray<FOrbitBlueprintFunction>& Functions,
-                                    const TMap<FName, FOrbitBlueprintEnum>& Enums)
+                                    const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass)
     {
-        if (Instance->GetClass()->GetSuperClass() != T::StaticClass())
+        // Parent recompilation visits every descendant. Keep each generated class's own flattened
+        // layout and refresh the script bridge from the nearest generated CDO on descendants.
+        UClass* Type = Instance->GetClass();
+        const UClass* Base = T::StaticClass();
+        if (Type == Base || (DeclaringClass ? Type != DeclaringClass : Type->GetSuperClass() != Base))
             return Instance->GetManagedName();
+        Instance->ManagedDeclaringClass = Type;
         Instance->ManagedClassName = Name;
         Instance->ManagedSchema = Schema;
         Instance->ManagedPropertySlots = Slots;
@@ -114,17 +119,21 @@ struct FOrbitBlueprintBinding
   private:
     template <typename T> static const T* FindDefaults(const T* Instance)
     {
-        // A child Blueprint may still contain a stale descriptor after its generated parent changed.
+        // Each generated CDO serializes its own class, distinct from its parent's default.
+        // A user Blueprint inherits that pointer and may have stale copies of the other fields.
         const UClass* Base = T::StaticClass();
         for (const UClass* Type = Instance->GetClass(); Type && Type != Base; Type = Type->GetSuperClass())
         {
-            if (Type->GetSuperClass() != Base)
-                continue;
-            if (Type == Instance->GetClass() && Instance->HasAnyFlags(RF_ClassDefaultObject))
-                return Instance;
             // Never force CDO construction while Kismet is reinstancing a class.
-            const auto* Defaults = Cast<T>(Type->GetDefaultObject(false));
-            return IsValid(Defaults) ? Defaults : nullptr;
+            const T* Defaults = Type == Instance->GetClass() && Instance->HasAnyFlags(RF_ClassDefaultObject)
+                                    ? Instance
+                                    : Cast<T>(Type->GetDefaultObject(false));
+            if (!IsValid(Defaults) || Defaults->GetClass() != Type)
+                return nullptr;
+            // Assets saved before the class marker only supported a single generated layer.
+            const UClass* DeclaringClass = Defaults->ManagedDeclaringClass.Get();
+            if (DeclaringClass == Type || (!DeclaringClass && Type->GetSuperClass() == Base))
+                return Defaults;
         }
         return nullptr;
     }
@@ -136,6 +145,16 @@ struct FOrbitBlueprintBinding
         const auto* Defaults = FindDefaults(Instance);
         return Defaults && Defaults->ManagedFunctionSlots.IsValidIndex(Slot) ? &Defaults->ManagedFunctionSlots[Slot]
                                                                              : nullptr;
+    }
+
+    template <typename T> static const FProperty* FindManagedField(const T* Defaults, FName Name)
+    {
+        // Slots are flattened, but inherited properties live on the declaring class. Stop at
+        // the native root and let the editor cache track each declaring class's field serial.
+        for (UClass* Type = Defaults->GetClass(); Type && Type != T::StaticClass(); Type = Type->GetSuperClass())
+            if (const FProperty* Field = FOrbitScriptBuffer::FindDeclaredProperty(Type, Name))
+                return Field;
+        return nullptr;
     }
 
     template <typename T> static const FProperty* FindProperty(const T* Defaults, int32 Slot)
@@ -150,12 +169,11 @@ struct FOrbitBlueprintBinding
                 Properties.SetNumZeroed(Defaults->ManagedPropertySlots.Num());
             auto& Field = Properties[Slot];
             if (!Field)
-                Field = FindFProperty<FProperty>(Defaults->GetClass(), Defaults->ManagedPropertySlots[Slot],
-                                                 EFieldIterationFlags::None);
+                Field = FindManagedField(Defaults, Defaults->ManagedPropertySlots[Slot]);
             return Field;
         }
 #endif
-        return FOrbitScriptBuffer::FindDeclaredProperty(Defaults->GetClass(), Defaults->ManagedPropertySlots[Slot]);
+        return FindManagedField(Defaults, Defaults->ManagedPropertySlots[Slot]);
     }
 
     static int32 ReadProperty(const UObject* Instance, const FProperty* Property, uint64& Out);
