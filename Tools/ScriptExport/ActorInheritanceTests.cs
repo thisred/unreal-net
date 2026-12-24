@@ -11,16 +11,17 @@ internal static partial class SurfaceTests
 {
     private static void VerifyActorInheritance()
     {
-        Type[] family = [typeof(AAttacker), typeof(AUnit), typeof(AZUnitBase), typeof(AViewBase), typeof(AViewLeaf),
-            typeof(ARunnerBase), typeof(APlayerRunner), typeof(AInputBase), typeof(AInputLeaf),
-            typeof(ASimpleParent), typeof(ASimpleChild), typeof(ASoloAbstract)];
+        Type[] native = [typeof(AAttacker), typeof(AUnit), typeof(AZUnitBase), typeof(AViewBase), typeof(AViewLeaf),
+            typeof(ARunnerBase), typeof(APlayerRunner), typeof(AInputBase), typeof(AInputLeaf)];
+        Type[] family = [.. native, typeof(ASimpleParent), typeof(ASimpleChild), typeof(ASoloAbstract)];
         var editor = new EditorSchema();
         string header = Program.Generate(family, editor, report: false);
         using var manifest = JsonDocument.Parse(editor.Serialize(family));
         if (header != Program.Generate(family.Reverse(), report: false) ||
-            manifest.RootElement.GetProperty("actors").GetArrayLength() != 0 ||
-            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))))
-            throw new InvalidDataException("Every participant in an Actor hierarchy needs a native class, including an empty concrete parent.");
+            !manifest.RootElement.GetProperty("actors").EnumerateArray().Select(a => a.GetProperty("nativeName").GetString())
+                .SequenceEqual([nameof(ASimpleChild), nameof(ASimpleParent), nameof(ASoloAbstract)]) ||
+            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Program.Generate(native, report: false)))))
+            throw new InvalidDataException("Only Actor families that require native behavior belong in the static editor schema.");
 
         var child = new ScriptSurface(typeof(AAttacker));
         if (child.ActorBase != ScriptActorBase.Actor || child.ManagedBase != typeof(AUnit) ||

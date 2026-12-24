@@ -151,7 +151,7 @@ bool AddGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const FUn
     {
         // K2 binds the self pin to the UFunction's declaring class. Each native host
         // declares its own dispatch functions, including the plain UObject parent.
-        UClass* Parent = Blueprint->ParentClass.Get();
+        UClass* Parent = Owner.NativeRoot();
         bBuilt = Fn.Result.IsEmpty() ? AddScalarBody(Graph, Parent, Entry, Fn)
                                      : UnrealNetFrames::Build(*Graph, Parent, Entry, Fn);
     }
@@ -167,7 +167,8 @@ bool AddGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const FUn
 bool Sync(UBlueprint* Blueprint, const FUnrealNetClassSpec& Previous, const FUnrealNetClassSpec& Next, FString& Error)
 {
     check(IsInGameThread());
-    if (!IsValid(Blueprint) || !Blueprint->ParentClass || Blueprint->ParentClass != Next.ParentClass())
+    if (!IsValid(Blueprint) || !Blueprint->ParentClass || Blueprint->ParentClass != Next.ParentClass() ||
+        !Blueprint->ParentClass->IsChildOf(Next.NativeRoot()))
     {
         Error = TEXT("Missing or mismatched Blueprint dispatch parent for ") + Next.ManagedName;
         return false;

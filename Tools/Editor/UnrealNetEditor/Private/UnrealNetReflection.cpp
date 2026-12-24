@@ -20,7 +20,7 @@
 #include "UnrealNetStructs.h"
 #include "UObject/UObjectHash.h"
 
-UClass* FUnrealNetClassSpec::ParentClass() const
+UClass* FUnrealNetClassSpec::NativeRoot() const
 {
     switch (Kind)
     {
@@ -35,12 +35,30 @@ UClass* FUnrealNetClassSpec::ParentClass() const
     }
 }
 
+UClass* FUnrealNetClassSpec::ParentClass() const
+{
+    if (ManagedParent.IsEmpty())
+        return NativeRoot();
+    // A compile replaces the generated UClass while keeping its Blueprint.
+    return ParentBlueprint.IsValid() ? ParentBlueprint->GeneratedClass.Get() : nullptr;
+}
+
+FUnrealNetClassSpec FUnrealNetClassSpec::Declared() const
+{
+    FUnrealNetClassSpec Local = *this;
+    Local.Fields.RemoveAt(0, InheritedFieldCount);
+    Local.Functions.RemoveAt(0, InheritedFunctionCount);
+    Local.InheritedFieldCount = Local.InheritedFunctionCount = 0;
+    return Local;
+}
+
 namespace
 {
 using FLayoutMap = TMap<FString, FUnrealNetClassSpec>;
+using FClassMap = TMap<FString, TUniquePtr<FUnrealNetDynamicClass>>;
 FLayoutMap NativeLayouts;
 FLayoutMap ActiveLayouts;
-TMap<FString, TUniquePtr<FUnrealNetDynamicClass>> DynamicClasses;
+FClassMap DynamicClasses;
 
 FString ManagedRoot()
 {
@@ -203,8 +221,8 @@ bool ReadFunctions(const FJsonObject& Actor, FUnrealNetClassSpec& Spec, TSet<FNa
         }
         Entry.Name = FName(*Name);
         if (Entry.Name.IsNone() || Entry.Name == TEXT("ExecuteUbergraph") || Names.Contains(Entry.Name) ||
-            Spec.ParentClass()->FindPropertyByName(Entry.Name) ||
-            Spec.ParentClass()->FindFunctionByName(Entry.Name))
+            Spec.NativeRoot()->FindPropertyByName(Entry.Name) ||
+            Spec.NativeRoot()->FindFunctionByName(Entry.Name))
         {
             Error = FString::Printf(TEXT("Conflicting K2 function: %s.%s"), *Spec.ManagedName, *Name);
             return false;
@@ -235,6 +253,9 @@ bool ReadClassGroup(const FJsonObject& Data, const FString& Group, TSet<FName>& 
         const TArray<TSharedPtr<FJsonValue>>* Fields = nullptr;
         if (!Item.IsValid() || !Item->TryGetStringField(TEXT("nativeName"), Spec.NativeName) ||
             !Item->TryGetStringField(TEXT("managedName"), Spec.ManagedName) || Spec.ManagedName.IsEmpty() ||
+            (Item->HasField(TEXT("parent")) && (!Item->TryGetStringField(TEXT("parent"), Spec.ManagedParent) ||
+                                                Spec.ManagedParent.IsEmpty())) ||
+            (Item->HasField(TEXT("abstract")) && !Item->TryGetBoolField(TEXT("abstract"), Spec.bAbstract)) ||
             !Item->TryGetStringField(TEXT("schema"), Hash) || Hash.Len() != 16 ||
             !Item->TryGetArrayField(TEXT("fields"), Fields) || Spec.NativeName.Len() < 2 ||
             Spec.NativeName.Len() >= NAME_SIZE - 64 || Spec.NativeName[0] != (bActor ? 'A' : 'U') ||
@@ -284,8 +305,8 @@ bool ReadClassGroup(const FJsonObject& Data, const FString& Group, TSet<FName>& 
             }
             Member.Name = FName(*Name);
             if (Member.Name.IsNone() || FieldNames.Contains(Member.Name) ||
-                Spec.ParentClass()->FindPropertyByName(Member.Name) ||
-                Spec.ParentClass()->FindFunctionByName(Member.Name))
+                Spec.NativeRoot()->FindPropertyByName(Member.Name) ||
+                Spec.NativeRoot()->FindFunctionByName(Member.Name))
             {
                 Error = FString::Printf(TEXT("Conflicting field %s.%s"), *Spec.ManagedName, *Name);
                 return false;
@@ -305,7 +326,70 @@ bool ReadClassGroup(const FJsonObject& Data, const FString& Group, TSet<FName>& 
     return true;
 }
 
-bool ReadLayouts(const FString& Path, FLayoutMap& Layouts, FString& Error)
+template <typename T>
+bool HasPrefix(const TArray<T>& Members, const TArray<T>& Base)
+{
+    if (Members.Num() < Base.Num())
+        return false;
+    for (int32 Index = 0; Index < Base.Num(); ++Index)
+        if (Members[Index] != Base[Index])
+            return false;
+    return true;
+}
+
+bool LinkLayout(FUnrealNetClassSpec& Spec, const FLayoutMap& Parents, FString& Error)
+{
+    if (Spec.ManagedParent.IsEmpty())
+    {
+        Spec.Family = Spec.ManagedName;
+        return true;
+    }
+    const auto* Parent = Parents.Find(Spec.ManagedParent);
+    if (!Parent || Parent->Kind != Spec.Kind || !HasPrefix(Spec.Fields, Parent->Fields) ||
+        !HasPrefix(Spec.Functions, Parent->Functions))
+    {
+        Error = TEXT("Mismatched C# class or inherited slots: ") + Spec.ManagedName + TEXT(" -> ") + Spec.ManagedParent;
+        return false;
+    }
+    Spec.Family = Parent->Family;
+    Spec.InheritedFieldCount = Parent->Fields.Num();
+    Spec.InheritedFunctionCount = Parent->Functions.Num();
+    return true;
+}
+
+// The exporter sorts by CLR name. Always construct, recompile and recover parents before children.
+bool OrderLayouts(FLayoutMap& Layouts, FString& Error)
+{
+    TArray<FString> Queue;
+    TMap<FString, TArray<FString>> Children;
+    for (const auto& Pair : Layouts)
+    {
+        if (Pair.Value.ManagedParent.IsEmpty())
+            Queue.Add(Pair.Key);
+        else
+            Children.FindOrAdd(Pair.Value.ManagedParent).Add(Pair.Key);
+    }
+    FLayoutMap Ordered;
+    for (int32 Index = 0; Index < Queue.Num(); ++Index)
+    {
+        const FString Key = Queue[Index];
+        auto& Spec = Layouts.FindChecked(Key);
+        if (!LinkLayout(Spec, Ordered, Error))
+            return false;
+        Ordered.Add(Key, MoveTemp(Spec));
+        if (auto* Derived = Children.Find(Key))
+            Queue.Append(*Derived);
+    }
+    if (Ordered.Num() != Layouts.Num())
+    {
+        Error = TEXT("A C# base class is missing or the inheritance hierarchy contains a cycle.");
+        return false;
+    }
+    Layouts = MoveTemp(Ordered);
+    return true;
+}
+
+bool ReadLayouts(const FString& Path, FLayoutMap& Layouts, FString& Error, bool bSingleAsset = false)
 {
     FString Source;
     TSharedPtr<FJsonObject> Data;
@@ -317,9 +401,18 @@ bool ReadLayouts(const FString& Path, FLayoutMap& Layouts, FString& Error)
     }
     // UE strips the class prefix, so AWidget and UWidget also share a generated asset path.
     TSet<FName> Names;
-    return ReadClassGroup(*Data, TEXT("actors"), Names, Layouts, Error) &&
-           ReadClassGroup(*Data, TEXT("components"), Names, Layouts, Error) &&
-           ReadClassGroup(*Data, TEXT("objects"), Names, Layouts, Error);
+    if (!ReadClassGroup(*Data, TEXT("actors"), Names, Layouts, Error) ||
+        !ReadClassGroup(*Data, TEXT("components"), Names, Layouts, Error) ||
+        !ReadClassGroup(*Data, TEXT("objects"), Names, Layouts, Error))
+        return false;
+    if (!bSingleAsset)
+        return OrderLayouts(Layouts, Error);
+    if (Layouts.Num() != 1)
+    {
+        Error = TEXT("Expected one C# class in generated Blueprint description: ") + Path;
+        return false;
+    }
+    return true;
 }
 
 bool HasEditorInstances(UClass* Class, UWorld* World)
@@ -348,9 +441,10 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
             return false;
         }
         const auto& Next = Proposed.FindChecked(Pair.Key);
-        if (Pair.Value.Kind != Next.Kind || Pair.Value.NativeName != Next.NativeName)
+        if (Pair.Value.Kind != Next.Kind || Pair.Value.NativeName != Next.NativeName ||
+            Pair.Value.ManagedParent != Next.ManagedParent || Pair.Value.bAbstract != Next.bAbstract)
         {
-            Error = TEXT("Changing a C# class name or base requires prepare: ") + Pair.Key;
+            Error = TEXT("Changing a C# class name, base or abstract flag requires prepare: ") + Pair.Key;
             return false;
         }
         for (const auto& Enum : Pair.Value.Enums)
@@ -419,13 +513,26 @@ bool LoadParents(const FLayoutMap& Proposed, FString& Error)
         if (!FPaths::FileExists(Json))
             continue;
         FLayoutMap Saved;
-        if (!ReadLayouts(Json, Saved, Error))
+        if (!ReadLayouts(Json, Saved, Error, true))
             return false;
-        const auto* Old = Saved.Find(Pair.Key);
-        if (!Old || Saved.Num() != 1 || Old->NativeName != Pair.Value.NativeName || Old->Kind != Pair.Value.Kind)
+        auto* Old = Saved.Find(Pair.Key);
+        if (!Old || Old->NativeName != Pair.Value.NativeName || Old->Kind != Pair.Value.Kind ||
+            Old->ManagedParent != Pair.Value.ManagedParent || Old->bAbstract != Pair.Value.bAbstract)
         {
             Error = TEXT("Conflicting generated C# description: ") + Json;
             return false;
+        }
+        if (!LinkLayout(*Old, ActiveLayouts, Error))
+            return false;
+        if (!Old->ManagedParent.IsEmpty())
+        {
+            const auto* Parent = DynamicClasses.Find(Old->ManagedParent);
+            if (!Parent)
+            {
+                Error = TEXT("Missing saved C# ancestor: ") + Old->ManagedParent;
+                return false;
+            }
+            Old->ParentBlueprint = (*Parent)->GetBlueprint();
         }
         UBlueprint* Asset = UnrealNetAssets::OpenParent(*Old, Error);
         if (!Asset)
@@ -444,17 +551,45 @@ bool EnsureTypes(const FUnrealNetClassSpec& Spec, bool bPersistent, FUnrealNetAs
            UnrealNetStructs::Ensure(Spec, bPersistent, Writes, Error);
 }
 
-bool ApplyLayouts(const FLayoutMap& Proposed, TSet<FString>& Created, FUnrealNetAssetWrites& Writes, FString& Error)
+bool ApplyLayouts(FLayoutMap& Proposed, TSet<FString>& Created, FUnrealNetAssetWrites& Writes, FString& Error)
 {
+    // A new child can extend a class from the last native build. Materialize its whole family
+    // together so the editor's base-class queries see siblings as well as the new descendant.
+    TSet<FString> Families;
     for (const auto& Pair : Proposed)
     {
-        const FUnrealNetClassSpec* Previous = ActiveLayouts.Find(Pair.Key);
-        if (Previous && Previous->Schema == Pair.Value.Schema)
+        const auto* Native = NativeLayouts.Find(Pair.Key);
+        if (!Native || Native->Schema != Pair.Value.Schema || DynamicClasses.Contains(Pair.Key))
+            Families.Add(Pair.Value.Family);
+    }
+    // Load saved children and check dirty packages before Kismet can reinstance any descendant.
+    TSet<FString> Changed;
+    for (const auto& Pair : Proposed)
+    {
+        if (!Families.Contains(Pair.Value.Family))
+            continue;
+        const auto* Previous = ActiveLayouts.Find(Pair.Key);
+        const auto* Current = DynamicClasses.Find(Pair.Key);
+        if (Current && Previous && Previous->Schema == Pair.Value.Schema && !Changed.Contains(Pair.Value.ManagedParent))
         {
-            if (DynamicClasses.Contains(Pair.Key) && !EnsureTypes(Pair.Value, false, Writes, Error))
+            if (!EnsureTypes(Pair.Value, false, Writes, Error))
                 return false;
             continue;
         }
+        Changed.Add(Pair.Key);
+        UBlueprint* Asset = Current ? (*Current)->GetBlueprint() : nullptr;
+        if (Asset && Asset->GetOutermost() != GetTransientPackage() && !Writes.Prepare(Asset, Pair.Value, Error))
+            return false;
+    }
+    for (auto& Pair : Proposed)
+    {
+        auto& Spec = Pair.Value;
+        if (!Families.Contains(Spec.Family))
+            continue;
+        if (!Spec.ManagedParent.IsEmpty())
+            Spec.ParentBlueprint = DynamicClasses.FindChecked(Spec.ManagedParent)->GetBlueprint();
+        if (!Changed.Contains(Pair.Key))
+            continue;
         auto& Dynamic = DynamicClasses.FindOrAdd(Pair.Key);
         if (!Dynamic)
         {
@@ -463,10 +598,15 @@ bool ApplyLayouts(const FLayoutMap& Proposed, TSet<FString>& Created, FUnrealNet
         }
         UBlueprint* Asset = Dynamic->GetBlueprint();
         const bool bPersistent = Asset && Asset->GetOutermost() != GetTransientPackage();
-        if (bPersistent && !Writes.Prepare(Asset, Pair.Value, Error))
+        if (!EnsureTypes(Spec, bPersistent, Writes, Error) || !Dynamic->Update(Spec, Error))
             return false;
-        if (!EnsureTypes(Pair.Value, bPersistent, Writes, Error) || !Dynamic->Update(Pair.Value, Error) ||
-            (bPersistent && !Writes.Save(Asset, &Pair.Value, Error)))
+    }
+    for (const auto& Pair : Proposed)
+    {
+        if (!Changed.Contains(Pair.Key))
+            continue;
+        UBlueprint* Asset = DynamicClasses.FindChecked(Pair.Key)->GetBlueprint();
+        if (Asset->GetOutermost() != GetTransientPackage() && !Writes.Save(Asset, &Pair.Value, Error))
             return false;
     }
     return true;
@@ -481,16 +621,14 @@ void CommitLayouts(FLayoutMap&& Proposed)
 
 void RestoreLayouts(const TSet<FString>& Created)
 {
-    for (auto It = DynamicClasses.CreateIterator(); It; ++It)
+    for (const auto& Key : Created)
+        DynamicClasses.Remove(Key);
+    for (const auto& Pair : ActiveLayouts)
     {
-        if (Created.Contains(It.Key()))
-        {
-            It.RemoveCurrent();
-        }
-        else
+        if (auto* Dynamic = DynamicClasses.Find(Pair.Key))
         {
             FString Error;
-            if (!It.Value()->Rollback(Error))
+            if (!(*Dynamic)->Rollback(Error))
             {
                 UE_LOG(LogTemp, Error, TEXT("C# layout recovery failed: %s"), *Error);
             }
@@ -604,59 +742,99 @@ UClass* FUnrealNetReflection::Persist(const FString& ClassName, FString& Error)
         Error = TEXT("Stop PIE before creating a C# Blueprint.");
         return nullptr;
     }
+    const FUnrealNetClassSpec* Target = nullptr;
+    for (const auto& Pair : ActiveLayouts)
+        if (Pair.Value.NativeName == ClassName)
+        {
+            Target = &Pair.Value;
+            break;
+        }
+    if (!Target)
+    {
+        Error = TEXT("请先编译 C# Actor、组件或 UObject，并输入完整类名，例如 AMyPickup 或 UMyItem。");
+        return nullptr;
+    }
+    if (Target->bAbstract)
+    {
+        Error = TEXT("Select a concrete C# class. Its abstract ancestors are saved automatically.");
+        return nullptr;
+    }
+    const FString ChildPath = UnrealNetAssets::ChildPath(*Target);
+    if (UnrealNetAssets::Exists(ChildPath))
+    {
+        Error = TEXT("A Blueprint already exists. No files were replaced: ") + ChildPath;
+        return nullptr;
+    }
+    TSet<FString> Ancestors;
+    for (auto* Type = Target; Type; Type = ActiveLayouts.Find(Type->ManagedParent))
+        Ancestors.Add(Type->ManagedName);
+
+    // Saving the leaf also requires persistent parent packages. Rebuild transient siblings
+    // under the new base without creating assets for them or replacing any user Blueprint.
+    FUnrealNetAssetWrites Writes;
+    FClassMap Replacements;
+    UWorld* World = GEditor->GetEditorWorldContext().World();
+    auto Resolve = [&Replacements](const FString& Name) -> FUnrealNetDynamicClass*
+    {
+        if (auto* Replacement = Replacements.Find(Name))
+            return Replacement->Get();
+        const auto* Current = DynamicClasses.Find(Name);
+        return Current ? Current->Get() : nullptr;
+    };
     for (const auto& Pair : ActiveLayouts)
     {
-        const FUnrealNetClassSpec& Spec = Pair.Value;
-        if (Spec.NativeName != ClassName)
+        const auto& Spec = Pair.Value;
+        const bool bSave = Ancestors.Contains(Pair.Key);
+        if (!bSave && !Replacements.Contains(Spec.ManagedParent))
             continue;
-        const FString ParentPath = UnrealNetAssets::ParentPath(Spec);
-        const FString ChildPath = UnrealNetAssets::ChildPath(Spec);
-        if (UnrealNetAssets::Exists(ChildPath))
+        UClass* Old = Find(Pair.Key);
+        if (Old && Old->GetOutermost() != GetTransientPackage())
+            continue;
+        if (Old && HasEditorInstances(Old, World))
         {
-            Error = TEXT("A Blueprint already exists. No files were replaced: ") + ChildPath;
+            Error = TEXT("请先移除该继承链中的临时预览实例，再创建持久化蓝图。");
             return nullptr;
         }
-        UClass* Current = Find(Pair.Key);
-        const bool bSaved = Current && Current->GetOutermost()->GetName() == ParentPath;
-        FUnrealNetAssetWrites Writes;
-        TUniquePtr<FUnrealNetDynamicClass> Parent;
-        if (!bSaved)
+        if (bSave && (UnrealNetAssets::Exists(UnrealNetAssets::ParentPath(Spec)) ||
+                      FPaths::FileExists(UnrealNetAssets::DescriptionPath(Spec))))
         {
-            UWorld* World = GEditor->GetEditorWorldContext().World();
-            if (Current && HasEditorInstances(Current, World))
-            {
-                Error = TEXT("请先移除该类型的临时预览实例，再创建持久化蓝图。");
-                return nullptr;
-            }
-            if (FPaths::FileExists(UnrealNetAssets::DescriptionPath(Spec)))
-            {
-                Error = TEXT("A generated C# description already exists for ") + ParentPath;
-                return nullptr;
-            }
-            if (!EnsureTypes(Spec, true, Writes, Error))
-                return nullptr;
-            UBlueprint* Asset = UnrealNetAssets::Create(ParentPath, Spec.ParentClass(), Error);
+            Error = TEXT("A generated C# asset already exists for ") + Spec.ManagedName;
+            return nullptr;
+        }
+        // Preflight all target paths and preview instances before creating the first package.
+        Replacements.Add(Pair.Key, MakeUnique<FUnrealNetDynamicClass>());
+    }
+    for (const auto& Pair : ActiveLayouts)
+    {
+        if (!Replacements.Contains(Pair.Key))
+            continue;
+        auto Spec = Pair.Value;
+        auto* Dynamic = Resolve(Pair.Key);
+        if (!Spec.ManagedParent.IsEmpty())
+            Spec.ParentBlueprint = Resolve(Spec.ManagedParent)->GetBlueprint();
+        const bool bSave = Ancestors.Contains(Pair.Key);
+        if (!EnsureTypes(Spec, bSave, Writes, Error))
+            return nullptr;
+        if (bSave)
+        {
+            UBlueprint* Asset = UnrealNetAssets::Create(UnrealNetAssets::ParentPath(Spec), Spec.ParentClass(), Error);
             if (!Asset)
                 return nullptr;
-            Parent = MakeUnique<FUnrealNetDynamicClass>();
-            Parent->Attach(Asset, {});
-            if (!Parent->Update(Spec, Error) || !Writes.Save(Asset, &Spec, Error))
-                return nullptr;
-            Current = Parent->GetClass();
+            Dynamic->Attach(Asset, {});
         }
-        UBlueprint* Child = UnrealNetAssets::Create(ChildPath, Current, Error);
-        if (!Child || !Writes.Save(Child, nullptr, Error))
+        if (!Dynamic->Update(Spec, Error) || (bSave && !Writes.Save(Dynamic->GetBlueprint(), &Spec, Error)))
             return nullptr;
-        Writes.Commit();
-        if (Parent)
-        {
-            Parent->Commit();
-            DynamicClasses.Add(Pair.Key, MoveTemp(Parent));
-        }
-        return Child->GeneratedClass.Get();
     }
-    Error = TEXT("请先编译 C# Actor、组件或 UObject，并输入完整类名，例如 AMyPickup 或 UMyItem。");
-    return nullptr;
+    UBlueprint* Child = UnrealNetAssets::Create(ChildPath, Resolve(Target->ManagedName)->GetClass(), Error);
+    if (!Child || !Writes.Save(Child, nullptr, Error))
+        return nullptr;
+    Writes.Commit();
+    for (auto& Pair : Replacements)
+    {
+        Pair.Value->Commit();
+        DynamicClasses.Add(Pair.Key, MoveTemp(Pair.Value));
+    }
+    return Child->GeneratedClass.Get();
 }
 
 bool FUnrealNetReflection::Preview(const FString& ActorName, FString& Error)
@@ -674,7 +852,7 @@ bool FUnrealNetReflection::Preview(const FString& ActorName, FString& Error)
     }
     for (const auto& Pair : ActiveLayouts)
     {
-        if (Pair.Value.Kind != EUnrealNetClassKind::Actor || Pair.Value.NativeName != ActorName)
+        if (Pair.Value.Kind != EUnrealNetClassKind::Actor || Pair.Value.bAbstract || Pair.Value.NativeName != ActorName)
             continue;
         UClass* Class = Find(Pair.Key);
         if (!Class)

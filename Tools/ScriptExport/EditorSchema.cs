@@ -12,12 +12,13 @@ internal sealed class EditorSchema
 {
     private static readonly JsonSerializerOptions Options = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     private readonly Dictionary<Type, ScriptSurface> _classes = [];
+    private readonly HashSet<Type> _nativeClasses = [];
     private readonly HashSet<Type> _nativeStructs = [];
 
-    // Reflected members of UOrbitBlueprintObject and reserved K2 pins in ReadSignature.
-    private static readonly HashSet<string> ObjectMembers = new(StringComparer.OrdinalIgnoreCase)
+    // Shared reflected members of the four Blueprint roots and reserved K2 pins in ReadSignature.
+    private static readonly HashSet<string> BlueprintMembers = new(StringComparer.OrdinalIgnoreCase)
     {
-        "DispatchManagedFunction", "DispatchManagedFrame", "ManagedClassName", "ManagedSchema",
+        "DispatchManagedFunction", "DispatchManagedFrame", "ManagedClassName", "ManagedDeclaringClass", "ManagedSchema",
         "ManagedPropertySlots", "ManagedPropertyEnums", "ManagedFunctionSlots"
     };
     private static readonly HashSet<string> ReservedPins = new(StringComparer.OrdinalIgnoreCase)
@@ -25,21 +26,17 @@ internal sealed class EditorSchema
         "None", "ReturnValue", "Self", "Then", "Execute", "OutputDelegate"
     };
 
-    internal void Include(Type type, ScriptSurface surface)
+    internal void Include(Type type, ScriptSurface surface, bool hasPreview)
     {
-        if (!surface.IsObject && !surface.IsComponent && surface.ActorBase != ScriptActorBase.Actor) return;
-        if (type.IsAbstract || surface.ManagedBase != null || surface.OverridesDamage ||
+        if (!surface.IsUClass) return;
+        _classes.Add(type, surface);
+        if (hasPreview || (surface.IsActor && surface.ActorBase != ScriptActorBase.Actor) || surface.OverridesDamage ||
             type.IsDefined(typeof(ActorDefaultsAttribute), false) || surface.Components.Count != 0 ||
-            surface.ActorClasses.Count != 0 || surface.ObjectReferences.Count != 0) return;
-        if (surface.IsObject && !CanDescribeObject(type, surface)) return;
-
-        // The editor has no dynamic representation for component selectors or native property metadata.
-        if (surface.Properties.All(p => !PropertyOptions.HasMetadata(p) &&
-            (p.Buffered || p.NativeType is "int32" or "float" or "bool")))
-            _classes.Add(type, surface);
+            surface.ActorClasses.Count != 0 || surface.ObjectReferences.Count != 0 || !CanDescribe(type, surface))
+            RequireNative(type);
     }
 
-    private static bool CanDescribeObject(Type type, ScriptSurface surface)
+    private static bool CanDescribe(Type type, ScriptSurface surface)
     {
         // Blueprint asset names and generated struct members need suffix space in FName.
         const int nameSize = 1024;
@@ -47,14 +44,20 @@ internal sealed class EditorSchema
             surface.Enumerations.Values.Any(e => e.Entries.Any(item => e.Type.Name.Length + item.Name.Length >= nameSize - 128)) ||
             surface.Structures.Values.Any(s => s.Type.Name.Length >= nameSize - 128 || s.Fields.Any(f => f.Name.Length >= nameSize - 128)))
             return false;
-        return !surface.Properties.Any(p => ObjectMembers.Contains(p.Name)) &&
-            !surface.Functions.Any(f => ObjectMembers.Contains(f.Name) ||
+        return surface.Properties.All(p => !BlueprintMembers.Contains(p.Name) && !PropertyOptions.HasMetadata(p) &&
+                (p.Buffered || p.NativeType is "int32" or "float" or "bool")) &&
+            !surface.Functions.Any(f => BlueprintMembers.Contains(f.Name) ||
                 f.Name.Equals("ExecuteUbergraph", StringComparison.OrdinalIgnoreCase) ||
                 f.GetParameters().Any(p => ReservedPins.Contains(ScriptSurface.ParameterName(p))));
     }
 
-    // Resolve incoming dependencies after all candidates are known, independent of assembly order.
-    internal void RequireNative(Type type) => _classes.Remove(type);
+    internal void RequireNative(Type type) => _nativeClasses.Add(type);
+
+    private Type Root(Type type)
+    {
+        while (_classes[type].ManagedBase is { } parent) type = parent;
+        return type;
+    }
 
     internal void RequireNativeReferences(IEnumerable<Type> targets, IEnumerable<ScriptStruct> ordered)
     {
@@ -103,16 +106,22 @@ internal sealed class EditorSchema
 
     internal string Serialize(IEnumerable<Type> scripts)
     {
+        // No native class can derive from an editor-only parent. Keep parents, siblings
+        // and descendants together regardless of which member required native code.
+        var nativeRoots = _nativeClasses.Select(Root).ToHashSet();
+        var dynamicClasses = _classes.Where(pair => !nativeRoots.Contains(Root(pair.Key))).ToDictionary();
         // Native scripts pull in their own enums and structs. Editor-only declarations must not invalidate the native header.
         string header = Program.Generate(scripts.Where(type => _nativeStructs.Contains(type) ||
-            !type.IsEnum && !type.IsDefined(typeof(UStructAttribute), false) && !_classes.ContainsKey(type)), report: false);
+            !type.IsEnum && !type.IsDefined(typeof(UStructAttribute), false) && !dynamicClasses.ContainsKey(type)), report: false);
         string staticHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header)));
-        var classes = _classes.OrderBy(pair => pair.Key.FullName, StringComparer.Ordinal).Select(pair => new
+        var classes = dynamicClasses.OrderBy(pair => pair.Key.FullName, StringComparer.Ordinal).Select(pair => new
         {
             managedName = pair.Key.FullName,
             nativeName = pair.Key.Name,
             kind = pair.Value.IsObject ? "Object" :
                 pair.Value.IsComponent ? (pair.Value.IsSceneComponent ? "SceneComponent" : "ActorComponent") : null,
+            parent = pair.Value.ManagedBase?.FullName,
+            @abstract = pair.Key.IsAbstract ? true : (bool?)null,
             schema = pair.Value.Schema.ToString("X16"),
             enums = pair.Value.Enumerations.Count == 0 ? null :
                 pair.Value.Enumerations.Values.OrderBy(e => e.Type.Name, StringComparer.Ordinal).Select(e => new

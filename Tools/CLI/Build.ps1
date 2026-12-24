@@ -67,7 +67,24 @@ function Get-UnrealNetBlueprintLayouts($Manifest) {
                 }
                 $kind = $layout.kind
             }
-            [pscustomobject]@{ Name = $layout.nativeName.Substring(1); Kind = $kind; Layout = $layout }
+            $parent = $null
+            if ($layout.PSObject.Properties['parent']) {
+                if ($layout.parent -isnot [string] -or [string]::IsNullOrWhiteSpace($layout.parent)) {
+                    throw "Invalid managed parent for $($layout.nativeName)."
+                }
+                $parent = $layout.parent
+            }
+            $abstract = $null -ne $layout.PSObject.Properties['abstract']
+            if ($abstract -and ($layout.abstract -isnot [bool] -or !$layout.abstract)) {
+                throw "Invalid abstract flag for $($layout.nativeName)."
+            }
+            [pscustomobject]@{
+                Name = $layout.nativeName.Substring(1)
+                Kind = $kind
+                Parent = $parent
+                Abstract = $abstract
+                Layout = $layout
+            }
         }
     }
 }
@@ -80,6 +97,13 @@ function Assert-UnrealNetBlueprints {
     if (!$assets.Count) { return }
 
     $types = @(Get-UnrealNetBlueprintLayouts (Get-Content -LiteralPath "$work/EditorTypes.json" -Raw | ConvertFrom-Json))
+    $byManagedName = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    foreach ($type in $types) {
+        $route = $type.Layout.managedName
+        if ($route -isnot [string] -or [string]::IsNullOrWhiteSpace($route) -or !$byManagedName.TryAdd($route, $type)) {
+            throw "Invalid or duplicate managed class '$route' in EditorTypes.json."
+        }
+    }
     foreach ($asset in $assets) {
         $base = $asset.BaseName
         try {
@@ -95,6 +119,24 @@ function Assert-UnrealNetBlueprints {
             }
             if ($saved[0].Kind -cne $matching[0].Kind) {
                 throw 'The saved class kind has changed.'
+            }
+            if ($saved[0].Abstract -ne $matching[0].Abstract -or ![object]::Equals($saved[0].Parent, $matching[0].Parent)) {
+                throw 'The saved parent or abstract flag has changed.'
+            }
+            # Every generated parent has its own saved layout. User BP_ children are optional.
+            $visited = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            $parent = $matching[0].Parent
+            while ($null -ne $parent) {
+                if (!$visited.Add($parent)) { throw "Cycle in managed parents at $parent." }
+                if (!$byManagedName.ContainsKey($parent) -or $byManagedName[$parent].Kind -cne $matching[0].Kind) {
+                    throw "Missing or incompatible managed parent $parent."
+                }
+                $ancestor = $byManagedName[$parent]
+                $path = "$folder/CS_$($ancestor.Name)"
+                if (![IO.File]::Exists("$path.uasset") -or ![IO.File]::Exists("$path.json")) {
+                    throw "Missing generated Blueprint or saved layout for parent $parent."
+                }
+                $parent = $ancestor.Parent
             }
             $expected = $matching[0].Layout
             $layout = $saved[0].Layout

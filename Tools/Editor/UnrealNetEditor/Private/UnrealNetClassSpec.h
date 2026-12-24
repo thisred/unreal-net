@@ -1,12 +1,16 @@
 #pragma once
 #include "CoreMinimal.h"
 
+class UBlueprint;
+
 struct FUnrealNetFieldSpec
 {
     FName Name;
     FString Kind;
     FString DefaultValue;
     bool bLive = false;
+
+    bool operator==(const FUnrealNetFieldSpec&) const = default;
 };
 
 struct FUnrealNetParameterSpec
@@ -26,6 +30,8 @@ struct FUnrealNetFunctionSpec
     bool bReturnsInt = false;
     FString Result = {};
     TArray<FUnrealNetParameterSpec> Parameters = {};
+
+    bool operator==(const FUnrealNetFunctionSpec&) const = default;
 };
 
 struct FUnrealNetEnumSpec
@@ -63,8 +69,16 @@ struct FUnrealNetClassSpec
     TArray<FUnrealNetEnumSpec> Enums = {};
     TArray<FUnrealNetStructSpec> Structs = {};
     EUnrealNetClassKind Kind = EUnrealNetClassKind::Actor;
+    FString ManagedParent = {};
+    bool bAbstract = false;
+    int32 InheritedFieldCount = 0;
+    int32 InheritedFunctionCount = 0;
+    TWeakObjectPtr<UBlueprint> ParentBlueprint = {};
+    FString Family = {};
 
+    UClass* NativeRoot() const;
     UClass* ParentClass() const;
+    FUnrealNetClassSpec Declared() const;
     bool IsObject() const { return Kind == EUnrealNetClassKind::Object; }
     bool IsComponent() const
     {

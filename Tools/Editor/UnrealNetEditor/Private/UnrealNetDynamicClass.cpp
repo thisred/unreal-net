@@ -110,25 +110,29 @@ struct FStoredField
         return GetDefault<UEdGraphSchema_K2>()->ConvertPropertyToPinType(Field, Pin) && Transfer(Writer, Field, Object);
     }
 
-    bool Restore(FProperty* Field, UObject* Object) const
+    bool Matches(FProperty* Field) const
     {
         FEdGraphPinType Current;
+        return GetDefault<UEdGraphSchema_K2>()->ConvertPropertyToPinType(Field, Current) && Pin == Current;
+    }
+
+    bool Restore(FProperty* Field, UObject* Object) const
+    {
         FMemoryReader Reader(Data);
-        return GetDefault<UEdGraphSchema_K2>()->ConvertPropertyToPinType(Field, Current) && Pin == Current &&
-               Transfer(Reader, Field, Object) && Reader.Tell() == Data.Num();
+        return Transfer(Reader, Field, Object) && Reader.Tell() == Data.Num();
     }
 };
 using FValues = TMap<FName, FStoredField>;
 struct FInstanceValues
 {
     FValues Managed;
-    TMap<FName, TPair<FString, FString>> ChildVariables;
+    FValues ChildVariables;
 };
 using FPreviewState = TMap<FString, FInstanceValues>;
 
-// Recompiling a parent can reconstruct actors from the child CDO. Keep the values of simple
-// Blueprint variables independently of the managed slot order and of their old byte offsets.
-void CaptureChildVariables(UClass* Parent, UObject* Object, FInstanceValues& Saved)
+// Compiling an ancestor can reconstruct an instance from its CDO before a managed
+// descendant can snapshot its own values. Preserve those variables by reflected type.
+bool CaptureChildVariables(UClass* Parent, UObject* Object, FInstanceValues& Saved, FString& Error)
 {
     for (UClass* Type = Object->GetClass(); Type && Type != Parent; Type = Type->GetSuperClass())
     {
@@ -137,26 +141,35 @@ void CaptureChildVariables(UClass* Parent, UObject* Object, FInstanceValues& Sav
             continue;
         for (const FBPVariableDescription& Variable : Blueprint->NewVariables)
         {
-            const FProperty* Property = Type->FindPropertyByName(Variable.VarName);
-            if (!Property || Property->GetOwnerClass() != Type || Property->HasAnyPropertyFlags(CPF_Transient) ||
+            FProperty* Property = Type->FindPropertyByName(Variable.VarName);
+            if (!Property || Property->GetOwnerClass() != Type ||
+                Property->HasAnyPropertyFlags(CPF_Transient | CPF_InstancedReference | CPF_ContainsInstancedReference) ||
                 !(Property->IsA<FNumericProperty>() || Property->IsA<FBoolProperty>() ||
-                  Property->IsA<FNameProperty>() || Property->IsA<FStrProperty>() || Property->IsA<FEnumProperty>()))
+                  Property->IsA<FNameProperty>() || Property->IsA<FStrProperty>() || Property->IsA<FEnumProperty>() ||
+                  Property->IsA<FStructProperty>() || Property->IsA<FObjectProperty>() ||
+                  Property->IsA<FArrayProperty>() || Property->IsA<FSetProperty>() || Property->IsA<FMapProperty>()))
                 continue;
-            FString Value;
-            if (Property->ExportText_InContainer(0, Value, Object, nullptr, Object, PPF_Delimited))
-                Saved.ChildVariables.Emplace(Variable.VarName,
-                                             TPair<FString, FString>(Property->GetCPPType(), MoveTemp(Value)));
+            if (!Saved.ChildVariables.Add(Variable.VarName).Capture(Property, Object))
+            {
+                Error = TEXT("Cannot snapshot child Blueprint variable ") + Variable.VarName.ToString();
+                return false;
+            }
         }
     }
+    return true;
 }
 
 bool RestoreChildVariables(UClass* Parent, UObject* Object, const FInstanceValues& Saved, FString& Error)
 {
     for (const auto& Entry : Saved.ChildVariables)
     {
-        const FProperty* Property = Object->GetClass()->FindPropertyByName(Entry.Key);
-        if (!Property || Property->GetOwnerClass() == Parent || Property->GetCPPType() != Entry.Value.Key ||
-            !Property->ImportText_InContainer(*Entry.Value.Value, Object, Object, PPF_Delimited))
+        FProperty* Property = Object->GetClass()->FindPropertyByName(Entry.Key);
+        // A descendant may still have its new layout while an ancestor rolls back.
+        // Its own rollback will restore fields that were removed or retyped.
+        if (!Property || !Property->GetOwnerClass()->IsChildOf(Parent) || Property->GetOwnerClass() == Parent ||
+            !Entry.Value.Matches(Property))
+            continue;
+        if (!Entry.Value.Restore(Property, Object))
         {
             Error = TEXT("Cannot restore child Blueprint variable ") + Entry.Key.ToString();
             return false;
@@ -275,12 +288,13 @@ bool CaptureInstances(const TArray<UClass*>& Types, const FUnrealNetClassSpec& S
             if (bDefaults && Type == Types[0])
                 continue;
             FInstanceValues& Instance = State.Add(Object->GetPathName());
-            CaptureChildVariables(Types[0], Object, Instance);
+            if (!CaptureChildVariables(Types[0], Object, Instance, Error))
+                return false;
             FValues& Saved = Instance.Managed;
             for (const FUnrealNetFieldSpec& Field : Spec.Fields)
             {
                 FProperty* Property = Types[0]->FindPropertyByName(Field.Name);
-                if (!UnrealNetStructs::MatchesProperty(Property, Field.Kind))
+                if (!UnrealNetStructs::MatchesProperty(Property, Field.Kind) || Property->GetOwnerClass() != Types[0])
                 {
                     Error = TEXT("Cannot snapshot mismatched C# property ") + Spec.NativeName + TEXT(".") +
                             Field.Name.ToString();
@@ -329,6 +343,7 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
     TArray<FOrbitBlueprintFunction> Functions;
     for (const FUnrealNetFunctionSpec& Method : Spec.Functions)
     {
+        const bool bInherited = Functions.Num() < Spec.InheritedFunctionCount;
         auto& Entry = Functions.AddDefaulted_GetRef();
         Entry.Name = Method.Name;
         Entry.Argument = Method.Argument;
@@ -350,14 +365,20 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
         }
         const bool bMatches =
             Entry.bDelegate ? Entry.MatchesDelegate(FindFProperty<FMulticastDelegateProperty>(
-                                  Class, Entry.Name, EFieldIterationFlags::None))
-                            : Entry.Matches(Class->FindFunctionByName(Entry.Name, EIncludeSuperFlag::ExcludeSuper));
+                                  Class, Entry.Name, bInherited ? EFieldIterationFlags::IncludeSuper
+                                                               : EFieldIterationFlags::None))
+                            : Entry.Matches(Class->FindFunctionByName(
+                                  Entry.Name, bInherited ? EIncludeSuperFlag::IncludeSuper
+                                                         : EIncludeSuperFlag::ExcludeSuper));
         if (!bMatches)
         {
             Error = TEXT("Compiled Blueprint did not emit the expected C# signature for ") + Entry.Name.ToString();
             return false;
         }
     }
+    // The binding uses the complete slot table, but each declaring class owns the
+    // migration of its fields across the entire hierarchy, including CDO overrides.
+    const auto LocalFields = MakeArrayView(Spec.Fields).RightChop(Spec.InheritedFieldCount);
     for (UClass* Type : LoadedHierarchy(Class))
     {
         TArray<UObject*> Objects;
@@ -379,13 +400,13 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
             if (Instance && !RestoreChildVariables(Class, Object, *Instance, Error))
                 return false;
             const FValues* Saved = Instance ? &Instance->Managed : nullptr;
-            for (const FUnrealNetFieldSpec& Field : Spec.Fields)
+            for (const FUnrealNetFieldSpec& Field : LocalFields)
             {
                 FProperty* Property = Class->FindPropertyByName(Field.Name);
                 const auto* Entry = Saved ? Saved->Find(Field.Name) : nullptr;
                 const bool bRestore = Entry && Entry->Kind == FName(*Field.Kind);
-                if (!UnrealNetStructs::MatchesProperty(Property, Field.Kind) ||
-                    (bRestore && !Entry->Restore(Property, Object)) ||
+                if (!UnrealNetStructs::MatchesProperty(Property, Field.Kind) || Property->GetOwnerClass() != Class ||
+                    (bRestore && (!Entry->Matches(Property) || !Entry->Restore(Property, Object))) ||
                     (!bRestore && !Defaults && IsScalar(Field.Kind) &&
                      !Property->ImportText_InContainer(*Field.DefaultValue, Object, Object, PPF_None)))
                 {
@@ -402,7 +423,7 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
             }
             auto Configure = [&](auto* Host)
             {
-                Host->ConfigureScript(Spec.ManagedName, Spec.Schema, Slots, Functions, Enums);
+                Host->ConfigureScript(Spec.ManagedName, Spec.Schema, Slots, Functions, Enums, Class);
             };
             switch (Spec.Kind)
             {
@@ -428,12 +449,13 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
 
 bool CompileLayout(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, FString& Error)
 {
+    Blueprint->bGenerateAbstractClass = Spec.bAbstract;
     FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
     FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipSave |
                                                             EBlueprintCompileOptions::SkipFiBSearchMetaUpdate);
     HideGeneratedComponent(Blueprint->GeneratedClass.Get());
     const auto* Generated = Cast<UBlueprintGeneratedClass>(Blueprint->GeneratedClass.Get());
-    if (!Generated || Blueprint->Status == BS_Error || Generated->HasAnyClassFlags(CLASS_Abstract) ||
+    if (!Generated || Blueprint->Status == BS_Error || Generated->HasAnyClassFlags(CLASS_Abstract) != Spec.bAbstract ||
         !Blueprint->ParentClass || Generated->GetSuperClass() != Spec.ParentClass())
     {
         Error = TEXT("Failed to compile editor Blueprint for ") + Spec.ManagedName;
@@ -446,7 +468,7 @@ bool ApplyLayout(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, const T
                  const FPreviewState& State, FString& Error)
 {
     TArray<FBPVariableDescription> Variables;
-    for (const FUnrealNetFieldSpec& Field : Spec.Fields)
+    for (const FUnrealNetFieldSpec& Field : MakeArrayView(Spec.Fields).RightChop(Spec.InheritedFieldCount))
     {
         const auto* Previous = Identity.FindByPredicate(
             [&Field](const FBPVariableDescription& Item) { return Item.VarName == Field.Name; });
@@ -509,7 +531,8 @@ bool FUnrealNetDynamicClass::Update(const FUnrealNetClassSpec& Spec, FString& Er
         return false;
     }
     UClass* Parent = Spec.ParentClass();
-    if (!IsValid(Parent) || !FKismetEditorUtilities::CanCreateBlueprintOfClass(Parent))
+    if (!IsValid(Parent) || !Parent->IsChildOf(Spec.NativeRoot()) ||
+        !FKismetEditorUtilities::CanCreateBlueprintOfClass(Parent))
     {
         Error = TEXT("Expected a Blueprintable parent for ") + Spec.ManagedName;
         return false;
@@ -538,21 +561,25 @@ bool FUnrealNetDynamicClass::Update(const FUnrealNetClassSpec& Spec, FString& Er
                                 *Parent->GetName(), *Spec.ManagedName);
         return false;
     }
+    // A base may already have been recompiled with a different set of fields.
+    // The old inherited slots no longer describe the live Blueprint layout.
+    const FUnrealNetClassSpec Previous = Active.Declared();
+    const FUnrealNetClassSpec Declared = Spec.Declared();
     if (Blueprint->GetOutermost() != GetTransientPackage() &&
-        !ValidateGeneratedVariables(*Blueprint.Get(), Active, Error))
+        !ValidateGeneratedVariables(*Blueprint.Get(), Previous, Error))
         return false;
     const TArray<UClass*> Types = LoadedHierarchy(GetClass());
-    if (!ValidateDerivedNames(Types, Spec, Error))
+    if (!ValidateDerivedNames(Types, Declared, Error))
         return false;
     Pending = MakeUnique<FUnrealNetDynamicUpdate>();
     Pending->Candidate = Spec;
     Pending->OriginalVariables = Blueprint->NewVariables;
-    if (!CaptureInstances(Types, Active, Pending->OriginalInstances, Error))
+    if (!CaptureInstances(Types, Previous, Pending->OriginalInstances, Error))
     {
         Pending.Reset();
         return false;
     }
-    return UnrealNetFunctions::Sync(Blueprint.Get(), Active, Spec, Error) &&
+    return UnrealNetFunctions::Sync(Blueprint.Get(), Previous, Declared, Error) &&
            ApplyLayout(Blueprint.Get(), Spec, Pending->OriginalVariables, Pending->OriginalInstances, Error);
 }
 
@@ -570,7 +597,7 @@ bool FUnrealNetDynamicClass::Rollback(FString& Error)
     if (!Pending)
         return true;
     if (Active.Schema &&
-        (!UnrealNetFunctions::Sync(Blueprint.Get(), Pending->Candidate, Active, Error) ||
+        (!UnrealNetFunctions::Sync(Blueprint.Get(), Pending->Candidate.Declared(), Active.Declared(), Error) ||
          !ApplyLayout(Blueprint.Get(), Active, Pending->OriginalVariables, Pending->OriginalInstances, Error)))
         return false;
     Pending.Reset();

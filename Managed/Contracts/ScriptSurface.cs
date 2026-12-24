@@ -335,7 +335,8 @@ internal sealed partial class ScriptSurface
     // slot indices and MethodInfo rather than sorting inherited and declared members together.
     private Dictionary<string, MemberInfo> InheritMembers(ScriptSurface parent, HashSet<string> names)
     {
-        if (IsObject) ObjectReferences.Add(ManagedBase!);
+        // ManagedBase describes inheritance. ObjectReferences tracks only actual typed pins
+        // and fields, including references to a class's own parent.
         ObjectReferences.UnionWith(parent.ObjectReferences);
         foreach (var entry in parent.Structures) Structures.Add(entry.Key, entry.Value);
         foreach (var entry in parent.Enumerations) Enumerations.Add(entry.Key, entry.Value);

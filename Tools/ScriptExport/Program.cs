@@ -265,7 +265,7 @@ internal static class Program
                 }
                 actors.Add(type);
             }
-            if (editor != null && !previews.ContainsKey(type)) editor.Include(type, surface);
+            editor?.Include(type, surface, previews.ContainsKey(type));
             foreach (var enumeration in surface.Enumerations.Values)
             {
                 enums.TryAdd(enumeration.Type, enumeration);
@@ -286,7 +286,6 @@ internal static class Program
             {
                 if (!exportedClasses.Contains(parent))
                     throw new InvalidDataException($"Managed {ClassKind(parent)} base {parent.FullName} of {entry.Type.FullName} is not included in this export.");
-                editor?.RequireNative(parent);
             }
             foreach (var component in entry.Surface.Components)
             {
@@ -307,6 +306,10 @@ internal static class Program
         var ordered = ScriptSurface.OrderedStructures(structs.Values);
         var references = entries.SelectMany(entry => entry.Surface.ObjectReferences)
             .Concat(ordered.SelectMany(s => s.Fields).Select(f => f.ManagedObjectType).OfType<Type>()).ToHashSet();
+        editor?.RequireNativeReferences(references, ordered);
+        // Keep native UObject parent declarations in the shipping header without treating
+        // inheritance as an incoming typed reference in the editor.
+        references.UnionWith(entries.Where(e => e.Surface.IsObject).Select(e => e.Surface.ManagedBase).OfType<Type>());
         if (references.Count != 0 || entries.Any(entry => entry.Surface.Functions.Any(FunctionEmitter.UsesContainers) ||
             entry.Surface.Properties.Any(p => p.Structure != null || ScriptSurface.UsesContainer(p.Property.PropertyType))))
         {
@@ -331,7 +334,6 @@ internal static class Program
                     throw new InvalidDataException($"Referenced managed {ClassKind(target)} {target.FullName} is not included in this export.");
                 code.AppendLine($"class {target.Name};");
             }
-            editor?.RequireNativeReferences(references, ordered);
         }
         foreach (var field in ordered.SelectMany(s => s.Fields))
         {

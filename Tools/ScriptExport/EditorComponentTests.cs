@@ -68,8 +68,7 @@ internal static partial class SurfaceTests
             throw new InvalidDataException("Editor components lost property defaults, nested types or reflected method slots.");
 
         // Isolate each dependency so a different native requirement cannot hide a missing exclusion.
-        VerifyNativeReferences([typeof(UEditorAbstract)], [typeof(UEditorEmpty), typeof(UEditorChild)],
-            [typeof(ADefaultSocketOwner), typeof(UEditorSocket)], [typeof(UEditorSelector)], [typeof(UEditorLimits)],
+        VerifyNativeReferences([typeof(ADefaultSocketOwner), typeof(UEditorSocket)], [typeof(UEditorSelector)], [typeof(UEditorLimits)],
             [typeof(UEditorTypedField), typeof(UEditorEmpty)], [typeof(UEditorTypedCall), typeof(UEditorEmpty)],
             [typeof(FEditorComponentLinks), typeof(UEditorEmpty)], [typeof(UEditorTypedActor), typeof(ARefTarget)]);
         Reject("Duplicate generated UE class", typeof(UOrbitBlueprintComponent));

@@ -56,8 +56,7 @@ internal static partial class SurfaceTests
             functions[6].GetProperty("kind").GetString() != "BlueprintImplementableEvent")
             throw new InvalidDataException("Editor object properties, dependent types or event slots changed.");
 
-        VerifyNativeReferences([typeof(UEditorNotebook), typeof(UChildNotebook)], [typeof(UZBaseProbe)],
-            [typeof(UInventoryProbe)], [typeof(UObjectLimits)], [typeof(UObjectFieldConflict)],
+        VerifyNativeReferences([typeof(UInventoryProbe)], [typeof(UObjectLimits)], [typeof(UObjectFieldConflict)],
             [typeof(UObjectCallConflict)], [typeof(UObjectGraphConflict)], [typeof(UObjectScalarPin)], [typeof(UObjectFramePin)],
             [typeof(UObjectDirectLink), typeof(UEmptyProbe)], [typeof(AObjectPinOwner), typeof(UEmptyProbe)],
             [typeof(UObjectNestedLink), typeof(UEmptyProbe)], [typeof(FObjectLinkGroup), typeof(UEmptyProbe)]);

@@ -42,8 +42,11 @@ UBlueprint* OpenParent(const FUnrealNetClassSpec& Saved, FString& Error)
     const FString ObjectPath = Path + TEXT(".") + FPackageName::GetLongPackageAssetName(Path);
     UBlueprint* Asset = LoadObject<UBlueprint>(nullptr, *ObjectPath, nullptr, LOAD_NoWarn);
     UClass* Parent = Saved.ParentClass();
-    if (IsValid(Parent) && IsValid(Asset) && Asset->GetOutermost()->GetName() == Path && Asset->Status != BS_Error &&
-        Asset->ParentClass == Parent && Asset->GeneratedClass && Asset->GeneratedClass->GetSuperClass() == Parent)
+    if (IsValid(Parent) && Parent->IsChildOf(Saved.NativeRoot()) && IsValid(Asset) &&
+        Asset->GetOutermost()->GetName() == Path && Asset->Status != BS_Error &&
+        Asset->ParentClass == Parent && Asset->GeneratedClass && Asset->GeneratedClass->GetSuperClass() == Parent &&
+        Asset->bGenerateAbstractClass == Saved.bAbstract &&
+        Asset->GeneratedClass->HasAnyClassFlags(CLASS_Abstract) == Saved.bAbstract)
     {
         const auto Matches = [&Saved](const auto* Defaults)
         {
@@ -51,8 +54,9 @@ UBlueprint* OpenParent(const FUnrealNetClassSpec& Saved, FString& Error)
                    Defaults->GetManagedSchema() == Saved.Schema;
         };
         const UObject* Defaults = Asset->GeneratedClass->GetDefaultObject();
-        int32 NumVariables = Saved.Fields.Num();
-        for (const auto& Method : Saved.Functions)
+        const FUnrealNetClassSpec Declared = Saved.Declared();
+        int32 NumVariables = Declared.Fields.Num();
+        for (const auto& Method : Declared.Functions)
             NumVariables += Method.Kind == TEXT("Delegate");
         if (Asset->NewVariables.Num() == NumVariables &&
             (Matches(Cast<AOrbitBlueprintActor>(Defaults)) || Matches(Cast<UOrbitBlueprintComponent>(Defaults)) ||
