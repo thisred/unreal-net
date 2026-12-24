@@ -146,6 +146,8 @@ struct FUnrealNetClassSpec
     TWeakObjectPtr<UBlueprint> ParentBlueprint = {};
     // Keyed by the exported C++ class token, with the CLR identity as the value.
     TMap<FString, FString> References = {};
+    // A UHT class is already registered. It must never become a generated Blueprint dependency.
+    TMap<FString, FString> NativeReferences = {};
     TArray<FUnrealNetComponentSpec> Components = {};
     int32 InheritedComponentCount = 0;
     TArray<FUnrealNetActorClassSpec> ActorClasses = {};

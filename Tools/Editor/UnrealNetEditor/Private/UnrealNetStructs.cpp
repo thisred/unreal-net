@@ -137,6 +137,8 @@ bool BuildOrder(const FUnrealNetClassSpec& Spec, TArray<int32>& Order, TBitArray
             const bool bCollection = Container.Parse(Type);
             const FString& Element = !bCollection ? Type :
                 (Container.Kind == EPinContainerType::Map ? Container.Value : Container.Element);
+            // Only dynamic classes change identity during promotion. Native UClass pins
+            // keep their original /Script path when the same struct is moved into a package.
             if (Spec.References.Contains(FUnrealNetClassSpec::ReferenceName(Element, false)))
                 HasClassPins[Index] = true;
             if (Type == TEXT("int32") || Type == TEXT("float") || Type == TEXT("bool") || Type == TEXT("FVector") ||

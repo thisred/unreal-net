@@ -38,3 +38,14 @@
 ```
 
 新增预览工厂并生成派生蓝图。通过详情面板的属性通知路径修改灯光倍率，随后仅修改 C# 工厂方法体，检查两个实例的灯光、网格位置、预览组件数和正常组件的挂接。再故意让工厂抛错，确认活动 DLL、类型清单和预览文件保持原样，重开地图复核最后一次成功发布的结果。
+
+## P0-5　动态类引用原生类
+
+```powershell
+./Tools/Tests/Test-ShiftReferences.ps1 -Project $game -SeedOnly
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftReferences.ps1 -Project $game -Engine $engine
+./Tools/Tests/Test-PowerShiftCook.ps1 -Project $game -References
+```
+
+只在构建基线时加入带场景组件选择器的原生 Actor。构建后新增动态 Actor，直接引用和结构体内引用指向两个不同的原生实例。核对函数参数和返回值的真实 UE 类型，修改动态声明，保存并重开关卡。原生目标无需生成额外的蓝图。打包前校验会拒绝丢失、替换和跨两种注册方式重复声明的目标。

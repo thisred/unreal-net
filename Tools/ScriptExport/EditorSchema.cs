@@ -57,6 +57,7 @@ internal sealed class EditorSchema
              char.IsAsciiDigit(root[0]) || root.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_')))
             return false;
         if (type.Name.Length >= nameSize - 64 ||
+            surface.ObjectReferences.Any(target => target.Name.Length >= nameSize - 64) ||
             surface.Components.Any(c => c.Name.Length >= nameSize - 64 || Reserved(c.Name)) ||
             surface.ActorClasses.Any(c => Reserved(c.Property.Name)) ||
             // UE 5.9 UUserDefinedEnum::SetEnums requires fewer than 255 entries.
@@ -74,27 +75,24 @@ internal sealed class EditorSchema
 
     private HashSet<Type> NativeClosure()
     {
-        // All reflected references must resolve against the same class registry. Walk in
-        // both directions so that a native requirement on any member covers its entire
-        // inheritance tree and all consumers. Self-links and cycles are legal.
-        var adjacent = _classes.Keys.ToDictionary(type => type, _ => new List<Type>());
-        void Link(Type source, Type target)
-        {
-            adjacent[source].Add(target);
-            adjacent[target].Add(source);
-        }
-
-        foreach (var (type, surface) in _classes)
-        {
-            if (surface.ManagedBase is { } parent) Link(type, parent);
-            // Includes default subobjects, nested struct members and their containers.
-            foreach (var target in surface.ObjectReferences) Link(type, target);
-        }
+        // Inheritance is bidirectional. Other dependencies only flow from
+        // a UHT owner to its targets: a Blueprint can use a native class.
+        var children = _classes.Where(entry => entry.Value.ManagedBase != null)
+            .ToLookup(entry => entry.Value.ManagedBase!, entry => entry.Key);
         var native = new HashSet<Type>(_nativeClasses);
         var pending = new Queue<Type>(native);
+        void Require(Type target)
+        {
+            if (native.Add(target)) pending.Enqueue(target);
+        }
         while (pending.TryDequeue(out var next))
-            foreach (var neighbor in adjacent[next])
-                if (native.Add(neighbor)) pending.Enqueue(neighbor);
+        {
+            var owner = _classes[next];
+            if (owner.ManagedBase is { } parent) Require(parent);
+            foreach (var child in children[next]) Require(child);
+            // Includes default subobjects, function pins and nested struct members.
+            foreach (var target in owner.ObjectReferences) Require(target);
+        }
         return native;
     }
 
@@ -135,6 +133,13 @@ internal sealed class EditorSchema
     {
         var native = NativeClosure();
         var dynamicClasses = _classes.Where(pair => !native.Contains(pair.Key)).ToDictionary();
+        string[]? References(ScriptSurface surface, bool useNative)
+        {
+            if (surface.ObjectReferences.Count == 0) return null;
+            var routes = surface.ObjectReferences.Where(target => native.Contains(target) == useNative)
+                .Select(target => target.FullName!).Order(StringComparer.Ordinal).ToArray();
+            return routes.Length == 0 ? null : routes;
+        }
         // Native owners pull in their full struct graph. An unused struct must not
         // force the classes it can hold into the native registry.
         string header = Program.Generate(scripts.Where(type =>
@@ -170,8 +175,8 @@ internal sealed class EditorSchema
             } : null,
             parent = pair.Value.ManagedBase?.FullName,
             @abstract = pair.Key.IsAbstract ? true : (bool?)null,
-            references = pair.Value.ObjectReferences.Count == 0 ? null :
-                pair.Value.ObjectReferences.Select(target => target.FullName).Order(StringComparer.Ordinal),
+            references = References(pair.Value, useNative: false),
+            nativeReferences = References(pair.Value, useNative: true),
             schema = pair.Value.Schema.ToString("X16"),
             enums = pair.Value.Enumerations.Count == 0 ? null :
                 pair.Value.Enumerations.Values.OrderBy(e => e.Type.Name, StringComparer.Ordinal).Select(e => new

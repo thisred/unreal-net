@@ -406,6 +406,13 @@ internal static class Program
         EmitClassLookup(code, "Object", objects.Where(type => !type.IsAbstract));
         if (componentTypes.Count != 0)
             EmitClassLookup(code, "Component", componentTypes.Where(type => !type.IsAbstract));
+        // Reflected properties and function pins can target abstract classes even when factories cannot create them.
+        code.AppendLine();
+        code.AppendLine("#if WITH_EDITOR");
+        code.AppendLine("#define ORBIT_HAS_MANAGED_REFERENCE_CLASSES 1");
+        EmitClassLookup(code, "Reference", objects.Concat(componentTypes).Where(type => type.IsAbstract),
+            componentTypes.Count == 0 ? ["Actor", "Object"] : ["Actor", "Object", "Component"]);
+        code.AppendLine("#endif");
         return code.ToString().ReplaceLineEndings("\n");
     }
 
@@ -419,7 +426,7 @@ internal static class Program
         return depth;
     }
 
-    private static void EmitClassLookup(StringBuilder code, string kind, IEnumerable<Type> classes)
+    private static void EmitClassLookup(StringBuilder code, string kind, IEnumerable<Type> classes, params string[] fallbacks)
     {
         code.AppendLine();
         code.AppendLine($"inline UClass* OrbitFindManaged{kind}Class(const FString& ManagedType)");
@@ -429,6 +436,8 @@ internal static class Program
             code.AppendLine($"    if (ManagedType.Equals(TEXT(\"{type.FullName}\"), ESearchCase::CaseSensitive))");
             code.AppendLine($"        return {type.Name}::StaticClass();");
         }
+        foreach (string fallback in fallbacks)
+            code.AppendLine($"    if (UClass* Found = OrbitFindManaged{fallback}Class(ManagedType)) return Found;");
         code.AppendLine("    return nullptr;");
         code.AppendLine("}");
     }

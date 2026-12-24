@@ -1,5 +1,6 @@
 #include "UnrealNetReflection.h"
 
+#include "Components/SceneComponent.h"
 #include "Dom/JsonObject.h"
 #include "Editor.h"
 #include "Engine/World.h"
@@ -38,7 +39,13 @@ FString FUnrealNetClassSpec::ReferenceName(const FString& Type, bool bFunction)
 bool FUnrealNetClassSpec::IsReference(const FString& Type, bool bFunction) const
 {
     const FString Name = ReferenceName(Type, bFunction);
-    return Name == TEXT("AActor") || Name == TEXT("UObject") || References.Contains(Name);
+    if (Name == TEXT("AActor") || Name == TEXT("UObject"))
+        return true;
+    const FString* Target = References.Find(Name);
+    if (!Target)
+        Target = NativeReferences.Find(Name);
+    return Target && (Target->Equals(Name, ESearchCase::CaseSensitive) ||
+                      Target->EndsWith(TEXT(".") + Name, ESearchCase::CaseSensitive));
 }
 
 UClass* FUnrealNetClassSpec::NativeRoot() const
@@ -98,6 +105,7 @@ FClassMap DynamicClasses;
 // During compilation the candidate route table is used, including for forward
 // references. Always dereference the Blueprint again after Kismet reinstancing.
 TMap<FString, FString> ReferenceRoutes;
+TMap<FString, TWeakObjectPtr<UClass>> NativeReferenceRoutes;
 bool bApplyingLayouts = false;
 
 bool ReadEditorPreview(const FJsonObject& Item, FUnrealNetClassSpec& Spec)
@@ -203,11 +211,19 @@ void SelectPlayers(FString& Pawn, FString& Controller)
     }
 }
 
-void IndexReferences(const FLayoutMap& Layouts)
+void IndexReferences(const FLayoutMap& Layouts, bool bKeepPrevious = false)
 {
     ReferenceRoutes.Reset();
+    // Capturing the old layout may still need a native class no longer used by the candidate.
+    if (!bKeepPrevious)
+        NativeReferenceRoutes.Reset();
     for (const auto& Pair : Layouts)
+    {
         ReferenceRoutes.Add(Pair.Value.NativeName, Pair.Key);
+        for (const auto& Reference : Pair.Value.NativeReferences)
+            if (!NativeReferenceRoutes.Contains(Reference.Key))
+                NativeReferenceRoutes.Add(Reference.Key, FOrbitBridge::FindNativeReferenceClass(Reference.Value));
+    }
 }
 
 bool ReadEnums(const FJsonObject& Actor, FUnrealNetClassSpec& Spec)
@@ -291,12 +307,13 @@ bool ReadStructs(const FJsonObject& Actor, FUnrealNetClassSpec& Spec)
     return true;
 }
 
-bool ReadReferences(const FJsonObject& Item, FUnrealNetClassSpec& Spec)
+bool ReadReferences(const FJsonObject& Item, FUnrealNetClassSpec& Spec, bool bNative)
 {
-    if (!Item.HasField(TEXT("references")))
+    const TCHAR* Key = bNative ? TEXT("nativeReferences") : TEXT("references");
+    if (!Item.HasField(Key))
         return true;
     TArray<FString> Targets;
-    if (!Item.TryGetStringArrayField(TEXT("references"), Targets) || Targets.IsEmpty())
+    if (!Item.TryGetStringArrayField(Key, Targets) || Targets.IsEmpty())
         return false;
     for (const FString& Managed : Targets)
     {
@@ -304,9 +321,10 @@ bool ReadReferences(const FJsonObject& Item, FUnrealNetClassSpec& Spec)
         Managed.FindLastChar('.', Dot);
         const FString Native = Managed.Mid(Dot + 1);
         if (Native.Len() < 2 || Native.Len() >= NAME_SIZE - 64 || (Native[0] != 'A' && Native[0] != 'U') ||
-            Spec.References.Contains(Native) || Native == TEXT("AActor") || Native == TEXT("UObject"))
+            Spec.References.Contains(Native) || Spec.NativeReferences.Contains(Native) ||
+            Native == TEXT("AActor") || Native == TEXT("UObject"))
             return false;
-        Spec.References.Add(Native, Managed);
+        (bNative ? Spec.NativeReferences : Spec.References).Add(Native, Managed);
     }
     return true;
 }
@@ -541,7 +559,7 @@ bool ReadClassGroup(const FJsonObject& Data, const FString& Group, TSet<FName>& 
         }
         Names.Add(FName(*Spec.NativeName.RightChop(1)));
         Spec.Schema = FCString::Strtoui64(*Hash, nullptr, 16);
-        if (!ReadReferences(*Item, Spec))
+        if (!ReadReferences(*Item, Spec, false) || !ReadReferences(*Item, Spec, true))
         {
             Error = TEXT("Invalid C# class references on ") + Spec.ManagedName;
             return false;
@@ -704,12 +722,41 @@ bool LinkLayout(FUnrealNetClassSpec& Spec, const FLayoutMap& Parents, FString& E
     return true;
 }
 
-bool ValidateTargets(const FUnrealNetClassSpec& Spec, const FLayoutMap& Layouts, FString& Error, bool bSaved = false)
+bool ValidateTargets(const FUnrealNetClassSpec& Spec, const FLayoutMap& Layouts, const TSet<FName>& DynamicNames,
+                     FString& Error, bool bSaved = false)
 {
+    for (const auto& Reference : Spec.NativeReferences)
+    {
+        // A prepared editor may also contain UHT shells for dynamically described classes.
+        // Neither their CLR identities nor their unprefixed UE names may use the native route.
+        UClass* Class = FOrbitBridge::FindNativeReferenceClass(Reference.Value);
+        const FString Name = Reference.Key.RightChop(1);
+        if (!IsValid(Class) || !Class->HasAnyClassFlags(CLASS_Native) ||
+            Class->HasAnyClassFlags(CLASS_Deprecated | CLASS_NewerVersionExists) ||
+            !Class->GetName().Equals(Name, ESearchCase::CaseSensitive) ||
+            Class->IsChildOf<AActor>() != (Reference.Key[0] == 'A') ||
+            Layouts.Contains(Reference.Value) || NativeLayouts.Contains(Reference.Value) ||
+            DynamicNames.Contains(FName(*Name)))
+        {
+            Error = TEXT("Missing or mismatched native C# reference: ") + Spec.ManagedName + TEXT(" -> ") +
+                    Reference.Value + TEXT(". Run prepare after changing native types.");
+            return false;
+        }
+        for (const auto& Part : Spec.Components)
+            if (Part.Type == Reference.Key &&
+                (!Part.Type.Equals(Reference.Key, ESearchCase::CaseSensitive) ||
+                 !Class->IsChildOf<UActorComponent>() || Class->IsChildOf<USceneComponent>() != Part.bScene ||
+                 Class->HasAnyClassFlags(CLASS_Abstract)))
+            {
+                Error = TEXT("Invalid native C# default component: ") + Spec.ManagedName + TEXT(".") + Part.Name.ToString();
+                return false;
+            }
+    }
     for (const auto& Reference : Spec.References)
     {
         const auto* Target = Layouts.Find(Reference.Value);
-        if (!Target || !Target->NativeName.Equals(Reference.Key, ESearchCase::CaseSensitive) ||
+        if (!Target || !Target->ManagedName.Equals(Reference.Value, ESearchCase::CaseSensitive) ||
+            !Target->NativeName.Equals(Reference.Key, ESearchCase::CaseSensitive) ||
             (bSaved && (!FPaths::FileExists(UnrealNetAssets::DescriptionPath(*Target)) ||
                         !FPackageName::DoesPackageExist(UnrealNetAssets::ParentPath(*Target)))))
         {
@@ -721,7 +768,7 @@ bool ValidateTargets(const FUnrealNetClassSpec& Spec, const FLayoutMap& Layouts,
 }
 
 // The exporter sorts by CLR name. Always construct, recompile and recover parents before children.
-bool OrderLayouts(FLayoutMap& Layouts, FString& Error)
+bool OrderLayouts(FLayoutMap& Layouts, const TSet<FName>& DynamicNames, FString& Error)
 {
     TArray<FString> Queue;
     TMap<FString, TArray<FString>> Children;
@@ -750,7 +797,7 @@ bool OrderLayouts(FLayoutMap& Layouts, FString& Error)
             }
             Selected = true;
         }
-        if (!ValidateTargets(Pair.Value, Layouts, Error))
+        if (!ValidateTargets(Pair.Value, Layouts, DynamicNames, Error))
             return false;
         if (Pair.Value.ManagedParent.IsEmpty())
             Queue.Add(Pair.Key);
@@ -808,7 +855,7 @@ bool ReadLayouts(const FString& Path, FLayoutMap& Layouts, FString& Error, bool 
         !ReadClassGroup(*Data, TEXT("objects"), Names, Layouts, Error))
         return false;
     if (!bSingleAsset)
-        return OrderLayouts(Layouts, Error);
+        return OrderLayouts(Layouts, Names, Error);
     if (Layouts.Num() != 1)
     {
         Error = TEXT("Expected one C# class in generated Blueprint description: ") + Path;
@@ -919,6 +966,9 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
 
 bool LoadParents(const FLayoutMap& Proposed, FString& Error)
 {
+    TSet<FName> DynamicNames;
+    for (const auto& Pair : Proposed)
+        DynamicNames.Add(FName(*Pair.Value.NativeName.RightChop(1)));
     for (const auto& Pair : Proposed)
     {
         const FString Json = UnrealNetAssets::DescriptionPath(Pair.Value);
@@ -935,7 +985,7 @@ bool LoadParents(const FLayoutMap& Proposed, FString& Error)
             Error = TEXT("Conflicting generated C# description: ") + Json;
             return false;
         }
-        if (!ValidateTargets(*Old, Proposed, Error, true) || !LinkLayout(*Old, ActiveLayouts, Error))
+        if (!ValidateTargets(*Old, Proposed, DynamicNames, Error, true) || !LinkLayout(*Old, ActiveLayouts, Error))
             return false;
         if (!Old->ManagedParent.IsEmpty())
         {
@@ -955,6 +1005,8 @@ bool LoadParents(const FLayoutMap& Proposed, FString& Error)
         DynamicClasses.Add(Pair.Key, MoveTemp(Dynamic));
         ActiveLayouts.Add(Pair.Key, *Old);
     }
+    // A saved asset can still use a native pin removed by a newer editor layout.
+    IndexReferences(ActiveLayouts);
     return true;
 }
 
@@ -1102,7 +1154,7 @@ bool ApplyLayouts(FLayoutMap& Proposed, FClassMap& Replaced, FUnrealNetAssetWrit
 
     // Allocate every class before populating any pin. Use the current generated
     // class of the target's Blueprint on each lookup, including after a compile.
-    IndexReferences(Proposed);
+    IndexReferences(Proposed, true);
     for (auto& Pair : Proposed)
     {
         if (!Dynamic.Contains(Pair.Key))
@@ -1187,6 +1239,7 @@ void CommitLayouts(FLayoutMap&& Proposed)
             if (const auto* Next = Proposed.Find(Pair.Key); Next && Next->EditorPreview.IsEmpty())
                 Removed.Add(Pair.Key);
     ActiveLayouts = MoveTemp(Proposed);
+    IndexReferences(ActiveLayouts);
     RefreshEditorPreviews(Removed);
 }
 
@@ -1244,6 +1297,7 @@ void FUnrealNetReflection::Initialize()
     RestoreLayouts(Replaced, Writes);
     DynamicClasses.Empty();
     ActiveLayouts = NativeLayouts;
+    IndexReferences(ActiveLayouts);
     UE_LOG(LogTemp, Error, TEXT("C# editor layout initialization failed: %s"), *Error);
 }
 
@@ -1260,6 +1314,7 @@ void FUnrealNetReflection::Shutdown()
     ActiveLayouts.Empty();
     NativeLayouts.Empty();
     ReferenceRoutes.Empty();
+    NativeReferenceRoutes.Empty();
 }
 
 UClass* FUnrealNetReflection::Find(const FString& ManagedName)
@@ -1276,7 +1331,10 @@ UClass* FUnrealNetReflection::ResolveReference(const FString& Type)
     if (Name == TEXT("AActor"))
         return AActor::StaticClass();
     const FString* Managed = ReferenceRoutes.Find(Name);
-    return Managed ? Find(*Managed) : nullptr;
+    if (Managed)
+        return Find(*Managed);
+    const auto* Native = NativeReferenceRoutes.Find(Name);
+    return Native ? Native->Get() : nullptr;
 }
 
 namespace

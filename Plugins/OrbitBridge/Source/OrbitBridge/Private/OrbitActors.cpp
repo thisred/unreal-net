@@ -37,6 +37,16 @@
 #include "UObject/UnrealType.h"
 
 #if WITH_EDITOR
+UClass* FOrbitBridge::FindNativeReferenceClass(const FString& ManagedType)
+{
+#if defined(ORBIT_HAS_MANAGED_REFERENCE_CLASSES)
+    return OrbitFindManagedReferenceClass(ManagedType);
+#else
+    // Bootstrap and older generated headers do not expose a reference registry.
+    return nullptr;
+#endif
+}
+
 FOrbitBridge::FEditorActorResolver& FOrbitBridge::EditorActorResolver()
 {
     static FEditorActorResolver Resolver;

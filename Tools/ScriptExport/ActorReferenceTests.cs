@@ -47,7 +47,8 @@ namespace Orbit.ScriptExport
             VerifyDynamicReferences(typeof(ARefCall), typeof(ARefTarget));
             VerifyDynamicReferences(typeof(ARefNested), typeof(ARefTarget));
             VerifyUnusedStruct(typeof(FRefGroup), typeof(ARefTarget));
-            VerifyNativeReferences(scripts, [typeof(ActorReferenceScript), typeof(ARefTarget)]);
+            VerifyReferenceGroups(scripts, typeof(ActorReferenceScript), typeof(ARefTarget));
+            VerifyNativeReferences([typeof(ActorReferenceScript), typeof(ARefTarget)]);
 
             Reject("not included in this export", typeof(ARefCall), typeof(Other.ARefTarget));
             Reject("not included in this export", typeof(FRefGroup));

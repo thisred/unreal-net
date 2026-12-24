@@ -1,6 +1,6 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([Parameter(Mandatory)][string] $Project, [switch] $Player, [switch] $Picker)
+param([Parameter(Mandatory)][string] $Project, [switch] $Player, [switch] $Picker, [switch] $References)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -12,7 +12,8 @@ $root = (Resolve-Path -LiteralPath $Project).Path
 $live = "$root/Binaries/UnrealNet/Win64/Managed"
 $work = $live
 $factories = @(Assert-UnrealNetBlueprints)
-$target = if ($Picker) { 'AShiftPickerProbe' } elseif ($Player) { 'AShiftPlayerProbe' } else { 'ADefaultsProbe' }
+$target = if ($References) { 'AShiftReferencesProbe' } elseif ($Picker) { 'AShiftPickerProbe' }
+          elseif ($Player) { 'AShiftPlayerProbe' } else { 'ADefaultsProbe' }
 if ($target -cnotin $factories.nativeName) { throw "Missing saved $target factory." }
 $manifest = Get-Content -Raw -LiteralPath "$live/EditorTypes.json"
 $work = Join-Path "$root/Intermediate/UnrealNet" "CookCheck-$([guid]::NewGuid().ToString('N'))"
@@ -31,7 +32,11 @@ function Test-RejectedLayout([string] $Reason, [scriptblock] $Edit) {
 }
 
 try {
-    if ($Picker) {
+    if ($References) {
+        Test-RejectedLayout 'native class references have changed' { param($a) $a.nativeReferences[0] = 'PowerShiftManaged.AOther' }
+        Test-RejectedLayout 'native class references have changed' { param($a) $a.PSObject.Properties.Remove('nativeReferences') }
+        Test-RejectedLayout 'duplicate class reference' { param($a) $a | Add-Member references $a.nativeReferences }
+    } elseif ($Picker) {
         Test-RejectedLayout 'differs in baseType' { param($a) $a.actorClasses[0].baseType = 'PowerShiftManaged.AWrong' }
         Test-RejectedLayout 'differs in name' { param($a) $a.actorClasses[0].name = 'WrongPicker' }
         Test-RejectedLayout 'Actor class selectors have changed' { param($a) $a.PSObject.Properties.Remove('actorClasses') }

@@ -132,18 +132,24 @@ function Get-UnrealNetBlueprintLayouts($Manifest) {
                 $layout.defaultPlayer -isnot [bool] -or !$layout.defaultPlayer)) {
                 throw "Invalid default player flag for $($layout.nativeName)."
             }
-            $references = @()
-            if ($layout.PSObject.Properties['references']) {
-                $references = $layout.references
-                if ($references -isnot [array] -or !$references.Count) { throw 'Invalid class references.' }
+            $links = @{ references = @(); nativeReferences = @() }
+            $targets = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            foreach ($key in 'references','nativeReferences') {
+                $property = $layout.PSObject.Properties[$key]
+                if (!$property) { continue }
+                $references = $property.Value
+                if ($property.Name -cne $key -or $references -isnot [array] -or !$references.Count) {
+                    throw "Invalid $key on $($layout.nativeName)."
+                }
                 $previous = $null
                 foreach ($target in $references) {
                     if ($target -isnot [string] -or [string]::IsNullOrWhiteSpace($target) -or
-                        [string]::CompareOrdinal($previous, $target) -ge 0) {
+                        [string]::CompareOrdinal($previous, $target) -ge 0 -or !$targets.Add($target)) {
                         throw "Invalid or duplicate class reference on $($layout.nativeName)."
                     }
                     $previous = $target
                 }
+                $links[$key] = $references
             }
             [pscustomobject]@{
                 Name = $layout.nativeName.Substring(1)
@@ -152,7 +158,8 @@ function Get-UnrealNetBlueprintLayouts($Manifest) {
                 Abstract = $abstract
                 ActorBase = $actorBase
                 DefaultPlayer = $defaultPlayer
-                References = $references
+                References = $links.references
+                NativeReferences = $links.nativeReferences
                 Layout = $layout
             }
         }
@@ -197,6 +204,13 @@ function Assert-UnrealNetBlueprints {
             }
             if ($saved[0].Abstract -ne $matching[0].Abstract -or ![object]::Equals($saved[0].Parent, $matching[0].Parent)) {
                 throw 'The saved parent or abstract flag has changed.'
+            }
+            # Native targets are provided by UHT and have no CS_ Blueprint pair.
+            $native = $matching[0].NativeReferences
+            if ($native.Count -ne $saved[0].NativeReferences.Count) { throw 'The saved native class references have changed.' }
+            for ($index = 0; $index -lt $native.Count; $index++) {
+                if (![object]::Equals($saved[0].NativeReferences[$index], $native[$index]) -or
+                    $byManagedName.ContainsKey($native[$index])) { throw 'The saved native class references have changed.' }
             }
             # Check each direct edge once. Each target's own files are enumerated too,
             # so forward references, cycles and self-links need no recursive load.

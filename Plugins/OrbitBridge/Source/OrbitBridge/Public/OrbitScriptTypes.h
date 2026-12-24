@@ -367,3 +367,14 @@ inline UClass* OrbitFindManagedObjectClass(const FString& ManagedType)
 {
     return nullptr;
 }
+
+#if WITH_EDITOR
+#define ORBIT_HAS_MANAGED_REFERENCE_CLASSES 1
+
+inline UClass* OrbitFindManagedReferenceClass(const FString& ManagedType)
+{
+    if (UClass* Found = OrbitFindManagedActorClass(ManagedType)) return Found;
+    if (UClass* Found = OrbitFindManagedObjectClass(ManagedType)) return Found;
+    return nullptr;
+}
+#endif

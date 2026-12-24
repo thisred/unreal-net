@@ -90,7 +90,7 @@ public partial int StackCount { get; set; }
 | 新增 `[CharacterDefaults]` 或 `[CameraDefaults]`，调整已有设置 | 停止 PIE，点「编译 C#」，检查角色和相机的蓝图默认值。重新打包使用 `build` |
 | 新增 `[ActorClassProperty]` 或调整父类约束 | 停止 PIE，点「编译 C#」。重新绑定时不符合约束的已有选择会读作 `null` |
 | 新增组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
-| 反射属性、函数、事件、委托、[结构体](#用结构体保存好友分组)或容器引用 [自定义 Actor](#直接引用自定义-actor)、[组件](#直接引用自定义组件) 或 [UObject](#让蓝图直接引用具体的-uobject-类型) | 简单类停止 PIE 后点「编译 C#」，支持嵌套结构体、自引用和双向引用。关联到必须由 UHT 注册的类时仍需 `prepare` |
+| 反射属性、函数、事件、委托、[结构体](#用结构体保存好友分组)或容器引用 [自定义 Actor](#直接引用自定义-actor)、[组件](#直接引用自定义组件) 或 [UObject](#让蓝图直接引用具体的-uobject-类型) | 简单类停止 PIE 后点「编译 C#」，支持嵌套结构体、自引用和双向引用。动态类可以直接引用已由 UHT 注册的类 |
 | 添加 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 或切换默认玩家 | 停止 PIE，点「编译 C#」，重新播放。原生伤害重写仍需 `prepare` |
 | 重写原生伤害，删除或改名已有类，更换父类，切换抽象与具体类，改变绑定范围 | 关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
@@ -133,7 +133,7 @@ var score = pickup.GetScript<ARewardBase>()?.Score(3);
 - 用 `SpawnActor<T>`、`World.NewObject<T>` 或 `AddComponent<T>` 创建实例时选具体类。查询脚本或组件时可以用抽象基类。
 - 修改父类后再次编译，插件按父类到子类的顺序更新蓝图。已编辑的同名同类型属性保留原值，新增属性使用声明的默认值。已发布函数要改引脚时，先增加新函数并迁移调用方。
 - 点 **创建 C# 派生蓝图…**，输入 `AScorePickup`。插件保存 `Generated/CS_RewardBase` 和 `Generated/CS_ScorePickup`，并创建可编辑的 `BP_ScorePickup`。将生成的两组 `.uasset` 和 `.json` 连同子蓝图一起提交。无需为抽象类或其他分支单独创建子蓝图。
-- 同一棵继承树中只要有一个类需要原生注册，例如重写原生伤害处理，整棵树及与它通过反射强类型引用相连的类都要运行 `prepare`。仅在普通 C# 方法中使用具体类型不受此限制。发布前重新 `build`。
+- 必须原生注册的类（如重写原生伤害处理的 Actor）会让同一棵继承树及它直接或间接依赖的反射类型一起走原生注册。单向引用这些原生类的其他类仍可动态编译。循环引用涉及原生类时整个环都需要原生注册。改动原生声明后运行 `prepare`，发布前重新 `build`。
 
 [Test-DynamicHierarchy.ps1](Tools/Tests/Test-DynamicHierarchy.ps1) 覆盖四类继承树、父类字段迁移、PIE 换版、蓝图保存和冷启动。加 `-WithNativeBase` 会先用 `prepare` 生成两层 Actor 父类，再在编辑器中添加第三层。加 `-WithShipping` 还会打包 Win64 Shipping，加载烘焙后的子蓝图并验证 `V1 → V2 → V1`。
 
@@ -170,7 +170,7 @@ var pickup = world.SpawnActor(type, new FVector(100, 0, 0));
 | 泛型创建，没有保存对应的蓝图 | UHT 生成的原生类 |
 | 显式加载 `BP_MyPickup.BP_MyPickup_C` 再生成 | 指定的用户子蓝图，保留其覆盖值 |
 
-**保存范围**　为一个类创建派生蓝图时，插件沿继承关系和反射强类型引用双向查找，把相连的类一并保存为 `CS_` 资产。比如 `UInventory` 持有 `AItem?`，为 `AItem` 创建子蓝图时也会保存 `CS_Inventory`。只有选中的类会生成 `BP_`。普通方法中的局部变量不影响保存范围。
+**保存范围**　为一个类创建派生蓝图时，插件在动态注册的类之间沿继承关系和反射强类型引用双向查找，把相连的类一并保存为 `CS_` 资产。比如 `UInventory` 持有 `AItem?`，为 `AItem` 创建子蓝图时也会保存 `CS_Inventory`。只有选中的类会生成 `BP_`。普通方法中的局部变量不影响保存范围。 对已经原生注册的目标，生成的蓝图直接引用它的 UClass。
 
 **升级旧项目**　更新 SDK 后先运行一次 `prepare -Open`，停止 PIE，点「编译 C#」。检查并提交新增的 `Generated/CS_*.uasset` 和配套的 `.json`。如果有同名原生实例已摆在关卡里，需自行迁移这些实例。工厂只影响新建对象。
 
@@ -1000,7 +1000,7 @@ public sealed partial class UFriendList : UObject
 
 - **保存**　为 `UFriendList` 创建派生蓝图，插件会一并保存 `CS_FriendState`、`CS_FriendList`、`Generated/Structs/UE_FFriendGroup` 和枚举资产。把这些文件及自动生成的类描述一起提交。Win64 Shipping 中可以直接把 `World.NewObject<UFriendState>()` 的结果加入分组。
 - **引用范围**　结构体成员、数组元素、字典的值、集合元素都可以指向自定义类。嵌套结构体也会收集这些依赖。类可以通过结构体引用自身，结构体之间按值递归仍会被拒绝。
-- **修改已有分组**　[增删成员](#修改已有结构体)时，类型不变的 `Members` 数组保留原有引用。若引用目标或所属类需要原生伤害重写，关闭编辑器运行 `prepare -Open`。只改方法体仍可热更。
+- **修改已有分组**　[增删成员](#修改已有结构体)时，类型不变的 `Members` 数组保留原有引用。若修改了原生类的声明，关闭编辑器运行 `prepare -Open`。只改方法体仍可热更。
 
 ### 让蓝图调用 C# 对象并接收通知
 

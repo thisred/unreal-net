@@ -54,9 +54,12 @@ internal static partial class SurfaceTests
             if (!header.Contains(fragment)) throw new InvalidDataException($"Missing managed component binding '{fragment}'.");
 
         int actor = header.IndexOf("class ORBITBRIDGE_API AComponentShip", StringComparison.Ordinal);
-        string[] sections = header.Split("inline UClass* OrbitFindManagedComponentClass(const FString& ManagedType)");
-        if (sections.Length != 2 || !sections[1].Contains("return UChargeCounter::StaticClass();") ||
+        string[] sections = header.Split(["inline UClass* OrbitFindManagedComponentClass(const FString& ManagedType)",
+            "inline UClass* OrbitFindManagedReferenceClass("], StringSplitOptions.None);
+        if (sections.Length != 3 || !sections[1].Contains("return UChargeCounter::StaticClass();") ||
             !sections[1].Contains("return UProbeMount::StaticClass();") || sections[1].Contains("Base::StaticClass();") ||
+            !sections[2].Contains("return UCounterBase::StaticClass();") || !sections[2].Contains("return UProbeMountBase::StaticClass();") ||
+            !sections[2].Contains("OrbitFindManagedComponentClass(ManagedType)") ||
             sections[1].Contains("EmptyScript") || header.Contains("#include \"\"") || header.Contains("this->Counter->SetupAttachment") ||
             header.Split("int32 Score(int32 Delta)").Length != 2 ||
             header.IndexOf("UProbeMount : public", StringComparison.Ordinal) >= actor ||

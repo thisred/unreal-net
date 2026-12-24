@@ -13,7 +13,8 @@ internal static partial class SurfaceTests
     {
         Type[] family = [typeof(ANetScore), typeof(ANetTeam), typeof(ARefTarget), typeof(UNetObserver)];
         Type[] controller = [typeof(ANetController)];
-        VerifyNativeReferences(family, controller);
+        VerifyReferenceGroups(family, typeof(ANetScore), typeof(ANetTeam), typeof(ARefTarget));
+        VerifyNativeReferences(controller);
         string header = Program.Generate([.. family, .. controller], report: false);
         string[] expected =
         [

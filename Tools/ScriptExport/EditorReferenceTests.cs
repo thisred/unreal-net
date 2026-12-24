@@ -1,4 +1,6 @@
 #if !ORBIT_STANDALONE
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Orbit.Bindings;
 using Orbit.Contracts;
@@ -7,29 +9,36 @@ namespace Orbit.ScriptExport;
 
 internal static partial class SurfaceTests
 {
-    private static void VerifyDynamicReferences(params Type[] types)
+    private static void VerifyDynamicReferences(params Type[] types) => VerifyReferenceGroups(types);
+
+    private static void VerifyReferenceGroups(Type[] types, params Type[] native)
     {
         string json = Manifest(types);
         using var document = JsonDocument.Parse(json);
-        using var empty = JsonDocument.Parse(Manifest());
+        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Program.Generate(native, report: false))));
         var root = document.RootElement;
-        if (json != Manifest([.. types.Reverse()]) ||
-            root.GetProperty("staticHash").GetString() != empty.RootElement.GetProperty("staticHash").GetString())
+        if (json != Manifest([.. types.Reverse()]) || root.GetProperty("staticHash").GetString() != hash)
             throw new InvalidDataException($"Editor references changed the native hash or depended on input order: {types[0]}.");
         var classes = new[] { "actors", "components", "objects" }
             .Where(section => root.TryGetProperty(section, out _))
             .SelectMany(section => root.GetProperty(section).EnumerateArray())
             .ToDictionary(item => item.GetProperty("managedName").GetString()!, StringComparer.Ordinal);
-        if (types.Length != classes.Count)
-            throw new InvalidDataException($"Expected all linked editor classes for {types[0]}.");
-        foreach (var type in types)
+        var dynamicTypes = types.Except(native).ToArray();
+        if (dynamicTypes.Length != classes.Count)
+            throw new InvalidDataException($"Unexpected dynamic classes for {types[0]}: {string.Join(", ", classes.Keys)}.");
+        foreach (var type in dynamicTypes)
         {
             var item = classes[type.FullName!];
-            var surface = new ScriptSurface(type);
-            var expected = surface.ObjectReferences.Select(t => t.FullName).Order(StringComparer.Ordinal);
-            if (item.TryGetProperty("references", out var refs) != (surface.ObjectReferences.Count != 0) ||
-                surface.ObjectReferences.Count != 0 && !refs.EnumerateArray().Select(r => r.GetString()).SequenceEqual(expected))
-                throw new InvalidDataException($"Incorrect reference list on {type}.");
+            var references = new ScriptSurface(type).ObjectReferences;
+            CheckReferences("references", references.Except(native));
+            CheckReferences("nativeReferences", references.Intersect(native));
+            void CheckReferences(string key, IEnumerable<Type> targets)
+            {
+                var expected = targets.Select(t => t.FullName).Order(StringComparer.Ordinal).ToArray();
+                if (item.TryGetProperty(key, out var refs) != (expected.Length != 0) ||
+                    expected.Length != 0 && !refs.EnumerateArray().Select(r => r.GetString()).SequenceEqual(expected))
+                    throw new InvalidDataException($"Incorrect {key} list on {type}.");
+            }
         }
     }
 
@@ -68,10 +77,12 @@ internal static partial class SurfaceTests
             methods[2].GetProperty("parameters")[1].GetProperty("type").GetString() != "TSet<URefMount*>")
             throw new InvalidDataException("Typed inherited fields, event pins or collections changed during editor export.");
 
-        // A single incoming native dependency must reach the other families through the hub.
+        // Native dependencies propagate through cycles without pulling in their dynamic consumers.
         VerifyDynamicReferences([.. linked, typeof(ARefComponentGroup)]);
-        VerifyNativeReferences([.. linked, typeof(LinkScript)], [.. linked, typeof(ComponentReferenceScript)]);
-        Console.WriteLine("PASS  dynamic typed references, inherited event pins, containers, cycles and transitive native fallback.");
+        VerifyReferenceGroups([.. linked, typeof(LinkScript)], typeof(LinkScript), typeof(UFirstLink), typeof(USecondLink));
+        VerifyReferenceGroups([.. linked, typeof(ComponentReferenceScript)], typeof(ComponentReferenceScript),
+            typeof(URefMountBase), typeof(URefMount), typeof(URefLogicBase), typeof(URefLogic));
+        Console.WriteLine("PASS  typed references, inherited event pins, containers and cycles across dynamic and native classes.");
     }
 
     private static void VerifyUnusedStruct(Type structure, params Type[] targets)
@@ -106,8 +117,9 @@ internal static partial class SurfaceTests
                     "TMap<FString,TObjectPtr<URefLogicBase>>", "TSet<TObjectPtr<UEmptyProbe>>", "TObjectPtr<ARefTarget>"]))
                 throw new InvalidDataException("Missing typed struct dependencies or inherited slots.");
         }
-        // Either a native target or a native consumer forces the whole group back to UHT.
-        VerifyNativeReferences([.. scripts, typeof(ActorReferenceScript)], [.. scripts, typeof(ANativeRosterReader)]);
+        // A native reader needs its entire struct graph. A single native target can stay behind a dynamic struct member.
+        VerifyReferenceGroups([.. scripts, typeof(ActorReferenceScript)], typeof(ActorReferenceScript), typeof(ARefTarget));
+        VerifyNativeReferences([.. scripts, typeof(ANativeRosterReader)]);
         Console.WriteLine("PASS  dynamic typed structs, nested collections, inherited self references and native fallback.");
     }
 }

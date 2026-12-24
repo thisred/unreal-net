@@ -18,6 +18,8 @@ class ORBITBRIDGE_API FOrbitBridge
     static int32 UpdateMethods(UWorld* World, bool bPoll, FString& Error);
     DECLARE_DELEGATE_RetVal_OneParam(UClass*, FEditorActorResolver, const FString&);
     static FEditorActorResolver& EditorActorResolver();
+    // Type pins may reference abstract classes. Never consult the spawn factories or editor resolvers here.
+    static UClass* FindNativeReferenceClass(const FString& ManagedType);
     DECLARE_DELEGATE_TwoParams(FEditorActorPreview, AActor*, const FString&);
     static FEditorActorPreview& EditorActorPreview();
     // Start with the prepared managed names. The active editor layout may replace or clear either role.

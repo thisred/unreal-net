@@ -63,7 +63,8 @@ namespace Orbit.ScriptExport
             VerifyDynamicReferences(typeof(ARefComponentField), typeof(URefMountBase));
             VerifyDynamicReferences(typeof(ARefComponentGroup), typeof(URefLogicBase), typeof(URefMountBase));
             VerifyUnusedStruct(typeof(FComponentLinkGroup), typeof(URefLogicBase), typeof(URefMountBase));
-            VerifyNativeReferences(scripts);
+            VerifyReferenceGroups(scripts, typeof(URefLogicBase), typeof(URefLogic), typeof(URefMountBase), typeof(URefMount),
+                typeof(ARefComponentHub), typeof(ComponentReferenceScript));
             Reject("Referenced managed component", typeof(ARefComponentCall), typeof(Other.URefLogicBase));
             Reject("not included in this export", typeof(FComponentLinkGroup), typeof(URefMountBase));
             Reject("Expected URefMountBase?", typeof(ARequiredComponentField));

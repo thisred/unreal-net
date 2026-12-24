@@ -14,9 +14,13 @@ internal static partial class SurfaceTests
         if (!bootstrap.Contains("OrbitScriptTypes.generated.h") || !bootstrap.Contains("AOrbitPlayerGameMode : public AGameModeBase") ||
             !bootstrap.Contains("""OrbitNative::ConfigurePlayerDefaults(*this, TEXT(""), TEXT(""), ErrorMessage);""") ||
             !bootstrap.Contains("inline UClass* OrbitFindManagedActorClass(") ||
-            !bootstrap.Contains("inline UClass* OrbitFindManagedObjectClass("))
+            !bootstrap.Contains("inline UClass* OrbitFindManagedObjectClass(") ||
+            !bootstrap.Contains("#if WITH_EDITOR\n#define ORBIT_HAS_MANAGED_REFERENCE_CLASSES 1\n\ninline UClass* OrbitFindManagedReferenceClass(") ||
+            !bootstrap.Contains("OrbitFindManagedActorClass(ManagedType)") ||
+            !bootstrap.Contains("OrbitFindManagedObjectClass(ManagedType)") ||
+            bootstrap.Contains("OrbitFindManagedComponentClass(ManagedType)"))
         {
-            throw new InvalidDataException("An empty project needs both class resolvers and the configurable game mode.");
+            throw new InvalidDataException("An empty project needs class resolvers and the configurable game mode.");
         }
         string header = Program.Generate([typeof(ProbeScript), typeof(AProbeActor), typeof(EmptyScript)]);
         if (header != Program.Generate([typeof(EmptyScript), typeof(ProbeScript), typeof(AProbeActor)]) ||
@@ -203,8 +207,7 @@ internal static partial class SurfaceTests
     private static void VerifyTypedObjectProperties()
     {
         Type[] scripts = [typeof(USecondLink), typeof(ALinkOwner), typeof(LinkScript), typeof(UFirstLink)];
-        var editor = new EditorSchema();
-        string header = Program.Generate(scripts, editor, report: false);
+        string header = Program.Generate(scripts, report: false);
         var surface = new ScriptSurface(typeof(ALinkOwner));
         const string shape = "orbit-actor-v2/Orbit.ScriptExport.ALinkOwner|live:TObjectPtr<UFirstLink>:Head=nullptr|object:Orbit.ScriptExport.UFirstLink";
         if (surface.Schema != System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape))) ||
@@ -222,10 +225,7 @@ internal static partial class SurfaceTests
             if (!header.Contains($"FOrbitScriptBuffer::TransferTypedObject(FOrbitScriptBuffer::FindDeclaredProperty(StaticClass(), TEXT(\"{field}\")), &this->{field}, Kind, Data, Count, bWrite)"))
                 throw new InvalidDataException($"Missing reflected UObject transfer for {field}.");
         }
-        using var manifest = JsonDocument.Parse(editor.Serialize(scripts));
-        if (manifest.RootElement.GetProperty("actors").GetArrayLength() != 0 ||
-            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))))
-            throw new InvalidDataException("A legacy script must keep the whole linked group in the native header.");
+        VerifyReferenceGroups(scripts, typeof(LinkScript), typeof(UFirstLink), typeof(USecondLink));
 
         Reject("not included in this export", typeof(ALinkOwner));
         Reject("not included in this export", typeof(UFirstLink));
@@ -262,7 +262,7 @@ internal static partial class SurfaceTests
             throw new InvalidDataException("Managed object names, containers or frame directions were lost during export.");
 
         VerifyDynamicReferences(scripts);
-        VerifyNativeReferences([.. scripts, typeof(LinkScript)]);
+        VerifyReferenceGroups([.. scripts, typeof(LinkScript)], typeof(LinkScript), typeof(UFirstLink), typeof(USecondLink));
 
         foreach (var owner in new[] { typeof(ALinkFunction), typeof(ALinkArray), typeof(FLinkBundle), typeof(ALinkBundleOwner) })
             Reject("not included in this export", owner);
@@ -312,8 +312,10 @@ internal static partial class SurfaceTests
         int first = header.IndexOf("UCLASS(Abstract, NotBlueprintable, BlueprintType)\nclass ORBITBRIDGE_API UZBaseProbe : public UOrbitManagedObject", StringComparison.Ordinal);
         int second = header.IndexOf("class ORBITBRIDGE_API UOpenProbe : public UZBaseProbe", StringComparison.Ordinal);
         int third = header.IndexOf("class ORBITBRIDGE_API UChildProbe : public UOpenProbe", StringComparison.Ordinal);
+        string[] lookups = header.Split("inline UClass* OrbitFindManagedReferenceClass(");
         if (first < 0 || second <= first || third <= second ||
-            header.Contains("return UZBaseProbe::StaticClass();") || !header.Contains("return UChildProbe::StaticClass();") ||
+            lookups.Length != 2 || lookups[0].Contains("return UZBaseProbe::StaticClass();") ||
+            !lookups[1].Contains("return UZBaseProbe::StaticClass();") || !lookups[0].Contains("return UChildProbe::StaticClass();") ||
             header.Split("int32 Score(int32 Points)").Length != 2 || header.Split("int32 Weight = 3;").Length != 2 ||
             header.Split("DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(").Length != 3 ||
             !header.Contains("FOrbitZBaseProbe_Notify Notify;") || !header.Contains("FOrbitOpenProbe_Update Update;"))

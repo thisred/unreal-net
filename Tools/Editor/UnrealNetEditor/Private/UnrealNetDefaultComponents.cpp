@@ -263,8 +263,8 @@ bool Validate(UBlueprint* Asset, const FUnrealNetClassSpec& Previous, const FUnr
 
 static UClass* ComponentClass(const FUnrealNetClassSpec& Spec, const FUnrealNetComponentSpec& Part)
 {
-    if (const FString* Managed = Spec.References.Find(Part.Type))
-        return FUnrealNetReflection::Find(*Managed);
+    if (Spec.References.Contains(Part.Type) || Spec.NativeReferences.Contains(Part.Type))
+        return FUnrealNetReflection::ResolveReference(Part.Type + TEXT("*"));
     return FindObject<UClass>(nullptr, *(TEXT("/Script/Engine.") + Part.Type.RightChop(1)));
 }
 
