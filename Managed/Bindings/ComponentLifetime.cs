@@ -20,6 +20,26 @@ public unsafe partial class AActor
         return (T)(componentClass.ManagedName is { } name ? AddManagedComponent(name, typeof(T)) : AddComponent(componentClass));
     }
 
+    /// <summary>Use the same name and class on all peers for a locally constructed network reference, e.g. a movement base.</summary>
+    public T AddComponent<T>(string stableName) where T : UActorComponent
+    {
+        ArgumentException.ThrowIfNullOrEmpty(stableName);
+        var componentClass = TSubclassOf<UActorComponent>.Of<T>();
+        if (componentClass.ManagedName != null)
+            throw new NotSupportedException("Stable construction names apply to native components only.");
+        var call = (delegate* unmanaged[Cdecl]<ulong, ushort, char*, int, ulong*, int>)_world.Function(ActorWorld.AddNamedComponentSlot);
+        ulong key;
+        int result;
+        fixed (char* name = stableName)
+            result = call(Id.Key, componentClass.Kind, name, stableName.Length, &key);
+        if (result == -4)
+            throw new ArgumentException("Use a unique name of 1-128 ASCII letters, digits or underscores.", nameof(stableName));
+        if (result == -3) throw new NotSupportedException("This component does not support runtime creation.");
+        if (result == -2) throw new InvalidOperationException("UE could not register the component.");
+        Check(result);
+        return (T)_world.GetComponentProxy(key);
+    }
+
     public UActorComponent AddComponent(TSubclassOf<UActorComponent> componentClass)
     {
         if (componentClass.ManagedName is { } name) return AddManagedComponent(name, null);

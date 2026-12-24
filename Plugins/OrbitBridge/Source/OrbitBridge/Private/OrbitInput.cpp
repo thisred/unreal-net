@@ -72,7 +72,7 @@ struct FOrbitActionBinding
     }
 };
 
-TMap<uint64, FOrbitActionBinding> InputBindings;
+TMap<TTuple<uint32, uint64>, FOrbitActionBinding> InputBindings;
 
 bool IsActionStage(ETriggerEvent Stage)
 {
@@ -142,7 +142,7 @@ int32 CDECL BindInputAction(uint32 Mount, int32 Index, const TCHAR* Name, int32 
     else if (!FName::IsValidXName(FStringView(Name, Length), INVALID_OBJECTNAME_CHARACTERS TEXT("\\")))
         return -2;
 
-    if (InputBindings.Contains(Token))
+    if (InputBindings.Contains(MakeTuple(Mount, Token)))
         return -2;
     if (!IsValid(Controller->PlayerInput))
         return 1;
@@ -171,13 +171,16 @@ int32 CDECL BindInputAction(uint32 Mount, int32 Index, const TCHAR* Name, int32 
         [Mount, Token, Sink](const FInputActionInstance& Instance)
         {
             // UE clones delegates before dispatch, so removal alone cannot revoke an in-flight copy.
-            if (!ResolveWorld(Mount) || !InputBindings.Contains(Token))
+            if (!IsInGameThread())
+                return;
+            FOrbitMountScope Scope(Mount);
+            if (!ResolveWorld(Mount) || !InputBindings.Contains(MakeTuple(Mount, Token)))
                 return;
             const FInputActionValue Value = Instance.GetValue();
             const FVector Axis = Value.Get<FVector>();
             Sink(Mount, Token, Axis.X, Axis.Y, Axis.Z, static_cast<uint8>(Value.GetValueType()));
         });
-    InputBindings.Add(Token, FOrbitActionBinding{Mount, Target, Binding.GetHandle(), TStrongObjectPtr<UInputAction>(LoadedAction)});
+    InputBindings.Add(MakeTuple(Mount, Token), FOrbitActionBinding{Mount, Target, Binding.GetHandle(), TStrongObjectPtr<UInputAction>(LoadedAction)});
     return 0;
 }
 
@@ -185,22 +188,29 @@ int32 CDECL UnbindInputAction(uint32 Mount, uint64 Token)
 {
     if (!IsInGameThread() || !Mount || !Token)
         return -2;
-    if (const FOrbitActionBinding* Binding = InputBindings.Find(Token))
+    if (!FOrbitMountScope::Allows(Mount))
+        return -1;
+    if (const FOrbitActionBinding* Binding = InputBindings.Find(MakeTuple(Mount, Token)))
     {
         // ResolveWorld already rejects a tearing-down world. Release its bindings anyway.
         if (Binding->Mount != Mount)
             return -1;
         Binding->Remove();
-        InputBindings.Remove(Token);
+        InputBindings.Remove(MakeTuple(Mount, Token));
     }
     return 0;
 }
 
-void ClearInputActions()
+void ClearInputActions(uint32 Mount)
 {
-    for (const auto& Pair : InputBindings)
-        Pair.Value.Remove();
-    InputBindings.Reset();
+    for (auto It = InputBindings.CreateIterator(); It; ++It)
+    {
+        if (It.Value().Mount == Mount)
+        {
+            It.Value().Remove();
+            It.RemoveCurrent();
+        }
+    }
 }
 
 int32 CDECL ReadInputKey(uint32 Mount, int32 Index, const TCHAR* Name, int32 Length, uint8* Flags, float* Value)

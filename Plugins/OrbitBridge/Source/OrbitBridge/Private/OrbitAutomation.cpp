@@ -37,7 +37,8 @@ int32 CDECL RequestGameScreenshot(uint32 Mount, const TCHAR* Name, int32 Length)
 {
     auto* World = ResolveWorld(Mount);
     if (!World) return -1;
-    if (!World->GetGameViewport() || FScreenshotRequest::IsScreenshotRequested()) return 1;
+    // FScreenshotRequest is process-wide. Another PIE viewport could consume the request.
+    if (HasMultipleOrbitWorlds() || !World->GetGameViewport() || FScreenshotRequest::IsScreenshotRequested()) return 1;
     if (!Name || Length <= 0 || Length >= NAME_SIZE) return -2;
     // Only allow relative folder and file stems. UE adds the PNG extension.
     bool bNeedName = true;

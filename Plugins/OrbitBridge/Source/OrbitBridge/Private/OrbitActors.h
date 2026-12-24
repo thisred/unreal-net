@@ -12,6 +12,26 @@ struct FOrbitCallFrame;
 namespace OrbitNative
 {
 enum class EManagedFactory { Actor, Object, Component, ClassReference };
+// Only native engine entry points select a world. Once inside a managed callback,
+// an argument carrying another world's mount must fail instead of switching context.
+class FOrbitMountScope
+{
+  public:
+    explicit FOrbitMountScope(uint32 Id) : Mount(Id), Previous(Top) { Top = this; }
+    ~FOrbitMountScope();
+    FOrbitMountScope(const FOrbitMountScope&) = delete;
+    FOrbitMountScope& operator=(const FOrbitMountScope&) = delete;
+    static uint32 Current() { return Top ? Top->Mount : 0; }
+    static bool Allows(uint32 Id) { return !Top || Top->Mount == Id; }
+    static bool DeferStop(uint32 Id);
+
+  private:
+    static inline FOrbitMountScope* Top = nullptr;
+    uint32 Mount;
+    FOrbitMountScope* Previous;
+    bool bStopAtExit = false;
+};
+
 UClass* ResolveManagedFactory(EManagedFactory Kind, const FString& Name);
 UClass* ResolveClassValue(const FString& Path);
 bool IsClassValue(const UClass* Base, const UClass* Value);
@@ -57,8 +77,9 @@ struct FOrbitVector
 };
 
 bool MountActors(UWorld* World, uint32 Mount);
-void UnmountActors();
+void UnmountActors(uint32 Mount);
 UWorld* ResolveWorld(uint32 Mount);
+bool HasMultipleOrbitWorlds();
 uint64 BorrowActor(AActor* Actor);
 FVector ToVector(const FOrbitVector& Value);
 FOrbitVector FromVector(const FVector& Value);
@@ -84,7 +105,7 @@ int32 CDECL ReadDataTable(uint64 Key, const TCHAR* Type, int32 TypeLength, const
 int32 CDECL BeginLoadAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length, uint64* Out);
 int32 CDECL PollLoadAsset(uint64 Request, uint64* Out);
 int32 CDECL ReleaseLoadAsset(uint64 Request);
-int32 PendingAssetCount();
+int32 PendingAssetCount(uint32 Mount);
 uint64 FindActorKey(AActor* Actor);
 uint64 RegisterScriptActor(AActor* Actor, uint32 AttemptedMount);
 int32 CDECL SpawnTargetPoint(uint32 Mount, const FOrbitVector* Position, uint64* Out);
@@ -94,7 +115,7 @@ int32 CDECL LoadActorClass(uint32 Mount, const TCHAR* Path, int32 Length, uint64
 int32 CDECL ReadActorClassProperty(uint64 Owner, const TCHAR* Name, int32 Length, const TCHAR* Base, int32 BaseLength,
                                    uint64* Out, TCHAR* Path, int32 Capacity);
 int32 CDECL SpawnActor(uint64 ClassKey, const FOrbitVector* Position, uint64* Out);
-int32 AddRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, uint64* Out);
+int32 AddRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, const TCHAR* Name, int32 Length, uint64* Out);
 int32 CDECL DestroyComponent(uint64 Key);
 int32 CDECL FindSceneComponent(uint64 ActorKey, const TCHAR* Name, int32 Length, uint64* Out);
 int32 CDECL ComponentIsValid(uint64 Key, uint8* Out);

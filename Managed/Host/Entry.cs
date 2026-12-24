@@ -6,8 +6,7 @@ namespace Orbit.Host;
 
 public static partial class Entry
 {
-    private static WorldSession? _session;
-    private static uint _mount;
+    [ThreadStatic] private static Dictionary<uint, WorldSession>? _sessions;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     public static unsafe int Dispatch(int operation, uint mount, int slot, ulong schema, nint* functions,
@@ -15,6 +14,8 @@ public static partial class Entry
     {
         try
         {
+            using var binding = new WidgetHandle.BindingScope(mount);
+            var sessions = _sessions ??= [];
 #if ORBIT_STANDALONE
             if (operation == -1)
 #else
@@ -23,10 +24,10 @@ public static partial class Entry
 #endif
             {
                 WidgetHandle.Connect(mount, schema, functions, count);
-                _mount = mount;
                 try
                 {
-                    _session = new WorldSession();
+                    var started = new WorldSession();
+                    sessions.Add(mount, started);
                     if (WidgetHandle.World is { } world)
                     {
                         delegate* unmanaged[Cdecl]<uint, ulong, uint, int, char*, int, float, int, nint, int> callback = &DispatchScript;
@@ -36,50 +37,52 @@ public static partial class Entry
                             throw new InvalidOperationException("UE rejected the script callback.");
                         }
                     }
-                    _session.Start();
-                    AfterStart(_session, operation, mount);
+                    started.Start();
+                    AfterStart(started, operation, mount);
                 }
                 catch
                 {
-                    Disconnect();
+                    Disconnect(mount);
                     throw;
                 }
             }
-            else if (mount != _mount || _session == null)
+            else if (!sessions.TryGetValue(mount, out var session))
             {
                 return -2;
             }
             else if (operation == 1)
             {
-                Disconnect(slot);
+                Disconnect(mount, slot);
             }
             else
             {
                 switch (operation)
                 {
                     case -4:
-                        _session.Reload(slot);
+                        session.Reload(slot);
                         break;
                     case -5:
-                        _session.Tick(collected: slot != 0);
+                        session.Tick(collected: slot != 0);
                         break;
                     case -6:
                         WidgetHandle.World?.CancelPendingWork();
                         break;
 #if ORBIT_EDITOR
                     case -7:
-                        return _session.UpdateMethods(slot);
+                        if (sessions.Count != 1)
+                            throw new InvalidOperationException("Stop multi-world PIE before applying a method update.");
+                        return session.UpdateMethods(slot);
 #endif
                     default:
                         bool handled = false;
-                        DispatchExtension(_session, operation, slot, ref handled);
+                        DispatchExtension(session, operation, slot, ref handled);
                         if (!handled)
                         {
                             return -2;
                         }
                         break;
                 }
-                AfterDispatch(_session);
+                AfterDispatch(session);
             }
 
             return 0;
@@ -104,17 +107,16 @@ public static partial class Entry
     static partial void DispatchExtension(WorldSession session, int operation, int slot, ref bool handled);
     static partial void AfterDispatch(WorldSession session);
 
-    private static void Disconnect(int remaining = 0)
+    private static void Disconnect(uint mount, int remaining = 0)
     {
         try
         {
-            _session?.Stop(remaining);
+            _sessions?.GetValueOrDefault(mount)?.Stop(remaining);
         }
         finally
         {
-            _session = null;
-            _mount = 0;
-            WidgetHandle.Disconnect();
+            _sessions?.Remove(mount);
+            WidgetHandle.Disconnect(mount);
         }
     }
 
@@ -124,11 +126,12 @@ public static partial class Entry
     {
         try
         {
-            if (mount != _mount || owner >> 32 != mount || _session?.Scripts is not { } scripts ||
+            if (owner >> 32 != mount || _sessions?.GetValueOrDefault(mount)?.Scripts is not { } scripts ||
                 length < 0 || length > 1024 || (length > 0 && text == null))
             {
                 return -1;
             }
+            using var binding = new WidgetHandle.BindingScope(mount);
             return scripts.Dispatch(owner, id, operation, new ReadOnlySpan<char>(text, length), deltaSeconds, value, frame);
         }
         catch (Exception ex)
@@ -136,7 +139,7 @@ public static partial class Entry
             // An exception must never cross the unmanaged callback boundary.
             try
             {
-                _session?.Scripts?.ReportFailure(owner, id, operation, ex);
+                _sessions?.GetValueOrDefault(mount)?.Scripts?.ReportFailure(owner, id, operation, ex);
             }
             catch
             {

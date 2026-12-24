@@ -31,7 +31,7 @@ struct FMappingLease
     uint32 Handle = 0;
 };
 
-TMap<uint64, FMappingLease> MappingLeases;
+TMap<TTuple<uint32, uint64>, FMappingLease> MappingLeases;
 }
 
 int32 CDECL AddInputMapping(uint32 Mount, int32 Index, const TCHAR* Name, int32 Length, int32 Priority, uint64 Token)
@@ -39,7 +39,7 @@ int32 CDECL AddInputMapping(uint32 Mount, int32 Index, const TCHAR* Name, int32 
     APlayerController* Controller;
     if (const int32 Status = LocalController(Mount, Index, Controller))
         return Status;
-    if (!Token || MappingLeases.Contains(Token))
+    if (!Token || MappingLeases.Contains(MakeTuple(Mount, Token)))
         return -2;
     UObject* Object = nullptr;
     if (const int32 Status = LoadInputAsset(Name, Length, UInputMappingContext::StaticClass(), Object))
@@ -70,7 +70,7 @@ int32 CDECL AddInputMapping(uint32 Mount, int32 Index, const TCHAR* Name, int32 
             bOwned |= Other.bOwned;
         }
     }
-    MappingLeases.Add(Token, FMappingLease{Mount, System, Context, Priority, bOwned});
+    MappingLeases.Add(MakeTuple(Mount, Token), FMappingLease{Mount, System, Context, Priority, bOwned});
     if (!bApplied)
         System->AddMappingContext(Context, Priority);
     return 0;
@@ -103,7 +103,7 @@ int32 CDECL AddRuntimeInputMapping(uint32 Mount, int32 Index, const TCHAR* Text,
     if (const int32 Status = LocalController(Mount, Index, Controller))
         return Status;
     int32 NullIndex;
-    if (!Text || !Keys || !Token || MappingLeases.Contains(Token) || Length < 2 || Length > 65 * NAME_SIZE ||
+    if (!Text || !Keys || !Token || MappingLeases.Contains(MakeTuple(Mount, Token)) || Length < 2 || Length > 65 * NAME_SIZE ||
         Count < 1 || Count > 64 || NameLength <= 0 || NameLength >= NAME_SIZE || NameLength >= Length ||
         Type > 3 || Forward > 3 || Cumulative > 1 || !FMath::IsFinite(Scale) ||
         ((Forward == 1 || Forward == 2) && Type != 2) || (Forward == 3 && Type != 0) ||
@@ -141,8 +141,10 @@ int32 CDECL AddRuntimeInputMapping(uint32 Mount, int32 Index, const TCHAR* Text,
     const auto& Binding = Input->BindActionInstanceLambda(Action, Stage,
         [Player, Token, Mount, Forward, Scale](const FInputActionInstance& Instance)
         {
+            if (!IsInGameThread()) return;
+            FOrbitMountScope Scope(Mount);
             auto* PC = Player.Get();
-            if (!Forward || !PC || !MappingLeases.Contains(Token) || PC->GetWorld() != ResolveWorld(Mount)) return;
+            if (!Forward || !PC || !MappingLeases.Contains(MakeTuple(Mount, Token)) || PC->GetWorld() != ResolveWorld(Mount)) return;
             if (Forward == 3)
             {
                 if (PC->GetWorld() && PC->GetWorld()->WorldType != EWorldType::PIE)
@@ -163,7 +165,7 @@ int32 CDECL AddRuntimeInputMapping(uint32 Mount, int32 Index, const TCHAR* Text,
                 Pawn->AddControllerPitchInput(Axis.Y);
             }
         });
-    MappingLeases.Add(Token, FMappingLease{Mount, System, Context, Priority, true, Input, Binding.GetHandle()});
+    MappingLeases.Add(MakeTuple(Mount, Token), FMappingLease{Mount, System, Context, Priority, true, Input, Binding.GetHandle()});
     FModifyContextOptions Options;
     Options.bIgnoreAllPressedKeysUntilRelease = false;
     System->AddMappingContext(Context, Priority, Options);
@@ -172,15 +174,15 @@ int32 CDECL AddRuntimeInputMapping(uint32 Mount, int32 Index, const TCHAR* Text,
 
 int32 CDECL RemoveInputMapping(uint32 Mount, uint64 Token)
 {
-    if (!IsInGameThread())
+    if (!IsInGameThread() || !FOrbitMountScope::Allows(Mount))
         return -1;
-    const auto* Found = MappingLeases.Find(Token);
+    const auto* Found = MappingLeases.Find(MakeTuple(Mount, Token));
     if (!Found)
         return 0;
     if (Found->Mount != Mount)
         return -1;
     const auto Lease = *Found;
-    MappingLeases.Remove(Token);
+    MappingLeases.Remove(MakeTuple(Mount, Token));
     if (auto* Input = Lease.Input.Get(); Input && !Input->IsBeingDestroyed())
         Input->RemoveBindingByHandle(Lease.Handle);
     if (!Lease.bOwned || !Lease.Context.IsValid() || !Lease.System.IsValid())
@@ -194,12 +196,14 @@ int32 CDECL RemoveInputMapping(uint32 Mount, uint64 Token)
     return 0;
 }
 
-void ClearInputMappings()
+void ClearInputMappings(uint32 Mount)
 {
-    while (MappingLeases.Num())
-    {
-        const auto It = MappingLeases.CreateConstIterator();
-        RemoveInputMapping(It.Value().Mount, It.Key());
-    }
+    // Removing a context can synchronously trigger input notifications.
+    TArray<uint64, TInlineAllocator<8>> Tokens;
+    for (const auto& Pair : MappingLeases)
+        if (Pair.Value.Mount == Mount)
+            Tokens.Add(Pair.Key.Get<1>());
+    for (uint64 Token : Tokens)
+        RemoveInputMapping(Mount, Token);
 }
 } // namespace OrbitNative

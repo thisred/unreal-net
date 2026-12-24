@@ -37,6 +37,7 @@ void UOrbitWorldSubsystem::QueueOverlap(UPrimitiveComponent* Source, AActor* Oth
     using namespace OrbitNative;
     if (!IsInGameThread() || !Session || !OverlapSink)
         return;
+    FOrbitMountScope Scope(Session);
     uint64 Key = 0;
     if (TrackActorComponent(Source, &Key) != 0 || Key >> 32 != Session)
         return;

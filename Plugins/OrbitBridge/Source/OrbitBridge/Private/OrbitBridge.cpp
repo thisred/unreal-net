@@ -52,29 +52,59 @@ namespace OrbitNative
 static_assert(sizeof(TCHAR) == 2 && sizeof(FOrbitFunction) == 8);
 static FOrbitEntry Entry = nullptr;
 static uint32 Generation = 0;
-static uint32 WorldId = 0;
-static TWeakObjectPtr<UWorld> BoundWorld;
-static FDelegateHandle AsyncTick;
-static uint32 Active = 0;
-static bool Unmounting = false;
-static bool Dispatching = false;
-static TArray<TWeakObjectPtr<UWidget>> Controls;
-static TMap<uint64, TStrongObjectPtr<UOrbitClick>> Routes;
-static FString Failure;
-static int32 LastCode = 0;
+
+// Mounts and panel ids share the monotonically increasing generation. Keep each
+// session at a stable address across nested world creation or teardown.
+struct FBridgeSession
+{
+    uint32 Id = 0;
+    TWeakObjectPtr<UWorld> World;
+    FDelegateHandle AsyncTick;
+    uint32 Panel = 0;
+    bool bUnmounting = false;
+    bool bDispatching = false;
+    TArray<TWeakObjectPtr<UWidget>> Controls;
+    TMap<uint64, TStrongObjectPtr<UOrbitClick>> Routes;
+    FString Failure;
+    int32 LastCode = 0;
+};
+
+using FSessionPtr = TSharedPtr<FBridgeSession, ESPMode::NotThreadSafe>;
+static TMap<uint32, FSessionPtr> BridgeSessions;
+
+static FSessionPtr SessionForWorld(const UWorld* World)
+{
+    for (const auto& Pair : BridgeSessions)
+        if (World ? Pair.Value->World.Get() == World : BridgeSessions.Num() == 1)
+            return Pair.Value;
+    return {};
+}
+
+static FSessionPtr SessionForPanel(uint32 Id)
+{
+    if (Id)
+        for (const auto& Pair : BridgeSessions)
+            if (Pair.Value->Panel == Id)
+                return Pair.Value;
+    return {};
+}
 
 template <typename T> T* Resolve(uint64 Key)
 {
-    const int32 Slot = static_cast<int32>(Key & 0xFFFFFFFFu);
-    if (!IsInGameThread() || !Active || (Key >> 32) != Active || !Controls.IsValidIndex(Slot))
-    {
+    if (!IsInGameThread())
         return nullptr;
-    }
-    return Cast<T>(Controls[Slot].Get());
+    const uint32 Panel = static_cast<uint32>(Key >> 32);
+    const uint32 Mount = FOrbitMountScope::Current();
+    const auto State = Mount ? BridgeSessions.FindRef(Mount) : SessionForPanel(Panel);
+    const int32 Slot = static_cast<int32>(Key & 0xFFFFFFFFu);
+    if (!State || !Panel || Panel != State->Panel || !State->Controls.IsValidIndex(Slot))
+        return nullptr;
+    return Cast<T>(State->Controls[Slot].Get());
 }
 
 template <typename T> bool Register(UWidgetTree* Tree, const TCHAR* Name, int32 Slot, FString& Error)
 {
+    auto& Controls = BridgeSessions.FindChecked(FOrbitMountScope::Current())->Controls;
     T* Widget = Tree->FindWidget<T>(FName(Name));
     if (!Widget || Controls.Num() != Slot)
     {
@@ -126,11 +156,13 @@ static int32 CDECL GetActorClassPath(uint64 Key, TCHAR* Out, int32 Capacity)
 
 template <typename T> void SetRoute(UButton* Button, T& Event, int32 Slot, int32 Signal, bool Enable)
 {
+    const auto State = BridgeSessions.FindChecked(FOrbitMountScope::Current());
+    auto& Routes = State->Routes;
     const uint64 Key = (static_cast<uint64>(Slot) << 32) | static_cast<uint32>(Signal);
     if (Enable)
     {
         UOrbitClick* Receiver = NewObject<UOrbitClick>(Button);
-        Receiver->Id = Active;
+        Receiver->Id = State->Panel;
         Receiver->Slot = Slot;
         Receiver->Signal = Signal;
         Routes.Add(Key, TStrongObjectPtr<UOrbitClick>(Receiver));
@@ -145,10 +177,8 @@ template <typename T> void SetRoute(UButton* Button, T& Event, int32 Slot, int32
 
 static int32 CDECL ReadWorldClock(uint32 Mount, uint64* Frame, double* Seconds)
 {
-    if (!IsInGameThread() || !Frame || !Seconds || !Mount || WorldId != Mount)
-        return -1;
-    UWorld* World = BoundWorld.Get();
-    if (!World || World->bIsTearingDown)
+    UWorld* World = ResolveWorld(Mount);
+    if (!Frame || !Seconds || !World)
         return -1;
     *Frame = GFrameCounter;
     *Seconds = World->GetTimeSeconds();
@@ -172,45 +202,81 @@ static int32 CDECL SetOverlapSink(uint64 Key, FOrbitOverlapSink Sink)
 
 namespace OrbitNative
 {
-static void WireButtons(bool Enable)
+static void WireButtons(FBridgeSession& State, bool Enable)
 {
-    for (int32 Slot = 0; Slot < Controls.Num(); ++Slot)
-    {
-        if (UButton* Button = Cast<UButton>(Controls[Slot].Get()))
-        {
+    for (int32 Slot = 0; Slot < State.Controls.Num(); ++Slot)
+        if (UButton* Button = Cast<UButton>(State.Controls[Slot].Get()))
             Wire(Button, Slot, Enable);
-        }
-    }
 }
 
-static bool Dispatch(int32 Operation, int32 Slot)
+static bool Dispatch(FBridgeSession& State, int32 Operation, int32 Slot)
 {
-    if (!Entry || !WorldId || Dispatching)
+    if (!Entry || !State.Id || State.bDispatching)
         return false;
-    TGuardValue<bool> Guard(Dispatching, true);
+    FOrbitMountScope Scope(State.Id);
+    TGuardValue<bool> Guard(State.bDispatching, true);
     TCHAR Message[512] = {};
-    int32 Result = Entry(Operation, WorldId, Slot, OrbitSchema, Functions, UE_ARRAY_COUNT(Functions), Message,
+    int32 Result = Entry(Operation, State.Id, Slot, OrbitSchema, Functions, UE_ARRAY_COUNT(Functions), Message,
                          UE_ARRAY_COUNT(Message));
     // A failed world callback should be reported without disabling unrelated UMG click handlers.
     if (Result != 0 && Operation == -5)
     {
-        UE_LOG(LogTemp, Error, TEXT("Orbit async tick failed: %s"), Message);
+        UE_LOG(LogTemp, Error, TEXT("Orbit async tick failed in world %u: %s"), State.Id, Message);
     }
     else if (Result != 0)
     {
-        LastCode = Result;
-        Failure = Message;
+        State.LastCode = Result;
+        State.Failure = Message;
     }
     return Result == 0;
+}
+
+static void FinishStop(uint32 Id)
+{
+    const auto State = BridgeSessions.FindRef(Id);
+    if (!State)
+        return;
+    FOrbitMountScope Scope(Id);
+    FOrbitBridge::Unmount(State->Panel);
+    // Managed cancellation must run while native streamable handles still belong to this mount.
+    Dispatch(*State, -6, 0);
+    ClearInputActions(Id);
+    ClearInputMappings(Id);
+    const int32 Remaining = PendingAssetCount(Id);
+    UnmountActors(Id);
+    Dispatch(*State, 1, Remaining);
+    BridgeSessions.Remove(Id);
+}
+
+bool FOrbitMountScope::DeferStop(uint32 Id)
+{
+    // A callback can end its own session or an outer one. Wait for that world's
+    // outermost call to return before asking the host to cancel and unload it.
+    FOrbitMountScope* Last = nullptr;
+    for (auto* Scope = Top; Scope; Scope = Scope->Previous)
+        if (Scope->Mount == Id)
+            Last = Scope;
+    if (!Last)
+        return false;
+    Last->bStopAtExit = true;
+    return true;
+}
+
+FOrbitMountScope::~FOrbitMountScope()
+{
+    Top = Previous;
+    if (bStopAtExit)
+        FinishStop(Mount);
 }
 } // namespace OrbitNative
 
 void UOrbitClick::Invoke()
 {
-    if (IsInGameThread() && Id && Id == OrbitNative::Active && OrbitNative::LastCode == 0)
-    {
-        OrbitNative::Dispatch(2 + Signal, Slot);
-    }
+    if (!IsInGameThread())
+        return;
+    const auto State = OrbitNative::SessionForPanel(Id);
+    if (State && State->LastCode == 0 && !State->bUnmounting)
+        OrbitNative::Dispatch(*State, 2 + Signal, Slot);
 }
 
 void UOrbitWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
@@ -219,36 +285,41 @@ void UOrbitWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
     using namespace OrbitNative;
     if (Session || !InWorld.IsGameWorld())
         return;
-    if (WorldId || Generation == MAX_uint32)
+    if (Generation == MAX_uint32 || SessionForWorld(&InWorld))
     {
-        UE_LOG(LogTemp, Error, TEXT("Orbit supports one live game world per process."));
+        UE_LOG(LogTemp, Error, TEXT("Cannot allocate an Orbit session for %s."), *InWorld.GetName());
         return;
     }
-    Failure.Reset();
-    LastCode = 0;
+    auto State = MakeShared<FBridgeSession, ESPMode::NotThreadSafe>();
     if (!Entry)
-        Entry = LoadOrbitHost(Failure);
+        Entry = LoadOrbitHost(State->Failure);
     if (!Entry || !MountActors(&InWorld, Generation + 1))
     {
-        UE_LOG(LogTemp, Error, TEXT("Could not start Orbit world: %s"), *Failure);
+        UE_LOG(LogTemp, Error, TEXT("Could not start Orbit world: %s"), *State->Failure);
         return;
     }
-    BoundWorld = &InWorld;
-    Session = WorldId = ++Generation;
-    if (!Dispatch(-1, 0))
+    State->World = &InWorld;
+    Session = State->Id = ++Generation;
+    BridgeSessions.Add(Session, State);
+    if (!Dispatch(*State, -1, 0))
     {
-        UE_LOG(LogTemp, Error, TEXT("Managed world startup failed: %s"), *Failure);
+        UE_LOG(LogTemp, Error, TEXT("Managed world startup failed: %s"), *State->Failure);
         Stop();
         return;
     }
-    AsyncTick = FWorldDelegates::OnWorldTickEnd.AddLambda([LastGC = GetLastGCTime()](UWorld* World, ELevelTick, float) mutable
+    if (!Session)
+        return;
+    State->AsyncTick = FWorldDelegates::OnWorldTickEnd.AddLambda(
+        [Id = Session, LastGC = GetLastGCTime()](UWorld* World, ELevelTick, float) mutable
     {
-        if (World == OrbitNative::BoundWorld.Get() && !World->bIsTearingDown && !OrbitNative::Dispatching)
+        const auto TickState = OrbitNative::BridgeSessions.FindRef(Id);
+        if (TickState && World == TickState->World.Get() && !World->bIsTearingDown && !TickState->bDispatching)
         {
             // Signal collection on the existing game-thread tick, never enter managed code inside GC.
             const double CurrentGC = GetLastGCTime();
-            OrbitNative::Dispatch(-5, CurrentGC != LastGC ? 1 : 0);
+            const bool bCollected = CurrentGC != LastGC;
             LastGC = CurrentGC;
+            OrbitNative::Dispatch(*TickState, -5, bCollected ? 1 : 0);
         }
     });
 }
@@ -268,43 +339,48 @@ void UOrbitWorldSubsystem::Deinitialize()
 void UOrbitWorldSubsystem::Stop()
 {
     using namespace OrbitNative;
-    if (!Session || Session != WorldId)
+    if (!Session)
         return;
+    const auto State = BridgeSessions.FindRef(Session);
     Session = 0;
     OverlapSink = nullptr;
-    FWorldDelegates::OnWorldTickEnd.Remove(AsyncTick);
-    AsyncTick.Reset();
-    FOrbitBridge::Unmount(Active);
-    // Managed cancellation must run while native streamable handles still belong to this mount.
-    Dispatch(-6, 0);
-    ClearInputActions();
-    ClearInputMappings();
-    const int32 Remaining = PendingAssetCount();
-    UnmountActors();
-    Dispatch(1, Remaining);
-    BoundWorld.Reset();
-    WorldId = 0;
+    if (!State)
+        return;
+    FWorldDelegates::OnWorldTickEnd.Remove(State->AsyncTick);
+    State->AsyncTick.Reset();
+    if (!FOrbitMountScope::DeferStop(State->Id))
+        FinishStop(State->Id);
 }
 
 bool FOrbitBridge::HasPanel()
 {
-    return OrbitNative::Active != 0;
+    using namespace OrbitNative;
+    if (IsInGameThread())
+        for (const auto& Pair : BridgeSessions)
+            if (Pair.Value->Panel && FOrbitMountScope::Allows(Pair.Key))
+                return true;
+    return false;
 }
 
 bool FOrbitBridge::ReloadWorld(int32 Version, FString& Error, UWorld* ExpectedWorld)
 {
     using namespace OrbitNative;
-    if (!IsInGameThread() || !WorldId || Dispatching || Unmounting || (Version != 1 && Version != 2) ||
-        (ExpectedWorld && (ExpectedWorld != BoundWorld.Get() || ExpectedWorld->bIsTearingDown)))
+    if (!IsInGameThread())
+        return false;
+    const auto State = SessionForWorld(ExpectedWorld);
+    if (!State || FOrbitMountScope::Current() || State->bDispatching || State->bUnmounting || (Version != 1 && Version != 2) ||
+        !State->World.IsValid() || State->World->bIsTearingDown)
     {
-        Error = TEXT("No idle Orbit world or invalid version.");
+        Error = !ExpectedWorld && BridgeSessions.Num() > 1
+                    ? TEXT("Specify the Orbit world to reload when several worlds are running.")
+                    : TEXT("No idle Orbit world or invalid version.");
         return false;
     }
-    if (Dispatch(-4, Version))
+    if (Dispatch(*State, -4, Version))
         return true;
-    Error = Failure;
-    LastCode = 0;
-    Failure.Reset();
+    Error = State->Failure;
+    State->LastCode = 0;
+    State->Failure.Reset();
     return false;
 }
 
@@ -312,16 +388,21 @@ bool FOrbitBridge::ReloadWorld(int32 Version, FString& Error, UWorld* ExpectedWo
 int32 FOrbitBridge::UpdateMethods(UWorld* World, bool bPoll, FString& Error)
 {
     using namespace OrbitNative;
-    if (!IsInGameThread() || !Entry || !WorldId || Dispatching || Unmounting || !IsValid(World) ||
-        World != BoundWorld.Get() || World->bIsTearingDown)
+    if (!IsInGameThread() || !Entry || !IsValid(World))
+        return -1;
+    const auto State = SessionForWorld(World);
+    if (BridgeSessions.Num() != 1 || !State || FOrbitMountScope::Current() || State->bDispatching ||
+        State->bUnmounting || World->bIsTearingDown)
     {
-        Error = TEXT("No matching idle Orbit world.");
+        Error = BridgeSessions.Num() > 1 ? TEXT("Method updates require a single live Orbit world.")
+                                         : TEXT("No matching idle Orbit world.");
         return -1;
     }
     // Compiler status and diagnostics belong to this editor request, never to the UMG LastCode.
-    TGuardValue<bool> Guard(Dispatching, true);
+    FOrbitMountScope Scope(State->Id);
+    TGuardValue<bool> Guard(State->bDispatching, true);
     TCHAR Message[2048] = {};
-    const int32 Status = Entry(-7, WorldId, bPoll ? 1 : 0, OrbitSchema, Functions, UE_ARRAY_COUNT(Functions),
+    const int32 Status = Entry(-7, State->Id, bPoll ? 1 : 0, OrbitSchema, Functions, UE_ARRAY_COUNT(Functions),
                                Message, UE_ARRAY_COUNT(Message));
     if (Status < 0 || Status == 3)
         Error = Message[0] ? Message : TEXT("The managed host rejected the method update. Run prepare again.");
@@ -332,51 +413,59 @@ int32 FOrbitBridge::UpdateMethods(UWorld* World, bool bPoll, FString& Error)
 uint32 FOrbitBridge::Mount(UWidgetTree* Tree, FString& Error)
 {
     using namespace OrbitNative;
-    if (!IsInGameThread() || !Tree || Active || !WorldId || Dispatching || Tree->GetWorld() != BoundWorld.Get() ||
+    UWorld* World = IsInGameThread() && IsValid(Tree) ? Tree->GetWorld() : nullptr;
+    const auto State = World ? SessionForWorld(World) : FSessionPtr();
+    if (!State || State->Panel || State->bDispatching || State->bUnmounting || World->bIsTearingDown ||
         Generation == MAX_uint32)
     {
-        Error = Failure.IsEmpty() ? TEXT("Expected a live Orbit world with no active panel.") : Failure;
+        Error = TEXT("Expected a live Orbit world with no active panel.");
         return 0;
     }
+    FOrbitMountScope Scope(State->Id);
     if (!RegisterWidgets(Tree, Error))
     {
-        Controls.Reset();
+        State->Controls.Reset();
         return 0;
     }
-    Active = ++Generation;
-    LastCode = 0;
-    Failure.Reset();
-    if (!Dispatch(-2, static_cast<int32>(Active)))
+    State->Panel = ++Generation;
+    State->LastCode = 0;
+    State->Failure.Reset();
+    if (!Dispatch(*State, -2, static_cast<int32>(State->Panel)))
     {
-        Error = Failure;
-        Controls.Reset();
-        Active = 0;
+        Error = State->Failure;
+        State->Controls.Reset();
+        State->Panel = 0;
         return 0;
     }
-    WireButtons(true);
-    return Active;
+    WireButtons(*State, true);
+    return State->Panel;
 }
 
 void FOrbitBridge::Unmount(uint32 Id)
 {
     using namespace OrbitNative;
-    if (!IsInGameThread() || !Id || Id != Active || Unmounting)
+    if (!IsInGameThread())
         return;
-    TGuardValue<bool> Guard(Unmounting, true);
-    WireButtons(false);
-    Routes.Reset();
-    Dispatch(-3, static_cast<int32>(Id));
-    Controls.Reset();
-    Active = 0;
+    const auto State = SessionForPanel(Id);
+    if (!State || State->bUnmounting)
+        return;
+    FOrbitMountScope Scope(State->Id);
+    TGuardValue<bool> Guard(State->bUnmounting, true);
+    WireButtons(*State, false);
+    State->Routes.Reset();
+    Dispatch(*State, -3, static_cast<int32>(Id));
+    State->Controls.Reset();
+    State->Panel = 0;
 }
 
 int32 FOrbitBridge::Result(uint32 Id, FString& Error)
 {
-    if (!Id || Id != OrbitNative::Active)
+    const auto State = IsInGameThread() ? OrbitNative::SessionForPanel(Id) : OrbitNative::FSessionPtr();
+    if (!State)
     {
         Error = TEXT("Panel expired.");
         return -1;
     }
-    Error = OrbitNative::Failure;
-    return OrbitNative::LastCode;
+    Error = State->Failure;
+    return State->LastCode;
 }

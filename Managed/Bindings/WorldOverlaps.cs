@@ -82,7 +82,7 @@ public sealed unsafe partial class ActorWorld
     {
         try
         {
-            var world = WidgetHandle.World;
+            var world = WidgetHandle.FindWorld((uint)(key >> 32));
             if (world == null || key >> 32 != world._mount || Environment.CurrentManagedThreadId != world._thread)
                 return -1;
             if (world._overlaps.TryGetValue(key, out var listeners))

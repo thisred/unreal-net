@@ -60,6 +60,8 @@ public sealed unsafe partial class ActorWorld
             throw new InvalidOperationException("Access actors on the game thread.");
         }
         ObjectDisposedException.ThrowIf(_functions.Length == 0, this);
+        if (WidgetHandle.World is { } current && !ReferenceEquals(current, this))
+            throw new InvalidOperationException("Cannot access another UE game world from the current callback.");
         return _functions[slot];
     }
 

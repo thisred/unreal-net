@@ -17,7 +17,7 @@ using FOrbitActionSink = int32(CDECL*)(uint32 Mount, uint64 Token, double X, dou
 int32 CDECL BindInputAction(uint32 Mount, int32 Index, const TCHAR* Name, int32 Length, uint8 Stage, uint64 Token,
                             FOrbitActionSink Sink);
 int32 CDECL UnbindInputAction(uint32 Mount, uint64 Token);
-void ClearInputActions();
+void ClearInputActions(uint32 Mount);
 
 // 1 means the local player or requested pawn isn't ready yet. Negative codes are errors.
 int32 CDECL ReadInputKey(uint32 Mount, int32 Index, const TCHAR* Name, int32 Length, uint8* Flags, float* Value);

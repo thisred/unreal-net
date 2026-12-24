@@ -45,7 +45,7 @@ function Assert-ComponentBindings($Model, $Managed, $Native, $Probe, $Report) {
     }
     $depths = @{ UObject = -1 }
     $headers = [regex]::Match($Managed, '(?ms)CreationHeaders = new\(\)\s*\{(.*?)^    \};').Groups[1].Value
-    $creation = [regex]::Match($Native, '(?ms)^static int32 CDECL AddComponent\(.*?^\}').Value
+    $creation = [regex]::Match($Native, '(?ms)^static int32 CDECL AddNamedComponent\(.*?^\}').Value
     if (!$headers -or !$creation.Contains('switch (Kind)') -or !$creation.Contains('default: return -3;')) {
         throw 'Missing default component headers or runtime creation policy.'
     }
@@ -92,7 +92,8 @@ function Assert-ComponentBindings($Model, $Managed, $Native, $Probe, $Report) {
             throw "Native calls on $type must check the concrete UE component type."
         }
     }
-    if (!$Native.Contains('AddRuntimeComponent(Key, ResolveComponentClass(Kind), Out)') -or
+    if (!$Native.Contains('AddRuntimeComponent(Key, ResolveComponentClass(Kind), Name, Length, Out)') -or
+        !$Native.Contains('AddNamedComponent(Key, Kind, nullptr, 0, Out)') -or
         !$Native.Contains('Target->SetBoxExtent(ToVector(*Extent), UpdateOverlaps != 0);') -or
         !$Native.Contains('Extent->X < 0 || Extent->Y < 0 || Extent->Z < 0') -or
         !$Managed.Contains('extent.Validate();') -or !$Managed.Contains('extent.X < 0 || extent.Y < 0 || extent.Z < 0')) {
@@ -163,7 +164,7 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         'PlaySound2D', 'AddRuntimeInputMapping', 'SetControllerInput',
         'HasLaunchFlag', 'GetSavedDirectory', 'RequestGameScreenshot', 'SendPlayerKey', 'RequestGameExit',
         'ReadActorClassProperty', 'ReadMapPackageName', 'MountIoStoreChunk', 'OpenGameLevel',
-        'GetObjectClassPath', 'GetObjectPath', 'NewManagedObject', 'ReadManagedObjectType', 'AddManagedComponent', 'ManagedWidget', 'BlueprintMember', 'ReadDataTable')
+        'GetObjectClassPath', 'GetObjectPath', 'NewManagedObject', 'ReadManagedObjectType', 'AddManagedComponent', 'ManagedWidget', 'BlueprintMember', 'ReadDataTable', 'AddNamedComponent')
     $next = $adapters - $trailingAdapters.Count
     if ($next -ne 58) { throw 'The original world adapter prefix must retain its 58 slots.' }
     foreach ($row in $report.methods | Sort-Object slot) {

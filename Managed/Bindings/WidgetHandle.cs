@@ -2,11 +2,30 @@ namespace Orbit.Bindings;
 
 public abstract unsafe class WidgetHandle
 {
-    private static nint[] _table = [];
-    private static uint _mount;
-    private static int _gameThread;
+    // UE can nest a server or client callback inside another PIE world on the same thread.
+    // Keep ownership in the session and expose only a scoped view to legacy panel APIs.
+    internal sealed class Connection(nint[] table, ActorWorld? world)
+    {
+        internal readonly nint[] Table = table;
+        internal readonly ActorWorld? World = world;
+        internal uint Panel;
+    }
+    [ThreadStatic] private static Connection? _current;
+    [ThreadStatic] private static Dictionary<uint, Connection>? _connections;
     private readonly ulong _key;
-    internal static ActorWorld? World { get; private set; }
+    internal static ActorWorld? World => _current?.World;
+    internal static ActorWorld? FindWorld(uint mount) => _connections?.GetValueOrDefault(mount)?.World;
+
+    internal readonly ref struct BindingScope
+    {
+        private readonly Connection? _previous;
+        internal BindingScope(uint mount)
+        {
+            _previous = _current;
+            _current = _connections?.GetValueOrDefault(mount);
+        }
+        public void Dispose() => _current = _previous;
+    }
 
     internal WidgetHandle(ulong key)
     {
@@ -15,46 +34,56 @@ public abstract unsafe class WidgetHandle
 
     internal static void Connect(uint mount, ulong schema, nint* functions, int count)
     {
+        if (functions == null) throw new InvalidOperationException("Native function table missing.");
+        Connect(mount, schema, new ReadOnlySpan<nint>(functions, count));
+    }
+
+    internal static void Connect(uint mount, ulong schema, ReadOnlySpan<nint> table)
+    {
+        int count = table.Length;
         int widgetCount = OrbitPanel.FunctionCount;
-        if (World != null || _table.Length != 0 || count <= 0 || mount == 0 || schema != OrbitPanel.Schema || functions == null ||
+        if (_current != null || count <= 0 || mount == 0 || schema != OrbitPanel.Schema ||
             (count != widgetCount && count != widgetCount + ActorWorld.FunctionCount))
         {
             throw new InvalidOperationException("Native API mismatch. Rebuild the player and bindings together.");
         }
-        var table = new ReadOnlySpan<nint>(functions, count);
         if (table.Contains(0))
         {
             throw new InvalidOperationException("Native function missing.");
         }
-        _table = table[..widgetCount].ToArray();
-        World = count == widgetCount ? null : new ActorWorld(mount, table[widgetCount..]);
-        _gameThread = Environment.CurrentManagedThreadId;
+        var connection = new Connection(table[..widgetCount].ToArray(),
+            count == widgetCount ? null : new ActorWorld(mount, table[widgetCount..]));
+        (_connections ??= []).Add(mount, connection);
+        _current = connection;
     }
 
     internal static void SelectPanel(uint panel)
     {
-        _mount = panel;
+        if (_current == null) throw new InvalidOperationException("No active UMG connection on this thread.");
+        _current.Panel = panel;
     }
 
-    internal static void Disconnect()
+    internal static void Disconnect(uint mount)
     {
-        World?.Disconnect();
-        World = null;
-        _mount = 0;
-        _table = [];
+        try { World?.Disconnect(); }
+        finally
+        {
+            _connections?.Remove(mount);
+            _current = null;
+        }
     }
 
     private nint Resolve(int index)
     {
-        if (Environment.CurrentManagedThreadId != _gameThread)
+        if (_current == null)
         {
             throw new InvalidOperationException("Access UMG on the game thread.");
         }
-        if (_mount == 0 || _key >> 32 != _mount)
+        if (_current.Panel == 0 || _key >> 32 != _current.Panel)
         {
             throw new ObjectDisposedException(GetType().Name);
         }
-        return _table[index];
+        return _current.Table[index];
     }
 
     private static void Check(int result)

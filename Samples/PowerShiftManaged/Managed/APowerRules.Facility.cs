@@ -24,9 +24,9 @@ public sealed partial class APowerRules
         var palette = new Dictionary<FacilityLayout.Finish, UMaterialInstanceDynamic>();
         var created = new List<USceneComponent>();
 
-        T Add<T>(bool architecture = true) where T : USceneComponent
+        T Add<T>(bool architecture = true, string? stableName = null) where T : USceneComponent
         {
-            var component = lab.AddComponent<T>();
+            var component = stableName == null ? lab.AddComponent<T>() : lab.AddComponent<T>(stableName);
             created.Add(component);
             component.AddComponentTag("FacilityPart");
             if (architecture) component.AddComponentTag(tag);
@@ -49,7 +49,11 @@ public sealed partial class APowerRules
         {
             foreach (var (batch, transforms) in layout.Meshes)
             {
-                var mesh = Add<UInstancedStaticMeshComponent>(!batch.Device);
+                // Character movement replicates references to the floor under each player.
+                static string Bits(float value) => BitConverter.SingleToUInt32Bits(value).ToString("X8");
+                var (color, glow) = batch.Material;
+                var mesh = Add<UInstancedStaticMeshComponent>(!batch.Device, batch.Solid
+                    ? $"Facility_{Bits(color.R)}{Bits(color.G)}{Bits(color.B)}{Bits(color.A)}{Bits(glow)}_{batch.Device}" : null);
                 Mesh(mesh, box, batch.Material, batch.Solid);
                 mesh.AddInstances(CollectionsMarshal.AsSpan(transforms), shouldReturnIndices: false, updateNavigation: false);
                 if (mesh.GetInstanceCount() != transforms.Count)

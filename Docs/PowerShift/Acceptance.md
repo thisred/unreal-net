@@ -213,3 +213,13 @@
 ```
 
 在没有 `Managed/Api.json` 的验收副本中，临时加入两个游戏模块类和一个插件类，模拟已有的原生依赖。核对 UHT 模块统计、只读及被过滤的成员，在原图 PIE 通过生成的代理读位置、写属性并调用三个不同的同名函数。保留地图原有的脚本包重定向，验证按精确包名查找当前模块。`-Clean` 只删除内容未变的测试输入，下次测试前重新运行 `prepare`。
+
+## 同进程双世界 PIE
+
+```powershell
+./Tools/Tests/Test-ShiftWorlds.ps1 -Project $game -SeedOnly
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftWorlds.ps1 -Project $game -Engine $engine -Prepared
+```
+
+在原 Calibration 地图启动监听服与客户端，两轮各自创建、交错调用并销毁探针。要求一个编辑器进程、四个不同挂载号、八条开始和结束记录，验证静态字段、查找结果和计分互不串扰。保留自动化报告零警告检查，覆盖角色移动依赖的程序化地板网络引用。

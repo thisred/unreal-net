@@ -151,7 +151,7 @@ public sealed unsafe partial class ActorWorld
     {
         try
         {
-            var world = WidgetHandle.World;
+            var world = WidgetHandle.FindWorld(mount);
             if (world == null || world._mount != mount || Environment.CurrentManagedThreadId != world._thread ||
                 type > (byte)EInputActionValueType.Axis3D) return -1;
             if (world._inputs.TryGetValue(token, out var binding) && binding.Callback != null)

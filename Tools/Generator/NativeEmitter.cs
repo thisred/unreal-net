@@ -112,7 +112,7 @@ internal static class NativeEmitter
                 """);
         else
             code.AppendLine("    default: return nullptr;\n    }\n}");
-        code.AppendLine("static int32 CDECL AddComponent(uint64 Key, uint16 Kind, uint64* Out)\n{");
+        code.AppendLine("static int32 CDECL AddNamedComponent(uint64 Key, uint16 Kind, const TCHAR* Name, int32 Length, uint64* Out)\n{");
         code.AppendLine("    switch (Kind)\n    {");
         for (int i = 0; i < components.Length; i++)
         {
@@ -120,7 +120,9 @@ internal static class NativeEmitter
                 code.AppendLine($"    case {i + 1}: // {components[i].Name}");
         }
         code.AppendLine("        break;\n    default: return -3;\n    }");
-        code.AppendLine("    return AddRuntimeComponent(Key, ResolveComponentClass(Kind), Out);\n}");
+        code.AppendLine("    return AddRuntimeComponent(Key, ResolveComponentClass(Kind), Name, Length, Out);\n}");
+        code.AppendLine("static int32 CDECL AddComponent(uint64 Key, uint16 Kind, uint64* Out)\n{");
+        code.AppendLine("    return AddNamedComponent(Key, Kind, nullptr, 0, Out);\n}");
         code.AppendLine("static int32 CDECL ComponentKind(uint64 Key, uint16* Out)\n{");
         code.AppendLine("    UActorComponent* Component = ResolveActorComponent(Key);");
         code.AppendLine("    if (!Component) return -1;");

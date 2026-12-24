@@ -127,38 +127,72 @@ struct FAssetLoad
 
 // All world object types share one sequence. The lower half of the slot range belongs to widgets.
 constexpr uint32 WorldBit = 0x80000000u;
-uint32 ActorMount = 0;
-uint32 ScriptMount = 0;
-FOrbitScriptSink ScriptSink = nullptr;
-uint32 LastWorldSlot = WorldBit;
-TWeakObjectPtr<UWorld> ActorWorld;
-TMap<uint64, FTrackedActor> Actors;
-TMap<FObjectKey, uint64> ActorKeys;
-TMap<uint64, FTrackedComponent> TrackedComponents;
-TMap<uint64, FAssetLoad> AssetLoads;
-TMap<uint64, FObjectKey> TrackedObjects;
-TMap<FObjectKey, uint64> ObjectKeys;
-int32 NextObjectSweep = 64;
-TMap<uint64, TStrongObjectPtr<UClass>> ActorClasses;
-TMap<FString, uint64> ClassKeys;
-FDelegateHandle DestroyedHandler;
-
-uint64 IssueWorldKey()
+struct FActorSession
 {
-    if (LastWorldSlot == MAX_uint32)
-        return 0;
-    return (static_cast<uint64>(ActorMount) << 32) | ++LastWorldSlot;
+    uint32 ActorMount = 0;
+    FOrbitScriptSink ScriptSink = nullptr;
+    uint32 LastWorldSlot = WorldBit;
+    TWeakObjectPtr<UWorld> ActorWorld;
+    TMap<uint64, FTrackedActor> Actors;
+    TMap<FObjectKey, uint64> ActorKeys;
+    TMap<uint64, FTrackedComponent> TrackedComponents;
+    TMap<uint64, FAssetLoad> AssetLoads;
+    TMap<uint64, FObjectKey> TrackedObjects;
+    TMap<FObjectKey, uint64> ObjectKeys;
+    int32 NextObjectSweep = 64;
+    TMap<uint64, TStrongObjectPtr<UClass>> ActorClasses;
+    TMap<FString, uint64> ClassKeys;
+    FDelegateHandle DestroyedHandler;
+
+    uint64 IssueWorldKey()
+    {
+        if (LastWorldSlot == MAX_uint32)
+            return 0;
+        return (static_cast<uint64>(ActorMount) << 32) | ++LastWorldSlot;
+    }
+
+    void ForgetActor(AActor* Actor)
+    {
+        uint64 Key;
+        if (!ActorKeys.IsEmpty() && ActorKeys.RemoveAndCopyValue(FObjectKey(Actor), Key))
+        {
+            for (const auto& Component : Actors.FindChecked(Key).Components)
+                TrackedComponents.Remove(Component.Value);
+            Actors.Remove(Key);
+        }
+    }
+
+    bool CanUseObject(UObject* Object) const;
+    void SweepTrackedObjects();
+};
+
+// Keep even the reverse object index per mount: an asset with no owning UWorld can
+// legitimately have a different borrowed handle in each PIE client.
+TMap<uint32, TUniquePtr<FActorSession>> ActorSessions;
+
+FActorSession* ActorsForMount(uint32 Mount)
+{
+    if (!IsInGameThread() || !Mount || !FOrbitMountScope::Allows(Mount))
+        return nullptr;
+    const auto* Found = ActorSessions.Find(Mount);
+    return Found && (*Found)->ActorMount ? Found->Get() : nullptr;
 }
 
-void ForgetActor(AActor* Actor)
+FActorSession* ActorsForKey(uint64 Key)
 {
-    uint64 Key;
-    if (!ActorKeys.IsEmpty() && ActorKeys.RemoveAndCopyValue(FObjectKey(Actor), Key))
-    {
-        for (const auto& Component : Actors.FindChecked(Key).Components)
-            TrackedComponents.Remove(Component.Value);
-        Actors.Remove(Key);
-    }
+    return Key & WorldBit ? ActorsForMount(static_cast<uint32>(Key >> 32)) : nullptr;
+}
+
+FActorSession* ActorsForOwner(UWorld* World)
+{
+    // The caller also verifies actual object ownership. During an engine callback
+    // outside a managed frame, only a real owner (or a single world) is unambiguous.
+    if (const uint32 Mount = FOrbitMountScope::Current())
+        return ActorsForMount(Mount);
+    for (const auto& Pair : ActorSessions)
+        if (World ? Pair.Value->ActorWorld.Get() == World : ActorSessions.Num() == 1)
+            return Pair.Value->ActorMount ? Pair.Value.Get() : nullptr;
+    return nullptr;
 }
 
 bool InCurrentWorld(UWorld* World, AActor* Actor)
@@ -167,7 +201,7 @@ bool InCurrentWorld(UWorld* World, AActor* Actor)
            Actor->GetWorld() == World;
 }
 
-bool CanUseObject(UObject* Object)
+bool FActorSession::CanUseObject(UObject* Object) const
 {
     UWorld* World = ActorWorld.Get();
     if (!World || World->bIsTearingDown || !IsValid(Object))
@@ -272,7 +306,7 @@ UClass* ResolveAssetClass(EOrbitObjectKind Kind)
     }
 }
 
-void SweepTrackedObjects()
+void FActorSession::SweepTrackedObjects()
 {
     for (auto It = TrackedObjects.CreateIterator(); It; ++It)
     {
@@ -288,18 +322,24 @@ void SweepTrackedObjects()
 
 int32 CDECL SetScriptSink(uint32 Mount, FOrbitScriptSink Sink)
 {
-    if (!IsInGameThread() || !Mount || Mount != ActorMount || !Sink || ScriptSink)
+    auto* State = ActorsForMount(Mount);
+    if (!State || !Sink || State->ScriptSink)
         return -1;
-    ScriptMount = Mount;
-    ScriptSink = Sink;
+    State->ScriptSink = Sink;
     return 0;
 }
 
 int32 DispatchScript(uint64 OwnerKey, uint32 ScriptId, EScriptOperation Operation, const FString* Text, float Delta,
                      int32 Value, FOrbitCallFrame* Frame)
 {
-    if (!IsInGameThread() || !ScriptSink || (OwnerKey >> 32) != ScriptMount)
+    if (!IsInGameThread() || !(OwnerKey & WorldBit))
         return -1;
+    const uint32 ScriptMount = static_cast<uint32>(OwnerKey >> 32);
+    const auto* Found = ActorSessions.Find(ScriptMount);
+    if (!Found || !(*Found)->ScriptSink)
+        return -1;
+    const FOrbitScriptSink ScriptSink = (*Found)->ScriptSink;
+    FOrbitMountScope Scope(ScriptMount);
     if (!ScriptId)
     {
         // Zero identifies a generated UObject. Only function calls can originate on that route.
@@ -317,37 +357,44 @@ int32 DispatchScript(uint64 OwnerKey, uint32 ScriptId, EScriptOperation Operatio
 
 bool MountActors(UWorld* World, uint32 Mount)
 {
-    if (!IsInGameThread() || ActorMount || !Mount || !IsValid(World) || World->bIsTearingDown || !World->IsGameWorld())
+    if (!IsInGameThread() || !Mount || ActorSessions.Contains(Mount) || !IsValid(World) ||
+        World->bIsTearingDown || !World->IsGameWorld())
         return false;
-
-    ActorWorld = World;
-    ActorMount = Mount;
-    LastWorldSlot = WorldBit;
-    DestroyedHandler = World->AddOnActorDestroyedHandler(FOnActorDestroyed::FDelegate::CreateStatic(&ForgetActor));
+    auto State = MakeUnique<FActorSession>();
+    State->ActorWorld = World;
+    State->ActorMount = Mount;
+    State->DestroyedHandler = World->AddOnActorDestroyedHandler(FOnActorDestroyed::FDelegate::CreateLambda(
+        [Mount](AActor* Actor)
+        {
+            FOrbitMountScope Scope(Mount);
+            if (auto* Owner = ActorsForMount(Mount))
+                Owner->ForgetActor(Actor);
+        }));
+    ActorSessions.Add(Mount, MoveTemp(State));
     return true;
 }
 
-void UnmountActors()
+void UnmountActors(uint32 Mount)
 {
-    if (!IsInGameThread() || !ActorMount)
+    auto* State = ActorsForMount(Mount);
+    if (!State)
         return;
-    UWorld* World = ActorWorld.Get();
+    UWorld* World = State->ActorWorld.Get();
     if (World)
-        World->RemoveOnActorDestroyedHandler(DestroyedHandler);
+        World->RemoveOnActorDestroyedHandler(State->DestroyedHandler);
 
-    // Destroy can re-enter game code. Invalidate every handle before the first callback.
-    auto Retired = MoveTemp(Actors);
-    auto RetiredComponents = MoveTemp(TrackedComponents);
-    auto RetiredLoads = MoveTemp(AssetLoads);
-    ActorKeys.Reset();
-    TrackedObjects.Reset();
-    ObjectKeys.Reset();
-    NextObjectSweep = 64;
-    ClassKeys.Reset();
-    ActorClasses.Reset();
-    ActorMount = 0;
-    ActorWorld.Reset();
-    DestroyedHandler.Reset();
+    // Invalidate every handle before releasing streams or destroying any actors.
+    // Retain only this mount's script sink for the resulting EndPlay callbacks.
+    State->ActorMount = 0;
+    State->ActorWorld.Reset();
+    auto Retired = MoveTemp(State->Actors);
+    auto RetiredComponents = MoveTemp(State->TrackedComponents);
+    auto RetiredLoads = MoveTemp(State->AssetLoads);
+    State->ActorKeys.Reset();
+    State->TrackedObjects.Reset();
+    State->ObjectKeys.Reset();
+    State->ClassKeys.Reset();
+    State->ActorClasses.Reset();
     for (const auto& Pair : RetiredLoads)
         Pair.Value.Release();
     // Borrowed actors belong to UE. Clear their bindings before destroying anything that can re-enter gameplay.
@@ -381,8 +428,7 @@ void UnmountActors()
         if (Pair.Value.bOwned && InCurrentWorld(World, Actor))
             Actor->Destroy();
     }
-    ScriptSink = nullptr;
-    ScriptMount = 0;
+    ActorSessions.Remove(Mount);
 }
 
 FVector ToVector(const FOrbitVector& Value)
@@ -397,37 +443,45 @@ FOrbitVector FromVector(const FVector& Value)
 
 AActor* ResolveActor(uint64 Key)
 {
-    if (!IsInGameThread() || !ActorMount || (Key >> 32) != ActorMount || !(Key & WorldBit))
-        return nullptr;
-    const FTrackedActor* Ref = Actors.Find(Key);
+    const auto* State = ActorsForKey(Key);
+    const FTrackedActor* Ref = State ? State->Actors.Find(Key) : nullptr;
     AActor* Actor = Ref ? Ref->Actor.Get() : nullptr;
-    return InCurrentWorld(ActorWorld.Get(), Actor) ? Actor : nullptr;
+    return Actor && InCurrentWorld(State->ActorWorld.Get(), Actor) ? Actor : nullptr;
 }
 
 bool OwnsActor(uint64 Key)
 {
-    const FTrackedActor* Ref = IsInGameThread() ? Actors.Find(Key) : nullptr;
+    const auto* State = ActorsForKey(Key);
+    const FTrackedActor* Ref = State ? State->Actors.Find(Key) : nullptr;
     return Ref && Ref->bOwned;
 }
 
 uint64 FindActorKey(AActor* Actor)
 {
-    if (!IsInGameThread() || !InCurrentWorld(ActorWorld.Get(), Actor))
+    if (!IsInGameThread() || !IsValid(Actor))
         return 0;
-    return ActorKeys.FindRef(FObjectKey(Actor));
+    const auto* State = ActorsForOwner(Actor->GetWorld());
+    return State && InCurrentWorld(State->ActorWorld.Get(), Actor) ? State->ActorKeys.FindRef(FObjectKey(Actor)) : 0;
 }
 
 UWorld* ResolveWorld(uint32 Mount)
 {
-    if (!IsInGameThread() || !Mount || ActorMount != Mount)
-        return nullptr;
-    UWorld* World = ActorWorld.Get();
+    const auto* State = ActorsForMount(Mount);
+    UWorld* World = State ? State->ActorWorld.Get() : nullptr;
     return World && !World->bIsTearingDown ? World : nullptr;
+}
+
+bool HasMultipleOrbitWorlds()
+{
+    return IsInGameThread() && ActorSessions.Num() > 1;
 }
 
 uint64 RegisterScriptActor(AActor* Actor, uint32 AttemptedMount)
 {
-    if (!IsInGameThread() || !ScriptSink || ActorMount == AttemptedMount)
+    if (!IsInGameThread() || !IsValid(Actor))
+        return 0;
+    const auto* State = ActorsForOwner(Actor->GetWorld());
+    if (!State || !State->ScriptSink || State->ActorMount == AttemptedMount)
         return 0;
     return BorrowActor(Actor);
 }
@@ -435,17 +489,20 @@ uint64 RegisterScriptActor(AActor* Actor, uint32 AttemptedMount)
 // An actor discovered through the world or a hit may have no script. Preserve any existing ownership.
 uint64 BorrowActor(AActor* Actor)
 {
-    if (!IsInGameThread() || !ActorMount || !InCurrentWorld(ActorWorld.Get(), Actor))
+    if (!IsInGameThread() || !IsValid(Actor))
+        return 0;
+    auto* State = ActorsForOwner(Actor->GetWorld());
+    if (!State || !InCurrentWorld(State->ActorWorld.Get(), Actor))
         return 0;
     const FObjectKey ObjectKey(Actor);
-    if (const uint64* Existing = ActorKeys.Find(ObjectKey))
+    if (const uint64* Existing = State->ActorKeys.Find(ObjectKey))
         return *Existing;
 
-    const uint64 Key = IssueWorldKey();
+    const uint64 Key = State->IssueWorldKey();
     if (Key)
     {
-        Actors.Add(Key, FTrackedActor{Actor, {}, false});
-        ActorKeys.Add(ObjectKey, Key);
+        State->Actors.Add(Key, FTrackedActor{Actor, {}, false});
+        State->ActorKeys.Add(ObjectKey, Key);
     }
     return Key;
 }
@@ -656,21 +713,24 @@ static bool IsFrameworkActor(const UClass* Class)
            Class->IsChildOf<AGameStateBase>() || Class->IsChildOf<APlayerState>();
 }
 
-static int32 TrackActorClass(UClass* Class, const FString& ObjectPath, uint64* Out)
+static int32 TrackActorClass(uint32 Mount, UClass* Class, const FString& ObjectPath, uint64* Out)
 {
-    if (const uint64* Cached = ClassKeys.Find(ObjectPath))
+    auto* State = ActorsForMount(Mount);
+    if (!State)
+        return -1;
+    if (const uint64* Cached = State->ClassKeys.Find(ObjectPath))
     {
-        if (ActorClasses.FindChecked(*Cached).Get() == Class)
+        if (State->ActorClasses.FindChecked(*Cached).Get() == Class)
         {
             *Out = *Cached;
             return 0;
         }
     }
-    const uint64 Key = IssueWorldKey();
+    const uint64 Key = State->IssueWorldKey();
     if (!Key)
         return -2;
-    ActorClasses.Add(Key, TStrongObjectPtr<UClass>(Class));
-    ClassKeys.Add(ObjectPath, Key);
+    State->ActorClasses.Add(Key, TStrongObjectPtr<UClass>(Class));
+    State->ClassKeys.Add(ObjectPath, Key);
     *Out = Key;
     return 0;
 }
@@ -700,7 +760,7 @@ int32 CDECL ReadActorClassProperty(uint64 Owner, const TCHAR* Name, int32 Length
     }
     const FString ObjectPath = Class->GetPathName();
     if (ObjectPath.Len() > Capacity) return -2;
-    if (int32 Status = TrackActorClass(Class, ObjectPath, Out)) return Status;
+    if (int32 Status = TrackActorClass(static_cast<uint32>(Owner >> 32), Class, ObjectPath, Out)) return Status;
     FMemory::Memcpy(Path, *ObjectPath, ObjectPath.Len() * sizeof(TCHAR));
     return ObjectPath.Len();
 }
@@ -710,8 +770,8 @@ int32 CDECL LoadActorClass(uint32 Mount, const TCHAR* Path, int32 Length, uint64
     if (!IsInGameThread() || !Out || !Path || Length <= 0 || Length >= NAME_SIZE)
         return -2;
     *Out = 0;
-    UWorld* World = ActorWorld.Get();
-    if (!World || Mount != ActorMount || World->bIsTearingDown)
+    UWorld* World = ResolveWorld(Mount);
+    if (!World)
         return -1;
 
     int32 NullIndex;
@@ -727,7 +787,7 @@ int32 CDECL LoadActorClass(uint32 Mount, const TCHAR* Path, int32 Length, uint64
          !ClassName.Equals(FPackageName::GetShortName(Package) + TEXT("_C"), ESearchCase::CaseSensitive) ||
          !FPackageName::IsValidObjectPath(ObjectPath)))
         return -2;
-    if (const uint64* Cached = ClassKeys.Find(ObjectPath))
+    if (const uint64* Cached = ActorsForMount(Mount)->ClassKeys.Find(ObjectPath))
     {
         *Out = *Cached;
         return 0;
@@ -744,7 +804,7 @@ int32 CDECL LoadActorClass(uint32 Mount, const TCHAR* Path, int32 Length, uint64
         Class = StaticLoadClass(AActor::StaticClass(), nullptr, ObjectPath, {}, LOAD_NoWarn | LOAD_Quiet | LOAD_NoRedirects);
     }
     // Package loading can run callbacks that end the current session.
-    if (Mount != ActorMount || ActorWorld.Get() != World || World->bIsTearingDown)
+    if (ResolveWorld(Mount) != World)
         return -1;
     if (!IsValid(Class) || (!bGenerated && !Cast<UBlueprintGeneratedClass>(Class)) ||
         !Class->IsChildOf(AActor::StaticClass()) ||
@@ -752,7 +812,7 @@ int32 CDECL LoadActorClass(uint32 Mount, const TCHAR* Path, int32 Length, uint64
         return -4;
     if (IsFrameworkActor(Class))
         return -3;
-    return TrackActorClass(Class, ObjectPath, Out);
+    return TrackActorClass(Mount, Class, ObjectPath, Out);
 }
 
 static int32 SpawnTrackedActor(uint32 Mount, UClass* Class, const FOrbitVector* Position, uint64* Out)
@@ -760,13 +820,13 @@ static int32 SpawnTrackedActor(uint32 Mount, UClass* Class, const FOrbitVector* 
     if (!IsInGameThread() || !Position || !Out)
         return -2;
     *Out = 0;
-    UWorld* World = ActorWorld.Get();
-    if (Mount != ActorMount || !World || World->bIsTearingDown)
+    UWorld* World = ResolveWorld(Mount);
+    if (!World)
         return -1;
     if (!FMath::IsFinite(Position->X) || !FMath::IsFinite(Position->Y) || !FMath::IsFinite(Position->Z))
         return -2;
 
-    const uint64 Key = IssueWorldKey();
+    const uint64 Key = ActorsForMount(Mount)->IssueWorldKey();
     if (!Key)
         return -2;
     const bool TargetPoint = Class == ATargetPoint::StaticClass();
@@ -782,20 +842,21 @@ static int32 SpawnTrackedActor(uint32 Mount, UClass* Class, const FOrbitVector* 
     auto& PreSpawn = Params.CustomPreSpawnInitialization;
 #endif
     PreSpawn = [Mount, Key, &Pending](AActor* Spawned) {
-        if (Mount != ActorMount)
+        auto* State = ActorsForMount(Mount);
+        if (!State)
             return;
         Pending = FObjectKey(Spawned);
-        Actors.Add(Key, FTrackedActor{Spawned, {}, true});
-        ActorKeys.Add(Pending, Key);
+        State->Actors.Add(Key, FTrackedActor{Spawned, {}, true});
+        State->ActorKeys.Add(Pending, Key);
     };
     AActor* Actor = World->SpawnActor<AActor>(Class, ToVector(*Position), FRotator::ZeroRotator, Params);
     if (!InCurrentWorld(World, Actor))
     {
-        if (Actors.Remove(Key))
-            ActorKeys.Remove(Pending);
+        if (auto* State = ActorsForMount(Mount); State && State->Actors.Remove(Key))
+            State->ActorKeys.Remove(Pending);
         return -5;
     }
-    if (Mount != ActorMount || ResolveActor(Key) != Actor || (TargetPoint && !Actor->GetRootComponent()))
+    if (ResolveActor(Key) != Actor || (TargetPoint && !Actor->GetRootComponent()))
     {
         Actor->Destroy();
         return -2;
@@ -830,10 +891,11 @@ int32 CDECL SpawnActor(uint64 ClassKey, const FOrbitVector* Position, uint64* Ou
     if (!IsInGameThread() || !Out)
         return -2;
     *Out = 0;
-    const TStrongObjectPtr<UClass>* Class = ActorClasses.Find(ClassKey);
+    const auto* State = ActorsForKey(ClassKey);
+    const auto* Class = State ? State->ActorClasses.Find(ClassKey) : nullptr;
     if (!Class || !IsValid(Class->Get()))
         return -1;
-    return SpawnTrackedActor(ActorMount, Class->Get(), Position, Out);
+    return SpawnTrackedActor(State->ActorMount, Class->Get(), Position, Out);
 }
 
 int32 CDECL ActorIsValid(uint64 Key, uint8* Out)
@@ -856,9 +918,10 @@ int32 CDECL DestroyActor(uint64 Key)
 
 UActorComponent* ResolveActorComponent(uint64 Key)
 {
-    if (!IsInGameThread() || !ActorMount || (Key >> 32) != ActorMount || !(Key & WorldBit))
+    auto* State = ActorsForKey(Key);
+    if (!State)
         return nullptr;
-    const FTrackedComponent* Ref = TrackedComponents.Find(Key);
+    const FTrackedComponent* Ref = State->TrackedComponents.Find(Key);
     if (!Ref)
         return nullptr;
     AActor* Actor = ResolveActor(Ref->ActorKey);
@@ -880,16 +943,17 @@ UPrimitiveComponent* ResolvePrimitiveComponent(uint64 Key)
 
 UObject* ResolveTrackedObject(uint64 Key)
 {
-    if (!IsInGameThread() || !ActorMount || (Key >> 32) != ActorMount || !(Key & WorldBit))
+    auto* State = ActorsForKey(Key);
+    if (!State)
         return nullptr;
-    const FObjectKey* Ref = TrackedObjects.Find(Key);
+    const FObjectKey* Ref = State->TrackedObjects.Find(Key);
     if (!Ref)
         return nullptr;
     UObject* Object = Ref->ResolveObjectPtr();
-    if (CanUseObject(Object))
+    if (State->CanUseObject(Object))
         return Object;
-    ObjectKeys.Remove(*Ref);
-    TrackedObjects.Remove(Key);
+    State->ObjectKeys.Remove(*Ref);
+    State->TrackedObjects.Remove(Key);
     return nullptr;
 }
 
@@ -900,21 +964,22 @@ int32 TrackObject(UObject* Object, uint64* Out)
     *Out = 0;
     if (!Object)
         return 0;
-    if (!CanUseObject(Object))
+    auto* State = IsValid(Object) ? ActorsForOwner(Object->GetWorld()) : nullptr;
+    if (!State || !State->CanUseObject(Object))
         return -1;
     const FObjectKey Ref(Object);
-    if (const uint64* Existing = ObjectKeys.Find(Ref))
+    if (const uint64* Existing = State->ObjectKeys.Find(Ref))
     {
         *Out = *Existing;
         return 0;
     }
-    if (TrackedObjects.Num() >= NextObjectSweep)
-        SweepTrackedObjects();
-    const uint64 Key = IssueWorldKey();
+    if (State->TrackedObjects.Num() >= State->NextObjectSweep)
+        State->SweepTrackedObjects();
+    const uint64 Key = State->IssueWorldKey();
     if (!Key)
         return -2;
-    TrackedObjects.Add(Key, Ref);
-    ObjectKeys.Add(Ref, Key);
+    State->TrackedObjects.Add(Key, Ref);
+    State->ObjectKeys.Add(Ref, Key);
     *Out = Key;
     return 0;
 }
@@ -1125,13 +1190,14 @@ static int32 RequestAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Len
     if (!IsInGameThread() || !Path || !Out || Length <= 0 || Length >= NAME_SIZE)
         return -2;
     *Out = 0;
-    UWorld* World = ActorWorld.Get();
-    if (Mount != ActorMount || !World || World->bIsTearingDown)
+    UWorld* World = ResolveWorld(Mount);
+    if (!World)
         return -1;
 
     int32 NullIndex;
     if (FStringView(Path, Length).FindChar(0, NullIndex))
         return -2;
+    FOrbitMountScope Scope(Mount);
     UClass* AssetClass = ResolveAssetClass(static_cast<EOrbitObjectKind>(Kind));
     if (!AssetClass)
         return -3;
@@ -1154,19 +1220,19 @@ static int32 RequestAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Len
     if (bAsync)
     {
         // Let streaming report a missing package without a synchronous filesystem lookup.
-        const uint64 Key = IssueWorldKey();
+        const uint64 Key = ActorsForMount(Mount)->IssueWorldKey();
         if (!Key)
             return -2;
         auto Handle = UAssetManager::GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(ObjectPath));
         if (!Handle)
             return -4;
         FAssetLoad Load{MoveTemp(Handle), AssetClass};
-        if (Mount != ActorMount || ActorWorld.Get() != World || World->bIsTearingDown)
+        if (ResolveWorld(Mount) != World)
         {
             Load.Release();
             return -1;
         }
-        AssetLoads.Add(Key, MoveTemp(Load));
+        ActorsForMount(Mount)->AssetLoads.Add(Key, MoveTemp(Load));
         *Out = Key;
         return 0;
     }
@@ -1189,7 +1255,7 @@ static int32 RequestAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Len
         return -4;
 
     UObject* Asset = StaticLoadObject(AssetClass, nullptr, ObjectPath, {}, LOAD_NoWarn | LOAD_Quiet | LOAD_NoRedirects);
-    if (Mount != ActorMount || ActorWorld.Get() != World || World->bIsTearingDown)
+    if (ResolveWorld(Mount) != World)
         return -1;
     return TrackLoadedAsset(Asset, AssetClass, Out);
 }
@@ -1209,10 +1275,11 @@ int32 CDECL PollLoadAsset(uint64 Request, uint64* Out)
     if (!IsInGameThread() || !Out)
         return -2;
     *Out = 0;
-    UWorld* World = ActorWorld.Get();
-    const FAssetLoad* Load = AssetLoads.Find(Request);
-    if (!Load || !World || World->bIsTearingDown)
+    const auto* State = ActorsForKey(Request);
+    const FAssetLoad* Load = State ? State->AssetLoads.Find(Request) : nullptr;
+    if (!Load || !ResolveWorld(State->ActorMount))
         return -1;
+    FOrbitMountScope Scope(State->ActorMount);
     if (!Load->Handle->IsActive())
         return -4;
     if (!Load->Handle->HasLoadCompleted())
@@ -1227,22 +1294,27 @@ int32 CDECL ReleaseLoadAsset(uint64 Request)
     if (!IsInGameThread())
         return -2;
     FAssetLoad Load;
-    if (!AssetLoads.RemoveAndCopyValue(Request, Load))
+    auto* State = ActorsForKey(Request);
+    if (!State || !State->AssetLoads.RemoveAndCopyValue(Request, Load))
         return -1;
     Load.Release();
     return 0;
 }
 
-int32 PendingAssetCount()
+int32 PendingAssetCount(uint32 Mount)
 {
-    return IsInGameThread() ? AssetLoads.Num() : 0;
+    const auto* State = ActorsForMount(Mount);
+    return State ? State->AssetLoads.Num() : 0;
 }
 
 static int32 FindOrTrackComponent(uint64 ActorKey, UActorComponent* Component, uint64* Out)
 {
     // Traces and overlap notifications repeatedly visit the same bodies. Look them up by object
     // identity without resolving every other component on the owner on every contact.
-    auto& Owner = Actors.FindChecked(ActorKey);
+    auto* State = ActorsForKey(ActorKey);
+    if (!State)
+        return -1;
+    auto& Owner = State->Actors.FindChecked(ActorKey);
     auto& Keys = Owner.Components;
     const FObjectKey ObjectKey(Component);
     if (const uint64* Existing = Keys.Find(ObjectKey))
@@ -1257,16 +1329,16 @@ static int32 FindOrTrackComponent(uint64 ActorKey, UActorComponent* Component, u
         {
             if (!ResolveActorComponent(It.Value()))
             {
-                TrackedComponents.Remove(It.Value());
+                State->TrackedComponents.Remove(It.Value());
                 It.RemoveCurrent();
             }
         }
         Owner.NextComponentSweep = FMath::Max(16, Keys.Num() * 2);
     }
-    const uint64 Key = IssueWorldKey();
+    const uint64 Key = State->IssueWorldKey();
     if (!Key)
         return -2;
-    TrackedComponents.Add(Key, FTrackedComponent{Component, ActorKey});
+    State->TrackedComponents.Add(Key, FTrackedComponent{Component, ActorKey});
     Keys.Add(ObjectKey, Key);
     *Out = Key;
     return 0;
@@ -1293,7 +1365,8 @@ int32 TrackSceneComponent(USceneComponent* Component, uint64* Out)
     return TrackActorComponent(Component, Out);
 }
 
-static int32 CreateRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, uint64* Out, bool bManaged)
+static int32 CreateRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, uint64* Out, bool bManaged,
+                                    FName StableName = NAME_None)
 {
     if (!IsInGameThread() || !Out)
         return -2;
@@ -1312,7 +1385,11 @@ static int32 CreateRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, uin
         (!IsValid(Root) || Root->IsBeingDestroyed() || !Root->IsRegistered()))
         return -2;
 
-    UActorComponent* Component = NewObject<UActorComponent>(Actor, ComponentClass, NAME_None, RF_Transient);
+    if (!StableName.IsNone() && StaticFindObjectFast(UObject::StaticClass(), Actor, StableName))
+        return -4;
+    UActorComponent* Component = NewObject<UActorComponent>(Actor, ComponentClass, StableName, RF_Transient);
+    if (!StableName.IsNone())
+        Component->SetNetAddressable();
     Actor->AddInstanceComponent(Component);
     USceneComponent* Scene = Cast<USceneComponent>(Component);
     if (Scene)
@@ -1338,16 +1415,24 @@ static int32 CreateRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, uin
         (bManaged ? Binding && Binding->IsScriptBound() : !Scene || Scene->GetAttachParent() == Root) &&
         FindOrTrackComponent(ActorKey, Component, Out) == 0)
     {
-        TrackedComponents.FindChecked(*Out).bRuntime = true;
+        ActorsForKey(*Out)->TrackedComponents.FindChecked(*Out).bRuntime = true;
         return 0;
     }
     Component->DestroyComponent();
     return bOwnerAlive ? -2 : -1;
 }
 
-int32 AddRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, uint64* Out)
+int32 AddRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, const TCHAR* Name, int32 Length, uint64* Out)
 {
-    return CreateRuntimeComponent(ActorKey, ComponentClass, Out, false);
+    if (!Name && Length == 0)
+        return CreateRuntimeComponent(ActorKey, ComponentClass, Out, false);
+    if (!IsInGameThread() || !Name || Length <= 0 || Length > 128)
+        return -4;
+    for (const TCHAR C : FStringView(Name, Length))
+        if (!(C >= 'A' && C <= 'Z') && !(C >= 'a' && C <= 'z') && !(C >= '0' && C <= '9') && C != '_')
+            return -4;
+    const FName StableName(*(FString(TEXT("OrbitNet_")) + FString(Length, Name)));
+    return CreateRuntimeComponent(ActorKey, ComponentClass, Out, false, StableName);
 }
 
 int32 CDECL AddManagedComponent(uint64 ActorKey, const TCHAR* ManagedType, int32 Length, uint64* Out)
@@ -1371,7 +1456,8 @@ int32 CDECL DestroyComponent(uint64 Key)
     UActorComponent* Component = ResolveActorComponent(Key);
     if (!Component)
         return -1;
-    const FTrackedComponent& Ref = TrackedComponents.FindChecked(Key);
+    auto* State = ActorsForKey(Key);
+    const FTrackedComponent& Ref = State->TrackedComponents.FindChecked(Key);
     if (!Ref.bRuntime)
         return -3;
     if (USceneComponent* Scene = Cast<USceneComponent>(Component))
@@ -1385,8 +1471,8 @@ int32 CDECL DestroyComponent(uint64 Key)
                 return -4;
         }
     }
-    Actors.FindChecked(Ref.ActorKey).Components.Remove(FObjectKey(Component));
-    TrackedComponents.Remove(Key);
+    State->Actors.FindChecked(Ref.ActorKey).Components.Remove(FObjectKey(Component));
+    State->TrackedComponents.Remove(Key);
     Component->DestroyComponent();
     return 0;
 }

@@ -75,6 +75,7 @@ internal static partial class SurfaceTests
         VerifyWeakReferences();
         VerifyNativeObjectBases();
         VerifySubsystems();
+        VerifyWorldIsolation();
         VerifyWidgetBindings();
         VerifyDataAssetsAndTables();
         VerifyDefaultComponents();

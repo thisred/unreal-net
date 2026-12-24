@@ -744,7 +744,11 @@ $game = 'D:\Games\MyGame'
 3. 用 `generate` 传入目标 `.uproject` 路径。工具先从这个游戏的头文件生成世界 API，再从游戏 DLL 导出 C# 类型，声明发生变化时再运行一次 UHT。默认自动发现可用的运行时组件，已有项目清单仍按原范围生成。
 4. 运行 `prepare -Open` 进入编辑器，或运行 `build`，再用 `run` 和 `hotfix` 测试自己的业务流程。UE [世界子系统](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitBridge.cpp) 启动 CoreCLR，通过 [Entry](Managed/Host/Entry.cs) 和 [WorldSession](Managed/Host/WorldSession.cs) 调用游戏入口。
 
-**适用范围**　独立接入覆盖 Win64 单世界 PIE 和 Shipping 的世界与 Actor 路径。新工程的 UMG 自动生成、多客户端 PIE 和 iOS 打包尚未纳入该流程。编辑器在游戏线程调用原生重载入口，使用独立的 `Binaries/UnrealNet/Win64` 目录。Shipping 的文件热更通道仅供可写目录中的本地开发，`run` 和 `verify` 只给子进程设置 `UNREALNET_HOTFIX=1`。直接启动游戏默认关闭通道。只加载可信 DLL。
+**适用范围**　独立接入覆盖 Win64 单世界 PIE、同进程监听服加客户端 PIE 和 Shipping 的世界与 Actor 路径。新工程的 UMG 自动生成和 iOS 打包尚未纳入该流程。编辑器在游戏线程调用原生重载入口，使用独立的 `Binaries/UnrealNet/Win64` 目录。Shipping 的文件热更通道仅供可写目录中的本地开发，`run` 和 `verify` 只给子进程设置 `UNREALNET_HOTFIX=1`。直接启动游戏默认关闭通道。只加载可信 DLL。
+
+同进程的每个游戏世界各自持有 C# 游戏程序集、对象句柄、输入映射、面板和异步任务。跨世界传递句柄会失败。没有世界归属的原生资产仍由 UE 共享。多个世界同时运行时，重载必须明确指定目标世界，暂停方法增量更新和进程级截图。
+
+角色可站立的程序化地面需要能在客户端定位。若两端都在同一 Actor 下构建同一原生组件，可用 `AddComponent<UInstancedStaticMeshComponent>("Floor_A")`。名称在该 Actor 下必须唯一，限 1 到 128 个英文字母、数字和下划线。这个重载只提供稳定网络名称，组件内容仍由两端分别构建。
 
 ## Orbit 示例
 
