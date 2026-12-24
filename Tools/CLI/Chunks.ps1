@@ -4,9 +4,10 @@ function Invoke-UnrealNetCookWithChunks {
         [Parameter(Mandatory)][string] $ProjectRoot,
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]] $Features,
         [string] $LobbyMap,
-        [Parameter(Mandatory)][scriptblock] $Cook
+        [Parameter(Mandatory)][scriptblock] $Cook,
+        [switch] $CookGeneratedClasses
     )
-    if (!$Features.Count) { & $Cook; return }
+    if (!$Features.Count -and !$CookGeneratedClasses) { & $Cook; return }
     $directories = @{}
     $maps = [Collections.Generic.List[string]]::new()
     if ($LobbyMap) { $maps.Add($LobbyMap) }
@@ -17,6 +18,9 @@ function Invoke-UnrealNetCookWithChunks {
             throw "Place the chunked map $($feature.Map) under /Game/<dedicated directory>/."
         }
         $folder = $Matches[1]
+        if ($CookGeneratedClasses -and $folder -eq 'UnrealNet') {
+            throw 'Generated C# classes must stay in the base game. Move the optional map outside /Game/UnrealNet/.'
+        }
         if ($directories.ContainsKey($folder)) { throw "Multiple chunks claim /Game/$folder." }
         if ($LobbyMap -like "/Game/$folder/*") { throw "Lobby $LobbyMap cannot be in an optional chunk." }
         $directories[$folder] = $feature.Chunk
@@ -29,18 +33,23 @@ function Invoke-UnrealNetCookWithChunks {
 
     # C# travel uses package names, so a map without a reference in another
     # cooked asset needs an explicit cook rule even when it stays in chunk 0.
-    $mapRules = foreach ($map in $maps | Sort-Object -Unique) {
+    $rules = [Collections.Generic.List[string]]::new()
+    foreach ($map in $maps | Sort-Object -Unique) {
         if ($map -notmatch '\A/(Game|Engine)/[A-Za-z0-9_]+(/[A-Za-z0-9_]+)*\z') {
             throw "Invalid gameplay map package '$map'."
         }
-        '+MapsToCook=(FilePath="' + $map + '")'
+        $rules.Add('+MapsToCook=(FilePath="' + $map + '")')
+    }
+    # Generic factories resolve these classes by path even if no map references them.
+    if ($CookGeneratedClasses) {
+        $rules.Add('+DirectoriesToAlwaysCook=(Path="/Game/UnrealNet/Generated")')
     }
     $ini = (Get-Item -LiteralPath "$ProjectRoot/Config/DefaultGame.ini").FullName
     $utf8 = [Text.UTF8Encoding]::new($false, $true)
     $null = $utf8.GetString([IO.File]::ReadAllBytes($ini))
     $added = [Collections.Generic.List[string]]::new()
     try {
-        $block = "`n[/Script/UnrealEd.ProjectPackagingSettings]`n" + ($mapRules -join "`n") + "`n"
+        $block = "`n[/Script/UnrealEd.ProjectPackagingSettings]`n" + ($rules -join "`n") + "`n"
         [IO.File]::AppendAllText($ini, $block)
         $added.Add($block)
         foreach ($folder in $directories.Keys | Sort-Object) {

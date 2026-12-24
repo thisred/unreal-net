@@ -45,14 +45,32 @@ if ($features.Count -ne 2 -or ($features[1].Assemblies -join ',') -cne 'B,Rules'
 $ini = "$root/Config/DefaultGame.ini"
 [IO.Directory]::CreateDirectory("$root/Config") | Out-Null
 [IO.File]::WriteAllText($ini,'; original')
+$generatedRule = '+DirectoriesToAlwaysCook=(Path="/Game/UnrealNet/Generated")'
+Invoke-UnrealNetCookWithChunks -ProjectRoot $root -Features @() -Cook {
+    if ([IO.File]::ReadAllText($ini) -cne '; original') { throw 'Unexpected settings for a native-only game.' }
+}
+Invoke-UnrealNetCookWithChunks -ProjectRoot $root -Features @() -CookGeneratedClasses -Cook {
+    $text = [IO.File]::ReadAllText($ini)
+    if (!$text.Contains($generatedRule) -or $text.Contains('+MapsToCook=')) { throw 'Missing standalone factory rule.' }
+}
+if ([IO.File]::ReadAllText($ini) -cne '; original') { throw 'Factory settings leaked.' }
 try {
-    Invoke-UnrealNetCookWithChunks -ProjectRoot $root -Features $features -LobbyMap '/Engine/Maps/Entry' -Cook {
+    Invoke-UnrealNetCookWithChunks -ProjectRoot $root -Features $features -LobbyMap '/Engine/Maps/Entry' -CookGeneratedClasses -Cook {
         $text = [IO.File]::ReadAllText($ini)
         if (!$text.Contains('/Game/B/Play') -or !$text.Contains('/Game/A/Play')) { throw 'Missing map rule.' }
+        if (!$text.Contains($generatedRule)) { throw 'Missing factory rule with features.' }
+        [IO.File]::AppendAllText($ini,"`n; edited during cook")
         throw 'fixture cook failed'
     }
 } catch { if ($_.Exception.Message -ne 'fixture cook failed') { throw } }
-if ([IO.File]::ReadAllText($ini) -cne '; original') { throw 'Cook settings leaked.' }
+if ([IO.File]::ReadAllText($ini) -cne "; original`n; edited during cook") { throw 'Failed to restore cook settings.' }
+
+$conflict = [pscustomobject]@{ Map = '/Game/unrealnet/Feature/Play'; Chunk = 3 }
+try {
+    Invoke-UnrealNetCookWithChunks -ProjectRoot $root -Features @($conflict) -CookGeneratedClasses -Cook {
+        throw 'An optional chunk captured generated classes.'
+    }
+} catch { if ($_.Exception.Message -notlike 'Generated C# classes must stay in the base game.*') { throw } }
 
 Write-TestProject $b '/Game/B/Play' @($a)
 Assert-Rejected 'Cross-feature'
@@ -63,4 +81,4 @@ Write-TestProject $b '/Game/A/Play' @()
 Assert-Rejected 'unique OrbitMap'
 Write-TestProject $gameProject '' @()
 Assert-Rejected 'Shared library'
-Write-Host 'PASS: public and private libraries, cross-feature imports, cycles, duplicate maps and failed cook cleanup.'
+Write-Host 'PASS: libraries, cross-feature imports, cycles, maps, generated class packaging and failed cook cleanup.'
