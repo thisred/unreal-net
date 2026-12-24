@@ -149,9 +149,17 @@ FString MemberName(const FString& Name, uint32 Index, const FGuid& Id)
 
 void Stamp(UUserDefinedStruct* Struct, const FString& Name, const FString& Signature)
 {
-    Struct->SetMetaData(TEXT("BlueprintType"), TEXT("true"));
-    Struct->SetMetaData(TEXT("DisplayName"), *Name);
-    Struct->SetMetaData(SignatureKey, *Signature);
+    // UE 5.9 rebuilds the package metadata from EditorData on every struct compile.
+    // Also stamp the current package when a transient preview is promoted without recompiling.
+    auto& Metadata = CastChecked<UUserDefinedStructEditorData>(Struct->EditorData)->MetaData;
+    auto Set = [&](FName Key, const FString& Value)
+    {
+        Metadata.Add(Key, Value);
+        Struct->SetMetaData(Key, *Value);
+    };
+    Set(TEXT("BlueprintType"), TEXT("true"));
+    Set(TEXT("DisplayName"), Name);
+    Set(SignatureKey, Signature);
 }
 
 bool Matches(const UUserDefinedStruct* Struct, const FUnrealNetStructSpec& Spec, const FString& Signature)
