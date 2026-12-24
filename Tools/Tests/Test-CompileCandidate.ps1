@@ -91,6 +91,30 @@ $extra = '[UProperty(0, BlueprintReadWrite = true, ClampMin = 0)] public partial
 [IO.File]::WriteAllText($source, $original.Replace('public override void BeginPlay()', "$extra`n    public override void BeginPlay()"))
 Test-Candidate patch '[UnrealNet:Prepare] ACandidateLabBeacon.ExtraValue'
 Test-Candidate compile '[UnrealNet:Prepare] ACandidateLabBeacon.ExtraValue'
+
+# A change inside an array of structs in a map leaves the owner's property
+# declaration unchanged. Stage each edit, then simulate editor publication.
+$bags = '[UProperty(BlueprintReadWrite = true)] public partial Dictionary<int, FBag> Bags { get; set; }'
+$owner = $original.Replace('public override void BeginPlay()', "$bags`n    public override void BeginPlay()")
+function Test-StructLayout([string[]] $Fields, [string] $Changed, [switch] $Reordered) {
+    $members = foreach ($field in $Fields) { "[UProperty] public int $field { get; set; }" }
+    [IO.File]::WriteAllText($source, @"
+$owner
+[UStruct] public struct FBag { [UProperty] public FItem[] Items { get; set; } }
+[UStruct] public struct FItem { $members }
+"@)
+    if ($Reordered) { Test-Candidate patch; return }
+    if ($Changed) { Test-Candidate patch "[UnrealNet:StopPIE] FItem.$Changed" }
+    $id = [guid]::NewGuid().ToString('N')
+    Test-Candidate compile '' $id
+    Copy-Item -LiteralPath "$managed/Stage/$id/EditorTypes.json" -Destination "$managed/EditorTypes.json" -Force
+}
+Test-StructLayout @('Count','Price')
+Test-StructLayout @('Amount','Count','Price') Amount
+Test-StructLayout @('Amount','Price') Count
+# The exporter canonicalizes source order, so a pure reorder is safe during PIE.
+Test-StructLayout @('Price','Amount') -Reordered
+
 [IO.File]::WriteAllText("$managed/Orbit.Features.json", '{}')
 Test-Candidate patch '[UnrealNet:Feature] Orbit.Features.json'
-Write-Host 'PASS staged compile and patch, active vs native schemas, feature guard and no writes to active outputs.'
+Write-Host 'PASS staged compile and patch, nested struct edits, active vs native schemas, feature guard and no writes to active outputs.'
