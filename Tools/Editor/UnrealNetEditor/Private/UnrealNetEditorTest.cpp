@@ -28,6 +28,7 @@
 #include "UObject/UnrealType.h"
 
 FString CheckDynamicHierarchy(AActor* Owner, int32 Revision, int32 Visit);
+FString CheckDynamicReferences(UObject* Hub, int32 Revision, int32 Visit);
 
 namespace
 {
@@ -355,6 +356,7 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
     TWeakObjectPtr<AActor> CollectedFor;
     TStrongObjectPtr<UBlueprint> RulesBlueprint;
     TWeakObjectPtr<AActor> PreviewOwner;
+    const bool bReferences = FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicReferences"));
     EPhase Phase = EPhase::Compile;
     double Deadline = FPlatformTime::Seconds() + 90.0;
 
@@ -376,6 +378,12 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
                 return Fail(TEXT("Expected an editor-created wallet and a generic UObject reference."));
             auto* Wallet = NewObject<UObject>(PreviewOwner.Get(), Class, TEXT("PreviewWallet"), RF_Transient);
             Value->SetPropertyValue_InContainer(Wallet, 73);
+            if (bReferences)
+            {
+                const auto* Peer = FindFProperty<FObjectProperty>(Class, TEXT("Peer"));
+                if (!Peer || Peer->PropertyClass != Class) return Fail(TEXT("Missing typed self reference."));
+                Peer->SetObjectPropertyValue_InContainer(Wallet, Wallet);
+            }
             if (bHierarchy)
             {
                 auto* Bonus = FindFProperty<FIntProperty>(Class, TEXT("Bonus"));
@@ -401,7 +409,8 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
             Battery->RegisterComponent();
             Value->SetPropertyValue_InContainer(Battery, 73);
         }
-        const FString Source = FPaths::ProjectDir() / (bHierarchy ? TEXT("Managed/DynamicHierarchy.cs") :
+        const FString Source = FPaths::ProjectDir() / (bReferences ? TEXT("Managed/DynamicReferences.cs") :
+            bHierarchy ? TEXT("Managed/DynamicHierarchy.cs") :
             bObject ? TEXT("Managed/DynamicObjects.cs") : TEXT("Managed/DynamicComponents.cs"));
         if (IFileManager::Get().Copy(*Source, *(Source + TEXT(".next"))) != COPY_OK ||
             !FUnrealNetActions::Start(TEXT("compile")))
@@ -592,6 +601,12 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
 
         const int32 Revision = Phase == EPhase::Patch ? 2 : 1;
         const int32 Visit = Phase == EPhase::Patch ? 2 : Phase == EPhase::Restore ? 3 : 1;
+        if (bReferences)
+        {
+            const FString Error = CheckDynamicReferences(RetainedObject(Current), Revision, Visit);
+            if (!Error.IsEmpty()) return Fail(Error);
+            Test.AddInfo(FString::Printf(TEXT("Dynamic references V%d visit %d"), Revision, Visit));
+        }
         if (FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicHierarchy")))
         {
             const FString Error = CheckDynamicHierarchy(Current, Revision, Visit);
@@ -698,10 +713,10 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
             if (UClass* Current = FUnrealNetReflection::Find(Project + TEXT(".A") + Project + TEXT("Beacon")))
                 BeaconClass = Current;
             const bool bHierarchy = FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicHierarchy"));
-            const bool bObject = bHierarchy || FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicObjects"));
+            const bool bObject = bReferences || bHierarchy || FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicObjects"));
             if (bObject || FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicComponents")))
             {
-                UClass* Class = DynamicFixtureClass(bHierarchy ? TEXT("UHiWallet") :
+                UClass* Class = DynamicFixtureClass(bReferences ? TEXT("UDrHub") : bHierarchy ? TEXT("UHiWallet") :
                     bObject ? TEXT("UOdWallet") : TEXT("UDcBattery"));
                 if (!Class) return Fail(TEXT("The editor did not register the dynamic class."));
                 const auto* Value = FindFProperty<FIntProperty>(Class, bHierarchy ? TEXT("Points") :
@@ -715,6 +730,12 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
                     Value->GetPropertyValue_InContainer(Instance) != 73 ||
                     Capacity->GetPropertyValue_InContainer(Instance) != 30)
                     return Fail(TEXT("Reinstancing lost the edited property or the new Capacity default."));
+                if (bReferences)
+                {
+                    const auto* Peer = FindFProperty<FObjectProperty>(Class, TEXT("Peer"));
+                    if (!Peer || Peer->PropertyClass != Class || Peer->GetObjectPropertyValue_InContainer(Instance) != Instance)
+                        return Fail(TEXT("Reinstancing lost the typed self reference."));
+                }
                 const auto* Bonus = FindFProperty<FIntProperty>(Class, TEXT("Bonus"));
                 if (bHierarchy && (!Bonus || Bonus->GetPropertyValue_InContainer(Instance) != 29))
                     return Fail(TEXT("Recompiling a parent lost the value declared on its child."));
@@ -730,7 +751,8 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
                         return Fail(TEXT("Recompiling a parent lost its child's array contents."));
                 }
                 PreviewOwner->Destroy();
-                Test.AddInfo(bHierarchy ? TEXT("Recompiled UHiBase with Points=73, Bonus=29 and Capacity=30.") :
+                Test.AddInfo(bReferences ? TEXT("Recompiled UDrHub with its self reference, Coins=73 and Capacity=30.") :
+                             bHierarchy ? TEXT("Recompiled UHiBase with Points=73, Bonus=29 and Capacity=30.") :
                              bObject ? TEXT("Recompiled UOdWallet with Coins=73 and Capacity=30.")
                                      : TEXT("Recompiled UDcBattery with Charge=73 and Capacity=30."));
             }

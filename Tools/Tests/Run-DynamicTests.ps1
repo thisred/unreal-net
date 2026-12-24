@@ -4,7 +4,7 @@ param(
     [Alias('Project')] [string] $Destination,
     [Alias('Sdk')] [string] $SdkRoot = "$PSScriptRoot/../..",
     [string] $Engine,
-    [Parameter(Mandatory)] [ValidateSet('Components','Objects','Hierarchy')] [string] $Kind,
+    [Parameter(Mandatory)] [ValidateSet('Components','Objects','Hierarchy','References')] [string] $Kind,
     [Parameter(Mandatory)] [string] $Source,
     [Parameter(Mandatory)] [string] $Probe,
     [string] $Baseline,
@@ -37,14 +37,15 @@ if ($Kind -eq 'Hierarchy') { $added += "`n    [UFunction] public int Available()
 $beacon = "$game/Managed/A${name}Beacon.cs"
 $before = 'var before = GetActorLocation();'
 $actor = [IO.File]::ReadAllText($beacon)
-if ($Kind -in 'Objects','Hierarchy') {
+$retainsObject = $Kind -in 'Objects','Hierarchy','References'
+if ($retainsObject) {
     $actor = $actor.Replace('public override void BeginPlay()', @'
 [UProperty(BlueprintReadWrite = true)] public partial UObject? RetainedState { get; set; }
 
     public override void BeginPlay()
 '@)
 }
-if ($Kind -eq 'Hierarchy') {
+if ($Kind -in 'Hierarchy','References') {
     $actor = $actor.Replace('public override void BeginPlay()', @'
 [UProperty(BlueprintReadWrite = true)] public partial AActor? ActiveUnit { get; set; }
 
@@ -58,7 +59,8 @@ function Invoke-DynamicTest([string]$Test, [string]$ReportName, [switch]$Reopen)
     $flags = @("$game/$name.uproject", '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoSplash', '-NoAutoSave', '-NoLiveCoding',
         "-ExecCmds=Automation RunTests $Test", '-TestExit=Automation Test Queue Empty', "-ReportExportPath=$report",
         '-stdout', '-FullStdOutLogOutput', "-UnrealNetDynamic$Kind")
-    if ($Kind -in 'Objects','Hierarchy') { $flags += '-UnrealNetObjectGC' }
+    if ($retainsObject) { $flags += '-UnrealNetObjectGC' }
+    if ($Test -eq 'UnrealNet.Editor.NativeReferenceGuard') { $flags += "-UnrealNetGuardCandidate=$candidate" }
     if ($Reopen) { $flags += "-UnrealNetReopen$Kind" }
     & "$Engine/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" @flags *> "$report.log"
     if ($LASTEXITCODE -or ![IO.File]::Exists("$report/index.json")) { throw "Editor did not complete. Inspect $report.log." }
@@ -70,13 +72,19 @@ function Invoke-DynamicTest([string]$Test, [string]$ReportName, [switch]$Reopen)
     $run[0].entries.event.message
 }
 
+if ($Kind -eq 'References' -and $Baseline) {
+    $candidate = [guid]::NewGuid().ToString('N')
+    & $cli compile $game -Engine $Engine -Candidate $candidate
+    $guard = Invoke-DynamicTest 'UnrealNet.Editor.NativeReferenceGuard' 'NativeReferenceGuard'
+    if ($guard -cnotcontains 'Protected the existing native target.') { throw 'Missing native class protection.' }
+}
 $messages = Invoke-DynamicTest 'UnrealNet.Editor.PlayReload' "Dynamic$Kind"
-$subject = switch ($Kind) { Objects { 'UObject' } Components { 'components' } Hierarchy { 'hierarchy' } }
+$subject = switch ($Kind) { Objects { 'UObject' } Components { 'components' } Hierarchy { 'hierarchy' } References { 'references' } }
 $calls = @($messages | ForEach-Object {
     if ($_ -match "^Dynamic $subject V(\d+) visit (\d+)$") { "$($Matches[1])/$($Matches[2])" }
 })
 if (($calls -join ',') -cne '1/1,2/2,1/3,1/1') { throw "Missing $subject ProcessEvent coverage." }
-if ($Kind -in 'Objects','Hierarchy' -and @($messages -match '^Collected unowned objects').Count -ne 2) {
+if ($retainsObject -and @($messages -match '^Collected unowned objects').Count -ne 2) {
     throw 'Missing UObject garbage collection coverage.'
 }
 $trace = "$game/Binaries/UnrealNet/Win64/Beacon.csv"
@@ -91,12 +99,45 @@ $expected = switch ($Kind) {
     Objects { 'Verified saved UObject BP_OdWallet.' }
     Components { 'Verified component menu BP_DcBattery and BP_DcMount.' }
     Hierarchy { 'Verified saved C# hierarchies.' }
+    References { 'Verified saved typed references on BP_DrHub.' }
 }
 if ($saved -cnotcontains $expected -or $restored -cnotcontains $expected) { throw "Missing $subject Blueprint coverage." }
 if (Compare-Object $hashes (Get-FileHash -LiteralPath $native).Hash) { throw 'A native module or UHT header changed during dynamic registration.' }
 
-# Both rejection paths must leave the last working pair of DLLs and the active reflection layout intact.
 $managed = "$game/Binaries/UnrealNet/Win64/Managed"
+if ($Kind -eq 'References') {
+    # Run the actual cook guard on copies. Drop both files for one dependency
+    # so a check confined to file pairs would miss the broken edge.
+    & {
+        . "$sdk/Tools/CLI/Build.ps1"
+        $root = "$game/out/ReferenceCheck"
+        $work = $managed
+        $folder = "$root/Content/UnrealNet/Generated"
+        [IO.Directory]::CreateDirectory($folder) | Out-Null
+        $files = Get-ChildItem "$game/Content/UnrealNet/Generated/CS_Dr*" -File
+        $files | Where-Object BaseName -NE 'CS_DrRecord' | Copy-Item -Destination $folder
+        try {
+            Assert-UnrealNetBlueprints
+            throw 'Cook accepted a missing referenced Blueprint.'
+        } catch {
+            if ($_.Exception.Message -notlike '*Missing generated Blueprint or saved layout for referenced class *UDrRecord.*') { throw }
+        }
+        $files | Where-Object BaseName -EQ 'CS_DrRecord' | Copy-Item -Destination $folder
+        Assert-UnrealNetBlueprints
+        $path = "$folder/CS_DrRecord.json"
+        $data = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+        $data.objects[0].references = @("$name.ADrUnit")
+        $data | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $path -Encoding utf8NoBOM
+        try {
+            Assert-UnrealNetBlueprints
+            throw 'Cook accepted a changed reference target.'
+        } catch {
+            if ($_.Exception.Message -notlike '*Missing or changed managed reference *UDrHub.*') { throw }
+        }
+    }
+}
+
+# Both rejection paths must leave the last working pair of DLLs and the active reflection layout intact.
 $outputs = @("$managed/EditorTypes.json", "$managed/Orbit.Game.dll", "$managed/Patch/Orbit.Game.dll")
 $active = (Get-FileHash -LiteralPath $outputs).Hash
 $original = [IO.File]::ReadAllText($file)
