@@ -118,6 +118,7 @@ function Assert-UnrealNetBlueprints {
             throw "Invalid or duplicate managed class '$route' in EditorTypes.json."
         }
     }
+    $factories = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     foreach ($asset in $assets) {
         $base = $asset.BaseName
         try {
@@ -201,14 +202,43 @@ function Assert-UnrealNetBlueprints {
             if ($layout.PSObject.Properties['functions']) { $savedFunctions = $layout.functions }
             if ($expected.PSObject.Properties['functions']) { $expectedFunctions = $expected.functions }
             Assert-UnrealNetSlots Function $savedFunctions $expectedFunctions
+            $factories.Add($expected.managedName, $expected)
         } catch {
             throw "Cannot cook $base. $($_.Exception.Message) Compile C# in the editor, save the generated Blueprint again, then rebuild."
         }
     }
+    # An unsaved consumer or descendant is still a native class. Its fields and
+    # base would not be compatible with the saved class selected by the factory.
+    foreach ($type in $types) {
+        if ($factories.ContainsKey($type.Layout.managedName)) { continue }
+        foreach ($target in @($type.Parent) + $type.References) {
+            if ($target -and $factories.ContainsKey($target)) {
+                throw "Cannot cook $($type.Layout.managedName) as native while $target uses a generated Blueprint. Compile C# in the editor to save the connected classes, then rebuild."
+            }
+        }
+    }
+    $factories.Values
+}
+
+function Write-UnrealNetCookedFactories([string] $Path, [object[]] $Factories) {
+    # Keep this out of OrbitScriptTypes.h. A DLL-only patch re-exports and
+    # compares that header independently of the assets packaged into the player.
+    $rows = foreach ($entry in $Factories | Sort-Object nativeName -CaseSensitive) {
+        if ($entry.nativeName -cnotmatch '\A[AU][\p{L}\p{Nd}\p{Mn}\p{Mc}\p{Pc}]+\z' -or
+            $entry.schema -notmatch '\A[0-9a-f]{16}\z') {
+            throw "Invalid cooked class name or schema for $($entry.managedName)."
+        }
+        "        { $($entry.nativeName)::StaticClass(), FCookedFactory{0x$($entry.schema)ull, {}} },"
+    }
+    $text = if ($Factories.Count) { ($rows -join "`n") + "`n" } else { '' }
+    if (![IO.File]::Exists($Path) -or [IO.File]::ReadAllText($Path) -cne $text) {
+        [IO.File]::WriteAllText($Path, $text)
+    }
 }
 
 function Build-UnrealNetGame {
-    Assert-UnrealNetBlueprints
+    $factories = @(Assert-UnrealNetBlueprints)
+    Write-UnrealNetCookedFactories "$bridge/Source/OrbitBridge/Private/OrbitCookedFactories.inl" $factories
     $uat = "$Engine/Engine/Build/BatchFiles/RunUAT.bat"
     $options = @('BuildCookRun', "-project=$($uproject.FullName)", '-nop4','-unattended','-utf8output','-WaitForUATMutex','-UbtArgs=-WaitMutex',
         '-platform=Win64','-clientconfig=Shipping','-build','-cook','-SkipCookingEditorContent',
@@ -226,7 +256,8 @@ function Build-UnrealNetGame {
         Write-Host "Preserved previous Windows archive at $previous"
     }
     if ([IO.File]::Exists($stateFile)) { [IO.File]::Delete($stateFile) }
-    Invoke-UnrealNetCookWithChunks -ProjectRoot $root -Features $features -LobbyMap $lobby -Cook { & $uat @options }
+    Invoke-UnrealNetCookWithChunks -ProjectRoot $root -Features $features -LobbyMap $lobby `
+        -CookGeneratedClasses:($factories.Count -gt 0) -Cook { & $uat @options }
     if ($LASTEXITCODE -or !(Test-Path -LiteralPath $player)) { throw 'UE Win64 Shipping build failed.' }
     Install-UnrealNetHost
     Write-Host "Ready: $player"

@@ -19,6 +19,7 @@ $files = [ordered]@{
         'Test-DynamicComponents.ps1','Test-DynamicObjects.ps1','Test-DynamicHierarchy.ps1','Test-DynamicReferences.ps1',
         'Run-DynamicTests.ps1',
         'WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
+    'Tools/Tests/Gameplay' = @('Test-Graph.ps1')
     'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1','Features.ps1','Chunks.ps1')
     'Tools/Editor/UnrealNetEditor' = @(
         'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
@@ -71,7 +72,7 @@ $files = [ordered]@{
     $runtime = @('OrbitBridge.Build.cs')
     "$runtime/Private" = @(
         'OrbitTravel.cpp','OrbitTravel.h','OrbitReflectedCall.h',
-        'OrbitActors.cpp','OrbitActors.h','OrbitBridge.cpp','OrbitClick.h','OrbitHost.cpp','OrbitHost.h',
+        'OrbitActors.cpp','OrbitActors.h','OrbitCookedFactories.inl','OrbitBridge.cpp','OrbitClick.h','OrbitHost.cpp','OrbitHost.h',
         'OrbitHUD.cpp','OrbitScenePreview.cpp',
         'OrbitElementCodec.h','OrbitElements.cpp','OrbitInput.cpp','OrbitInput.h','OrbitMapping.cpp','OrbitMapping.h',
         'OrbitQueries.cpp','OrbitQueries.h','OrbitOverlaps.cpp','OrbitPlayers.cpp','OrbitPlayers.h','OrbitAudio.cpp','OrbitAudio.h',

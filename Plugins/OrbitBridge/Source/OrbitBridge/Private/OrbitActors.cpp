@@ -22,6 +22,8 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/EngineVersionComparison.h"
 #include "Misc/PackageName.h"
+#include "OrbitBlueprintComponent.h"
+#include "OrbitBlueprintObject.h"
 #include "OrbitBridge.h"
 #include "OrbitManagedObject.h"
 #include "OrbitScriptComponent.h"
@@ -405,6 +407,91 @@ uint64 BorrowActor(AActor* Actor)
     return Key;
 }
 
+namespace
+{
+enum class EManagedFactory { Actor, Object, Component };
+
+#if !WITH_EDITOR
+struct FCookedFactory
+{
+    uint64 Schema;
+    TWeakObjectPtr<UClass> Cached;
+};
+
+// Only validated, saved C# classes get entries. Do not probe packages for
+// ordinary native classes or silently use an incompatible class on load failure.
+UClass* ResolveCookedClass(UClass* Native, const FString& Name)
+{
+    if (!Native)
+        return nullptr;
+    static TMap<UClass*, FCookedFactory> Factories = {
+#include "OrbitCookedFactories.inl"
+    };
+    FCookedFactory* Factory = Factories.Find(Native);
+    if (!Factory)
+        return Native;
+    if (UClass* Cached = Factory->Cached.Get())
+        return Cached;
+
+    const FString Asset = TEXT("CS_") + Native->GetName();
+    const FString Path = TEXT("/Game/UnrealNet/Generated/") + Asset + TEXT(".") + Asset + TEXT("_C");
+    UClass* Class = StaticLoadClass(UObject::StaticClass(), nullptr, *Path, nullptr, LOAD_NoRedirects);
+    if (IsValid(Class) && Cast<UBlueprintGeneratedClass>(Class) &&
+        Class->GetPathName().Equals(Path, ESearchCase::CaseSensitive) &&
+        Class->HasAnyClassFlags(CLASS_Abstract) == Native->HasAnyClassFlags(CLASS_Abstract))
+    {
+        const UObject* Defaults = Class->GetDefaultObject();
+        const auto Matches = [&](const auto* Script)
+        {
+            return IsValid(Script) && Script->GetManagedName().Equals(Name, ESearchCase::CaseSensitive) &&
+                   Script->GetManagedSchema() == Factory->Schema;
+        };
+        const bool bMatches =
+            Native->IsChildOf<AActor>() ? Matches(Cast<AOrbitBlueprintActor>(Defaults)) :
+            Native->IsChildOf<USceneComponent>() ? Matches(Cast<UOrbitBlueprintSceneComponent>(Defaults)) :
+            Native->IsChildOf<UActorComponent>() ? Matches(Cast<UOrbitBlueprintComponent>(Defaults)) :
+            Matches(Cast<UOrbitBlueprintObject>(Defaults));
+        if (bMatches)
+        {
+            Factory->Cached = Class;
+            return Class;
+        }
+    }
+    UE_LOG(LogTemp, Error, TEXT("Missing or incompatible cooked C# class %s for %s"), *Path, *Name);
+    return nullptr;
+}
+#endif
+
+UClass* ResolveManagedFactory(EManagedFactory Kind, const FString& Name)
+{
+#if WITH_EDITOR
+    const auto ResolveEditor = [&Name](auto& Resolver) -> UClass*
+    {
+        return Resolver.IsBound() ? Resolver.Execute(Name) : nullptr;
+    };
+    UClass* Dynamic = Kind == EManagedFactory::Actor ? ResolveEditor(FOrbitBridge::EditorActorResolver()) :
+                      Kind == EManagedFactory::Object ? ResolveEditor(FOrbitBridge::EditorObjectResolver()) :
+                                                         ResolveEditor(FOrbitBridge::EditorComponentResolver());
+    if (Dynamic)
+        return Dynamic;
+#endif
+    UClass* Native = nullptr;
+    if (Kind == EManagedFactory::Actor)
+        Native = OrbitFindManagedActorClass(Name);
+    else if (Kind == EManagedFactory::Object)
+        Native = OrbitFindManagedObjectClass(Name);
+#if defined(ORBIT_HAS_MANAGED_COMPONENTS)
+    else
+        Native = OrbitFindManagedComponentClass(Name);
+#endif
+#if WITH_EDITOR
+    return Native;
+#else
+    return ResolveCookedClass(Native, Name);
+#endif
+}
+} // namespace
+
 static int32 TrackActorClass(UClass* Class, const FString& ObjectPath, uint64* Out)
 {
     if (const uint64* Cached = ClassKeys.Find(ObjectPath))
@@ -442,7 +529,8 @@ int32 CDECL ReadActorClassProperty(uint64 Owner, const TCHAR* Name, int32 Length
         Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists)) return 0;
     if (BaseLength)
     {
-        UClass* Required = OrbitFindManagedActorClass(FString(BaseLength, Base));
+        UClass* Required = ResolveManagedFactory(EManagedFactory::Actor, FString(BaseLength, Base));
+        if (ResolveActor(Owner) != Actor) return -1;
         if (!Required) return -2;
         if (!Class->IsChildOf(Required)) return 0;
     }
@@ -485,14 +573,7 @@ int32 CDECL LoadActorClass(uint32 Mount, const TCHAR* Path, int32 Length, uint64
     UClass* Class = nullptr;
     if (bGenerated)
     {
-        const FString ManagedName = ObjectPath.Mid(UE_ARRAY_COUNT(ManagedPrefix) - 1);
-#if WITH_EDITOR
-        auto& Resolver = FOrbitBridge::EditorActorResolver();
-        if (Resolver.IsBound())
-            Class = Resolver.Execute(ManagedName);
-#endif
-        if (!Class)
-            Class = OrbitFindManagedActorClass(ManagedName);
+        Class = ResolveManagedFactory(EManagedFactory::Actor, ObjectPath.Mid(UE_ARRAY_COUNT(ManagedPrefix) - 1));
     }
     else
     {
@@ -696,14 +777,9 @@ int32 CDECL NewManagedObject(uint32 Mount, const TCHAR* ManagedType, int32 Lengt
     if (FStringView(ManagedType, Length).FindChar(0, NullIndex))
         return -2;
     const FString Name(Length, ManagedType);
-    UClass* Class = nullptr;
-#if WITH_EDITOR
-    auto& Resolver = FOrbitBridge::EditorObjectResolver();
-    if (Resolver.IsBound())
-        Class = Resolver.Execute(Name);
-#endif
-    if (!Class)
-        Class = OrbitFindManagedObjectClass(Name);
+    UClass* Class = ResolveManagedFactory(EManagedFactory::Object, Name);
+    if (ResolveWorld(Mount) != World)
+        return -1;
     if (!IsValid(Class) || !Class->IsChildOf(UOrbitManagedObject::StaticClass()) ||
         Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
         return -4;
@@ -981,25 +1057,14 @@ int32 CDECL AddManagedComponent(uint64 ActorKey, const TCHAR* ManagedType, int32
     if (!IsInGameThread() || !Out || !ManagedType || Length <= 0 || Length >= NAME_SIZE)
         return -2;
     *Out = 0;
-#if WITH_EDITOR || defined(ORBIT_HAS_MANAGED_COMPONENTS)
     const FStringView Name(ManagedType, Length);
     int32 NullIndex;
     if (Name.FindChar(0, NullIndex))
         return -2;
-    const FString ManagedName(Name);
-#if WITH_EDITOR
-    auto& Resolver = FOrbitBridge::EditorComponentResolver();
-    if (Resolver.IsBound())
-    {
-        if (UClass* Type = Resolver.Execute(ManagedName))
-            return CreateRuntimeComponent(ActorKey, Type, Out, true);
-    }
-#endif
-#if defined(ORBIT_HAS_MANAGED_COMPONENTS)
-    if (UClass* Type = OrbitFindManagedComponentClass(ManagedName))
+    if (!ResolveActor(ActorKey))
+        return -1;
+    if (UClass* Type = ResolveManagedFactory(EManagedFactory::Component, FString(Name)))
         return CreateRuntimeComponent(ActorKey, Type, Out, true);
-#endif
-#endif
     return -4;
 }
 

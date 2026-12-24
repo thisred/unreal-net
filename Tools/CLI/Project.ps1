@@ -60,6 +60,8 @@ function Copy-UnrealNetSource([string] $SourcePath, [string] $TargetPath) {
     foreach ($file in Get-ChildItem -LiteralPath $SourcePath -File -Recurse) {
         if ($file.Name -in 'OrbitGenerated.inl','OrbitScriptTypes.h') { continue }
         $target = Join-Path $TargetPath ([IO.Path]::GetRelativePath($SourcePath,$file.FullName))
+        # Preserve the last cook table across prepare and incremental builds.
+        if ($file.Name -eq 'OrbitCookedFactories.inl' -and [IO.File]::Exists($target)) { continue }
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
         if (!(Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $target).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
             Copy-Item -LiteralPath $file.FullName -Destination $target -Force
