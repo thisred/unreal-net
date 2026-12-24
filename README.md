@@ -64,6 +64,7 @@ public partial int StackCount { get; set; }
 | 已经由原生头生成的简单 Actor | 若当前关卡没有放置该原生类实例，可以用「编译 C#」更新，`SpawnActor<T>` 在 PIE 中优先使用动态类 |
 | 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor 上可使用 0 到 16 个参数，包括对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
 | 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
+| 新增 [C# UObject](#用-c-创建有原生属性的-uobject) 或修改它的反射属性 | 关闭编辑器，运行 `prepare -Open`。发布时重新 `build` |
 | 新增或改动 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 的原生声明、默认玩家标记 | 关闭编辑器，运行 `prepare -Open`。只改方法体仍可热更 |
 | 重写原生伤害、组件、Actor 类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
@@ -685,6 +686,54 @@ view.Scan.SetIsEnabled(!complete);
 当前每个进程支持一个活动游戏世界和至多一个面板，UE 对象只能在游戏线程访问。暂未支持自定义 Widget 父类、任意虚函数覆盖和运行中新增 UE 反射成员。示例将 FText 转为普通字符串，未保留本地化键。当前没有通用批量提交、方法级差分或性能基准。
 
 仅加载可信本地 DLL。接口指纹用于兼容性检查，无法验证发布者。
+
+## 用 C# 创建有原生属性的 UObject
+
+好友资料、背包状态等数据可以单独存在 UE 对象里。同一世界内换 DLL 时，UE 保留对象和它的反射属性，新 DLL 用自己的 C# 类型重新绑定。把下面两个类放在游戏的 `Managed` 目录下，运行 `prepare` 或 `build` 即可生成原生类。
+
+```csharp
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+namespace MyGame;
+
+[UClass]
+public sealed partial class UFriendState : UObject
+{
+    [UProperty(0, BlueprintReadWrite = true)]
+    public partial int Reputation { get; set; }
+
+    [UProperty(BlueprintReadWrite = true)]
+    public partial string Nickname { get; set; }
+}
+
+[UClass]
+public sealed partial class AFriendOwner : AActor
+{
+    [UProperty(VisibleInstanceOnly = true)]
+    public partial UObject? Friend { get; set; }
+
+    public override void BeginPlay()
+    {
+        var state = World.NewObject<UFriendState>();
+        Friend = state;
+        state.Nickname = "小明";
+        state.Reputation = 17;
+    }
+
+    public override void OnReload()
+    {
+        if (Friend is UFriendState state)
+            Console.WriteLine($"{state.Nickname} {state.Reputation}");
+    }
+}
+```
+
+在游戏线程上通过 `World.NewObject<T>()` 创建对象。构造函数执行时还没有绑定 UE，初始化属性请放在创建之后。对象以当前世界为 Outer，标记为临时对象。要让它跨过 UE 垃圾回收，需像例子中的 `Friend` 一样用存活实例的 `UPROPERTY` 持有。单独保留 C# 引用无法保活 UE 对象，也不会跨地图存档。
+
+声明使用带 `[UClass]` 的公开、密封、直接继承 `UObject` 的类，类名以 U 开头，提供公开无参构造。实时属性使用 `public partial` 和 `BlueprintReadWrite` 或 `VisibleInstanceOnly`，支持 `int`、`float`、`bool`、`string`、`int[]`、`FVector`、`AActor?`、`UObject?`。标量要显式给出默认值。当前 UObject 可以写普通 C# 方法，尚不支持导出函数、委托和 Actor 专属设置。
+
+同一 DLL 中重复读取同一个对象会得到同一份代理。热更后普通 C# 字段会重置，旧代理的 `IsValid()` 返回 `false`。在 Actor 的 `OnReload` 恢复阶段只能读取 UObject，写属性和创建对象请等到恢复完成。用 [Test-ManagedObjects.ps1](Tools/Tests/Test-ManagedObjects.ps1) 验证独立 Shipping 项目，加 `-Editor` 验证 PIE 换版和重启。
 
 ## 用 C# 定义 Actor 和蓝图父类
 

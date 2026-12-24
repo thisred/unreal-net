@@ -15,7 +15,8 @@ internal enum NativeObjectKind : byte
     SoundBase = 10,
     DataAsset = 11,
     PrimaryDataAsset = 12,
-    DataTable = 13
+    DataTable = 13,
+    ManagedObject = 14
 }
 
 /// <summary>A borrowed UE object. Keeping this proxy alive does not prevent native garbage collection.</summary>
@@ -23,12 +24,23 @@ public abstract unsafe partial class UObject
 {
     private sealed class ObjectProxy(ActorWorld world, ulong key) : UObject(world, key);
 
-    private protected readonly ActorWorld _world;
-    private protected readonly ulong _key;
+    private ActorWorld? _owner;
+    private protected ulong _key { get; private set; }
+    private protected ActorWorld _world
+    {
+        get
+        {
+            if (_owner == null) throw new InvalidOperationException("Create a managed UObject with World.NewObject<T>().");
+            ObjectDisposedException.ThrowIf(!IsCurrent, this);
+            return _owner;
+        }
+    }
+
+    protected UObject() { }
 
     internal UObject(ActorWorld world, ulong key)
     {
-        _world = world;
+        _owner = world;
         _key = key;
     }
 
@@ -48,6 +60,7 @@ public abstract unsafe partial class UObject
             NativeObjectKind.DataAsset => new UDataAsset(world, key),
             NativeObjectKind.PrimaryDataAsset => new UPrimaryDataAsset(world, key),
             NativeObjectKind.DataTable => new UDataTable(world, key),
+            NativeObjectKind.ManagedObject => world.BindObject(key, ReadName(world, key, ActorWorld.ReadManagedObjectTypeSlot)),
             NativeObjectKind.Object => new ObjectProxy(world, key),
             NativeObjectKind.Invalid => throw new ObjectDisposedException(nameof(UObject)),
             _ => throw new NotSupportedException("UE returned an unsupported object type.")
@@ -81,7 +94,8 @@ public abstract unsafe partial class UObject
 
     public bool IsValid()
     {
-        return _world.IsConnected && _world.ReadValue<NativeObjectKind>(ActorWorld.ObjectKindSlot, _key) != NativeObjectKind.Invalid;
+        return IsCurrent && _owner is { IsConnected: true } world &&
+            world.ReadValue<NativeObjectKind>(ActorWorld.ObjectKindSlot, _key) != NativeObjectKind.Invalid;
     }
 
     public string GetName() => ReadName(ActorWorld.GetObjectNameSlot);
@@ -92,12 +106,14 @@ public abstract unsafe partial class UObject
     /// <summary>Full object path, including the owning package.</summary>
     public string GetPathName() => ReadName(ActorWorld.GetObjectPathSlot);
 
-    private string ReadName(int slot)
+    private string ReadName(int slot) => ReadName(_world, _key, slot);
+
+    private static string ReadName(ActorWorld world, ulong key, int slot)
     {
-        var call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int>)_world.Function(slot);
+        var call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int>)world.Function(slot);
         const int capacity = 1040;
         char* text = stackalloc char[capacity];
-        int length = call(_key, text, capacity);
+        int length = call(key, text, capacity);
         if (length < 0)
         {
             Check(length);

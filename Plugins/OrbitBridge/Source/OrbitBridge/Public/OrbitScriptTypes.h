@@ -344,3 +344,8 @@ inline UClass* OrbitFindManagedActorClass(const FString& ManagedType)
         return AMonster::StaticClass();
     return nullptr;
 }
+
+inline UClass* OrbitFindManagedObjectClass(const FString& ManagedType)
+{
+    return nullptr;
+}

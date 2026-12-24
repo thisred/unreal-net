@@ -23,6 +23,7 @@
 #include "Misc/EngineVersionComparison.h"
 #include "Misc/PackageName.h"
 #include "OrbitBridge.h"
+#include "OrbitManagedObject.h"
 #include "OrbitScriptComponent.h"
 #include "OrbitScriptTypes.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
@@ -146,7 +147,8 @@ enum class EOrbitObjectKind : uint8
     SoundBase = 10,
     DataAsset = 11,
     PrimaryDataAsset = 12,
-    DataTable = 13
+    DataTable = 13,
+    ManagedObject = 14
 };
 
 EOrbitObjectKind GetTrackedObjectKind(const UObject* Object)
@@ -175,6 +177,8 @@ EOrbitObjectKind GetTrackedObjectKind(const UObject* Object)
         return EOrbitObjectKind::DataAsset;
     if (Object->IsA<UDataTable>())
         return EOrbitObjectKind::DataTable;
+    if (Object->IsA<UOrbitManagedObject>())
+        return EOrbitObjectKind::ManagedObject;
     return EOrbitObjectKind::Object;
 }
 
@@ -654,6 +658,46 @@ int32 CDECL ObjectKind(uint64 Key, uint8* Out)
     const UObject* Object = ResolveTrackedObject(Key);
     *Out = Object ? static_cast<uint8>(GetTrackedObjectKind(Object)) : 0;
     return 0;
+}
+
+int32 CDECL NewManagedObject(uint32 Mount, const TCHAR* ManagedType, int32 Length, uint64* Out)
+{
+    if (!Out || !ManagedType || Length <= 0 || Length >= NAME_SIZE)
+        return -2;
+    *Out = 0;
+    UWorld* World = ResolveWorld(Mount);
+    if (!World)
+        return -1;
+    int32 NullIndex;
+    if (FStringView(ManagedType, Length).FindChar(0, NullIndex))
+        return -2;
+    const FString Name(Length, ManagedType);
+    UClass* Class = OrbitFindManagedObjectClass(Name);
+    if (!IsValid(Class) || !Class->IsChildOf(UOrbitManagedObject::StaticClass()) ||
+        Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
+        return -4;
+
+    // The world supplies context. A UPROPERTY on a live owner keeps the object alive across GC.
+    UOrbitManagedObject* Object = NewObject<UOrbitManagedObject>(World, Class, NAME_None, RF_Transient);
+    if (ResolveWorld(Mount) != World || !IsValid(Object))
+        return -1;
+    return TrackObject(Object, Out);
+}
+
+int32 CDECL ReadManagedObjectType(uint64 Key, TCHAR* Out, int32 Capacity)
+{
+    if (!Out || Capacity < 0)
+        return -2;
+    const auto* Object = Cast<UOrbitManagedObject>(ResolveTrackedObject(Key));
+    if (!Object)
+        return -1;
+    const TCHAR* Type = Object->OrbitManagedType();
+    if (!Type || !*Type)
+        return -3;
+    const int32 Length = FCString::Strlen(Type);
+    if (Length <= Capacity)
+        FMemory::Memcpy(Out, Type, Length * sizeof(TCHAR));
+    return Length;
 }
 
 static int32 CopyObjectName(const UObject* Object, TCHAR* Out, int32 Capacity)

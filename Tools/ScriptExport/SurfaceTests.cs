@@ -12,9 +12,10 @@ internal static partial class SurfaceTests
     {
         string bootstrap = Program.Generate([]);
         if (bootstrap.Contains("OrbitScriptTypes.generated.h") || bootstrap.Contains("UCLASS(") ||
-            !bootstrap.Contains("inline UClass* OrbitFindManagedActorClass("))
+            !bootstrap.Contains("inline UClass* OrbitFindManagedActorClass(") ||
+            !bootstrap.Contains("inline UClass* OrbitFindManagedObjectClass("))
         {
-            throw new InvalidDataException("An empty project needs the actor resolver without a UHT-generated include.");
+            throw new InvalidDataException("An empty project needs both class resolvers without a UHT-generated include.");
         }
         string header = Program.Generate([typeof(ProbeScript), typeof(AProbeActor), typeof(EmptyScript)]);
         if (header != Program.Generate([typeof(EmptyScript), typeof(ProbeScript), typeof(AProbeActor)]) ||
@@ -60,8 +61,70 @@ internal static partial class SurfaceTests
         VerifyPlayerClasses();
         VerifyActorDefaults();
         VerifyScenePreview();
+        VerifyManagedObjects();
         VerifyModuleExport();
         Console.WriteLine("PASS  deterministic Actor and component export, invalid properties, signatures, duplicates and missing markers.");
+    }
+
+    private static void VerifyManagedObjects()
+    {
+        Type[] native = [typeof(UInventoryProbe), typeof(UEmptyProbe)];
+        var surface = new ScriptSurface(native[0]);
+        string header = Program.Generate(native, report: false);
+        if (!surface.IsObject || surface.IsActor || surface.Schema == 0 || surface.LiveSlots.Count != 8 ||
+            surface.Properties.Any(field => !field.Live) ||
+            !surface.Properties.Select(field => field.Property.Name).SequenceEqual(
+                ["Ally", "Count", "Data", "Label", "Linked", "Offset", "Scale", "Write"]) ||
+            surface.Properties.Where((field, slot) => surface.LiveSlots[field.Property.Name] != slot).Any() ||
+            header != Program.Generate(native.Reverse(), report: false) ||
+            !header.Contains("#include \"OrbitManagedObject.h\"") ||
+            !header.Contains("class ORBITBRIDGE_API UInventoryProbe : public UOrbitManagedObject") ||
+            !header.Contains("virtual const TCHAR* OrbitManagedType() const override { return TEXT(\"Orbit.ScriptExport.UInventoryProbe\"); }") ||
+            header.Contains("ScriptType =") || !header.Contains($"case -1: Out = 0x{surface.Schema:X16}ULL;") ||
+            !header.Contains("UPROPERTY(VisibleInstanceOnly, BlueprintReadOnly,") ||
+            !header.Contains("int32 Count = 3;") || !header.Contains("TObjectPtr<AActor> Ally = nullptr;") ||
+            !header.Contains("TObjectPtr<UObject> Linked = nullptr;") || !header.Contains("FString Label;") ||
+            !header.Contains("FVector Offset = FVector::ZeroVector;") || !header.Contains("TArray<int32> Data;") ||
+            !header.Contains("float Scale = 1.25f;") || !header.Contains("bool bWrite = true;") ||
+            !header.Contains("case 1: Out = static_cast<uint32>(this->Count);") ||
+            !header.Contains("case 6: FMemory::Memcpy(&this->Scale, &Bits, sizeof(Bits));") ||
+            !header.Contains("case 7: this->bWrite = Bits != 0;") ||
+            !header.Contains("FOrbitScriptBuffer::Transfer(this->Data, Kind, InData, InCount, InbWrite)"))
+            throw new InvalidDataException("Incorrect native UObject properties, slot order or value accessors.");
+
+        var editor = new EditorSchema();
+        Type[] scripts = [.. native, typeof(AEditorFields)];
+        string mixed = Program.Generate(scripts, editor, report: false);
+        string[] lookups = mixed.Split("inline UClass* OrbitFindManagedObjectClass(");
+        using var manifest = JsonDocument.Parse(editor.Serialize(scripts));
+        if (lookups.Length != 2 || lookups[0].Contains("return UInventoryProbe::StaticClass();") ||
+            !lookups[0].Contains("return AEditorFields::StaticClass();") || lookups[1].Contains("AEditorFields") ||
+            !lookups[1].Contains("return UEmptyProbe::StaticClass();") || !lookups[1].Contains("return UInventoryProbe::StaticClass();") ||
+            manifest.RootElement.GetProperty("actors").GetArrayLength() != 1 ||
+            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))))
+            throw new InvalidDataException("UObject declarations must be static and resolve separately from Actors.");
+
+        Reject("Missing [UClass]", Program.SelectScripts([typeof(UUnmarkedProbe)]));
+        Reject("U-prefixed", typeof(BadObjectName));
+        Reject("sealed", typeof(UOpenProbe));
+        Reject("directly", typeof(UChildProbe));
+        Reject("default constructor", typeof(UPrivateProbe));
+        Reject("Actor settings", typeof(UPlayerProbe));
+        Reject("Actor settings", typeof(UActorDefaultsProbe));
+        Reject("[DefaultComponent]", typeof(UObjectComponentProbe));
+        Reject("[EditorPreview]", typeof(UPreviewObjectProbe));
+        Reject("functions and delegates", typeof(UCallableProbe));
+        Reject("functions and delegates", typeof(UDelegateProbe));
+        Reject("BlueprintReadWrite or VisibleInstanceOnly", typeof(USnapshotProbe));
+        Reject("generated public partial", typeof(UAutomaticProbe));
+        Reject("Unsupported UObject property", typeof(UEnumProbe));
+        Reject("AActor?", typeof(UNonNullableActorProbe));
+        Reject("duplicate UE member", typeof(UReservedProbe));
+        Reject("Duplicate generated UE class", typeof(UOrbitManagedObject));
+        Reject("Duplicate generated UE class", typeof(UTexture2d));
+        Reject("Duplicate generated UE class", typeof(AProbeActor), typeof(UProbeActor));
+        Reject("Duplicate generated UE struct", typeof(FItemStack), typeof(UItemStack));
+        Console.WriteLine("PASS  managed UObject discovery, static schema, typed native slots, class lookup and declaration diagnostics.");
     }
 
     private static void VerifyModuleExport()
@@ -73,13 +136,14 @@ internal static partial class SurfaceTests
         {
             var all = Program.LoadTypes([first, second]);
             var selected = all.Where(t => t.FullName == typeof(Game.AMonster).FullName ||
-                t.FullName == typeof(APreviewProbe).FullName).ToArray();
+                t.FullName == typeof(APreviewProbe).FullName || t.FullName == typeof(UInventoryProbe).FullName).ToArray();
             return Program.SelectScripts(selected);
         }
 
         var scripts = Load(game, probes);
         string header = Program.Generate(scripts, report: false);
-        if (scripts.Length != 2 || header != Program.Generate(Load(probes, game), report: false) ||
+        if (scripts.Length != 3 || header != Program.Generate(Load(probes, game), report: false) ||
+            !header.Contains("UInventoryProbe::StaticClass()") ||
             !header.Contains("AMonster::StaticClass()") || !header.Contains("APreviewProbe::StaticClass()") ||
             PreviewExport.Collect(scripts).Values.Single().Name != "Beacon")
             throw new InvalidDataException("Aggregated reflection and preview export lost a script or depended on DLL order.");
@@ -93,6 +157,7 @@ internal static partial class SurfaceTests
         RejectModule(() => Program.LoadTypes([game, game]), "Duplicate or reserved assembly");
         RejectModule(() => Program.LoadTypes([game, typeof(AActor).Assembly.Location]), "Duplicate or reserved assembly");
         RejectModule(() => Program.SelectScripts([.. scripts, typeof(Game.AMonster)]), "Ambiguous managed script");
+        RejectModule(() => Program.SelectScripts([.. scripts, typeof(UInventoryProbe)]), "Ambiguous managed script");
         Console.WriteLine("PASS  multi-assembly reflection, shared type identity, order independence and ambiguous routes.");
     }
 
@@ -662,4 +727,84 @@ public sealed class UnmarkedScript : ActorScript<int>
 {
     [OrbitProperty(1)]
     public int Limit { get; private set; }
+}
+
+[UClass]
+public sealed partial class UInventoryProbe : UObject
+{
+    [GeneratedBinding, UProperty(3, BlueprintReadWrite = true)] public int Count { get; set; }
+    [GeneratedBinding, UProperty(1.25f, BlueprintReadWrite = true)] public float Scale { get; set; }
+    [GeneratedBinding, UProperty(true, VisibleInstanceOnly = true)] public bool Write { get; set; }
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public string Label { get; set; } = "";
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public FVector Offset { get; set; }
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public int[] Data { get; set; } = [];
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public AActor? Ally { get; set; }
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public UObject? Linked { get; set; }
+}
+
+[UClass] public sealed partial class UEmptyProbe : UObject { }
+public sealed class UUnmarkedProbe : UObject { }
+[UClass] public sealed class BadObjectName : UObject { }
+[UClass] public class UOpenProbe : UObject { }
+[UClass] public sealed class UChildProbe : UOpenProbe { }
+[UClass] public sealed class UPrivateProbe : UObject { private UPrivateProbe() { } }
+[UClass(DefaultPawn = true)] public sealed class UPlayerProbe : UObject { }
+[UClass, ActorDefaults] public sealed class UActorDefaultsProbe : UObject { }
+[UClass] public sealed class UOrbitManagedObject : UObject { }
+[UClass] public sealed class UTexture2d : UObject { }
+[UClass] public sealed class UProbeActor : UObject { }
+[UClass] public sealed class UItemStack : UObject { }
+
+[UClass]
+public sealed class UObjectComponentProbe : UObject
+{
+    [DefaultComponent] public USceneComponent Root { get; private set; } = null!;
+}
+
+[UClass]
+public sealed class UPreviewObjectProbe : UObject
+{
+    [EditorPreview("BadObject")] public static ScenePreview Preview() => throw new InvalidOperationException();
+}
+
+[UClass]
+public sealed class UCallableProbe : UObject
+{
+    [UFunction] public void Activate() { }
+}
+
+[UClass]
+public sealed class UDelegateProbe : UObject
+{
+    [GeneratedBinding, UDelegate] public void Changed() { }
+}
+
+[UClass]
+public sealed class USnapshotProbe : UObject
+{
+    [UProperty(1)] public int Points { get; set; }
+}
+
+[UClass]
+public sealed class UAutomaticProbe : UObject
+{
+    [UProperty(1, BlueprintReadWrite = true)] public int Points { get; set; }
+}
+
+[UClass]
+public sealed class UEnumProbe : UObject
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public EProbeMode Mode { get; set; }
+}
+
+[UClass]
+public sealed class UNonNullableActorProbe : UObject
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public AActor Target { get; set; } = null!;
+}
+
+[UClass]
+public sealed class UReservedProbe : UObject
+{
+    [GeneratedBinding, UProperty(1, BlueprintReadWrite = true)] public int OrbitManagedType { get; set; }
 }

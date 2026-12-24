@@ -10,6 +10,13 @@ internal sealed partial class WorldSession
     private GameModule _module = GameModule.Create(1);
     internal ActorScripts? Scripts { get; private set; }
 
+    private void UseBindings(ActorScripts? scripts)
+    {
+        if (_world == null) return;
+        _world.ActorScripts = scripts?.Actors;
+        _world.ObjectScope = scripts?.Objects;
+    }
+
     internal void Start()
     {
         using var scope = _world?.EnterCallback();
@@ -20,7 +27,8 @@ internal sealed partial class WorldSession
                 _world.TravelToFeature = id => catalog.Travel(_world, id);
 #endif
             Scripts = new ActorScripts(_module, _world);
-            _world.ActorScripts = Scripts.Actors;
+            Scripts.Objects.Writable = true;
+            UseBindings(Scripts);
             _module.Game.StartWorld(_world);
         }
         Started();
@@ -72,9 +80,9 @@ internal sealed partial class WorldSession
             using var scope = _world?.EnterCallback();
             if (_world != null)
             {
-                CandidateLoaded(candidate.Game);
                 nextScripts = new ActorScripts(candidate, _world);
-                _world.ActorScripts = nextScripts.Actors;
+                UseBindings(nextScripts);
+                CandidateLoaded(candidate.Game);
                 nextScripts.Restore(oldScripts);
                 // New game code can synchronously spawn actors that call back into this session.
                 Scripts = nextScripts;
@@ -86,7 +94,7 @@ internal sealed partial class WorldSession
         {
             nextScripts?.Revoke();
             Scripts = oldScripts;
-            if (_world != null) _world.ActorScripts = oldScripts?.Actors;
+            UseBindings(oldScripts);
             if (started)
             {
                 _world?.EndReload(commit: false);
@@ -131,7 +139,7 @@ internal sealed partial class WorldSession
             if (_world != null)
             {
                 _world.TravelToFeature = null;
-                _world.ActorScripts = null;
+                UseBindings(null);
             }
             _module.Retire();
         }

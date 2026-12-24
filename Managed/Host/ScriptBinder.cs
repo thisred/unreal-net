@@ -9,21 +9,39 @@ internal sealed class ScriptBinder(ActorWorld world)
     // Type and MethodInfo references must stay within the lifetime of one version.
     private readonly Dictionary<Type, ScriptSurface> _surfaces = [];
 
-    internal void Bind(ActorBehavior script, uint id)
+    private ScriptSurface Surface(Type type)
     {
-        Type type = script.GetType();
         if (!_surfaces.TryGetValue(type, out var surface))
         {
             surface = new ScriptSurface(type);
             _surfaces.Add(type, surface);
         }
+        return surface;
+    }
 
-        ulong owner = script.NativeActor.Id.Key;
+    private ScriptAccess Open(Type type, ScriptSurface surface, ulong owner, uint id)
+    {
         var access = new ScriptAccess(world, owner, id, surface.LiveSlots, surface.EventSlots);
         if (access.Read(-1) != surface.Schema)
         {
             throw new InvalidDataException($"Blueprint property or function signature mismatch for {type.Name}.");
         }
+        return access;
+    }
+
+    internal ScriptAccess BindObject(Type type, ulong key)
+    {
+        var surface = Surface(type);
+        if (!surface.IsObject) throw new TypeLoadException($"Expected a managed UObject for {type.FullName}.");
+        return Open(type, surface, key, 0);
+    }
+
+    internal void Bind(ActorBehavior script, uint id)
+    {
+        Type type = script.GetType();
+        var surface = Surface(type);
+        ulong owner = script.NativeActor.Id.Key;
+        var access = Open(type, surface, owner, id);
         script.Access = access;
         for (int i = 0; i < surface.Properties.Count; i++)
         {

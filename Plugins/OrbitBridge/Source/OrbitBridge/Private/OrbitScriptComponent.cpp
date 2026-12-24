@@ -5,6 +5,7 @@
 #include "OrbitActors.h"
 #include "OrbitCallFrame.h"
 #include "OrbitManagedActor.h"
+#include "OrbitManagedObject.h"
 #include "OrbitScriptBuffer.h"
 #include "Templates/AlignmentTemplates.h"
 #include "UObject/Class.h"
@@ -203,12 +204,22 @@ static UOrbitScriptComponent* ResolveScript(uint64 ActorKey, uint32 ScriptId)
 
 int32 CDECL OrbitNative::ReadScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, uint64* Out)
 {
+    if (!ScriptId)
+    {
+        if (const auto* Object = Cast<UOrbitManagedObject>(ResolveTrackedObject(ActorKey)))
+            return Out ? Object->ReadScriptValue(Slot, *Out) : -1;
+    }
     auto* Script = ResolveScript(ActorKey, ScriptId);
     return Script && Out ? Script->ReadScriptValue(Slot, *Out) : -1;
 }
 
 int32 CDECL OrbitNative::WriteScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, uint32 Bits)
 {
+    if (!ScriptId)
+    {
+        if (auto* Object = Cast<UOrbitManagedObject>(ResolveTrackedObject(ActorKey)))
+            return Object->WriteScriptValue(Slot, Bits);
+    }
     auto* Script = ResolveScript(ActorKey, ScriptId);
     return Script ? Script->WriteScriptValue(Slot, Bits) : -1;
 }
@@ -218,6 +229,11 @@ int32 CDECL OrbitNative::TransferScriptValue(uint64 ActorKey, uint32 ScriptId, i
 {
     if (Write > 1)
         return -2;
+    if (!ScriptId)
+    {
+        if (auto* Object = Cast<UOrbitManagedObject>(ResolveTrackedObject(ActorKey)))
+            return Object->TransferScriptValue(Slot, Kind, Data, Count, Write != 0);
+    }
     auto* Script = ResolveScript(ActorKey, ScriptId);
     return Script ? Script->TransferScriptValue(Slot, Kind, Data, Count, Write != 0) : -1;
 }

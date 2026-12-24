@@ -15,7 +15,7 @@ $sample = 'Samples/FirstGame'
 $files = [ordered]@{
     '' = @('unreal-net.ps1','Export-Uht.ps1','Test-Editor.ps1')
     'Tools/Benchmarks' = @('ActorBenchmark.cs','ContainerBenchmark.cs','ElementBenchmark.cs','NestedBenchmark.cs','OperationTiming.cs')
-    'Tools/Tests' = @('Test-WorldQueries.ps1','Test-ModuleBindings.ps1','WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
+    'Tools/Tests' = @('Test-WorldQueries.ps1','Test-ModuleBindings.ps1','Test-ManagedObjects.ps1','WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
     'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1','Features.ps1','Chunks.ps1')
     'Tools/Editor/UnrealNetEditor' = @(
         'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
@@ -51,7 +51,7 @@ $files = [ordered]@{
         'HudCanvas.cs','ScenePreview.cs','CharacterDefaults.cs','ActorDefaults.cs','RuntimeInput.cs','GameAutomation.cs',
         'ScriptContainers.cs','ScriptElements.cs',
         'ScriptAccess.cs','ScriptBuffer.cs','ScriptCollections.cs','ScriptFrame.cs','ScriptStruct.cs','ScriptValue.cs','StatefulActor.cs','UActorComponent.cs',
-        'UObject.cs','UPrimitiveComponent.cs','USceneComponent.cs','WidgetHandle.cs','WorldArrays.cs','WorldTime.cs',
+        'UObject.cs','ManagedObjects.cs','UPrimitiveComponent.cs','USceneComponent.cs','WidgetHandle.cs','WorldArrays.cs','WorldTime.cs',
         'WorldInput.cs','WorldQueries.cs','WorldOverlaps.cs','EnhancedInput.cs','PlayerActors.cs','PlayerControl.cs'
     )
     'Managed/Contracts' = @(
@@ -76,7 +76,7 @@ $files = [ordered]@{
     "$runtime/Public" = @(
         'OrbitBridge.h','OrbitCallFrame.h','OrbitComponentReference.h','OrbitManagedActor.h','OrbitBlueprintCalls.h',
         'OrbitHUD.h','OrbitScenePreview.h',
-        'OrbitScriptBuffer.h','OrbitScriptComponent.h','OrbitWorldSubsystem.h'
+        'OrbitManagedObject.h','OrbitScriptBuffer.h','OrbitScriptComponent.h','OrbitWorldSubsystem.h'
     )
     $sample = @(
         '.gitignore','README.md','FirstGame.uproject','Config/DefaultEngine.ini','Config/DefaultGame.ini','Content/.gitkeep',

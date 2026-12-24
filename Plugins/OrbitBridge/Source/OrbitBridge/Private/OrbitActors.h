@@ -64,6 +64,8 @@ int32 TrackSceneComponent(USceneComponent* Component, uint64* Out);
 UObject* ResolveTrackedObject(uint64 Key);
 int32 TrackObject(UObject* Object, uint64* Out);
 int32 CDECL ObjectKind(uint64 Key, uint8* Out);
+int32 CDECL NewManagedObject(uint32 Mount, const TCHAR* ManagedType, int32 Length, uint64* Out);
+int32 CDECL ReadManagedObjectType(uint64 Key, TCHAR* Out, int32 Capacity);
 int32 CDECL GetObjectName(uint64 Key, TCHAR* Out, int32 Capacity);
 int32 CDECL LoadAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length, uint64* Out);
 int32 CDECL BeginLoadAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length, uint64* Out);

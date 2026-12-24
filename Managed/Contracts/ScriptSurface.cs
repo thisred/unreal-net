@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using Orbit.Bindings;
@@ -46,6 +47,7 @@ internal sealed partial class ScriptSurface
     internal ulong Schema { get; }
     internal ScriptActorBase? ActorBase { get; }
     internal bool IsActor => ActorBase.HasValue;
+    internal bool IsObject { get; }
     internal bool DefaultPawn { get; }
     internal bool DefaultPlayerController { get; }
     internal bool OverridesDamage { get; }
@@ -68,7 +70,29 @@ internal sealed partial class ScriptSurface
             "GetOrbitScriptBridge", "InvokeOrbitParentDamage", "SetScriptTickGroup"
         };
         bool component = type.IsDefined(typeof(OrbitScriptAttribute), false);
-        if (type.GetCustomAttribute<UClassAttribute>(inherit: false) is { } actor)
+        var declaration = type.GetCustomAttribute<UClassAttribute>(inherit: false);
+        IsObject = type.IsAssignableTo(typeof(UObject));
+        if (IsObject)
+        {
+            if (declaration == null)
+                throw new InvalidDataException($"Missing [UClass] on {type.FullName}.");
+            if (type.BaseType != typeof(UObject) || !type.IsSealed || type.Name.Length < 2 ||
+                type.Name[0] != 'U' || !IsEnumIdentifier(type.Name) || !IsIdentifier(type.Name[1..]))
+                throw new InvalidDataException($"[UClass] requires a sealed U-prefixed class derived directly from UObject: {type}.");
+            if (type.FullName is not { Length: < 1024 })
+                throw new InvalidDataException($"Managed UObject type name is too long: {type}.");
+            if (component || declaration.DefaultPawn || declaration.DefaultPlayerController ||
+                type.IsDefined(typeof(ActorDefaultsAttribute), false) || type.IsDefined(typeof(CharacterDefaultsAttribute), false))
+                throw new InvalidDataException($"Actor settings are not supported on a UObject: {type}.");
+            names.UnionWith(typeof(UObject).GetMembers(flags).Select(member => member.Name));
+            // UHT declarations, inherited UObject members and types used in generated native bindings.
+            names.UnionWith([type.Name, "None", "Super", "ThisClass", "StaticClass", "GENERATED_BODY",
+                "GetClass", "GetOuter", "GetWorld", "GetFName", "GetFlags", "GetUniqueID", "ProcessEvent",
+                "Serialize", "BeginDestroy", "FinishDestroy", "PostInitProperties", "PostLoad", "OrbitManagedType",
+                "int32", "uint32", "uint64", "TCHAR", "FString", "FVector", "FMemory", "TObjectPtr", "TArray",
+                "UObject", "AActor", "FOrbitScriptBuffer"]);
+        }
+        else if (declaration is { } actor)
         {
             ActorBase = ResolveActorBase(type.BaseType);
             if (component || type.Name.Length < 2 || type.Name[0] != 'A' || !IsActor)
@@ -108,6 +132,9 @@ internal sealed partial class ScriptSurface
         }
         foreach (var member in type.GetMembers(flags).OrderBy(m => m.Name, StringComparer.Ordinal))
         {
+            if (IsObject && (member.IsDefined(typeof(CameraDefaultsAttribute)) || member.IsDefined(typeof(EditorPreviewAttribute)) ||
+                member.IsDefined(typeof(UFunctionAttribute))))
+                throw new InvalidDataException($"Actor settings, functions and delegates are not supported on a UObject: {type.Name}.{member.Name}.");
             if (member is PropertyInfo selection && selection.GetCustomAttribute<ActorClassPropertyAttribute>() is { } actorClass)
             {
                 CheckName(names, selection.Name);
@@ -133,6 +160,7 @@ internal sealed partial class ScriptSurface
                 {
                     throw new InvalidDataException($"Expected readable and writable instance property {type.Name}.{p.Name}.");
                 }
+                if (IsObject) ValidateObjectProperty(p, attr);
                 var field = Describe(p, attr);
                 if (attr.BlueprintReadWrite && attr.VisibleInstanceOnly)
                     throw new InvalidDataException($"VisibleInstanceOnly and BlueprintReadWrite conflict on {type.Name}.{p.Name}.");
@@ -169,7 +197,7 @@ internal sealed partial class ScriptSurface
                 Functions.Add(method);
             }
         }
-        if (!IsActor && !component)
+        if (!IsActor && !IsObject && !component)
         {
             if (Properties.Count + Functions.Count != 0)
             {
@@ -177,14 +205,15 @@ internal sealed partial class ScriptSurface
             }
             return;
         }
-        if (!type.IsPublic || type.IsAbstract || type.IsGenericType || (!IsActor && !type.IsAssignableTo(typeof(ActorScript))) ||
+        if (!type.IsPublic || type.IsAbstract || type.IsGenericType || (!IsActor && !IsObject && !type.IsAssignableTo(typeof(ActorScript))) ||
             type.GetConstructor(Type.EmptyTypes) == null || !type.FullName!.Split('.').All(IsIdentifier))
         {
-            throw new InvalidDataException($"Expected a public, concrete actor script with a default constructor: {type}.");
+            string kind = IsObject ? "UObject" : "actor script";
+            throw new InvalidDataException($"Expected a public, concrete {kind} with a default constructor: {type}.");
         }
 
         // The native class and the candidate DLL must agree on both slot order and signatures.
-        var shape = new StringBuilder(IsActor ? "orbit-actor-v2/" : "orbit-script-v2/").Append(type.FullName);
+        var shape = new StringBuilder(IsObject ? "orbit-object-v1/" : IsActor ? "orbit-actor-v2/" : "orbit-script-v2/").Append(type.FullName);
         // Preserve the existing schema for AActor, AActor<TState> and component scripts.
         if (ActorBase is { } actorBase && actorBase != ScriptActorBase.Actor)
         {
@@ -215,6 +244,29 @@ internal sealed partial class ScriptSurface
             AppendFunction(shape, function, nullability);
         }
         Schema = BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape.ToString())));
+    }
+
+    private static void ValidateObjectProperty(PropertyInfo property, UPropertyAttribute options)
+    {
+        string member = $"{property.DeclaringType!.Name}.{property.Name}";
+        if (!options.BlueprintReadWrite && !options.VisibleInstanceOnly)
+            throw new InvalidDataException($"UObject properties require BlueprintReadWrite or VisibleInstanceOnly on {member}.");
+        if (property.SetMethod!.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit)))
+            throw new InvalidDataException($"Expected a public setter on {member}.");
+        var type = property.PropertyType;
+        if (property.Name.Length + (type == typeof(bool) ? 1 : 0) > 1023)
+            throw new InvalidDataException($"UObject property name is too long on {member}.");
+        bool reference = IsReference(type);
+        if (!reference && type != typeof(int) && type != typeof(float) && type != typeof(bool) &&
+            type != typeof(string) && type != typeof(FVector) && type != typeof(int[]))
+            throw new InvalidDataException($"Unsupported UObject property type on {member}.");
+        if (type.IsClass)
+        {
+            var info = new NullabilityInfoContext().Create(property);
+            var expected = reference ? NullabilityState.Nullable : NullabilityState.NotNull;
+            if (info.ReadState != expected || info.WriteState != expected)
+                throw new InvalidDataException($"Expected {type.Name}{(reference ? "?" : "")} on {member}.");
+        }
     }
 
     private static ScriptActorBase? ResolveActorBase(Type? parent)

@@ -44,6 +44,7 @@ public sealed unsafe partial class ActorWorld
         CancelPendingWork();
         _functions = [];
         ActorScripts = null;
+        ObjectScope = null;
         _actors.Clear();
         _components.Clear();
         _objects.Clear();

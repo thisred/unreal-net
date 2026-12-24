@@ -63,6 +63,13 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         if (member is IPropertySymbol property)
         {
             string? accessor = Accessor(property.Type);
+            bool isObject = type.BaseType?.ToDisplayString() == "Orbit.Bindings.UObject";
+            if (isObject && accessor is not ("Int32" or "Single" or "Boolean" or "String" or "IntArray" or
+                "LiveVector" or "ActorReference" or "ObjectReference"))
+            {
+                Error(context, member, "UObject properties support int, float, bool, string, int[], FVector, AActor? or UObject?.");
+                return;
+            }
             if ((!Flag(attribute, "BlueprintReadWrite") && !Flag(attribute, "VisibleInstanceOnly")) || accessor == null ||
                 property.GetMethod?.DeclaredAccessibility != Accessibility.Public ||
                 property.SetMethod is not { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false })
@@ -81,7 +88,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
                         set { this.Write{{accessor}}(nameof(this.{{name}}), {{assigned}}); }
                     }
                 """;
-            if (ContainerSignature(property.Type, live: true) is { } view)
+            if (!isObject && ContainerSignature(property.Type, live: true) is { } view)
             {
                 string viewName = LiveName(context, property);
                 source += $$"""

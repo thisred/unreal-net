@@ -65,7 +65,7 @@ internal static class Program
     {
         var scripts = types.Where(t =>
             t.IsDefined(typeof(OrbitScriptAttribute), false) || t.IsAssignableTo(typeof(ActorScript)) ||
-            t.IsDefined(typeof(UClassAttribute), false) || t.IsAssignableTo(typeof(AActor)) ||
+            t.IsDefined(typeof(UClassAttribute), false) || t.IsAssignableTo(typeof(AActor)) || t.IsAssignableTo(typeof(UObject)) ||
             t.IsDefined(typeof(UEnumAttribute), false) || t.IsDefined(typeof(UStructAttribute), false)).ToArray();
         // Native routes have no assembly qualifier. Even a non-script type could shadow a script.
         var routes = scripts.Select(t => t.FullName).ToHashSet(StringComparer.Ordinal);
@@ -185,6 +185,10 @@ internal static class Program
         }
     }
 
+    private static readonly HashSet<string> BoundObjectNames = typeof(UObject).Assembly.GetExportedTypes()
+        .Where(type => type.IsClass && type.Name.StartsWith('U'))
+        .Select(type => type.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     internal static string Generate(IEnumerable<Type> types, EditorSchema? editor = null, bool report = true)
     {
         var code = new StringBuilder();
@@ -195,12 +199,15 @@ internal static class Program
         code.AppendLine("#include \"OrbitScriptBuffer.h\"");
         code.AppendLine("#include \"OrbitScriptComponent.h\"");
         var actors = new List<Type>();
+        var objects = new List<Type>();
         Type? defaultPawn = null, defaultController = null;
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "OrbitManagedActor", "OrbitManagedOwner", "OrbitScriptComponent", "OrbitManagedPawn", "OrbitManagedCharacter",
             "OrbitManagedPlayerController", "OrbitPlayerGameMode", "OrbitHUD", "OrbitScenePreview",
-            "Actor", "Pawn", "Character", "Controller", "PlayerController"
+            "OrbitManagedObject", "OrbitWorldSubsystem", "OrbitBlueprintActor", "OrbitBlueprintCalls", "OrbitComponentReference",
+            "Actor", "Pawn", "Character", "Controller", "PlayerController", "None", "Object", "Class", "Field", "Struct",
+            "ScriptStruct", "Enum", "Function", "Interface", "Package", "World", "Engine", "GameInstance", "Subsystem"
         };
         var entries = new List<(Type Type, string Name, ScriptSurface Surface, string Defaults)>();
         var extraHeaders = new HashSet<string>(StringComparer.Ordinal);
@@ -227,13 +234,18 @@ internal static class Program
             {
                 continue;
             }
-            string name = surface.IsActor ? type.Name : "UOrbit" + type.Name + "Component";
+            string name = surface.IsActor || surface.IsObject ? type.Name : "UOrbit" + type.Name + "Component";
             // UE reflection drops the A or U prefix when registering class names.
-            if (!names.Add(name[1..]))
+            if (!names.Add(name[1..]) || (surface.IsObject && BoundObjectNames.Contains(name)))
             {
                 throw new InvalidDataException($"Duplicate generated UE class {name}.");
             }
-            if (surface.IsActor)
+            if (surface.IsObject)
+            {
+                // UObject storage and slot layout are always compiled into the native header.
+                objects.Add(type);
+            }
+            else if (surface.IsActor)
             {
                 if (surface.DefaultPawn)
                 {
@@ -260,6 +272,7 @@ internal static class Program
             entries.Add((type, name, surface, defaults));
         }
         bool hasGameMode = defaultPawn != null || defaultController != null;
+        if (objects.Count != 0) code.AppendLine("#include \"OrbitManagedObject.h\"");
         if (actors.Any(previews.ContainsKey)) code.AppendLine("#include \"OrbitScenePreview.h\"");
         if (hasGameMode)
         {
@@ -335,17 +348,23 @@ internal static class Program
         {
             EmitPlayerGameMode(code, defaultPawn, defaultController);
         }
+        EmitClassLookup(code, "Actor", actors);
+        EmitClassLookup(code, "Object", objects);
+        return code.ToString().ReplaceLineEndings("\n");
+    }
+
+    private static void EmitClassLookup(StringBuilder code, string kind, IEnumerable<Type> classes)
+    {
         code.AppendLine();
-        code.AppendLine("inline UClass* OrbitFindManagedActorClass(const FString& ManagedType)");
+        code.AppendLine($"inline UClass* OrbitFindManaged{kind}Class(const FString& ManagedType)");
         code.AppendLine("{");
-        foreach (var actor in actors)
+        foreach (var type in classes)
         {
-            code.AppendLine($"    if (ManagedType.Equals(TEXT(\"{actor.FullName}\"), ESearchCase::CaseSensitive))");
-            code.AppendLine($"        return {actor.Name}::StaticClass();");
+            code.AppendLine($"    if (ManagedType.Equals(TEXT(\"{type.FullName}\"), ESearchCase::CaseSensitive))");
+            code.AppendLine($"        return {type.Name}::StaticClass();");
         }
         code.AppendLine("    return nullptr;");
         code.AppendLine("}");
-        return code.ToString().ReplaceLineEndings("\n");
     }
 
     private static Type SelectDefault(Type? current, Type next, string role)
@@ -415,7 +434,12 @@ internal static class Program
     private static void Emit(StringBuilder code, Type type, string name, ScriptSurface surface, string? preview, string defaults)
     {
         code.AppendLine();
-        if (surface.IsActor)
+        if (surface.IsObject)
+        {
+            code.AppendLine("UCLASS(BlueprintType)");
+            code.AppendLine($"class ORBITBRIDGE_API {name} : public UOrbitManagedObject");
+        }
+        else if (surface.IsActor)
         {
             code.AppendLine("UCLASS(Blueprintable, BlueprintType)");
             code.AppendLine($"class ORBITBRIDGE_API {name} : public AOrbitManaged{surface.ActorBase}");
@@ -428,6 +452,19 @@ internal static class Program
         code.AppendLine("{");
         code.AppendLine("    GENERATED_BODY()");
         code.AppendLine("  public:");
+        if (surface.IsObject)
+        {
+            code.AppendLine($"    virtual const TCHAR* OrbitManagedType() const override {{ return TEXT(\"{type.FullName}\"); }}");
+        }
+        else
+        {
+            EmitActorInitialization(code, type, name, surface, preview, defaults);
+        }
+        EmitMembers(code, type, name, surface);
+    }
+
+    private static void EmitActorInitialization(StringBuilder code, Type type, string name, ScriptSurface surface, string? preview, string defaults)
+    {
         code.AppendLine($"    {name}(){ActorDefaultsEmitter.Initializer(type, surface)}");
         code.AppendLine("    {");
         code.AppendLine(surface.IsActor
@@ -472,6 +509,10 @@ internal static class Program
             code.AppendLine($"    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = \"Orbit|{type.Name}\")");
             code.AppendLine($"    TSubclassOf<AActor> {property.Name};");
         }
+    }
+
+    private static void EmitMembers(StringBuilder code, Type type, string name, ScriptSurface surface)
+    {
         foreach (var field in surface.Properties)
         {
             string init = field.Default.Length == 0 ? "" : " = " + field.Default;
@@ -501,12 +542,14 @@ internal static class Program
             code.AppendLine("    }");
         }
         EmitLiveBindings(code, surface);
+        string slot = BindingArgument(surface, "Slot");
+        string result = BindingArgument(surface, "Out");
         code.AppendLine();
-        code.AppendLine("    virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const override");
+        code.AppendLine($"    virtual int32 ReadScriptValue(int32 {slot}, uint64& {result}) const override");
         code.AppendLine("    {");
-        code.AppendLine("        switch (Slot)");
+        code.AppendLine($"        switch ({slot})");
         code.AppendLine("        {");
-        code.AppendLine($"        case -1: Out = 0x{surface.Schema:X16}ULL; return 0;");
+        code.AppendLine($"        case -1: {result} = 0x{surface.Schema:X16}ULL; return 0;");
         for (int i = 0; i < surface.Properties.Count; i++)
         {
             var field = surface.Properties[i];
@@ -514,12 +557,13 @@ internal static class Program
             {
                 continue;
             }
+            string access = surface.IsObject ? $"this->{field.Name}" : field.Name;
             string read = field.NativeType switch
             {
-                "int32" => $"Out = static_cast<uint32>({field.Name}); return 0;",
-                "bool" => $"Out = {field.Name} ? 1 : 0; return 0;",
-                "float" => $"Out = 0; FMemory::Memcpy(&Out, &{field.Name}, sizeof(float)); return 0;",
-                "FOrbitComponentReference" => $"return ReadReference({field.Name}, Out);",
+                "int32" => $"{result} = static_cast<uint32>({access}); return 0;",
+                "bool" => $"{result} = {access} ? 1 : 0; return 0;",
+                "float" => $"{result} = 0; FMemory::Memcpy(&{result}, &{access}, sizeof(float)); return 0;",
+                "FOrbitComponentReference" => $"return ReadReference({access}, {result});",
                 _ => throw new InvalidDataException(field.NativeType)
             };
             code.AppendLine($"        case {i}: {read}");
@@ -528,7 +572,7 @@ internal static class Program
         for (int i = 0; i < surface.Components.Count; i++)
         {
             string member = surface.Components[i].Name;
-            code.AppendLine($"        case {surface.Properties.Count + i}: return this->ReadDefaultComponent(this->{member}.Get(), Out);");
+            code.AppendLine($"        case {surface.Properties.Count + i}: return this->ReadDefaultComponent(this->{member}.Get(), {result});");
         }
         code.AppendLine("        default: return -2;");
         code.AppendLine("        }");
@@ -536,21 +580,34 @@ internal static class Program
         code.AppendLine("};");
     }
 
+    // UE treats shadowing a member as a build error. Keep common property names such as Count and Data usable.
+    private static string BindingArgument(ScriptSurface surface, string name)
+    {
+        while (surface.Properties.Any(property => property.Name == name) ||
+            surface.Components.Any(component => component.Name == name) ||
+            surface.ActorClasses.Any(selection => selection.Property.Name == name))
+            name = "In" + name;
+        return name;
+    }
+
     private static void EmitLiveBindings(StringBuilder code, ScriptSurface surface)
     {
+        string slot = BindingArgument(surface, "Slot");
         var scalarSlots = surface.LiveSlots.Values.Where(i => !surface.Properties[i].Buffered).ToArray();
         if (scalarSlots.Length > 0)
         {
+            string bits = BindingArgument(surface, "Bits");
             code.AppendLine();
-            code.AppendLine("    virtual int32 WriteScriptValue(int32 Slot, uint32 Bits) override");
+            code.AppendLine($"    virtual int32 WriteScriptValue(int32 {slot}, uint32 {bits}) override");
             code.AppendLine("    {");
-            code.AppendLine("        switch (Slot)");
+            code.AppendLine($"        switch ({slot})");
             code.AppendLine("        {");
             foreach (int index in scalarSlots)
             {
                 var field = surface.Properties[index];
-                string write = field.NativeType == "bool" ? $"{field.Name} = Bits != 0;" :
-                    $"FMemory::Memcpy(&{field.Name}, &Bits, sizeof(Bits));";
+                string access = surface.IsObject ? $"this->{field.Name}" : field.Name;
+                string write = field.NativeType == "bool" ? $"{access} = {bits} != 0;" :
+                    $"FMemory::Memcpy(&{access}, &{bits}, sizeof({bits}));";
                 code.AppendLine($"        case {index}: {write} return 0;");
             }
             code.AppendLine("        default: return -2;");
@@ -560,10 +617,15 @@ internal static class Program
         var bufferSlots = surface.LiveSlots.Values.Where(i => surface.Properties[i].Buffered).ToArray();
         if (bufferSlots.Length > 0)
         {
+            string kind = BindingArgument(surface, "Kind");
+            string data = BindingArgument(surface, "Data");
+            string count = BindingArgument(surface, "Count");
+            string write = BindingArgument(surface, "bWrite");
+            string buffer = $"{data}, {count}, {write}";
             code.AppendLine();
-            code.AppendLine("    virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite) override");
+            code.AppendLine($"    virtual int32 TransferScriptValue(int32 {slot}, int32 {kind}, void* {data}, int32 {count}, bool {write}) override");
             code.AppendLine("    {");
-            code.AppendLine("        switch (Slot)");
+            code.AppendLine($"        switch ({slot})");
             code.AppendLine("        {");
             foreach (int index in bufferSlots)
             {
@@ -586,13 +648,13 @@ internal static class Program
                 code.AppendLine($"        case {index}:");
                 if (typed || type.IsArray || type == typeof(Dictionary<int, int>) || type == typeof(HashSet<int>))
                 {
-                    code.AppendLine($"            if (Kind == 15) return FOrbitScriptBuffer::TransferElement({reflected}, Data, Count, bWrite);");
+                    code.AppendLine($"            if ({kind} == 15) return FOrbitScriptBuffer::TransferElement({reflected}, {buffer});");
                 }
                 if (field.Structure != null)
                 {
-                    code.AppendLine($"            if (Kind == 16) return FOrbitScriptBuffer::TransferNestedElement({reflected}, Data, Count, bWrite);");
+                    code.AppendLine($"            if ({kind} == 16) return FOrbitScriptBuffer::TransferNestedElement({reflected}, {buffer});");
                 }
-                code.AppendLine($"            return FOrbitScriptBuffer::{method}({argument}, Kind, Data, Count, bWrite);");
+                code.AppendLine($"            return FOrbitScriptBuffer::{method}({argument}, {kind}, {buffer});");
             }
             code.AppendLine("        default: return -2;");
             code.AppendLine("        }");

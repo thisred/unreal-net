@@ -11,6 +11,8 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
     // Only the generated actor class owns this slot. Arbitrary attached components are separate.
     internal Dictionary<ulong, AActor> Actors { get; } = [];
     private readonly ScriptBinder _binder = new(world);
+    private ManagedObjectScope? _objects;
+    internal ManagedObjectScope Objects => _objects ??= new(module.ResolveScript, _binder.BindObject);
     private int _callbackDepth;
 
     internal bool IsDispatching
@@ -44,7 +46,14 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
     {
         if (previous == null)
         {
+            Objects.Writable = true;
             return;
+        }
+        // Validate living native instances before user callbacks. The previous registry stays intact for rollback.
+        foreach (ulong key in previous.Objects.Keys)
+        {
+            if (world.ReadValue<NativeObjectKind>(ActorWorld.ObjectKindSlot, key) != NativeObjectKind.Invalid)
+                world.GetObjectProxy<UObject>(key);
         }
         foreach (var (key, old) in previous._active)
         {
@@ -63,10 +72,12 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
         {
             script.Access!.Enabled = true;
         }
+        Objects.Writable = true;
     }
 
     internal void Revoke()
     {
+        if (_objects != null) _objects.Writable = false;
         foreach (var (key, script) in _active.ToArray())
         {
             Retire(key, script);
