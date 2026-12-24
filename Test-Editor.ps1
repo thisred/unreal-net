@@ -49,6 +49,9 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
     if ($TestName -eq $dynamic -and !($messages -match 'PID \d+ verified new and changed C# Actor layouts')) {
         throw "The no-restart test did not complete. Inspect $log."
     }
+    if ($TestName -eq $dynamic -and $messages -notcontains 'Appended a transient enum entry and used it in PIE.') {
+        throw 'Missing preview enum coverage.'
+    }
     if ($TestName -eq $persistent) {
         $action = if ($Phase -eq 'SaveMap') { 'saved' } else { 'verified' }
         if (!($messages -match "PID \d+ $action persistent C# Actor fixture")) { throw "Incomplete $Phase test." }
@@ -57,6 +60,9 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
         }
         if ($Phase -eq 'MigrateMap' -and $messages -notcontains 'Rejected the incompatible FItemStack.Legacy candidate.') {
             throw 'Changing the type of a published member must be rejected.'
+        }
+        if ($Phase -eq 'MigrateMap' -and $messages -notcontains 'Rejected enum deletion, rename, renumbering and insertion.') {
+            throw 'Incompatible enum changes were not tested.'
         }
         if ($Phase -eq 'MigrateMap' -and
             $messages -notcontains 'Restored original struct assets and overrides after a failed parent save.') {
@@ -67,11 +73,11 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
             throw "Missing FItemStack migration coverage in $Phase."
         }
         # MigrateMap records the original, rolled-back and successfully renamed layouts.
-        $ids = @($messages -cmatch '^Rename GUIDs [A-F0-9]{32} [A-F0-9]{32} [A-F0-9]{32}$')
+        $ids = @($messages -cmatch '^Asset GUIDs( [A-F0-9]{32}){4}$')
         $expected = if ($Phase -eq 'MigrateMap') { 3 } else { 1 }
-        if ($ids.Count -ne $expected) { throw "Missing rename identities in $Phase." }
+        if ($ids.Count -ne $expected) { throw "Missing generated asset identities in $Phase." }
         if ($Phase -eq 'SaveMap') { $script:originalIds = $ids[0] }
-        if ($ids -cne $script:originalIds) { throw "Struct, member or Blueprint variable GUID changed in $Phase." }
+        if ($ids -cne $script:originalIds) { throw "Struct, member, Blueprint variable or enum package GUID changed in $Phase." }
         $calls = @($messages -match '^UFunction V[12] Grant=')
         if ($calls.Count -ne 3 -or $calls[0] -notlike 'UFunction V1 Grant=7/12 LastReward=112.*' -or
             $calls[1] -notlike 'UFunction V2 Grant=14/19 LastReward=219.*' -or $calls[2] -ne $calls[0]) {
@@ -160,6 +166,8 @@ $userAssets = @("$game/Content/UnrealNet/BP_PersistentPickup.uasset","$game/Cont
 $original = (Get-FileHash -LiteralPath $userAssets).Hash
 $stack = "$game/Content/UnrealNet/Generated/Structs/UE_FItemStack.uasset"
 $oldStack = (Get-FileHash -LiteralPath $stack).Hash
+$tier = "$game/Content/UnrealNet/Generated/Enums/UE_ELootTier.uasset"
+$oldTier = (Get-FileHash -LiteralPath $tier).Hash
 
 # Stage an incompatible candidate, then compile a compatible edit with the original level loaded.
 # Both new fields sort before Ids, so a positional copy would corrupt existing overrides.
@@ -169,11 +177,26 @@ $legacy = 'public int Legacy { get; set; }'
 if (!$code.Contains($legacy)) { throw 'Missing the original FItemStack member.' }
 $candidate = [guid]::NewGuid().ToString('N')
 $caseCandidate = [guid]::NewGuid().ToString('N')
+$epic = 'Epic = 42'
+if (!$code.Contains($epic)) { throw 'Missing the original ELootTier.Epic entry.' }
+$enumFlags = @()
 try {
     [IO.File]::WriteAllText($source, $code.Replace($legacy, 'public float Legacy { get; set; }'))
     & $cli compile $game -Engine $Engine -Candidate $candidate
     [IO.File]::WriteAllText($source, $code.Replace($legacy, 'public int legacy { get; set; }'))
     & $cli compile $game -Engine $Engine -Candidate $caseCandidate
+    # Stage valid C# assemblies so the editor must reject the published layout change itself.
+    foreach ($edit in @{
+        Delete = $code.Replace($epic, '').Replace('ELootTier.Epic', 'ELootTier.Rare')
+        Rename = $code.Replace($epic, 'Heroic = 42').Replace('ELootTier.Epic', 'ELootTier.Heroic')
+        Value = $code.Replace($epic, 'Epic = 43')
+        Insert = $code.Replace($epic, 'Superior = 13, Epic = 42')
+    }.GetEnumerator()) {
+        $id = [guid]::NewGuid().ToString('N')
+        [IO.File]::WriteAllText($source, $edit.Value)
+        & $cli compile $game -Engine $Engine -Candidate $id
+        $enumFlags += "-UnrealNetEnum$($edit.Key)=$id"
+    }
 } finally {
     [IO.File]::WriteAllText($source, $code)
 }
@@ -194,20 +217,42 @@ foreach ($rename in @{
     if (!$next.Contains($rename.Value)) { throw "Missing rename target for $($rename.Key)." }
     $next = $next.Replace($rename.Value, ('[FormerlySerializedAs("{0}")] {1}' -f $rename.Key, $rename.Value))
 }
+# Exercise the new byte value in each PIE and packaged callback, then restore the original test state.
+$beforeStack = '        FItemStack stack = Reward;'
+$checkTier = @'
+        var previousTier = PickupTier;
+        var previousBag = StoredInventory;
+        PickupTier = ELootTier.Mythic;
+        StoredInventory = previousBag with { ValueTier = PickupTier };
+        var tiers = CatalogByTierLive;
+        if ((byte)PickupTier != 231 || StoredInventory.ValueTier != ELootTier.Mythic ||
+            !tiers.TryAdd(ELootTier.Mythic, Reward) || !CatalogByTier.TryGetValue(ELootTier.Mythic, out var saved) ||
+            !MatchesStack(saved, previous) || !tiers.Remove(ELootTier.Mythic))
+        {
+            return -99;
+        }
+        PickupTier = previousTier;
+        StoredInventory = previousBag;
+        FItemStack stack = Reward;
+'@
+if (!$next.Contains($beforeStack)) { throw 'Missing the pickup enum round-trip hook.' }
+$next = $next.Replace($epic, 'Epic = 42, Mythic = 231').Replace($beforeStack, $checkTier)
 [IO.File]::WriteAllText($source, $next)
 $rollback = [guid]::NewGuid().ToString('N')
 & $cli compile $game -Engine $Engine -Candidate $rollback
 $description = "$game/Content/UnrealNet/Generated/CS_PersistentPickup.json"
 if ((Get-Item -LiteralPath $description).IsReadOnly) { throw 'Expected a writable generated parent description.' }
 try {
-    Invoke-EditorTest 'MigrateMap' @('-UnrealNetPersistence=Migrate',"-UnrealNetGuardCandidate=$candidate",
-        "-UnrealNetCaseCandidate=$caseCandidate","-UnrealNetRollbackCandidate=$rollback") $persistent
+    $flags = @('-UnrealNetPersistence=Migrate',"-UnrealNetGuardCandidate=$candidate",
+        "-UnrealNetCaseCandidate=$caseCandidate","-UnrealNetRollbackCandidate=$rollback") + $enumFlags
+    Invoke-EditorTest 'MigrateMap' $flags $persistent
 } finally {
     # The automation test restores the temporary flag itself. Also handle an interrupted editor process.
     $file = Get-Item -LiteralPath $description
     if ($file.IsReadOnly) { $file.IsReadOnly = $false }
 }
 if ((Get-FileHash -LiteralPath $stack).Hash -eq $oldStack) { throw 'The generated FItemStack was not updated.' }
+if ((Get-FileHash -LiteralPath $tier).Hash -eq $oldTier) { throw 'The generated ELootTier was not updated.' }
 if (Test-Path -LiteralPath "$game/Content/UnrealNet/Generated/Structs/UE_FStoredBag.uasset") {
     throw 'Renaming a managed struct created a duplicate asset.'
 }

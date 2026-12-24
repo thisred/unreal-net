@@ -2,6 +2,7 @@
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Engine/Blueprint.h"
+#include "Engine/UserDefinedEnum.h"
 #include "HAL/FileManager.h"
 #include "Kismet2/CompilerResultsLog.h"
 #include "Kismet2/KismetEditorUtilities.h"
@@ -186,22 +187,39 @@ bool FUnrealNetAssetWrites::CanMigrate(const UUserDefinedStruct* Struct) const
     return Struct && Structures.ContainsByPredicate([Struct](const auto& Item) { return Item.Get() == Struct; });
 }
 
-bool FUnrealNetAssetWrites::PrepareStruct(UUserDefinedStruct* Struct, FString& Error)
+bool FUnrealNetAssetWrites::PrepareType(UObject* Asset, FString& Error)
 {
-    if (CanMigrate(Struct))
-        return true;
-    UPackage* Package = Struct->GetOutermost();
-    if (!Package->HasAnyFlags(RF_Transient))
+    UPackage* Package = Asset->GetOutermost();
+    if (Package != GetTransientPackage() && !Package->HasAnyFlags(RF_Transient))
     {
         const FString File = FPackageName::LongPackageNameToFilename(
             Package->GetName(), FPackageName::GetAssetPackageExtension());
         if (Package->IsDirty() || !FPaths::FileExists(File))
         {
-            Error = TEXT("Restore the edited or missing generated C# struct before compiling: ") + File;
+            Error = TEXT("Restore the edited or missing generated C# type before compiling: ") + File;
             return false;
         }
         CleanPackages.Add(Package);
     }
+    return true;
+}
+
+bool FUnrealNetAssetWrites::PrepareEnum(UUserDefinedEnum* Enum, TFunction<void()> Restore, FString& Error)
+{
+    if (CanMigrate(Enum))
+        return true;
+    if (!PrepareType(Enum, Error))
+        return false;
+    Enums.Add(Enum, MoveTemp(Restore));
+    return true;
+}
+
+bool FUnrealNetAssetWrites::PrepareStruct(UUserDefinedStruct* Struct, FString& Error)
+{
+    if (CanMigrate(Struct))
+        return true;
+    if (!PrepareType(Struct, Error))
+        return false;
     Structures.Add(Struct);
     return true;
 }
@@ -265,8 +283,12 @@ bool FUnrealNetAssetWrites::RebuildStruct(UUserDefinedStruct* Struct, FString& E
     return true;
 }
 
-void FUnrealNetAssetWrites::RollbackStructs()
+void FUnrealNetAssetWrites::RollbackTypes()
 {
+    // Rebuild the old property graph before restoring Blueprint defaults and instances.
+    for (auto& Pair : Enums)
+        Pair.Value();
+    Enums.Reset();
     // Restore every description before Kismet starts duplicating dependent layouts.
     // Rebuild leaves first, just like the forward pass. UE excludes STRUCT_REINST_
     // duplicates from later fixups, so an outer duplicate must never refer to an
@@ -305,7 +327,8 @@ bool FUnrealNetAssetWrites::Save(UObject* Asset, const FUnrealNetClassSpec* Spec
     const FString File =
         FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
     const bool bNew = !FPaths::FileExists(File);
-    if (!Spec && !bNew && !CanMigrate(Cast<UUserDefinedStruct>(Asset)))
+    if (!Spec && !bNew && !CanMigrate(Cast<UUserDefinedStruct>(Asset)) &&
+        !CanMigrate(Cast<UUserDefinedEnum>(Asset)))
     {
         Error = TEXT("Cannot overwrite a user asset: ") + File;
         return false;
@@ -337,6 +360,7 @@ bool FUnrealNetAssetWrites::Save(UObject* Asset, const FUnrealNetClassSpec* Spec
 
 void FUnrealNetAssetWrites::Commit()
 {
+    Enums.Reset();
     RestoreStructures.Reset();
     for (auto& Finish : Completion)
         Finish(true);

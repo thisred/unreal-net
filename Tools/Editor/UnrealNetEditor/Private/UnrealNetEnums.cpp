@@ -1,6 +1,7 @@
 #include "UnrealNetEnums.h"
 
 #include "Engine/UserDefinedEnum.h"
+#include "Kismet2/EnumEditorUtils.h"
 #include "Misc/EngineVersionComparison.h"
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
@@ -32,6 +33,7 @@ bool IsIdentifier(const FString& Name)
             return false;
     return true;
 }
+} // namespace
 
 bool Describe(const FUnrealNetEnumSpec& Spec, FString& Signature)
 {
@@ -52,6 +54,16 @@ bool Describe(const FUnrealNetEnumSpec& Spec, FString& Signature)
         Signature += FString::Printf(TEXT("/%s=%d"), *Pair.Key, Previous);
     }
     return true;
+}
+
+namespace
+{
+const FUnrealNetEnumSpec* Declaration(const FUnrealNetClassSpec& Owner, const FString& Name)
+{
+    return Owner.Enums.FindByPredicate([&Name](const auto& Enum)
+    {
+        return Enum.Name.Equals(Name, ESearchCase::CaseSensitive);
+    });
 }
 
 void Stamp(UUserDefinedEnum* Enum, const FString& Name, const FString& Signature)
@@ -82,29 +94,45 @@ bool Matches(const UUserDefinedEnum* Enum, const FUnrealNetEnumSpec& Spec, const
     return true;
 }
 
-UUserDefinedEnum* CreateTemporary(const FString& AssetName, const FUnrealNetEnumSpec& Spec, const FString& Signature)
+bool SetLayout(UUserDefinedEnum* Enum, const FUnrealNetEnumSpec& Spec, const FString& Signature,
+               const TMap<FName, FText>* RestoreNames = nullptr)
 {
-    auto* Enum = NewObject<UUserDefinedEnum>(GetTransientPackage(), FName(*AssetName), RF_Transient | RF_Transactional);
+    // All existing ordinals are stable. Refresh listeners without renumbering
+    // values in unrelated assets or marking all their packages dirty.
+    const bool bRefresh = Enum->NumEnums() > 0;
+    if (bRefresh)
+        FEnumEditorUtils::FEnumEditorManager::Get().PreChange(Enum, FEnumEditorUtils::Changed);
+    if (RestoreNames)
+        Enum->DisplayNameMap = *RestoreNames;
     // UUserDefinedEnum::Serialize and PostLoad renumber by index. The managed descriptor keeps the original bytes.
+    const FString AssetName = Enum->GetName();
     TArray<TPair<FName, int64>> Names;
     for (const auto& Pair : Spec.Entries)
     {
         Names.Emplace(FName(*(AssetName + TEXT("::") + Pair.Key)), Names.Num());
-        Enum->DisplayNameMap.Add(FName(*Pair.Key), FText::AsCultureInvariant(Pair.Key));
+        Enum->DisplayNameMap.FindOrAdd(FName(*Pair.Key), FText::AsCultureInvariant(Pair.Key));
     }
 #if UE_VERSION_OLDER_THAN(5, 8, 0)
-    if (!Enum->SetEnums(Names, UEnum::ECppForm::Namespaced))
+    const bool bUpdated = Enum->SetEnums(Names, UEnum::ECppForm::Namespaced);
 #else
-    if (!Enum->SetEnums(Names, UEnum::ECppForm::Namespaced, UEnum::EUnderlyingType::uint8, EEnumFlags::None,
-                        UEnum::EAddMaxKeyIfMissing::Yes))
+    const bool bUpdated = Enum->SetEnums(Names, UEnum::ECppForm::Namespaced, UEnum::EUnderlyingType::uint8,
+                                         EEnumFlags::None, UEnum::EAddMaxKeyIfMissing::Yes);
 #endif
-        return nullptr;
-    Stamp(Enum, Spec.Name, Signature);
-    return Enum;
+    if (bUpdated)
+        Stamp(Enum, Spec.Name, Signature);
+    if (bRefresh)
+        FEnumEditorUtils::FEnumEditorManager::Get().PostChange(Enum, FEnumEditorUtils::Changed);
+    return bUpdated && Matches(Enum, Spec, Signature);
 }
 
 bool EnsureOne(const FUnrealNetEnumSpec& Spec, bool bPersistent, FUnrealNetAssetWrites& Writes, FString& Error)
 {
+    // UUserDefinedEnum::SetEnums requires fewer than 255 entries before its MAX sentinel.
+    if (Spec.Entries.Num() >= MAX_uint8)
+    {
+        Error = TEXT("Use prepare for a native enum with more than 254 entries: ") + Spec.Name;
+        return false;
+    }
     FString Signature;
     if (!Describe(Spec, Signature))
     {
@@ -121,20 +149,41 @@ bool EnsureOne(const FUnrealNetEnumSpec& Spec, bool bPersistent, FUnrealNetAsset
     auto* Enum = Cast<UUserDefinedEnum>(Existing);
     if (Existing || bOnDisk || FindPackage(nullptr, *Package))
     {
-        if (!Matches(Enum, Spec, Signature) || !Enum->GetPathName().Equals(Path, ESearchCase::CaseSensitive) ||
-            (!bOnDisk && CreatedEnums.FindRef(AssetName).Get() != Enum))
+        const bool bUpdate = !Matches(Enum, Spec, Signature);
+        if (!IsValid(Enum) || !Enum->GetPathName().Equals(Path, ESearchCase::CaseSensitive) ||
+            (!bOnDisk && CreatedEnums.FindRef(AssetName).Get() != Enum) ||
+            (bUpdate && (!Writes.CanMigrate(Enum) || !SetLayout(Enum, Spec, Signature))))
         {
             Error = TEXT("Generated enum conflicts with the C# declaration: ") + Path;
             return false;
         }
-        // The transaction may have removed a newly written file after a later parent failed to compile.
-        return bOnDisk || !bPersistent || Writes.Save(Enum, nullptr, Error);
+        // A preview consumer can be encountered before the saved owner of a shared enum.
+        if (bUpdate || (bPersistent && !bOnDisk))
+            return Writes.Save(Enum, nullptr, Error);
+        return true;
     }
 
     UObject* Temporary = FindObjectFast<UObject>(GetTransientPackage(), FName(*AssetName));
-    Enum = Temporary ? Cast<UUserDefinedEnum>(Temporary) : CreateTemporary(AssetName, Spec, Signature);
-    if (!Matches(Enum, Spec, Signature) || !Enum->HasAnyFlags(RF_Transient) ||
-        !Enum->GetName().Equals(AssetName, ESearchCase::CaseSensitive))
+    Enum = Temporary ? Cast<UUserDefinedEnum>(Temporary) :
+                       NewObject<UUserDefinedEnum>(GetTransientPackage(), FName(*AssetName), RF_Transient | RF_Transactional);
+    if (!Temporary)
+    {
+        // A rejected candidate has no published layout. Release its name so
+        // the next compile may use a different declaration without restarting.
+        Writes.OnFinish([AssetName, Preview = TWeakObjectPtr<UUserDefinedEnum>(Enum)](bool bCommit)
+        {
+            if (bCommit || !Preview.IsValid())
+                return;
+            CreatedEnums.Remove(AssetName);
+            if (Preview->GetOutermost() == GetTransientPackage())
+                Preview->Rename(nullptr, GetTransientPackage(),
+                                REN_DoNotDirty | REN_DontCreateRedirectors | REN_NonTransactional);
+        });
+    }
+    if (!IsValid(Enum) || !Enum->HasAnyFlags(RF_Transient) ||
+        !Enum->GetName().Equals(AssetName, ESearchCase::CaseSensitive) ||
+        (!Matches(Enum, Spec, Signature) &&
+         ((Temporary && !Writes.CanMigrate(Enum)) || !SetLayout(Enum, Spec, Signature))))
     {
         Error = TEXT("Conflicting or invalid preview enum: ") + AssetName;
         return false;
@@ -145,7 +194,7 @@ bool EnsureOne(const FUnrealNetEnumSpec& Spec, bool bPersistent, FUnrealNetAsset
 
     // Promote the same object so existing preview pins and the persisted Blueprint agree on enum identity.
     const FSoftObjectPath Previous(Enum);
-    UPackage* Outer = CreatePackage(*Package);
+    UPackage* Outer = Writes.NewPackage(Package);
     if (!Outer || !Enum->Rename(*AssetName, Outer, REN_DoNotDirty | REN_DontCreateRedirectors | REN_NonTransactional))
     {
         Error = TEXT("Cannot create generated enum at ") + Path;
@@ -155,6 +204,24 @@ bool EnsureOne(const FUnrealNetEnumSpec& Spec, bool bPersistent, FUnrealNetAsset
     Enum->SetFlags(RF_Public | RF_Standalone);
     UnrealNetStructs::RefreshPreviewReferences(Previous, Enum);
     Stamp(Enum, Spec.Name, Signature);
+    Writes.OnFinish([AssetName, Name = Spec.Name, Enum](bool bCommit)
+    {
+        if (bCommit || CreatedEnums.FindRef(AssetName).Get() != Enum)
+            return;
+        // The same preview may be used by other, already active classes.
+        const FSoftObjectPath Saved(Enum);
+        const FString RestoredSignature = Enum->GetMetaData(SignatureKey, INDEX_NONE, false);
+        if (!Enum->Rename(*AssetName, GetTransientPackage(),
+                          REN_DoNotDirty | REN_DontCreateRedirectors | REN_NonTransactional))
+        {
+            UE_LOG(LogTemp, Error, TEXT("Cannot restore C# preview enum: %s"), *AssetName);
+            return;
+        }
+        Enum->ClearFlags(RF_Public | RF_Standalone);
+        Enum->SetFlags(RF_Transient);
+        Stamp(Enum, Name, RestoredSignature);
+        UnrealNetStructs::RefreshPreviewReferences(Saved, Enum);
+    });
     return Writes.Save(Enum, nullptr, Error);
 }
 } // namespace
@@ -173,6 +240,52 @@ UEnum* Find(const FString& Name)
                    Enum->GetName().Equals(AssetName, ESearchCase::CaseSensitive)
                ? Enum
                : nullptr;
+}
+
+bool ValidateChanges(const FUnrealNetClassSpec& Previous, const FUnrealNetClassSpec& Next, FString& Error)
+{
+    for (const auto& Old : Previous.Enums)
+    {
+        const auto* Updated = Declaration(Next, Old.Name);
+        FString Before, After;
+        // The signature encodes each /Name=byte in UE ordinal order. Include
+        // the separator so a changed last value (e.g. 7 -> 73) is not an append.
+        if (Updated && Describe(Old, Before) && Describe(*Updated, After) &&
+            (After.Equals(Before, ESearchCase::CaseSensitive) ||
+             (Next.Schema != Previous.Schema && After.StartsWith(Before + TEXT("/"), ESearchCase::CaseSensitive))))
+            continue;
+        Error = TEXT("Only append higher values to a published C# enum. Keep existing names, order and values: ") + Old.Name;
+        return false;
+    }
+    return true;
+}
+
+bool PrepareChanges(const FUnrealNetClassSpec& Previous, const FUnrealNetClassSpec& Next,
+                    FUnrealNetAssetWrites& Writes, FString& Error)
+{
+    for (const auto& Old : Previous.Enums)
+    {
+        const auto* Updated = Declaration(Next, Old.Name);
+        if (!Updated || Old.Entries.Num() == Updated->Entries.Num())
+            continue;
+        auto* Enum = Cast<UUserDefinedEnum>(Find(Old.Name));
+        FString Signature;
+        if (!Describe(Old, Signature) || !Matches(Enum, Old, Signature))
+        {
+            Error = TEXT("Generated enum no longer matches the active C# declaration: ") + Old.Name;
+            return false;
+        }
+        if (Writes.CanMigrate(Enum))
+            continue;
+        auto Restore = [Target = TStrongObjectPtr<UUserDefinedEnum>(Enum), Old, Signature, Labels = Enum->DisplayNameMap]()
+        {
+            if (!Matches(Target.Get(), Old, Signature) && !SetLayout(Target.Get(), Old, Signature, &Labels))
+                UE_LOG(LogTemp, Error, TEXT("C# enum recovery failed: %s"), *Old.Name);
+        };
+        if (!Writes.PrepareEnum(Enum, MoveTemp(Restore), Error))
+            return false;
+    }
+    return true;
 }
 
 bool Ensure(const FUnrealNetClassSpec& Spec, bool bPersistent, FUnrealNetAssetWrites& Writes, FString& Error)

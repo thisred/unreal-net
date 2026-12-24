@@ -55,6 +55,7 @@ internal static partial class SurfaceTests
         Reject("duplicate UE member", typeof(AReservedMember));
         VerifyEvents();
         VerifyBufferAndDelegateExports();
+        VerifyEnumLayout();
         VerifyFunctionFrames();
         VerifyEditorFunctions();
         VerifyEditorComponents();
@@ -489,6 +490,38 @@ internal static partial class SurfaceTests
         Console.WriteLine("PASS  typed live properties, enum validation and dynamic multicast delegates.");
     }
 
+    private static void VerifyEnumLayout()
+    {
+        // Structs and containers transfer enum ordinals. A sparse high byte must
+        // leave existing ordinals unchanged even if it is first in the source.
+        Type[] owners = [typeof(AEnumTierProbe), typeof(UEnumTierMap)];
+        VerifyDynamicReferences(owners);
+        using var manifest = JsonDocument.Parse(Manifest(owners));
+        var actor = manifest.RootElement.GetProperty("actors")[0];
+        var entries = actor.GetProperty("enums")[0].GetProperty("entries").GetRawText();
+        const string shape = "orbit-actor-v2/Orbit.ScriptExport.AEnumTierProbe|live:EProbeTier:Tier=EProbeTier::Idle:Idle=0:Active=7:Highest=254";
+        ulong schema = System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape)));
+        if (entries != """[{"name":"Idle","value":0},{"name":"Active","value":7},{"name":"Highest","value":254}]""" ||
+            entries != manifest.RootElement.GetProperty("objects")[0].GetProperty("enums")[0].GetProperty("entries").GetRawText() ||
+            actor.GetProperty("schema").GetString() != schema.ToString("X16") ||
+            !Program.Generate(owners, report: false).Contains("enum class EProbeTier : uint8\n{\n    Idle = 0,\n    Active = 7,\n    Highest = 254,"))
+            throw new InvalidDataException("Sparse enum ordinals, explicit values and schemas must agree across owners and native export.");
+
+        // Exercise the editor-only count limit without declaring 255 literals.
+        foreach (int count in new[] { 254, 255 })
+        {
+            var surface = new ScriptSurface(owners[0]);
+            surface.Enumerations[typeof(EProbeTier)] = new(typeof(EProbeTier),
+                Enumerable.Range(0, count).Select(i => ($"Entry{i}", (byte)i)).ToArray());
+            var editor = new EditorSchema();
+            editor.Include(owners[0], surface, hasPreview: false);
+            using var result = JsonDocument.Parse(editor.Serialize([owners[0]]));
+            if (result.RootElement.GetProperty("actors").GetArrayLength() != (count == 254 ? 1 : 0))
+                throw new InvalidDataException($"Incorrect UUserDefinedEnum classification for {count} entries.");
+        }
+        Console.WriteLine("PASS  sparse enum ordinals, schemas and editor entry count limit.");
+    }
+
     private static void VerifyEvents()
     {
         var surface = new ScriptSurface(typeof(Game.AMonster));
@@ -666,6 +699,21 @@ public enum EProbeMode : byte
 {
     Active = 7,
     Idle = 0
+}
+
+[UEnum]
+public enum EProbeTier : byte { Highest = 254, Idle = 0, Active = 7 }
+
+[UClass]
+public sealed class AEnumTierProbe : AActor
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public EProbeTier Tier { get; set; }
+}
+
+[UClass]
+public sealed class UEnumTierMap : UObject
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public Dictionary<EProbeTier, int> Counts { get; set; } = [];
 }
 
 [UEnum]

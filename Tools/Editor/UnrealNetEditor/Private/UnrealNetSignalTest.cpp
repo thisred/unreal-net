@@ -71,7 +71,7 @@ UEdGraphNode* BeginPlayTail(UBlueprint* Child, UEdGraph* Events)
     return Tail;
 }
 
-bool CheckSignature(const FMulticastDelegateProperty* Signal, FString& Error)
+bool CheckSignature(const FMulticastDelegateProperty* Signal, bool bMigrated, FString& Error)
 {
     UFunction* Signature = Signal ? Signal->SignatureFunction.Get() : nullptr;
     if (!Signature || !Signal->HasAllPropertyFlags(CPF_BlueprintAssignable) || Signature->NumParms != 4 ||
@@ -88,18 +88,10 @@ bool CheckSignature(const FMulticastDelegateProperty* Signal, FString& Error)
     const auto* Enum = CastField<FEnumProperty>(Tier);
     const UEnum* Type = Byte ? Byte->GetIntPropertyEnum() : Enum ? Enum->GetEnum() : nullptr;
     if (!Source || Source->PropertyClass != AActor::StaticClass() || !Asset ||
-        Asset->PropertyClass != UObject::StaticClass() || !IsValid(Type) || !Type->IsA<UUserDefinedEnum>() ||
-        Type->GetPathName() != TEXT("/Game/UnrealNet/Generated/Enums/UE_ELootTier.UE_ELootTier") || !Items ||
+        Asset->PropertyClass != UObject::StaticClass() || !CheckTier(Type, bMigrated) || !Items ||
         !Items->Inner || !Items->Inner->IsA<FIntProperty>())
     {
         Error = TEXT("LootSignal requires AActor Source, UObject Asset, saved enum Tier and int array Items.");
-        return false;
-    }
-    if (Type->NumEnums() != 4 || Type->GetValueByIndex(0) != 0 || Type->GetValueByIndex(1) != 1 ||
-        Type->GetValueByIndex(2) != 2 || Type->GetNameStringByIndex(0) != TEXT("Common") ||
-        Type->GetNameStringByIndex(1) != TEXT("Rare") || Type->GetNameStringByIndex(2) != TEXT("Epic"))
-    {
-        Error = FString::Printf(TEXT("%s expected dense K2 values 0/1/2 for Common/Rare/Epic."), *Type->GetPathName());
         return false;
     }
     return true;
@@ -136,6 +128,26 @@ bool CheckEcho(AActor* Actor, UObject* Value, FString& Error)
 }
 } // namespace
 
+bool CheckTier(const UEnum* Type, bool bMigrated)
+{
+    const int32 Count = bMigrated ? 4 : 3;
+    const TCHAR* Signature = bMigrated ? TEXT("v1/ELootTier/Common=0/Rare=7/Epic=42/Mythic=231")
+                                       : TEXT("v1/ELootTier/Common=0/Rare=7/Epic=42");
+    if (!IsValid(Type) || !Type->IsA<UUserDefinedEnum>() ||
+        Type->GetPathName() != TEXT("/Game/UnrealNet/Generated/Enums/UE_ELootTier.UE_ELootTier") ||
+        Type->NumEnums() != Count + 1 || Type->GetValueByIndex(Count) != Count ||
+        !Type->GetMetaData(TEXT("UnrealNetEnumSignature"), INDEX_NONE, false)
+             .Equals(Signature, ESearchCase::CaseSensitive))
+        return false;
+    const TCHAR* Names[] = {TEXT("Common"), TEXT("Rare"), TEXT("Epic"), TEXT("Mythic")};
+    for (int32 Index = 0; Index < Count; ++Index)
+        if (Type->GetValueByIndex(Index) != Index ||
+            !Type->GetNameStringByIndex(Index).Equals(Names[Index], ESearchCase::CaseSensitive) ||
+            !Type->GetDisplayNameTextByIndex(Index).ToString().Equals(Names[Index], ESearchCase::CaseSensitive))
+            return false;
+    return true;
+}
+
 bool AddBindings(UClass* Parent, UBlueprint* Child, FString& Error)
 {
     if (!IsValid(Parent) || !IsValid(Child) || Child->ParentClass != Parent ||
@@ -146,7 +158,7 @@ bool AddBindings(UClass* Parent, UBlueprint* Child, FString& Error)
         return false;
     }
     const auto* Signal = FindFProperty<FMulticastDelegateProperty>(Parent, SignalName);
-    if (!CheckSignature(Signal, Error))
+    if (!CheckSignature(Signal, false, Error))
         return false;
     UEdGraph* Events = FBlueprintEditorUtils::FindEventGraph(Child);
     UFunction* Capture = Parent->FindFunctionByName(TEXT("CaptureSignal"));
@@ -196,7 +208,7 @@ bool AddBindings(UClass* Parent, UBlueprint* Child, FString& Error)
     return true;
 }
 
-bool Verify(AActor* BaseActor, AActor* ChildActor, int32 Revision, FString& Error)
+bool Verify(AActor* BaseActor, AActor* ChildActor, int32 Revision, bool bMigrated, FString& Error)
 {
     if (!IsValid(BaseActor) || !IsValid(ChildActor) || ChildActor->GetClass()->GetSuperClass() != BaseActor->GetClass())
     {
@@ -205,7 +217,7 @@ bool Verify(AActor* BaseActor, AActor* ChildActor, int32 Revision, FString& Erro
     }
     UClass* Parent = BaseActor->GetClass();
     const auto* Signal = FindFProperty<FMulticastDelegateProperty>(Parent, SignalName);
-    if (!CheckSignature(Signal, Error))
+    if (!CheckSignature(Signal, bMigrated, Error))
         return false;
     const auto* Base = Signal->GetMulticastDelegate(Signal->ContainerPtrToValuePtr<void>(BaseActor));
     const auto* Child = Signal->GetMulticastDelegate(Signal->ContainerPtrToValuePtr<void>(ChildActor));

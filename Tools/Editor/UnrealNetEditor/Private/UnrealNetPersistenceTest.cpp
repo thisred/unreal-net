@@ -33,6 +33,7 @@
 #include "OrbitScriptBuffer.h"
 #include "StructUtils/UserDefinedStruct.h"
 #include "Tests/AutomationEditorCommon.h"
+#include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/StructOnScope.h"
@@ -158,6 +159,7 @@ class FCheckPersistence final : public IAutomationLatentCommand
     EStage Stage;
     TWeakObjectPtr<AActor> PlayingBase;
     TWeakObjectPtr<AActor> PlayingChild;
+    TWeakObjectPtr<UEnum> OriginalTier;
     double Deadline = FPlatformTime::Seconds() + 90.0;
 
     bool Advance(EStage Next)
@@ -494,7 +496,7 @@ class FCheckPersistence final : public IAutomationLatentCommand
                                                          : Fail(TEXT("Could not start second C# compile."));
     }
 
-    bool RecordRenameGuids(UClass* Parent) const
+    bool RecordAssetGuids(UClass* Parent)
     {
         const auto* Blueprint = Cast<UBlueprint>(Parent->ClassGeneratedBy);
         const auto* Inventory = FindFProperty<FStructProperty>(Parent, TEXT("StoredInventory"));
@@ -509,9 +511,18 @@ class FCheckPersistence final : public IAutomationLatentCommand
             [ArrayName](const auto& Var) { return Var.VarName == ArrayName; });
         if (!Member || !Member->VarGuid.IsValid() || !Array || !Array->VarGuid.IsValid())
             return false;
+        const auto* Property = FindFProperty<FByteProperty>(Parent, TEXT("PickupTier"));
+        UEnum* Tier = Property ? Property->GetIntPropertyEnum() : nullptr;
+        if (!UnrealNetSignalTest::CheckTier(Tier, bMigrated) ||
+            (!OriginalTier.IsExplicitlyNull() && OriginalTier.Get() != Tier))
+            return false;
+        OriginalTier = Tier;
+        const FGuid PackageId = Tier->GetOutermost()->GetPersistentGuid();
+        if (!PackageId.IsValid())
+            return false;
         // Compare these across separate editor processes, including the cold load of the untouched map.
-        Test.AddInfo(FString::Printf(TEXT("Rename GUIDs %s %s %s"), *Type->Guid.ToString(),
-                                     *Member->VarGuid.ToString(), *Array->VarGuid.ToString()));
+        Test.AddInfo(FString::Printf(TEXT("Asset GUIDs %s %s %s %s"), *Type->Guid.ToString(),
+                                     *Member->VarGuid.ToString(), *Array->VarGuid.ToString(), *PackageId.ToString()));
         return true;
     }
 
@@ -524,16 +535,17 @@ class FCheckPersistence final : public IAutomationLatentCommand
             return TEXT("Missing the compatible rollback candidate.");
 
         TMap<FString, TArray<uint8>> Originals;
-        for (const TCHAR* Name : {TEXT("UE_FItemStack"), TEXT("UE_FInventoryState"), TEXT("UE_FLootPage")})
+        for (const TCHAR* Name : {TEXT("Structs/UE_FItemStack"), TEXT("Structs/UE_FInventoryState"),
+                                  TEXT("Structs/UE_FLootPage"), TEXT("Enums/UE_ELootTier")})
         {
-            const FString Package = FString(TEXT("/Game/UnrealNet/Generated/Structs/")) + Name;
+            const FString Package = FString(TEXT("/Game/UnrealNet/Generated/")) + Name;
             const FString File =
                 FPackageName::LongPackageNameToFilename(Package, FPackageName::GetAssetPackageExtension());
             if (!FFileHelper::LoadFileToArray(Originals.Add(File), *File))
-                return TEXT("Cannot snapshot the original struct asset: ") + File;
+                return TEXT("Cannot snapshot the original generated asset: ") + File;
         }
 
-        // Struct assets are written first. Force the later generated parent save to fail.
+        // Enum and struct assets are written first. Force the later generated parent save to fail.
         const FString Json = FPackageName::LongPackageNameToFilename(ParentPath, TEXT(".json"));
         IPlatformFile& Files = FPlatformFileManager::Get().GetPlatformFile();
         if (!Files.FileExists(*Json) || Files.IsReadOnly(*Json) || !Files.SetReadOnly(*Json, true))
@@ -551,11 +563,11 @@ class FCheckPersistence final : public IAutomationLatentCommand
         {
             TArray<uint8> Current;
             if (!FFileHelper::LoadFileToArray(Current, *Pair.Key) || Current != Pair.Value)
-                return TEXT("Rollback changed the saved struct: ") + Pair.Key;
+                return TEXT("Rollback changed the saved asset: ") + Pair.Key;
         }
         FPickupPair Restored;
         FString Error;
-        if (!Restored.ResolveActors(World) || Restored.Child->Status == BS_Error || !RecordRenameGuids(Restored.Parent) ||
+        if (!Restored.ResolveActors(World) || Restored.Child->Status == BS_Error || !RecordAssetGuids(Restored.Parent) ||
             !UnrealNetPropertyTest::Verify(Restored.BaseActor, Restored.DerivedActor, 0, false, Error))
             return TEXT("Rollback did not recover the original Blueprint and instances. ") + Error;
         return {};
@@ -569,8 +581,8 @@ class FCheckPersistence final : public IAutomationLatentCommand
         FString Error;
         if (!UnrealNetPropertyTest::Verify(Pair.BaseActor, Pair.DerivedActor, 0, bMigrated, Error))
             return Fail(Error);
-        if (!RecordRenameGuids(Pair.Parent))
-            return Fail(TEXT("Missing inventory struct, member or pickup array GUID."));
+        if (!RecordAssetGuids(Pair.Parent))
+            return Fail(TEXT("Unexpected loot enum layout, replaced enum or missing asset GUID."));
         Test.AddInfo(
             TEXT("FItemStack defaults 0/5, instance overrides 11/37 and editable pickup properties verified."));
         UObject* Objects[] = {Pair.Parent->GetDefaultObject(), Pair.Child->GeneratedClass->GetDefaultObject(),
@@ -608,6 +620,18 @@ class FCheckPersistence final : public IAutomationLatentCommand
                 FUnrealNetReflection::Publish(CaseCandidate, Error) || !Error.Contains(TEXT("FItemStack.Legacy")))
                 return Fail(TEXT("Expected rejection of the case-only legacy rename. ") + Error);
             Test.AddInfo(TEXT("Rejected the case-only FItemStack.Legacy rename."));
+            for (const TCHAR* Edit : {TEXT("Delete"), TEXT("Rename"), TEXT("Value"), TEXT("Insert")})
+            {
+                const FString Flag = FString::Printf(TEXT("UnrealNetEnum%s="), Edit);
+                FString EnumCandidate;
+                Error.Reset();
+                if (!FParse::Value(FCommandLine::Get(), *Flag, EnumCandidate) ||
+                    !FGuid::ParseExact(EnumCandidate, EGuidFormats::Digits, Id) ||
+                    FUnrealNetReflection::Publish(EnumCandidate, Error) || !Error.Contains(TEXT("ELootTier")) ||
+                    !UnrealNetSignalTest::CheckTier(OriginalTier.Get(), false))
+                    return Fail(FString::Printf(TEXT("Expected rejection of ELootTier %s. %s"), Edit, *Error));
+            }
+            Test.AddInfo(TEXT("Rejected enum deletion, rename, renumbering and insertion."));
             const FString Failure = CheckMigrationRollback(World);
             if (!Failure.IsEmpty())
                 return Fail(Failure);
@@ -703,7 +727,7 @@ class FCheckPersistence final : public IAutomationLatentCommand
         if (BaseCount != 0 || ChildCount != Step || BaseSignal != 0 || ChildSignal != 42 + 1000 * Revision ||
             BaseShelf != 42 + Revision || ChildShelf != BaseShelf)
             return Fail(SignalSummary);
-        if (!UnrealNetSignalTest::Verify(Pair.BaseActor, Pair.DerivedActor, Revision, Error))
+        if (!UnrealNetSignalTest::Verify(Pair.BaseActor, Pair.DerivedActor, Revision, bMigrated, Error))
             return Fail(Error);
         Test.AddInfo(SignalSummary);
         if (!UnrealNetPropertyTest::Verify(Pair.BaseActor, Pair.DerivedActor, Step, bMigrated, Error))

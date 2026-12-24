@@ -53,7 +53,10 @@ internal sealed class EditorSchema
         if (type.Name.Length >= nameSize - 64 ||
             surface.Components.Any(c => c.Name.Length >= nameSize - 64 || Reserved(c.Name) ||
                 c.Property.IsDefined(typeof(CameraDefaultsAttribute), false)) ||
-            surface.Enumerations.Values.Any(e => e.Entries.Any(item => e.Type.Name.Length + item.Name.Length >= nameSize - 128)) ||
+            // UE 5.9 UUserDefinedEnum::SetEnums requires fewer than 255 entries.
+            // A sparse enum may still use 254 as its largest explicit byte value.
+            surface.Enumerations.Values.Any(e => e.Entries.Length >= byte.MaxValue ||
+                e.Entries.Any(item => e.Type.Name.Length + item.Name.Length >= nameSize - 128)) ||
             surface.Structures.Values.Any(s => s.Type.Name.Length >= nameSize - 128 || s.Fields.Any(f => f.Name.Length >= nameSize - 128)))
             return false;
         return surface.Properties.All(p => !Reserved(p.Name) &&

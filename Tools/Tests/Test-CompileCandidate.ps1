@@ -75,6 +75,13 @@ function Test-Candidate([string] $Mode, [string] $Expected, [string] $Id = [guid
     }
 }
 
+function Publish-TestLayout {
+    $id = [guid]::NewGuid().ToString('N')
+    Test-Candidate compile '' $id
+    # Simulate editor publication. PIE must compare with the active dynamic layout.
+    Copy-Item -LiteralPath "$managed/Stage/$id/EditorTypes.json" -Destination "$managed/EditorTypes.json" -Force
+}
+
 Test-Candidate patch
 $source = "$game/Managed/ACandidateLabBeacon.cs"
 $original = [IO.File]::ReadAllText($source)
@@ -82,10 +89,7 @@ $original = [IO.File]::ReadAllText($source)
 Test-Candidate patch CompilerError
 [IO.File]::WriteAllText($source, $original.Replace('UProperty(0,', 'UProperty(20,'))
 Test-Candidate patch '[UnrealNet:StopPIE] ACandidateLabBeacon.DistanceMoved'
-$candidate = [guid]::NewGuid().ToString('N')
-Test-Candidate compile '' $candidate
-# Simulate publication in the editor. PIE must compare with this active dynamic layout.
-Copy-Item -LiteralPath "$managed/Stage/$candidate/EditorTypes.json" -Destination "$managed/EditorTypes.json" -Force
+Publish-TestLayout
 Test-Candidate patch
 # Metadata alone must stop PIE but can be staged without a native rebuild.
 [IO.File]::WriteAllText($source, $original.Replace('UProperty(0,', 'UProperty(20, ClampMin = 0,'))
@@ -109,9 +113,7 @@ $owner
 "@)
     if ($Reordered) { Test-Candidate patch; return }
     if ($Changed) { Test-Candidate patch "[UnrealNet:StopPIE] FItem.$Changed" }
-    $id = [guid]::NewGuid().ToString('N')
-    Test-Candidate compile '' $id
-    Copy-Item -LiteralPath "$managed/Stage/$id/EditorTypes.json" -Destination "$managed/EditorTypes.json" -Force
+    Publish-TestLayout
 }
 Test-StructLayout @('Count','Price')
 Test-StructLayout @('Amount','Count','Price') Amount
@@ -119,6 +121,26 @@ Test-StructLayout @('Amount','Price') Count
 # The exporter canonicalizes source order, so a pure reorder is safe during PIE.
 Test-StructLayout @('Price','Amount') -Reordered
 
+# The enum is reached only through a struct nested in containers. Entries sort
+# by their explicit byte values, independent of the order of the source lines.
+function Set-CandidateEnum([string] $Entries) {
+    [IO.File]::WriteAllText($source, @"
+$owner
+[UStruct] public struct FBag { [UProperty] public FItem[] Items { get; set; } }
+[UStruct] public struct FItem { [UProperty] public ECandidateTier Tier { get; set; } }
+[UEnum] public enum ECandidateTier : byte { $Entries }
+"@)
+}
+Set-CandidateEnum 'Rare = 7, Common = 0'
+Publish-TestLayout
+Set-CandidateEnum 'Legendary = 254, Common = 0, Rare = 7'
+Test-Candidate patch '[UnrealNet:StopPIE] ECandidateTier.Legendary'
+Publish-TestLayout
+Set-CandidateEnum 'Common = 0, Rare = 7, Legendary = 254'
+Test-Candidate patch
+Set-CandidateEnum 'Common = 0, Rare = 8, Legendary = 254'
+Test-Candidate patch '[UnrealNet:StopPIE] ECandidateTier.Rare'
+
 [IO.File]::WriteAllText("$managed/Orbit.Features.json", '{}')
 Test-Candidate patch '[UnrealNet:Feature] Orbit.Features.json'
-Write-Host 'PASS staged compile and patch, nested struct edits, active vs native schemas, feature guard and no writes to active outputs.'
+Write-Host 'PASS staged compile and patch, nested struct and enum edits, active vs native schemas, feature guard and no writes to active outputs.'

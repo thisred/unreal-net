@@ -125,6 +125,13 @@ function Get-UnrealNetChangedDeclaration($Before, $After, [switch] $Native) {
                         $items["$($type.nativeName).$($slot.name)"] = ConvertTo-Json $slot -Compress -Depth 32
                     }
                 }
+                if ($type.PSObject.Properties['enums']) {
+                    foreach ($enum in $type.enums) {
+                        foreach ($entry in $enum.entries) {
+                            $items["$($enum.name).$($entry.name)"] = ConvertTo-Json $entry -Compress
+                        }
+                    }
+                }
                 if (!$type.PSObject.Properties['structs']) { continue }
                 # Nested structs are listed once per owner. Fields sort by name, so
                 # identify the edit without reporting neighbors whose slots shifted.

@@ -77,6 +77,7 @@ class FDynamicActorTestCommand final : public IAutomationLatentCommand
     FString Template;
     FString LastWritten;
     TWeakObjectPtr<AActor> Playing;
+    TWeakObjectPtr<UEnum> PreviewQuality;
     EPhase Phase = EPhase::Create;
     double Deadline = FPlatformTime::Seconds() + 90.0;
 
@@ -126,6 +127,8 @@ class FDynamicActorTestCommand final : public IAutomationLatentCommand
         // ScriptSurface sorts alphabetically. Accuracy takes the former slot of ActivationCount.
         FString Members = TEXT("    [UProperty(8, BlueprintReadWrite = true)]\n")
             TEXT("    public partial int Accuracy { get; set; }\n")
+                TEXT("    [UProperty(BlueprintReadWrite = true)]\n")
+                TEXT("    public partial EPreviewQuality Quality { get; set; }\n")
                 TEXT("    [UProperty(12, BlueprintReadWrite = true)]\n")
                     TEXT("    public partial int StackCount { get; set; }\n");
         Members += bChangeType ? TEXT("    [UProperty(5, BlueprintReadWrite = true)]\n")
@@ -135,11 +138,16 @@ class FDynamicActorTestCommand final : public IAutomationLatentCommand
                                          TEXT("    [UProperty(true, BlueprintReadWrite = true)]\n")
                                              TEXT("    public partial bool Rare { get; set; }\n");
         FString Body = TEXT("ActivationCount++;\n        StackCount += GameEntry.Revision == 2 ? 4 : 2;\n");
-        Body += bChangeType ? TEXT("        Power++;") : TEXT("        Power += 0.5f;\n        Rare = !Rare;");
+        Body += bChangeType ? TEXT("        Power++;\n        Quality = EPreviewQuality.Ultra;")
+                            : TEXT("        Power += 0.5f;\n        Rare = !Rare;");
 
         const TCHAR* Begin = TEXT("    public override void BeginPlay()");
+        const TCHAR* Quality = bChangeType
+            ? TEXT("[UEnum] public enum EPreviewQuality : byte { Low = 0, High = 17, Ultra = 217 }\n\n[UClass]")
+            : TEXT("[UEnum] public enum EPreviewQuality : byte { Low = 0, High = 17 }\n\n[UClass]");
         LastWritten = Template;
-        if (LastWritten.ReplaceInline(Begin, *(Members + Begin), ESearchCase::CaseSensitive) != 1 ||
+        if (LastWritten.ReplaceInline(TEXT("[UClass]"), Quality, ESearchCase::CaseSensitive) != 1 ||
+            LastWritten.ReplaceInline(Begin, *(Members + Begin), ESearchCase::CaseSensitive) != 1 ||
             LastWritten.ReplaceInline(TEXT("ActivationCount++;"), *Body, ESearchCase::CaseSensitive) != 2 ||
             !FFileHelper::SaveStringToFile(LastWritten, *Source, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
         {
@@ -190,6 +198,12 @@ class FDynamicActorTestCommand final : public IAutomationLatentCommand
         auto* Stack = FindFProperty<FIntProperty>(Class, TEXT("StackCount"));
         auto* Power = FindFProperty<FFloatProperty>(Class, TEXT("Power"));
         auto* Rare = FindFProperty<FBoolProperty>(Class, TEXT("bRare"));
+        auto* Quality = FindFProperty<FByteProperty>(Class, TEXT("Quality"));
+        UEnum* Type = Quality ? Quality->GetIntPropertyEnum() : nullptr;
+        if (!Type || !Type->HasAnyFlags(RF_Transient) || Type->GetOutermost() != GetTransientPackage() ||
+            Type->NumEnums() != (Phase == EPhase::ChangeFields ? 4 : 3) ||
+            Type->GetNameStringByIndex(1) != TEXT("High"))
+            return Fail(TEXT("Expected a transient EPreviewQuality with stable High ordinal."));
         if (!Count || Count->GetPropertyValue_InContainer(Pickup) != 37 || !Stack || !Accuracy ||
             Accuracy->GetPropertyValue_InContainer(Pickup) != 8)
         {
@@ -198,6 +212,9 @@ class FDynamicActorTestCommand final : public IAutomationLatentCommand
 
         if (Phase == EPhase::ChangeFields)
         {
+            if (Type != PreviewQuality.Get() || Type->GetNameStringByIndex(2) != TEXT("Ultra") ||
+                Quality->GetPropertyValue_InContainer(Pickup) != 1)
+                return Fail(TEXT("Appending Ultra replaced the enum or lost the editor High override."));
             auto* Integer = FindFProperty<FIntProperty>(Class, TEXT("Power"));
             if (!Integer || Integer->GetPropertyValue_InContainer(Pickup) != 5 || Power ||
                 Class->FindPropertyByName(TEXT("bRare")) || Stack->GetPropertyValue_InContainer(Pickup) != 26)
@@ -216,6 +233,8 @@ class FDynamicActorTestCommand final : public IAutomationLatentCommand
         }
         if (Phase == EPhase::Stop)
         {
+            PreviewQuality = Type;
+            Quality->SetPropertyValue_InContainer(Pickup, 1);
             Stack->SetPropertyValue_InContainer(Pickup, 26);
             Power->SetPropertyValue_InContainer(Pickup, 7.25f);
             return EditFields(true);
@@ -266,6 +285,10 @@ class FDynamicActorTestCommand final : public IAutomationLatentCommand
             {
                 return Fail(TEXT("The C# script did not bind to the changed layout on replay."));
             }
+            const auto* Quality = FindFProperty<FByteProperty>(Class, TEXT("Quality"));
+            if (!Quality || Quality->GetPropertyValue_InContainer(Pickup) != 2)
+                return Fail(TEXT("Expected C# Ultra=217 to map to K2 ordinal 2."));
+            Test.AddInfo(TEXT("Appended a transient enum entry and used it in PIE."));
         }
         else
         {

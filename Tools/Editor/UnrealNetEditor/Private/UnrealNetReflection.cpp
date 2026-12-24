@@ -139,10 +139,12 @@ bool ReadEnums(const FJsonObject& Actor, FUnrealNetClassSpec& Spec)
         for (const auto& Entry : *Entries)
         {
             FString Name;
-            int32 Value;
+            double Value;
             if (!Entry->TryGetObject(Object) || !(*Object)->TryGetStringField(TEXT("name"), Name) ||
                 Enum.Name.Len() + Name.Len() >= NAME_SIZE - 128 ||
-                !(*Object)->TryGetNumberField(TEXT("value"), Value) || Value < 0 || Value >= MAX_uint8)
+                !(*Object)->HasTypedField<EJson::Number>(TEXT("value")) ||
+                !(*Object)->TryGetNumberField(TEXT("value"), Value) || !FMath::IsFinite(Value) ||
+                Value < 0 || Value >= MAX_uint8 || Value != static_cast<uint8>(Value))
                 return false;
             Enum.Entries.Emplace(Name, static_cast<uint8>(Value));
         }
@@ -594,9 +596,20 @@ bool OrderLayouts(FLayoutMap& Layouts, FString& Error)
 {
     TArray<FString> Queue;
     TMap<FString, TArray<FString>> Children;
+    TMap<FName, FString> EnumSignatures;
     bool bPawn = false, bController = false;
     for (const auto& Pair : Layouts)
     {
+        for (const auto& Enum : Pair.Value.Enums)
+        {
+            FString Signature;
+            if (!UnrealNetEnums::Describe(Enum, Signature) ||
+                !EnumSignatures.FindOrAdd(FName(*Enum.Name), Signature).Equals(Signature, ESearchCase::CaseSensitive))
+            {
+                Error = TEXT("Invalid or inconsistent C# enum declaration: ") + Enum.Name;
+                return false;
+            }
+        }
         if (Pair.Value.bDefaultPlayer)
         {
             bool& Selected = Pair.Value.ActorBase == EUnrealNetActorBase::PlayerController ? bController : bPawn;
@@ -706,15 +719,8 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
             Error = TEXT("Changing a C# class name, base or abstract flag requires prepare: ") + Pair.Key;
             return false;
         }
-        for (const auto& Enum : Pair.Value.Enums)
-        {
-            if (!Next.Enums.Contains(Enum))
-            {
-                Error = TEXT("Cannot change a published C# enum. Introduce a new name: ") + Enum.Name;
-                return false;
-            }
-        }
-        if (!UnrealNetStructs::ValidateRenames(Pair.Value, Next, Error))
+        if (!UnrealNetEnums::ValidateChanges(Pair.Value, Next, Error) ||
+            !UnrealNetStructs::ValidateRenames(Pair.Value, Next, Error))
             return false;
         for (const auto& Field : Next.Fields)
         {
@@ -973,14 +979,18 @@ bool ApplyLayouts(FLayoutMap& Proposed, FClassMap& Replaced, FUnrealNetAssetWrit
                 return false;
         }
     }
-    // An inner struct change can reinstance every enclosing Blueprint. Capture
-    // all users before rebuilding the first struct, including child overrides.
+    // A shared enum or inner struct can affect multiple Blueprints. Capture
+    // all users before changing any type, including child overrides.
     for (const auto& Pair : Proposed)
     {
-        if (!Changed.Contains(Pair.Key) || Replaced.Contains(Pair.Key))
+        if (!Changed.Contains(Pair.Key))
             continue;
+        const auto* Replacement = Replaced.Find(Pair.Key);
+        if (Replacement && !*Replacement)
+            continue; // A new dynamic class has no existing generated assets.
         const auto* Previous = ActiveLayouts.Find(Pair.Key);
-        if (Previous && !UnrealNetStructs::PrepareChanges(*Previous, Pair.Value, Writes, Error))
+        if (Previous && (!UnrealNetEnums::PrepareChanges(*Previous, Pair.Value, Writes, Error) ||
+                         (!Replacement && !UnrealNetStructs::PrepareChanges(*Previous, Pair.Value, Writes, Error))))
             return false;
     }
     if (Writes.HasMigrations())
@@ -1033,7 +1043,7 @@ void RestoreLayouts(FClassMap& Replaced, FUnrealNetAssetWrites& Writes)
         else
             DynamicClasses.Remove(Pair.Key);
     }
-    Writes.RollbackStructs();
+    Writes.RollbackTypes();
     for (const auto& Pair : ActiveLayouts)
     {
         if (auto* Dynamic = DynamicClasses.Find(Pair.Key))
