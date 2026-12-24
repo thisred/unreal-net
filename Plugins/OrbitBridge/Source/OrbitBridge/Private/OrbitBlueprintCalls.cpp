@@ -35,10 +35,27 @@ const FName StructKind(TEXT("Struct"));
 const FName StructArrayKind(TEXT("StructArray"));
 const FName ReferenceKind(TEXT("ManagedReference"));
 const FName ClassReferenceKind(TEXT("ManagedClassReference"));
+const FName SoftObjectKind(TEXT("ManagedSoftObject"));
+const FName SoftClassKind(TEXT("ManagedSoftClass"));
 
-bool IsClassType(FName Type)
+FName ReferenceType(FName Type)
 {
-    return Type.ToString().StartsWith(TEXT("TSubclassOf<"));
+    const FString Name = Type.ToString();
+    if (Name.StartsWith(TEXT("TSoftObjectPtr<")))
+        return SoftObjectKind;
+    if (Name.StartsWith(TEXT("TSoftClassPtr<")))
+        return SoftClassKind;
+    return Name.StartsWith(TEXT("TSubclassOf<")) ? ClassReferenceKind : ReferenceKind;
+}
+
+uint8 SoftKind(FName Kind)
+{
+    return Kind == SoftObjectKind ? FOrbitSoftType::ObjectKind : Kind == SoftClassKind ? FOrbitSoftType::ClassKind : 0;
+}
+
+FName SoftPacketKind(FOrbitSoftType Type)
+{
+    return Type.Kind == FOrbitSoftType::ClassKind ? SoftClassKind : SoftObjectKind;
 }
 
 bool UsesContainer(FName Type)
@@ -81,7 +98,7 @@ FName PacketType(FName Type, const UClass* ReferenceClass)
     if (!ReferenceClass)
         return Type;
     if (!UsesContainer(Type))
-        return IsClassType(Type) ? ClassReferenceKind : ReferenceKind;
+        return ReferenceType(Type);
     const FString Name = Type.ToString();
     int32 Separator;
     if (!Name.FindLastChar(TEXT(','), Separator) && !Name.FindLastChar(TEXT('<'), Separator))
@@ -142,9 +159,14 @@ bool HasType(const FProperty* Property, FName Type, const FOrbitBlueprintEnum& E
         return false;
     if (Structure)
         return StructType(Property) == Structure && Property->IsA<FArrayProperty>() == IsStructArray(Type);
+    if (const auto* Soft = CastField<FSoftObjectProperty>(Property))
+    {
+        const FOrbitSoftType Target = FOrbitSoftType::FromProperty(*Soft);
+        return ReferenceClass && ReferenceClass == Target.Base && ReferenceType(Type) == SoftPacketKind(Target);
+    }
     if (const auto* Picker = CastField<FClassProperty>(Property))
-        return ReferenceClass && IsClassType(Type) && Picker->MetaClass == ReferenceClass;
-    if (ReferenceClass && IsClassType(Type))
+        return ReferenceClass && ReferenceType(Type) == ClassReferenceKind && Picker->MetaClass == ReferenceClass;
+    if (ReferenceClass && ReferenceType(Type) != ReferenceKind)
         return false;
     if (Enum.Type)
     {
@@ -228,6 +250,14 @@ bool WriteInput(const FOrbitCallFrame& Frame, int32 Index, const FProperty* Prop
         return Frame.Get(Index, *Property->ContainerPtrToValuePtr<TMap<int32, int32>>(Data));
     if (Property->IsA<FSetProperty>())
         return Frame.Get(Index, *Property->ContainerPtrToValuePtr<TSet<int32>>(Data));
+    if (const auto* Soft = CastField<FSoftObjectProperty>(Property))
+    {
+        FString Path;
+        if (!Frame.GetSoftValue(Index, FOrbitSoftType::FromProperty(*Soft), Path))
+            return false;
+        Soft->SetPropertyValue_InContainer(Data, FSoftObjectPtr(FSoftObjectPath(Path)));
+        return true;
+    }
     if (const auto* Picker = CastField<FClassProperty>(Property))
     {
         UClass* Value = nullptr;
@@ -281,6 +311,9 @@ bool ReadOutput(FOrbitCallFrame& Frame, int32 Index, const FProperty* Property, 
         return Frame.Put(Index, *Property->ContainerPtrToValuePtr<TMap<int32, int32>>(Data));
     if (Property->IsA<FSetProperty>())
         return Frame.Put(Index, *Property->ContainerPtrToValuePtr<TSet<int32>>(Data));
+    if (const auto* Soft = CastField<FSoftObjectProperty>(Property))
+        return Frame.PutSoftValue(Index, FOrbitSoftType::FromProperty(*Soft),
+                                  Soft->GetPropertyValue_InContainer(Data).ToSoftObjectPath().ToString());
     if (const auto* Picker = CastField<FClassProperty>(Property))
         return Frame.PutClassValue(Index, Picker->MetaClass.Get(),
                                    Cast<UClass>(Picker->GetObjectPropertyValue_InContainer(Data)));
@@ -450,21 +483,22 @@ bool FOrbitBlueprintBinding::TryDispatchFrame(UObject* Instance, const TArray<FO
     {
         auto& Value = Packet.Values.AddDefaulted_GetRef();
         Value.ReferenceClass = ReferenceClass;
-        if (ReferenceClass && IsClassType(Type))
-        {
-            UClass* Class = nullptr;
-            if (!Frame.GetClassValue(Index, ReferenceClass, Class))
-                return false;
-            Value.Kind = ClassReferenceKind;
-            Value.Object = Class;
-            return true;
-        }
         if (ReferenceClass && !UsesContainer(Type))
         {
+            Value.Kind = ReferenceType(Type);
+            if (const uint8 Kind = SoftKind(Value.Kind))
+                return Frame.GetSoftValue(Index, {ReferenceClass, Kind}, Value.String);
+            if (Value.Kind == ClassReferenceKind)
+            {
+                UClass* Class = nullptr;
+                if (!Frame.GetClassValue(Index, ReferenceClass, Class))
+                    return false;
+                Value.Object = Class;
+                return true;
+            }
             UObject* Object = nullptr;
             if (!GetReference(Frame, Index, ReferenceClass, Object))
                 return false;
-            Value.Kind = ReferenceKind;
             Value.Object = Object;
             return true;
         }
@@ -505,6 +539,8 @@ bool FOrbitBlueprintValue::Put(FOrbitCallFrame& Frame, int32 Index, const FOrbit
         return Kind == OrbitBlueprint::EnumType && Param.Enum.Put(Frame, Index, Byte);
     if (ReferenceClass != Param.ReferenceClass || Kind != OrbitBlueprint::PacketType(Param.Type, ReferenceClass))
         return false;
+    if (const uint8 Soft = OrbitBlueprint::SoftKind(Kind))
+        return Frame.PutSoftValue(Index, {ReferenceClass.Get(), Soft}, String);
     if (Kind == OrbitBlueprint::ClassReferenceKind)
         return (!Object || Object->IsA<UClass>()) && Frame.PutClassValue(Index, ReferenceClass, Cast<UClass>(Object.Get()));
     if (Kind == OrbitBlueprint::ReferenceKind)
@@ -629,6 +665,17 @@ struct FWildcardPin
     FOrbitBlueprintValue Pack() const
     {
         FOrbitBlueprintValue Input;
+        if (const auto* Soft = CastField<FSoftObjectProperty>(Property))
+        {
+            if (Address)
+            {
+                const FOrbitSoftType Target = FOrbitSoftType::FromProperty(*Soft);
+                Input.Kind = SoftPacketKind(Target);
+                Input.ReferenceClass = Target.Base;
+                Input.String = Soft->GetPropertyValue(Address).ToSoftObjectPath().ToString();
+            }
+            return Input;
+        }
         if (const auto* Picker = CastField<FClassProperty>(Property))
         {
             if (Address)
@@ -673,6 +720,14 @@ struct FWildcardPin
 
     void Apply(const FOrbitBlueprintPacket& Packet, int32 Index) const
     {
+        if (const auto* Soft = CastField<FSoftObjectProperty>(Property))
+        {
+            const FOrbitSoftType Target = FOrbitSoftType::FromProperty(*Soft);
+            const auto* Value = Packet.Find(Index, SoftPacketKind(Target));
+            if (Value && Address && Value->ReferenceClass == Target.Base && Target.Accepts(Value->String))
+                Soft->SetPropertyValue(Address, FSoftObjectPtr(FSoftObjectPath(Value->String)));
+            return;
+        }
         if (const auto* Picker = CastField<FClassProperty>(Property))
         {
             const auto* Value = Packet.Find(Index, ClassReferenceKind);

@@ -56,10 +56,11 @@ struct FFrameType
         }
         Pin.PinCategory = Category;
         Pin.bIsReference = bRef;
-        if (Category == K2::PC_Object || Category == K2::PC_Class)
+        if (Category == K2::PC_Object || Category == K2::PC_Class ||
+            Category == K2::PC_SoftObject || Category == K2::PC_SoftClass)
         {
-            UClass* Class = Category == K2::PC_Class ? FUnrealNetReflection::ResolveClassConstraint(TypeName)
-                                                    : FUnrealNetReflection::ResolveReference(TypeName);
+            UClass* Class = Category == K2::PC_Object ? FUnrealNetReflection::ResolveReference(TypeName)
+                                                     : FUnrealNetReflection::ResolveClassConstraint(TypeName);
             if (!Class)
                 return {};
             Pin.PinSubCategoryObject = Class;
@@ -97,8 +98,16 @@ const FFrameType* FindType(const FString& Name)
     // keeping the generated type even for a null argument or writable ref.
     static const FFrameType ReferenceType{TEXT(""), TEXT("Struct"), K2::PC_Object, true};
     static const FFrameType ClassType{TEXT(""), TEXT("Struct"), K2::PC_Class, true};
+    static const FFrameType SoftObjectType{TEXT(""), TEXT("Struct"), K2::PC_SoftObject, true};
+    static const FFrameType SoftClassType{TEXT(""), TEXT("Struct"), K2::PC_SoftClass, true};
     if (!FUnrealNetClassSpec::ClassConstraint(Name).IsEmpty() && ReferenceClass(Name))
+    {
+        if (Name.StartsWith(TEXT("TSoftObjectPtr<")))
+            return &SoftObjectType;
+        if (Name.StartsWith(TEXT("TSoftClassPtr<")))
+            return &SoftClassType;
         return &ClassType;
+    }
     if ((Name.EndsWith(TEXT("*")) || Name.StartsWith(TEXT("TObjectPtr<"))) && ReferenceClass(Name))
         return &ReferenceType;
     static const FFrameType WildcardType{TEXT(""), TEXT("Struct"), K2::PC_Struct, true};

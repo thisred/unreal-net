@@ -1260,6 +1260,7 @@ public partial void LootChanged(int total);
 | `FText` | `FText` | `new FText("文本")` 创建固定文字。返回从 UE 读取的原值可保留可序列化的本地化信息。仅比较当前显示内容用 `HasSameDisplayString`，字符串表须已加载 |
 | `FGameplayTag` | `FGameplayTag` | `FGameplayTag.Empty` 表示空标签。非空标签必须已在 UE 注册，可作字典键和集合元素 |
 | `TSubclassOf<T>` | `TSubclassOf<T>` | 类选择器。支持属性和函数，`default` 表示未选择，读 `IsNull` 判断 |
+| `TSoftObjectPtr<T>`、`TSoftClassPtr<T>` | 同名 UE 软引用 | 属性和函数按路径传递，支持尚未挂载的资源包。读写引用不会加载资源 |
 | `FVector` | `FVector` | 三个有限的双精度数 |
 | `FRotator` | `FRotator` | 角度顺序为 Pitch、Yaw、Roll，单位为度 |
 | `FTransform` | `FTransform` | 平移、单位四元数和缩放。默认使用 `FTransform.Identity`，不能用全零四元数 |
@@ -1299,6 +1300,23 @@ public TSubclassOf<APowerGate> ChooseGate(TSubclassOf<APowerGate> value)
 ```
 
 可用 `AActor`、`APawn`、`ACharacter`、`APlayerController`、`UObject`、`UActorComponent`、`USceneComponent` 或自定义 `[UClass]` 作为约束。用 `Of<TDerived>()` 引用 C# 类型，用 `FromPath("/Game/PowerShift/Blueprints/BP_Lift.BP_Lift_C")` 指向已加载的蓝图类。写入时 UE 检查真实父类，路径不存在或父类不匹配会拒绝写入，保留原值。读回的 `Path` 是解析后的 UE 路径。动态类路径只在当前会话有效。已有蓝图仍以原生类为父类时，使用同一原生父类或更宽的 `AActor` 约束。
+
+软引用接受合法的完整对象路径。可以先保存可选玩法的资源路径，等内容包可用后再加载。读取 `IsNull` 只能判断有没有设置路径。已加载的对象会检查类型，未加载的对象需要在加载后确认。类路径应指向生成类，如 `BP_Lift.BP_Lift_C`。软对象可带子对象路径。已有加载器的资源类型和烘焙规则仍然适用。
+
+```csharp
+[UProperty(BlueprintReadWrite = true)]
+public partial TSoftObjectPtr<UStaticMesh> GateMesh { get; set; }
+
+[UProperty(BlueprintReadWrite = true)]
+public partial TSoftClassPtr<APowerGate> OptionalGate { get; set; }
+
+public void SelectGate()
+{
+    OptionalGate = TSoftClassPtr<APowerGate>.FromPath("/Game/PowerShift/Blueprints/BP_Lift.BP_Lift_C");
+}
+
+public ValueTask<UStaticMesh> LoadGateMesh() => World.LoadAsync(GateMesh);
+```
 
 ### 用一个函数传入多个值、返回数组和更新数量
 

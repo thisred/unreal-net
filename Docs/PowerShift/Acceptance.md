@@ -102,3 +102,13 @@
 ```
 
 动态测试在原地图创建新类，分别检查自引用和 `TSubclassOf<AActor>` 对已有 `BP_Lift` 的接收。第二次把约束收紧为地图所用的原生 `APowerGate`，再通过 UHT 核对 `BP_Lift`。两次都检查属性、参数、返回值、事件、`ref/out`、清空以及拒绝错误类 `BP_Rules` 后原值不变。
+
+## 软对象和软类
+
+```powershell
+./Tools/Tests/Test-ShiftSoft.ps1 -Project $game -Engine $engine
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftSoft.ps1 -Project $game -Engine $engine -Prepared
+```
+
+在原地图使用 `BP_Lift` 的蓝图资产路径和生成类路径、尚未加载的引擎资产、未安装的可选玩法类，验证属性和蓝图事件的往返及空值。测试用 UE 的 `ResolveObject` 检查软引用读取前后资源仍未加载。

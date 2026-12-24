@@ -12,12 +12,16 @@ public readonly struct FName : IEquatable<FName>
         if (string.IsNullOrEmpty(value)) return;
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(value.Length, 1024);
         StructText.Validate(value);
-        if (ScriptContainers.FStringComparer.Instance.Equals(value, "None")) return;
-        // UE strips a numeric suffix before interning the base. A suffix with no base is NAME_None.
-        if (value[0] == '_' && value.Length is >= 2 and <= 11 && (value.Length == 2 || value[1] != '0') &&
-            int.TryParse(value.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out int suffix) &&
-            suffix < int.MaxValue) return;
+        if (IsNoneSpelling(value)) return;
         _spelling = value;
+    }
+
+    internal static bool IsNoneSpelling(ReadOnlySpan<char> value)
+    {
+        if (value.IsEmpty || value is ['N' or 'n', 'O' or 'o', 'N' or 'n', 'E' or 'e']) return true;
+        // UE strips a numeric suffix before interning the base. A suffix with no base is NAME_None.
+        return value[0] == '_' && value.Length is >= 2 and <= 11 && (value.Length == 2 || value[1] != '0') &&
+            int.TryParse(value[1..], NumberStyles.None, CultureInfo.InvariantCulture, out int suffix) && suffix < int.MaxValue;
     }
 
     public static FName None => default;

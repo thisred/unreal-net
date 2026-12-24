@@ -46,8 +46,7 @@ bool MatchesVariable(const FProperty* Property, const FString& Kind)
 {
     if (FUnrealNetClassSpec::ClassConstraint(Kind).IsEmpty())
         return UnrealNetStructs::MatchesProperty(Property, Kind);
-    const auto* Picker = CastField<FClassProperty>(Property);
-    return Picker && Picker->MetaClass && Picker->MetaClass == FUnrealNetReflection::ResolveClassConstraint(Kind);
+    return FUnrealNetReflection::MatchesClassConstraint(Property, Kind);
 }
 
 void HideGeneratedComponent(UClass* Class)

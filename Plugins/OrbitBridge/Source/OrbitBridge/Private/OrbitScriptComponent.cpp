@@ -759,6 +759,22 @@ bool FOrbitCallFrame::Put(int32 Index, bool Value)
     return Store(Index, Value);
 }
 
+bool FOrbitCallFrame::PutSoftValue(int32 Index, FOrbitSoftType Type, const FString& Path)
+{
+    const auto* Previous = Find<FSoftValue>(Index);
+    return (!Previous || Previous->Matches(Type)) && Type.Accepts(Path) &&
+           Store(Index, FSoftValue{Type.Base, Type.Kind, Path});
+}
+
+bool FOrbitCallFrame::GetSoftValue(int32 Index, FOrbitSoftType Type, FString& Path) const
+{
+    const auto* Entry = Find<FSoftValue>(Index);
+    if (!Entry || !Entry->Matches(Type) || !Type.Accepts(Entry->Path))
+        return false;
+    Path = Entry->Path;
+    return true;
+}
+
 bool FOrbitCallFrame::PutClassValue(int32 Index, UClass* Base, UClass* Value)
 {
     const auto* Previous = Find<FClassValue>(Index);
@@ -918,6 +934,21 @@ int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count
         return Buffer.operator()<FName>();
     if (Kind == FOrbitScriptBuffer::TextKind)
         return Buffer.operator()<FText>();
+    if (Kind == FOrbitSoftType::ObjectKind || Kind == FOrbitSoftType::ClassKind)
+    {
+        const auto* Previous = Slot.TryGet<FSoftValue>();
+        if (Previous ? Previous->Kind != Kind : (!bWrite || !bEmpty))
+            return -2;
+        if (Previous && Previous->Base.IsStale())
+            return -1;
+        UClass* Base = Previous ? Previous->Base.Get() : nullptr;
+        const FOrbitSoftType Type{Base ? Base : UObject::StaticClass(), static_cast<uint8>(Kind)};
+        FString Path = bWrite ? FString() : Previous->Path;
+        const int32 Result = Type.Transfer(Path, Kind, Data, Count, bWrite);
+        if (bWrite && Result == 0)
+            Slot.Set<FSoftValue>(FSoftValue{Base, Type.Kind, MoveTemp(Path)});
+        return Result;
+    }
     if (Kind == FOrbitScriptBuffer::ClassKind)
     {
         const auto* Previous = Slot.TryGet<FClassValue>();

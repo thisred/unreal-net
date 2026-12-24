@@ -246,6 +246,15 @@ internal static class Program
                 throw new InvalidDataException($"[FormerlySerializedAs] requires a [UStruct] on {type.FullName}.");
             var surface = new ScriptSurface(type);
             if (surface.Properties.Any(p => p.Replicated)) extraHeaders.Add("Net/UnrealNetwork.h");
+            foreach (Type value in surface.Properties.Select(p => p.Property.PropertyType)
+                .Concat(surface.Functions.SelectMany(m => m.GetParameters().Append(m.ReturnParameter).Select(p => p.ParameterType))))
+            {
+                Type member = value.IsByRef ? value.GetElementType()! : value;
+                if (ScriptSurface.PointerTarget(member) is not { } target || member.GetGenericTypeDefinition() == typeof(TSubclassOf<>))
+                    continue;
+                extraHeaders.Add("UObject/SoftObjectPtr.h");
+                if (ScriptSurface.AssetHeader(target) is { } header) extraHeaders.Add(header);
+            }
             string defaults = CharacterDefaultsEmitter.Generate(surface, extraHeaders);
             if (surface.Schema == 0)
             {
@@ -771,7 +780,7 @@ internal static class Program
                     method = "TransferContainer";
                     argument = reflected;
                 }
-                else if (field.ManagedObjectType != null && ScriptSurface.ClassTarget(type) == null)
+                else if (field.ManagedObjectType != null && ScriptSurface.PointerTarget(type) == null)
                 {
                     method = "TransferTypedObject";
                     argument = reflected;

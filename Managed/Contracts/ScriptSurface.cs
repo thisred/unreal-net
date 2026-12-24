@@ -87,7 +87,7 @@ internal sealed partial class ScriptSurface
             "WriteScriptValue", "TransferScriptValue", "InvokeScriptEvent", "DispatchManagedDamage", "CallParentDamage",
             "CallScriptFrame", "InvokeScriptFrame", "DispatchBlueprintFrame", "ReadDefaultComponent",
             "GetOrbitScriptBridge", "InvokeOrbitParentDamage", "SetScriptTickGroup", "FName", "FText", "FGameplayTag",
-            "TSubclassOf"
+            "TSubclassOf", "TSoftObjectPtr", "TSoftClassPtr"
         };
         bool script = type.IsDefined(typeof(OrbitScriptAttribute), false);
         var declaration = type.GetCustomAttribute<UClassAttribute>(inherit: false);
@@ -396,14 +396,32 @@ internal sealed partial class ScriptSurface
         (type.IsSubclassOf(typeof(UObject)) || type.IsSubclassOf(typeof(AActor)) || type.IsSubclassOf(typeof(UActorComponent))) &&
         type.IsDefined(typeof(UClassAttribute), false);
 
-    internal static Type? ClassTarget(Type type)
+    internal static string? AssetHeader(Type target)
     {
-        if (!type.IsGenericType || type.GetGenericTypeDefinition() != typeof(TSubclassOf<>)) return null;
+        if (target == typeof(UDataAsset) || target == typeof(UPrimaryDataAsset)) return "Engine/DataAsset.h";
+        if (target == typeof(UDataTable)) return "Engine/DataTable.h";
+        if (target == typeof(UPhysicalMaterial)) return "PhysicalMaterials/PhysicalMaterial.h";
+        if (target == typeof(UStaticMesh)) return "Engine/StaticMesh.h";
+        if (target == typeof(UTexture)) return "Engine/Texture.h";
+        if (target == typeof(UTexture2D)) return "Engine/Texture2D.h";
+        if (target == typeof(UMaterialInterface)) return "Materials/MaterialInterface.h";
+        if (target == typeof(UMaterial)) return "Materials/Material.h";
+        if (target == typeof(USoundBase)) return "Sound/SoundBase.h";
+        return null;
+    }
+
+    internal static Type? PointerTarget(Type type)
+    {
+        if (!type.IsGenericType) return null;
+        var wrapper = type.GetGenericTypeDefinition();
+        bool soft = wrapper == typeof(TSoftObjectPtr<>) || wrapper == typeof(TSoftClassPtr<>);
+        if (!soft && wrapper != typeof(TSubclassOf<>)) return null;
         var target = type.GetGenericArguments()[0];
         if (target == typeof(AActor) || target == typeof(APawn) || target == typeof(ACharacter) ||
             target == typeof(APlayerController) || target == typeof(UObject) || target == typeof(UActorComponent) ||
-            target == typeof(USceneComponent) || IsManagedObjectType(target)) return target;
-        throw new InvalidDataException($"Unsupported TSubclassOf target {target}. Use a UE binding root or a [UClass] script.");
+            target == typeof(USceneComponent) || IsManagedObjectType(target) || soft && AssetHeader(target) != null)
+            return target;
+        throw new InvalidDataException($"Unsupported {wrapper.Name[..^2]} target {target}.");
     }
 
     // UE invokes the parent's generated methods on child instances. Preserve their original
@@ -624,7 +642,7 @@ internal sealed partial class ScriptSurface
             {
                 return new(p, p.Name, type.Name, NativeDefault(type.Name)!) { Buffered = true };
             }
-            if (ClassTarget(type) is { } target)
+            if (PointerTarget(type) is { } target)
             {
                 return new(p, p.Name, NativeType(type), "")
                 {

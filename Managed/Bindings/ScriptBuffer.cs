@@ -27,7 +27,9 @@ internal enum ScriptValueKind
     Name = 21,
     Text = 22,
     GameplayTag = 23,
-    Class = 24
+    Class = 24,
+    SoftObject = 25,
+    SoftClass = 26
 }
 
 internal sealed unsafe partial class ScriptAccess

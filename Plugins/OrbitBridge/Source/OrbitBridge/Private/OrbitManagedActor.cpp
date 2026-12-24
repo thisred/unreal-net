@@ -351,6 +351,14 @@ int32 FOrbitBlueprintBinding::TransferProperty(UObject* Instance, const FPropert
         return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<FName>(Instance), Kind, Data, Count, bWrite);
     if (Field->IsA<FTextProperty>())
         return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<FText>(Instance), Kind, Data, Count, bWrite);
+    if (const auto* Soft = CastField<FSoftObjectProperty>(Field))
+    {
+        FString Path = bWrite ? FString() : Soft->GetPropertyValue_InContainer(Instance).ToSoftObjectPath().ToString();
+        const int32 Result = FOrbitSoftType::FromProperty(*Soft).Transfer(Path, Kind, Data, Count, bWrite);
+        if (bWrite && Result == 0)
+            Soft->SetPropertyValue_InContainer(Instance, FSoftObjectPtr(FSoftObjectPath(Path)));
+        return Result;
+    }
     if (const auto* Picker = CastField<FClassProperty>(Field))
     {
         UClass* Value = Cast<UClass>(Picker->GetObjectPropertyValue_InContainer(Instance));

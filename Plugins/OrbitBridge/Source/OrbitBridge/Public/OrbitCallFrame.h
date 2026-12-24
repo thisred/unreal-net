@@ -32,6 +32,21 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     bool Put(int32 Index, float Value);
     bool Put(int32 Index, bool Value);
 
+    bool PutSoftValue(int32 Index, FOrbitSoftType Type, const FString& Path);
+    bool GetSoftValue(int32 Index, FOrbitSoftType Type, FString& Path) const;
+    template <COrbitSoftPointer P> bool Put(int32 Index, const P& Value)
+    {
+        return PutSoftValue(Index, FOrbitSoftType::Of<P>(), Value.ToSoftObjectPath().ToString());
+    }
+    template <COrbitSoftPointer P> bool Get(int32 Index, P& Value) const
+    {
+        FString Path;
+        if (!GetSoftValue(Index, FOrbitSoftType::Of<P>(), Path))
+            return false;
+        Value = P(FSoftObjectPath(Path));
+        return true;
+    }
+
     bool PutClassValue(int32 Index, UClass* Base, UClass* Value);
     bool GetClassValue(int32 Index, UClass* Base, UClass*& Value) const;
     template <typename T> bool Put(int32 Index, TSubclassOf<T> Value)
@@ -189,10 +204,22 @@ struct ORBITBRIDGE_API FOrbitCallFrame
         TWeakObjectPtr<UClass> Value;
     };
 
+    struct FSoftValue
+    {
+        TWeakObjectPtr<UClass> Base;
+        uint8 Kind;
+        FString Path;
+
+        bool Matches(FOrbitSoftType Type) const
+        {
+            return Kind == Type.Kind && !Base.IsStale() && (!Base.IsValid() || Base.Get() == Type.Base);
+        }
+    };
+
     // Kinds 10 and 11 share the struct variant. 15 and 16 are property-only operations.
     using FValue = TVariant<FEmptyVariantState, FString, FVector, TArray<int32>, uint64, FEnumValue, int32, float, bool,
                             FObjectValue, FStructValue, TMap<int32, int32>, TSet<int32>, FContainerValue,
-                            FComponentValue, FName, FText, FClassValue>;
+                            FComponentValue, FName, FText, FClassValue, FSoftValue>;
     FValue Slots[17];
     int32 Error = 0;
 

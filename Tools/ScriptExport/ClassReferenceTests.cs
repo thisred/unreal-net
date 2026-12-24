@@ -66,7 +66,7 @@ internal static partial class SurfaceTests
             !default(TSubclassOf<UObject>).IsNull || default(TSubclassOf<UObject>).Path != "")
             throw new InvalidDataException("Component filter or unmanaged class identity changed.");
         var writer = new ScriptStructWriter();
-        ScriptValue.ClassCodec<AActor>.Write(writer, custom);
+        ScriptValue.PathCodec<TSubclassOf<AActor>>.Write(writer, custom);
         if (writer.Bytes[0] != 24 || writer.Bytes[1] != 1 ||
             BinaryPrimitives.ReadInt32LittleEndian(writer.Bytes[2..]) != custom.Path.Length ||
             Encoding.Unicode.GetString(writer.Bytes[6..]) != custom.Path)
@@ -75,9 +75,9 @@ internal static partial class SurfaceTests
         {
             var value = TSubclassOf<AActor>.FromPath(path);
             writer = new ScriptStructWriter();
-            ScriptValue.ClassCodec<AActor>.Write(writer, value);
+            ScriptValue.PathCodec<TSubclassOf<AActor>>.Write(writer, value);
             var reader = new ScriptStructReader(writer.Bytes, null!);
-            if (ScriptValue.ClassCodec<AActor>.Read(ref reader) != value || value.IsNull != (path.Length == 0))
+            if (ScriptValue.PathCodec<TSubclassOf<AActor>>.Read(ref reader) != value || value.IsNull != (path.Length == 0))
                 throw new InvalidDataException("UE class path failed to round-trip.");
             reader.EnsureComplete();
         }

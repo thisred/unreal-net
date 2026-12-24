@@ -1,8 +1,10 @@
 namespace Orbit.Bindings;
 
 /// <summary>A UE class constrained to T. The default is null and cannot be used as a component filter.</summary>
-public readonly struct TSubclassOf<T> : IEquatable<TSubclassOf<T>> where T : class
+public readonly struct TSubclassOf<T> : IEquatable<TSubclassOf<T>>, IScriptPath<TSubclassOf<T>> where T : class
 {
+    static ScriptValueKind IScriptPath<TSubclassOf<T>>.Kind => ScriptValueKind.Class;
+
     // Preserve native component kinds and existing negative managed ids in unmanaged actor state.
     // Full UE paths also use the name table. A path never identifies a managed component filter.
     private readonly int _kind;

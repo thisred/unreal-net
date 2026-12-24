@@ -5,6 +5,7 @@
 #include "GameplayTagContainer.h"
 #include "Internationalization/StringTableRegistry.h"
 #include "Internationalization/Text.h"
+#include "Misc/PackageName.h"
 #include "Misc/Parse.h"
 #include "OrbitActors.h"
 #include "OrbitElementCodec.h"
@@ -176,10 +177,52 @@ struct FOrbitMember
     const FProperty* Field;
 };
 
-struct FClassPathValue
+template <uint8 Kind>
+struct TOrbitPathValue
 {
     FString Path;
 };
+
+// A DLC mount may not exist yet. Validate names before FSoftObjectPath interns
+// them, leaving room for UE's UEDPIE_<instance>_ package prefix at resolve time.
+bool ValidSoftPath(const FString& Path, bool bClass)
+{
+    constexpr int32 MaxPathLength = (MaxStructBytes - 6) / sizeof(TCHAR);
+    constexpr int32 PiePrefixLength = 18;
+    int32 Dot;
+    if (Path.Len() > MaxPathLength || !Path.FindChar('.', Dot) || Dot >= NAME_SIZE - PiePrefixLength)
+        return false;
+    const FStringView Package = FStringView(Path).Left(Dot);
+    if (!FPackageName::IsValidTextForLongPackageName(Package) || !Package.RightChop(1).Contains(TEXT("/")))
+        return false;
+    if (bClass && !Path.StartsWith(TEXT("/Script/"), ESearchCase::CaseSensitive) &&
+        !Path.EndsWith(TEXT("_C"), ESearchCase::CaseSensitive))
+        return false;
+    for (TCHAR Ch : Path)
+        if (Ch < 32 || (Ch >= 127 && Ch < 160))
+            return false;
+
+    // Only the first subobject uses ':'. Remaining names use '.', for example
+    // /Game/Maps/Test.Test:PersistentLevel.Door.Handle.
+    static const FString InvalidChars(INVALID_OBJECTNAME_CHARACTERS TEXT("\\?*<>"));
+    int32 Start = Dot + 1;
+    for (int32 End = Start; End <= Path.Len(); ++End)
+    {
+        if (End != Path.Len())
+        {
+            if (Path[End] != ':' && Path[End] != '.')
+                continue;
+            if (bClass || Path[End] != (Start == Dot + 1 ? ':' : '.'))
+                return false;
+        }
+        const FStringView Part = FStringView(Path).Mid(Start, End - Start);
+        if (Part.IsEmpty() || Part.Len() >= NAME_SIZE || !FName::IsValidXName(Part, InvalidChars) ||
+            FName(Part).IsNone())
+            return false;
+        Start = End + 1;
+    }
+    return true;
+}
 
 // UE can recursively parse formatting expressions and load LOCTABLE assets. Only
 // replay bounded histories referring to string tables already known to this process.
@@ -259,9 +302,10 @@ class FOrbitStructTransfer
                Bytes(Value.GetCharArray().GetData(), Length * sizeof(TCHAR));
     }
 
-    bool Packet(FClassPathValue& Value)
+    template <uint8 Kind>
+    bool Packet(TOrbitPathValue<Kind>& Value)
     {
-        return Tag(FOrbitScriptBuffer::ClassKind) && TransferString(Value.Path);
+        return Tag(Kind) && TransferString(Value.Path);
     }
 
     bool Packet(FName& Value)
@@ -962,11 +1006,64 @@ int32 FOrbitScriptBuffer::TransferContainer(const FProperty* Property, void* Val
     return Encoded.Num();
 }
 
+FOrbitSoftType FOrbitSoftType::FromProperty(const FSoftObjectProperty& Field)
+{
+    if (const auto* Class = CastField<FSoftClassProperty>(&Field))
+        return {Class->MetaClass.Get(), ClassKind};
+    return {Field.PropertyClass.Get(), ObjectKind};
+}
+
+bool FOrbitSoftType::Accepts(const FString& Path) const
+{
+    if (!IsInGameThread() || !IsValid(Base) || (Kind != ObjectKind && Kind != ClassKind))
+        return false;
+    if (Path.IsEmpty())
+        return true;
+    if (!ValidSoftPath(Path, Kind == ClassKind))
+        return false;
+    // ResolveObject checks already loaded objects and PIE remapping. Never
+    // replace the stored asset path with the PIE path or synchronously load it.
+    UObject* Object = FSoftObjectPath(Path).ResolveObject();
+    if (!Object)
+        return true;
+    if (!IsValid(Object))
+        return false;
+    if (Kind == ObjectKind)
+        return Object->IsA(Base);
+    const UClass* Class = Cast<UClass>(Object);
+    return Class && Class->IsChildOf(Base);
+}
+
+int32 FOrbitSoftType::Transfer(FString& Path, int32 RequestKind, void* Data, int32 Count, bool bWrite) const
+{
+    if (Kind != RequestKind || (Kind != ObjectKind && Kind != ClassKind) || !IsInGameThread() || !IsValid(Base))
+        return -2;
+    auto Exchange = [&]<uint8 Tag>()
+    {
+        TOrbitPathValue<Tag> Packet;
+        if (!bWrite)
+        {
+            if (!Accepts(Path))
+                return -4;
+            Packet.Path = Path;
+        }
+        const int32 Result = TransferPacket(Packet, Data, Count, bWrite);
+        if (bWrite && Result == 0)
+        {
+            if (!Accepts(Packet.Path))
+                return -4;
+            Path = MoveTemp(Packet.Path);
+        }
+        return Result;
+    };
+    return Kind == ClassKind ? Exchange.operator()<ClassKind>() : Exchange.operator()<ObjectKind>();
+}
+
 int32 FOrbitScriptBuffer::TransferClass(UClass* Base, UClass*& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
 {
     if (Kind != ClassKind || !IsInGameThread() || !IsValid(Base))
         return -2;
-    FClassPathValue Packet;
+    TOrbitPathValue<ClassKind> Packet;
     if (!bWrite)
     {
         if (!OrbitNative::IsClassValue(Base, Value))

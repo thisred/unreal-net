@@ -15,6 +15,7 @@ class ORBITBRIDGE_API FOrbitBridge
     // Type pins may reference abstract classes. Never consult the spawn factories or editor resolvers here.
     static UClass* FindNativeReferenceClass(const FString& ManagedType);
 #if WITH_EDITOR
+    static UClass* FindAssetReferenceClass(const FString& Type);
     // Returns 1 while compiling, 0 when applied, 2 for no changes, 3 for an edit
     // requiring a full build (no delta applied), and a negative value on failure.
     static int32 UpdateMethods(UWorld* World, bool bPoll, FString& Error);

@@ -67,7 +67,7 @@ public sealed partial class BehaviorGenerator
                 member.GetMethod?.DeclaredAccessibility != Accessibility.Public ||
                 member.SetMethod is not { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false } ||
                 attributes.Length != 1 || attributes[0].ConstructorArguments.Length != 0 ||
-                accessor == null || ClassAccessor(member.Type) != null)
+                accessor == null || PointerAccessor(member.Type) != null)
             {
                 Error(context, member, $"Expected [UProperty] public get/set on {type.Name}.{member.Name} with a supported UE member type.");
                 return;

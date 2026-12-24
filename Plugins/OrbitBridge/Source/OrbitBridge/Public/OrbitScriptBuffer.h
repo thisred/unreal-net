@@ -5,11 +5,35 @@
 #include "UObject/Class.h"
 #include "UObject/ObjectPtr.h"
 #include "UObject/ReflectedTypeAccessors.h"
+#include "UObject/SoftObjectPtr.h"
 #include <type_traits>
 
 class AActor;
 class UActorComponent;
+class FSoftObjectProperty;
 struct FGameplayTag;
+
+template <typename P>
+concept COrbitSoftPointer = std::is_same_v<P, TSoftObjectPtr<typename P::ElementType>> ||
+                            std::is_same_v<P, TSoftClassPtr<typename P::ElementType>>;
+
+// A soft class is constrained by MetaClass, a soft object by PropertyClass.
+struct ORBITBRIDGE_API FOrbitSoftType
+{
+    static constexpr uint8 ObjectKind = 25;
+    static constexpr uint8 ClassKind = 26;
+    UClass* Base;
+    uint8 Kind;
+
+    static FOrbitSoftType FromProperty(const FSoftObjectProperty& Field);
+    template <COrbitSoftPointer P> static FOrbitSoftType Of()
+    {
+        using T = typename P::ElementType;
+        return {T::StaticClass(), std::is_same_v<P, TSoftClassPtr<T>> ? ClassKind : ObjectKind};
+    }
+    bool Accepts(const FString& Path) const;
+    int32 Transfer(FString& Path, int32 RequestKind, void* Data, int32 Count, bool bWrite) const;
+};
 
 /** Counts are elements. A short read returns the required count without copying. Writes return zero on success. */
 struct ORBITBRIDGE_API FOrbitScriptBuffer
@@ -22,6 +46,15 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
     static constexpr uint8 NameKind = 21;
     static constexpr uint8 TextKind = 22;
     static constexpr uint8 ClassKind = 24;
+    template <COrbitSoftPointer P>
+    static int32 Transfer(P& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+    {
+        FString Path = bWrite ? FString() : Value.ToSoftObjectPath().ToString();
+        const int32 Result = FOrbitSoftType::Of<P>().Transfer(Path, Kind, Data, Count, bWrite);
+        if (bWrite && Result == 0)
+            Value = P(FSoftObjectPath(Path));
+        return Result;
+    }
     static int32 TransferClass(UClass* Base, UClass*& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     template <typename T>
     static int32 Transfer(TSubclassOf<T>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)

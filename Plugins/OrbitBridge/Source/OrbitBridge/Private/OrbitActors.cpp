@@ -1274,3 +1274,20 @@ int32 CDECL GetComponentName(uint64 Key, TCHAR* Out, int32 Capacity)
     return CopyObjectName(ResolveActorComponent(Key), Out, Capacity);
 }
 } // namespace OrbitNative
+
+#if WITH_EDITOR
+UClass* FOrbitBridge::FindAssetReferenceClass(const FString& Type)
+{
+    // Keep editor soft pins on the same whitelist as managed asset loads.
+    static const TMap<FString, UClass*> Assets = []
+    {
+        TMap<FString, UClass*> Result;
+        using namespace OrbitNative;
+        for (uint8 Index = 1; Index < static_cast<uint8>(EOrbitObjectKind::ManagedObject); ++Index)
+            if (UClass* Asset = ResolveAssetClass(static_cast<EOrbitObjectKind>(Index)))
+                Result.Add(TEXT("U") + Asset->GetName(), Asset);
+        return Result;
+    }();
+    return Assets.FindRef(Type);
+}
+#endif

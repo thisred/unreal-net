@@ -40,9 +40,17 @@ FString FUnrealNetClassSpec::ReferenceName(const FString& Type, bool bFunction)
 
 FString FUnrealNetClassSpec::ClassConstraint(const FString& Type)
 {
-    if (!Type.StartsWith(TEXT("TSubclassOf<"), ESearchCase::CaseSensitive) || !Type.EndsWith(TEXT(">")))
+    if (!Type.EndsWith(TEXT(">")))
         return {};
-    return Type.Mid(12, Type.Len() - 13);
+    for (const TCHAR* Prefix : {TEXT("TSubclassOf<"), TEXT("TSoftClassPtr<"), TEXT("TSoftObjectPtr<")})
+    {
+        if (Type.StartsWith(Prefix, ESearchCase::CaseSensitive))
+        {
+            const int32 Length = FCString::Strlen(Prefix);
+            return Type.Mid(Length, Type.Len() - Length - 1);
+        }
+    }
+    return {};
 }
 
 bool FUnrealNetClassSpec::IsReference(const FString& Type, bool bFunction) const
@@ -338,7 +346,7 @@ bool ReadReferences(const FJsonObject& Item, FUnrealNetClassSpec& Spec, bool bNa
     return true;
 }
 
-UClass* EngineClassConstraint(const FString& Name)
+UClass* EngineClassConstraint(const FString& Name, const FString& Type)
 {
     if (Name == TEXT("UObject"))
         return UObject::StaticClass();
@@ -354,13 +362,13 @@ UClass* EngineClassConstraint(const FString& Name)
         return UActorComponent::StaticClass();
     if (Name == TEXT("USceneComponent"))
         return USceneComponent::StaticClass();
-    return nullptr;
+    return Type.StartsWith(TEXT("TSoft")) ? FOrbitBridge::FindAssetReferenceClass(Name) : nullptr;
 }
 
 bool IsManagedType(const FString& Type, const FUnrealNetClassSpec& Spec, bool bFunction)
 {
     if (const FString Base = FUnrealNetClassSpec::ClassConstraint(Type); !Base.IsEmpty())
-        return EngineClassConstraint(Base) || Spec.IsReference(Base + TEXT("*"), true);
+        return EngineClassConstraint(Base, Type) || Spec.IsReference(Base + TEXT("*"), true);
     UnrealNetContainers::FType Container;
     if (Container.Parse(Type))
         return Container.IsSupported(Spec, bFunction);
@@ -1048,10 +1056,9 @@ bool LoadParents(const FLayoutMap& Proposed, FString& Error)
         {
             if (FUnrealNetClassSpec::ClassConstraint(Field.Kind).IsEmpty())
                 continue;
-            const auto* Picker = FindFProperty<FClassProperty>(Class, Field.Name);
-            if (!Picker || !Picker->MetaClass || Picker->MetaClass != FUnrealNetReflection::ResolveClassConstraint(Field.Kind))
+            if (!FUnrealNetReflection::MatchesClassConstraint(Class->FindPropertyByName(Field.Name), Field.Kind))
             {
-                Error = TEXT("Saved C# class selector has a different base: ") + Pair.Key + TEXT(".") + Field.Name.ToString();
+                Error = TEXT("Saved C# reference has a different type: ") + Pair.Key + TEXT(".") + Field.Name.ToString();
                 return false;
             }
         }
@@ -1377,9 +1384,22 @@ UClass* FUnrealNetReflection::ResolveClassConstraint(const FString& Type)
     const FString Name = FUnrealNetClassSpec::ClassConstraint(Type);
     if (Name.IsEmpty())
         return nullptr;
-    if (UClass* Engine = EngineClassConstraint(Name))
+    if (UClass* Engine = EngineClassConstraint(Name, Type))
         return Engine;
     return ResolveReference(Name + TEXT("*"));
+}
+
+bool FUnrealNetReflection::MatchesClassConstraint(const FProperty* Property, const FString& Type)
+{
+    UClass* Base = ResolveClassConstraint(Type);
+    if (!Base)
+        return false;
+    if (const auto* SoftClass = CastField<FSoftClassProperty>(Property))
+        return Type.StartsWith(TEXT("TSoftClassPtr<")) && SoftClass->MetaClass == Base;
+    if (const auto* SoftObject = CastField<FSoftObjectProperty>(Property))
+        return Type.StartsWith(TEXT("TSoftObjectPtr<")) && SoftObject->PropertyClass == Base;
+    const auto* Picker = CastField<FClassProperty>(Property);
+    return Picker && Type.StartsWith(TEXT("TSubclassOf<")) && Picker->MetaClass == Base;
 }
 
 UClass* FUnrealNetReflection::ResolveReference(const FString& Type)
