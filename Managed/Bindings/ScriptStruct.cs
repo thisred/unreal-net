@@ -145,6 +145,11 @@ public ref partial struct ScriptStructReader
         return _access.ResolveActor(BinaryPrimitives.ReadUInt64LittleEndian(Take(ScriptValueKind.Actor, sizeof(ulong))));
     }
 
+    public T? ReadActorReference<T>() where T : AActor
+    {
+        return _access.ResolveActor<T>(BinaryPrimitives.ReadUInt64LittleEndian(Take(ScriptValueKind.Actor, sizeof(ulong))));
+    }
+
     public int ReadInt32()
     {
         return BinaryPrimitives.ReadInt32LittleEndian(Take(ScriptValueKind.Int32, sizeof(int)));
@@ -355,6 +360,8 @@ public sealed partial class ScriptStructWriter
         var access = _access ?? throw new InvalidOperationException("An object reference requires a bound UE world.");
         BinaryPrimitives.WriteUInt64LittleEndian(Append(ScriptValueKind.Object, sizeof(ulong)), access.GetObjectKey(value));
     }
+
+    public void WriteActorReference<T>(T? value) where T : AActor => WriteActorReference((AActor?)value);
 
     public void WriteActorReference(AActor? value)
     {

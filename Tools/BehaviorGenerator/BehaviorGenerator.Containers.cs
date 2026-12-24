@@ -37,12 +37,8 @@ public sealed partial class BehaviorGenerator
         return name;
     }
 
-    private static string? ReferenceCodec(ITypeSymbol type)
-    {
-        if (ReferenceAccessor(type) is not { } accessor) return null;
-        string argument = IsManagedObject(type) ? $"<{TypeName(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated))}>" : "";
-        return ContainerCodecs + accessor + argument;
-    }
+    private static string? ReferenceCodec(ITypeSymbol type) =>
+        ReferenceAccessor(type, container: true) is { } accessor ? ContainerCodecs + accessor : null;
 
     private static string? KeyCodec(ITypeSymbol type)
     {

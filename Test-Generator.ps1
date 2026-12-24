@@ -640,6 +640,7 @@ try {
     $inherited = New-Item -ItemType Directory -Force "$base/InheritedBindings"
     Copy-Item -LiteralPath "$invalid/Invalid.csproj" -Destination "$inherited/Inherited.csproj" -Force
     @'
+using System.Collections.Generic;
 using Orbit.Bindings;
 using Orbit.Contracts;
 namespace Inherited;
@@ -650,6 +651,7 @@ public abstract partial class AUnitBase : AActor<int>
     protected AUnitBase() { }
     [UProperty(3, BlueprintReadWrite = true)] public partial int Points { get; set; }
     [UProperty(VisibleInstanceOnly = true)] public partial AActor?[] Contacts { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial AUnitBase? Leader { get; set; }
     [UFunction] public virtual int Compute(int bonus) => Points + bonus;
     [UFunction] public abstract string DescribeUnit(string label);
     [UFunction(BlueprintNativeEvent = true)] public partial string AdjustLabel(string label);
@@ -687,11 +689,55 @@ public sealed partial class AEliteUnit : AUnit
 [UClass(DefaultPawn = true)] public sealed class AHero : AHeroBase { }
 [UClass] public abstract class AControllerBase : APlayerController { }
 [UClass(DefaultPlayerController = true)] public sealed class AUnitController : AControllerBase { }
+
+[UStruct]
+public struct FUnitLinks
+{
+    [UProperty] public AHeroBase? Hero { get; set; }
+    [UProperty] public AUnitPawn?[] Pawns { get; set; }
+}
+
+[UClass]
+public sealed partial class UUnitRoster : UObject
+{
+    [UProperty(BlueprintReadWrite = true)] public partial AActor? Proxy { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial AEliteUnit? Captain { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial AUnitBase?[] Units { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial Dictionary<string, AControllerBase?> Pilots { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial HashSet<ABuilding?> Sites { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial FUnitLinks Links { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial UUnitRoster?[] Allies { get; set; }
+    [UDelegate] public partial void LeaderChanged(AUnitBase? leader, AActor? proxy);
+    [UFunction(BlueprintImplementableEvent = true)] public partial void Highlight(AHero? hero);
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial AUnitBase? Exchange(AUnit? next, ref AEliteUnit? reserve, out AUnitBase? previous);
+    private AUnitBase? Exchange_Implementation(AUnit? next, ref AEliteUnit? reserve, out AUnitBase? previous)
+    {
+        previous = Captain?.Leader;
+        reserve = Captain;
+        return next;
+    }
+    [UFunction] public AUnitBase? Select(AUnitController? pilot, ref AEliteUnit? candidate, out AUnitBase? old)
+    {
+        UnitsLive.Add(candidate);
+        PilotsLive.Set("pilot", pilot);
+        SitesLive.Add(null);
+        LinksLive.Pawns.Add(null);
+        LeaderChanged(candidate, Proxy);
+        return Exchange(candidate, ref candidate, out old);
+    }
+    [UFunction] public AUnitBase?[] Collect(Dictionary<int, AUnitBase?> targets, out HashSet<ABuilding?> locations)
+    {
+        locations = Sites;
+        return Units;
+    }
+}
 '@ | Set-Content "$inherited/Inherited.cs"
     $build = & dotnet build "$inherited/Inherited.csproj" -c Release -warnaserror 2>&1 | Out-String
     if ($LASTEXITCODE) { throw "Inherited Actor bindings did not compile. $build" }
-    Write-Host 'PASS  Roslyn compiled inherited Actor accessors, events, abstract methods and virtual overrides.'
+    Write-Host 'PASS  Roslyn compiled Actor inheritance, typed references, events, call frames and live containers.'
     @'
+using System.Collections.Generic;
 using Orbit.Bindings;
 using Orbit.Contracts;
 namespace Invalid;
@@ -742,9 +788,23 @@ public partial class UBadChild : UParent
 public abstract class AUnmarked : APawn { }
 [UClass] public sealed class AOrphan : AUnmarked { }
 [UClass(DefaultPawn = true)] public abstract class AAbstractDefault : ACharacter { }
+[UStruct] public struct FBadReferences
+{
+    [UProperty] public AParent RequiredField { get; set; }
+}
 [UClass]
 public abstract partial class AParent : AActor<int>
 {
+    [UProperty(BlueprintReadWrite = true)] public partial AParent RequiredLink { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial AUnmarked? MissingActorClass { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial AOrphan? MissingActorBase { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial AParent[] RequiredActors { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial Dictionary<int, AParent> RequiredValues { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial HashSet<AUnmarked?> UnmarkedSet { get; set; }
+    [UFunction] public AParent RequiredActorResult() => this;
+    [UFunction] public void RequiredActorInput(ref AParent target) { }
+    [UFunction(BlueprintImplementableEvent = true)] public partial void UnsupportedRoot(APawn? pawn);
+    [UDelegate] public partial void ActorArraySignal(AParent?[] actors);
     [UProperty(2)] public int Initial { get; private set; }
     [UFunction] public virtual int Score(int count) => count;
     [UFunction] public virtual string NameOf(string label) => label;
@@ -769,7 +829,9 @@ public abstract partial class AParent : AActor<int>
     $rejected = @('WideArray','RequiredActor','NullableText','Duplicate','ReturnValue','WrongParameter',
         'DelegateByRef','UnsupportedInput','UnsupportedResult','MissingEnum','MissingStruct','RequiredElements',
         'NullableArray','RequiredResult','MissingClass','ObjectArraySignal','Compute','VirtualLink','VirtualEvent',
-        'AOrphan','AAbstractDefault','Initial','NameOf','Adjust_Implementation','Score','VirtualSnapshot')
+        'AOrphan','AAbstractDefault','Initial','NameOf','Adjust_Implementation','Score','VirtualSnapshot',
+        'RequiredField','RequiredLink','MissingActorClass','MissingActorBase','RequiredActors','RequiredValues',
+        'UnmarkedSet','RequiredActorResult','RequiredActorInput','UnsupportedRoot','ActorArraySignal')
     foreach ($member in $rejected) {
         if ($diagnostics -notmatch "ORBIT001: ${member}:") { throw "Missing diagnostic for $member. $diagnostics" }
     }

@@ -66,6 +66,7 @@ public partial int StackCount { get; set; }
 | 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
 | 新增 [C# UObject](#用-c-创建有原生属性的-uobject)，修改它的反射声明，或让 Actor 的反射字段、函数和委托引用它 | 关闭编辑器，运行 `prepare -Open`。嵌在容器和结构体里的自定义对象也适用。发布时重新 `build` |
 | 新增或更改 [C# Actor 的继承关系](#让多个-actor-共用业务基类)，修改继承链上的反射声明 | 父类和子类一起生成原生类。关闭编辑器后运行 `prepare -Open`，发布时重新 `build` |
+| 首次在属性、函数、事件、委托或结构体里使用 [自定义 Actor 引用](#直接引用自定义-actor) | 声明方和目标类都需要原生类型。关闭编辑器后运行 `prepare -Open`，发布时重新 `build` |
 | 新增或改动 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 的原生声明、默认玩家标记 | 关闭编辑器，运行 `prepare -Open`。只改方法体仍可热更 |
 | 重写原生伤害、组件、Actor 类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
@@ -244,7 +245,7 @@ public Dictionary<EItemGrade, FItemStack> IndexLoot(int itemId, FItemStack item,
 | `HashSet<T>` | `int`、`string`、上述枚举或可空对象引用 |
 | `T[]` | `int`、自定义 `[UStruct]` 或可空对象引用 |
 
-可空对象引用包括 `AActor?`、`UObject?` 和用 `[UClass]` 声明的 [自定义 UObject](#用-c-创建有原生属性的-uobject)，例如 `UFriendState?`。
+可空对象引用包括 `AActor?`、`UObject?` 和用 `[UClass]` 声明的 [自定义 Actor](#直接引用自定义-actor) 及 [自定义 UObject](#用-c-创建有原生属性的-uobject)，例如 `AWeaponBase?` 和 `UFriendState?`。
 
 这些组合可以用作结构体成员、实时属性、函数和蓝图事件的输入、返回值及 `ref/out`。蓝图使用对应的 Map、Set 和 Array 引脚。集合本身用非空类型声明，清空时赋 `[]`。直接嵌套容器、结构体键和对象键尚未支持。多播委托需要传递字典、集合或对象数组时，用带 `[UStruct]` 的类型包装。
 
@@ -502,6 +503,7 @@ public void AnnounceLoot()
 | C# 类型 | 蓝图引脚和约束 |
 |---|---|
 | `AActor?` | Actor 引用，可传空。非空值必须是当前世界中已登记的 Actor |
+| `AWeaponBase?` 等自定义 Actor | 蓝图引脚保留声明的类。C# 接收当前版本的脚本实例，可以传入派生类 |
 | `UObject?` | Object 引用，可传空。沿用 UE 弱引用和世界校验，已知类型保留具体代理，其他对象可使用 `GetName()`、`IsValid()`。跨帧使用前检查有效性 |
 | `UFriendState?` 等自定义 UObject | 蓝图显示具体的对象类型。参数、返回值、`ref/out` 和委托都保留这个类型，传空值时使用 `null` |
 | `[UEnum]` 字节枚举 | [编辑器](Tools/Editor/UnrealNetEditor/Private/UnrealNetEnums.cpp) 生成独立的蓝图枚举。UE 重载时使用连续序号，绑定把蓝图的 0、1、2 映射回 C# 的 0、7、42。蓝图应按枚举成员分支，避免直接把序号当成业务数值 |
@@ -961,8 +963,49 @@ if (actor.GetScript<AWeaponBase>() is { } weapon)
 - 每层都标记 `[UClass]`，使用公开、非泛型的类。抽象类可以声明受保护的无参构造，具体类需要公开无参构造。只用具体类创建实例或指定默认玩家。
 - `[UFunction]` 只标在首次声明的方法上。子类使用 `override`，需要父类逻辑时调用 `base`。蓝图原生事件沿用 [UObject 的覆盖方式](#让多种对象共享基类)，重写 `方法名_Implementation`。生命周期方法同样遵循 C# 的覆盖规则。
 - 父类的属性、组件、类选择器和委托直接复用。子组件可用 `Parent = nameof(父类组件)` 指定挂点。如果需要自定义 `RootName`，在直接继承 `AActor` 或 `AActor<TState>` 的类上设置。
-- 反射属性和蓝图引脚里的 Actor 实例引用仍声明为 `AActor?`。在 C# 中用 `actor?.GetScript<AWeaponBase>()` 获取业务脚本。脚本尚未绑定、类型不匹配或正在恢复时，查询可能返回 `null`。
 - 修改方法体可以热更。加入派生类、更换基类或改变反射成员后，关闭编辑器并重新运行 `prepare`。继承链上包括空基类在内的所有类都由 UHT 注册。
+
+### 直接引用自定义 Actor
+
+接上面的武器示例。把装备槽声明为 `AWeaponBase?` 后，蓝图可以把 `ARifle` 实例连到 `Equip` 的武器引脚。C# 直接调用 `Equipped?.ComputeDamage(3)`，使用步枪的默认配置会得到 26。
+
+```csharp
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+namespace MyGame;
+
+[UClass]
+public sealed partial class AEquipmentRack : AActor
+{
+    [UProperty(BlueprintReadWrite = true)]
+    public partial AWeaponBase? Equipped { get; set; }
+
+    [UProperty(VisibleInstanceOnly = true)]
+    public partial AWeaponBase?[] SpareWeapons { get; set; }
+
+    [UFunction]
+    public AWeaponBase? Equip(AWeaponBase? weapon)
+    {
+        var previous = Equipped;
+        Equipped = weapon;
+        if (previous != null) SpareWeaponsLive.Add(previous);
+        WeaponChanged(previous, weapon);
+        return previous;
+    }
+
+    [UFunction]
+    public int DamageForNextShot() => Equipped?.ComputeDamage(3) ?? 0;
+
+    [UDelegate]
+    public partial void WeaponChanged(AWeaponBase? previous, AWeaponBase? current);
+}
+```
+
+- 实例引用使用可空类型。属性、函数返回值和参数（含 `ref/out`）、蓝图事件、委托、`[UStruct]` 成员、数组、字典的值及集合元素都可以声明为业务基类或具体子类。容器本身保持非空。
+- UE 属性保存 Actor 引用。每次读取 `Equipped` 都会按当前世界和 DLL 取回脚本实例。对象已销毁或脚本尚未绑定时读到 `null`。写入时只能使用当前世界中已绑定、类型匹配的脚本或 `null`。
+- 热更后从属性重新读取。恢复中的 `OnReload` 可以读取候选版本的脚本，写入和触发蓝图事件要等恢复结束。若换版失败，原来的引用会再次指向旧版本的实例。
+- 需要保存通用 Actor 代理、访问纯蓝图 Actor 或接收 `SpawnActor<T>()` 的返回值时，继续使用 `AActor?`。脚本绑定完成后可用 `actor?.GetScript<AWeaponBase>()` 取回业务脚本。
 
 ### 让蓝图和 C# 共用属性、覆盖事件
 
@@ -1004,6 +1047,7 @@ public partial void LootChanged(int total);
 | `FVector` | `FVector` | 三个有限的双精度数 |
 | `int[]` | `TArray<int32>` | getter 返回副本，修改后要赋回属性 |
 | `AActor?` | `TObjectPtr<AActor>` | 通过当前世界的登记句柄转换，空引用或已销毁的对象读为 `null`，未登记的有效对象会报错 |
+| [自定义 Actor](#直接引用自定义-actor)，例如 `AWeaponBase?` | `TObjectPtr<AWeaponBase>` | 实时读写，接收该类和派生类的当前脚本实例 |
 | `UObject?` | `TObjectPtr<UObject>` | 可读写通过当前世界校验的对象代理和空引用。C# 代理不持有 UE 强引用 |
 | [自定义 UObject](#用-c-创建有原生属性的-uobject)，例如 `UFriendState?` | `TObjectPtr<UFriendState>` | 用于实时属性，UE 会验证写入的对象类型 |
 | 标记 `[UEnum]` 的枚举 | `UENUM(BlueprintType)` | 公开、E 开头、底层为 `byte`，必须含零值，拒绝别名和 255 |
@@ -1013,7 +1057,7 @@ public partial void LootChanged(int total);
 | `HashSet<int>` | `TSet<int32>` | 独立属性最多 16,383 项，按值读写 |
 | `Dictionary<int, FItemStack>`、`Dictionary<string, UObject?>`、`Dictionary<EItemGrade, int>` 等 | `TMap` | [键和值的组合](#按-id名称或品质查道具)可在结构体成员中使用 |
 | `HashSet<string>`、`HashSet<EItemGrade>`、`HashSet<AActor?>` 等 | `TSet` | 字符串、枚举或可空对象引用 |
-| `UObject?[]`、`AActor?[]`、`UFriendState?[]` | `TArray` | 保留元素顺序，支持 `null` 元素 |
+| `UObject?[]`、`AActor?[]`、`AWeaponBase?[]`、`UFriendState?[]` | `TArray` | 保留元素顺序，支持 `null` 元素 |
 
 以上属性使用无参的 `[UProperty(BlueprintReadWrite = true)]`。独立的字符串属性最多 65,536 个 UTF-16 代码单元，整数数组最多 65,536 项。枚举成员名和数值、结构体成员名和类型都参与接口校验。修改反射结构或委托签名后要重新打包。具体材质等子类可通过 `UObject?` 属性传递，暂不支持在属性上声明具体代理子类。
 

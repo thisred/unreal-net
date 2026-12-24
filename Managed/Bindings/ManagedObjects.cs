@@ -93,7 +93,7 @@ public abstract partial class UObject
     {
         _owner = world;
         _key = key;
-        access.ObjectVersion = version;
+        access.BindingVersion = version;
         Access = access;
         Calls = calls;
     }
@@ -132,6 +132,8 @@ public abstract partial class UObject
     protected void WriteLiveVector(string name, FVector value) => new ScriptValue(Native, name).WriteLiveVector(value);
     protected AActor? ReadActorReference(string name) => new ScriptValue(Native, name).ReadActorReference();
     protected void WriteActorReference(string name, AActor? value) => new ScriptValue(Native, name).WriteActorReference(value);
+    protected T? ReadActorReference<T>(string name) where T : AActor => new ScriptValue(Native, name).ReadActorReference<T>();
+    protected void WriteActorReference<T>(string name, T? value) where T : AActor => new ScriptValue(Native, name).WriteActorReference<T>(value);
     protected UObject? ReadObjectReference(string name) => new ScriptValue(Native, name).ReadObjectReference();
     protected void WriteObjectReference(string name, UObject? value) => new ScriptValue(Native, name).WriteObjectReference(value);
 

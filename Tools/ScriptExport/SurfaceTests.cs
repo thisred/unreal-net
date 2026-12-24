@@ -65,6 +65,7 @@ internal static partial class SurfaceTests
         VerifyManagedObjectFunctions();
         VerifyTypedObjectProperties();
         VerifyTypedObjectCalls();
+        VerifyTypedActorReferences();
         VerifyObjectInheritance();
         VerifyModuleExport();
         Console.WriteLine("PASS  deterministic Actor and component export, invalid properties, signatures, duplicates and missing markers.");

@@ -423,22 +423,36 @@ int32 FOrbitScriptBuffer::Transfer(TObjectPtr<UObject>& Value, int32 Kind, void*
     return 0;
 }
 
+bool FOrbitScriptBuffer::IsManagedActorClass(const UClass* Type)
+{
+    return Type && Type->IsChildOf(AActor::StaticClass()) && Type->ImplementsInterface(UOrbitManagedOwner::StaticClass());
+}
+
 int32 FOrbitScriptBuffer::TransferTypedObject(const FProperty* Property, void* Address, int32 Kind, void* Data,
                                              int32 Count, bool bWrite)
 {
     // The generated field may point to a forward-declared class, including a mutual reference.
     const auto* Field = CastField<FObjectProperty>(Property);
-    if (!Address || !Field || !Field->PropertyClass ||
-        !Field->PropertyClass->IsChildOf(UOrbitManagedObject::StaticClass()))
+    if (!Address || !Field || !Field->PropertyClass)
         return -2;
-    TObjectPtr<UObject> Value = bWrite ? nullptr : Field->GetObjectPropertyValue(Address);
-    const int32 Result = Transfer(Value, Kind, Data, Count, bWrite);
-    if (Result || !bWrite)
-        return Result;
-    if (Value && !Value->IsA(Field->PropertyClass))
-        return -4;
-    Field->SetObjectPropertyValue(Address, Value.Get());
-    return 0;
+    auto TransferChecked = [&]<typename T>(T* Current) -> int32
+    {
+        TObjectPtr<T> Value = Current;
+        const int32 Result = Transfer(Value, Kind, Data, Count, bWrite);
+        if (Result || !bWrite)
+            return Result;
+        // Resolve and validate before replacing the previously published value.
+        if (Value && !Value->IsA(Field->PropertyClass))
+            return -4;
+        Field->SetObjectPropertyValue(Address, Value.Get());
+        return 0;
+    };
+    UObject* Current = bWrite ? nullptr : Field->GetObjectPropertyValue(Address);
+    if (IsManagedActorClass(Field->PropertyClass))
+        return TransferChecked(Cast<AActor>(Current));
+    if (Field->PropertyClass->IsChildOf(UOrbitManagedObject::StaticClass()))
+        return TransferChecked(Current);
+    return -2;
 }
 
 int32 FOrbitScriptBuffer::Transfer(TObjectPtr<AActor>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)

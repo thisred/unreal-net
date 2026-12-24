@@ -17,12 +17,17 @@ bool IsManagedReference(const FObjectProperty* Field)
     return Field->PropertyClass && Field->PropertyClass->IsChildOf(UOrbitManagedObject::StaticClass());
 }
 
+bool IsActorReference(const FObjectProperty* Field)
+{
+    return Field->PropertyClass == AActor::StaticClass() || FOrbitScriptBuffer::IsManagedActorClass(Field->PropertyClass);
+}
+
 FString ObjectName(const FProperty* Field)
 {
     if (const auto* Object = CastField<FObjectProperty>(Field))
     {
-        if (Object->PropertyClass == AActor::StaticClass())
-            return TEXT("AActor*");
+        if (IsActorReference(Object))
+            return TEXT("A") + Object->PropertyClass->GetName() + TEXT("*");
         if (Object->PropertyClass == UObject::StaticClass())
             return TEXT("UObject*");
         if (IsManagedReference(Object))
@@ -332,7 +337,7 @@ class FOrbitStructTransfer
                 if (Reference)
                 {
                     UObject* Object = Reference->GetObjectPropertyValue(Element);
-                    if (!IsValid(Object) || (Reference->PropertyClass == AActor::StaticClass() &&
+                    if (!IsValid(Object) || (IsActorReference(Reference) &&
                                              CastChecked<AActor>(Object)->IsActorBeingDestroyed()))
                     {
                         if (bHasNull)
@@ -411,7 +416,7 @@ class FOrbitStructTransfer
             return TransferEnum(Byte->Enum, Byte, Address);
         if (const auto* Object = CastField<FObjectProperty>(Field))
         {
-            if (Object->PropertyClass == AActor::StaticClass())
+            if (IsActorReference(Object))
                 return TransferReference<AActor>(Object, Address, 4);
             return (Object->PropertyClass == UObject::StaticClass() || IsManagedReference(Object)) &&
                    TransferReference<UObject>(Object, Address, 9);

@@ -40,13 +40,26 @@ internal sealed unsafe partial class ScriptAccess
         return key == 0 ? null : world.FindActor(new ActorId(key));
     }
 
+    // Only strong references resolve the versioned script. All replacements are attached
+    // before OnReload starts, but public GetScript<T>() stays gated until recovery succeeds.
+    internal T? ResolveActor<T>(ulong key) where T : AActor
+    {
+        return key != 0 && world.IsValid(new ActorId(key)) &&
+            world.ActorScripts?.GetValueOrDefault(key) is T { Access.IsCurrent: true } script ? script : null;
+    }
+
     internal ulong GetActorKey(AActor? value)
     {
-        if (value != null && (value.Id.Key == 0 || !ReferenceEquals(value.World, world)))
+        if (value == null) return 0;
+        if (value.Id.Key == 0 || !ReferenceEquals(value.World, world))
         {
             throw new ArgumentException("Expected an actor in the same UE world.", nameof(value));
         }
-        return value?.Id.Key ?? 0;
+        // Stable native proxies never attach a behavior. A retired script can still carry
+        // the same world and id as its replacement, including when upcast to AActor.
+        if (value.NativeActor != null)
+            ObjectDisposedException.ThrowIf(!ReferenceEquals(ResolveActor<AActor>(value.Id.Key), value), value);
+        return value.Id.Key;
     }
 
     internal UObject? ResolveObject(ulong key)
@@ -103,6 +116,16 @@ public abstract partial class ActorBehavior
     protected void WriteActorReference(string name, AActor? value)
     {
         new ScriptValue(Native, name).WriteActorReference(value);
+    }
+
+    protected T? ReadActorReference<T>(string name) where T : AActor
+    {
+        return new ScriptValue(Native, name).ReadActorReference<T>();
+    }
+
+    protected void WriteActorReference<T>(string name, T? value) where T : AActor
+    {
+        new ScriptValue(Native, name).WriteActorReference<T>(value);
     }
 
     protected UObject? ReadObjectReference(string name)

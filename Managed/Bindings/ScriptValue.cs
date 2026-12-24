@@ -174,6 +174,15 @@ public readonly unsafe partial struct ScriptValue
         return _access.ResolveActor(key);
     }
 
+    public T? ReadActorReference<T>() where T : AActor
+    {
+        ulong key;
+        ReadExact(ScriptValueKind.Actor, &key, 1);
+        return _access.ResolveActor<T>(key);
+    }
+
+    public void WriteActorReference<T>(T? value) where T : AActor => WriteActorReference((AActor?)value);
+
     public void WriteActorReference(AActor? value)
     {
         ulong key = _access.GetActorKey(value);

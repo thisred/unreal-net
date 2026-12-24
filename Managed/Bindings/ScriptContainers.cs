@@ -152,8 +152,8 @@ public static class ScriptContainers
         {
             return (IEqualityComparer<T>)(object)ActorIdentity.Instance;
         }
-        // A live UE object has one proxy per active scope, regardless of user-defined Equals.
-        if (typeof(T).IsAssignableTo(typeof(UObject)))
+        // A managed class has one current instance per key, regardless of user-defined Equals.
+        if (typeof(T).IsAssignableTo(typeof(UObject)) || typeof(T).IsSubclassOf(typeof(AActor)))
         {
             return (IEqualityComparer<T>)(object)ReferenceEqualityComparer.Instance;
         }
@@ -208,7 +208,9 @@ public static class ScriptContainers
             var result = new HashSet<T>(count, Comparer<T>());
             for (int i = 0; i < count; i++)
             {
-                if (!result.Add(TCodec.Read(ref reader)))
+                var item = TCodec.Read(ref reader);
+                // Distinct native actors can both lack a bound script (before BeginPlay or after EndPlay).
+                if (!result.Add(item) && !(item is null && typeof(T).IsSubclassOf(typeof(AActor))))
                 {
                     throw new InvalidDataException("Duplicate UE set element.");
                 }
@@ -344,6 +346,21 @@ public static class ScriptContainers
         public static void Write(ScriptStructWriter writer, AActor? value)
         {
             writer.WriteActorReference(value);
+        }
+    }
+
+    public readonly struct ActorReference<T> : IScriptElement<T?> where T : AActor
+    {
+        public static bool SupportsWriterReuse { get { return true; } }
+
+        public static T? Read(ref ScriptStructReader reader)
+        {
+            return reader.ReadActorReference<T>();
+        }
+
+        public static void Write(ScriptStructWriter writer, T? value)
+        {
+            writer.WriteActorReference<T>(value);
         }
     }
 

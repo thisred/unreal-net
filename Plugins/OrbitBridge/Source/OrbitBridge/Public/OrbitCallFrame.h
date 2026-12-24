@@ -7,6 +7,7 @@
 #include <type_traits>
 
 class AActor;
+class IOrbitManagedOwner;
 class UOrbitManagedObject;
 
 /** One synchronous call. Slots 0..15 are arguments and slot 16 is the return value. */
@@ -67,19 +68,20 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     bool Get(int32 Index, UObject*& Out) const;
 
     // Generated classes can reference each other. Defer the upcast and class check until
-    // template instantiation, when both declarations are complete.
+    // template instantiation, when both declarations are complete. Actor handles
+    // and tracked UObject handles occupy different frame variants.
     template <typename T> bool Put(int32 Index, T* Value)
     {
-        static_assert(std::is_base_of_v<UOrbitManagedObject, T>);
-        UObject* Object = Value;
-        return (!Object || Object->IsA<T>()) && Put(Index, Object);
+        static_assert(std::is_base_of_v<UOrbitManagedObject, T> || std::is_base_of_v<IOrbitManagedOwner, T>);
+        std::conditional_t<std::is_base_of_v<AActor, T>, AActor, UObject>* Object = Value;
+        return (!Object || Object->IsA(T::StaticClass())) && Put(Index, Object);
     }
 
     template <typename T> bool Get(int32 Index, T*& Out) const
     {
-        static_assert(std::is_base_of_v<UOrbitManagedObject, T>);
-        UObject* Object;
-        if (!Get(Index, Object) || (Object && !Object->IsA<T>()))
+        static_assert(std::is_base_of_v<UOrbitManagedObject, T> || std::is_base_of_v<IOrbitManagedOwner, T>);
+        std::conditional_t<std::is_base_of_v<AActor, T>, AActor, UObject>* Object;
+        if (!Get(Index, Object) || (Object && !Object->IsA(T::StaticClass())))
             return false;
         Out = static_cast<T*>(Object);
         return true;

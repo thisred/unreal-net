@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Orbit.Bindings;
 using Orbit.Contracts;
 
 namespace Orbit.ScriptExport;
@@ -11,6 +12,7 @@ internal sealed class EditorSchema
 {
     private static readonly JsonSerializerOptions Options = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     private readonly Dictionary<Type, ScriptSurface> _actors = [];
+    private readonly HashSet<Type> _nativeStructs = [];
 
     internal void IncludeActor(Type type, ScriptSurface surface)
     {
@@ -20,6 +22,21 @@ internal sealed class EditorSchema
             surface.Properties.All(p => p.Buffered || p.NativeType is "int32" or "float" or "bool"))
         {
             _actors.Add(type, surface);
+        }
+    }
+
+    internal void RequireNativeReferences(IEnumerable<Type> targets, IEnumerable<ScriptStruct> ordered)
+    {
+        // A generated pointer requires a native target even when the target has no fields of its own.
+        foreach (var target in targets) _actors.Remove(target);
+
+        // A standalone struct may be the only consumer. Children precede parents, so this also
+        // retains indirect Actor references without moving unrelated editor structs into staticHash.
+        foreach (var structure in ordered)
+        {
+            if (structure.Fields.Any(field => field.ManagedObjectType?.IsAssignableTo(typeof(AActor)) == true ||
+                field.Structure != null && _nativeStructs.Contains(field.Structure.Type)))
+                _nativeStructs.Add(structure.Type);
         }
     }
 
@@ -56,8 +73,8 @@ internal sealed class EditorSchema
     internal string Serialize(IEnumerable<Type> scripts)
     {
         // Native scripts pull in their own enums and structs. Editor-only declarations must not invalidate the native header.
-        string header = Program.Generate(scripts.Where(type => !type.IsEnum && !type.IsDefined(typeof(UStructAttribute), false)
-            && !_actors.ContainsKey(type)), report: false);
+        string header = Program.Generate(scripts.Where(type => _nativeStructs.Contains(type) ||
+            !type.IsEnum && !type.IsDefined(typeof(UStructAttribute), false) && !_actors.ContainsKey(type)), report: false);
         string staticHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header)));
         var actors = _actors.OrderBy(pair => pair.Key.FullName, StringComparer.Ordinal).Select(pair => new
         {

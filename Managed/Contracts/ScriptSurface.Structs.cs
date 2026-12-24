@@ -127,14 +127,17 @@ internal sealed partial class ScriptSurface
             CheckName(names, member.Name);
             var value = member.PropertyType;
             bool reference = IsReference(value);
-            var container = UsesContainer(value) ? DescribeContainer(value, true, nullability.Create(member)) : null;
+            var info = value.IsClass ? nullability.Create(member) : null;
+            var container = UsesContainer(value) ? DescribeContainer(value, true, info) : null;
             var structure = container?.Structure ?? StructElement(value);
             var enumeration = container?.Enumeration ?? (value.IsEnum ? value : null);
             bool supported = reference || value.IsEnum || structure != null || container != null ||
                 value == typeof(int) || value == typeof(float) || value == typeof(bool) ||
                 value == typeof(string) || value == typeof(FVector) || value == typeof(int[]) ||
                 value == typeof(Dictionary<int, int>) || value == typeof(HashSet<int>);
-            if (!supported || value.IsClass && (nullability.Create(member).ReadState == NullabilityState.Nullable) != reference)
+            if (reference && info is not { ReadState: NullabilityState.Nullable, WriteState: NullabilityState.Nullable })
+                throw new InvalidDataException($"Expected {value.Name}? on {type.Name}.{member.Name}.");
+            if (!supported || !reference && info?.ReadState == NullabilityState.Nullable)
             {
                 throw new InvalidDataException($"Unsupported [UStruct] member type on {type.Name}.{member.Name}.");
             }

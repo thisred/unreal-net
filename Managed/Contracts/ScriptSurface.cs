@@ -314,8 +314,11 @@ internal sealed partial class ScriptSurface
         return ctor != null && (ctor.IsPublic || ctor.IsFamily || ctor.IsFamilyOrAssembly);
     }
 
+    // Both generated Actor and UObject classes need their exact type in the native declaration.
+    // Engine proxies such as APawn have no project [UClass] and cannot bind a managed instance.
     private static bool IsManagedObjectType(Type type) =>
-        type != typeof(UObject) && type.IsAssignableTo(typeof(UObject)) && type.IsDefined(typeof(UClassAttribute), false);
+        (type.IsSubclassOf(typeof(UObject)) || type.IsSubclassOf(typeof(AActor))) &&
+        type.IsDefined(typeof(UClassAttribute), false);
 
     // UE invokes the parent's generated methods on child instances. Preserve their original
     // slot indices and MethodInfo rather than sorting inherited and declared members together.

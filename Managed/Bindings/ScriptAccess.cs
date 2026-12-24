@@ -5,11 +5,13 @@ internal sealed unsafe partial class ScriptAccess(ActorWorld world, ulong owner,
 {
     // A cached live collection can outlast the scope in which it was acquired.
     // Recheck the current version and its write permission even after recovery or rollback.
-    internal object? ObjectVersion { get; set; }
-    internal bool IsCurrent => ObjectVersion == null || ReferenceEquals(world.ObjectScope?.Token, ObjectVersion);
+    // Keep just the token. Holding the registry here could pin a previous gameplay DLL.
+    internal object? BindingVersion { get; set; } = world.ObjectScope?.Token;
+    internal bool IsCurrent => ReferenceEquals(world.ObjectScope?.Token, BindingVersion);
     internal bool Enabled
     {
-        get => ObjectVersion == null ? field : IsCurrent && world.ObjectScope!.Writable;
+        // Script id zero is reserved for UObjects. Actors are enabled individually after OnReload.
+        get => IsCurrent && (id == 0 ? world.ObjectScope is { Writable: true } : field);
         set;
     }
 

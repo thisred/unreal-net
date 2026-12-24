@@ -212,35 +212,40 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         return false;
     }
 
-    private static bool IsManagedObject(ITypeSymbol type)
+    private static string? ReferenceAccessor(ITypeSymbol type, bool container = false)
     {
+        if (type is not INamedTypeSymbol { NullableAnnotation: NullableAnnotation.Annotated } reference)
+            return null;
+        if (IsBindingRoot(reference))
+        {
+            return reference.MetadataName switch
+            {
+                "AActor" => "ActorReference",
+                "UObject" => "ObjectReference",
+                _ => null
+            };
+        }
+
         // Each reflected class, including an abstract base, must own its [UClass] declaration.
-        for (var current = type as INamedTypeSymbol;
+        for (var current = reference;
              current is { TypeKind: TypeKind.Class, IsGenericType: false, ContainingType: null,
                  DeclaredAccessibility: Accessibility.Public };
              current = current.BaseType)
         {
-            if (!HasClassAttribute(current)) return false;
-            if (current.BaseType?.ToDisplayString() == "Orbit.Bindings.UObject")
-                return true;
-        }
-        return false;
-    }
+            if (!HasClassAttribute(current)) return null;
+            if (current.BaseType is not { } root || !IsBindingRoot(root)) continue;
 
-    private static string? ReferenceAccessor(ITypeSymbol type)
-    {
-        if (type.NullableAnnotation != NullableAnnotation.Annotated) return null;
-        return type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString() switch
-        {
-            "Orbit.Bindings.AActor" => "ActorReference",
-            "Orbit.Bindings.UObject" => "ObjectReference",
-            _ when IsManagedObject(type) => "ObjectReference",
-            _ => null
-        };
+            // Typed Actor reads resolve the active script instead of casting the native actor proxy.
+            string target = TypeName(reference.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
+            if (root.MetadataName != "UObject") return $"ActorReference<{target}>";
+            return container ? $"ObjectReference<{target}>" : "ObjectReference";
+        }
+        return null;
     }
 
     private static string ReadCast(ITypeSymbol type, string accessor) =>
-        accessor == "EnumByte" || (accessor == "ObjectReference" && IsManagedObject(type)) ? $"({TypeName(type)})" : "";
+        accessor == "EnumByte" || (accessor == "ObjectReference" && type is INamedTypeSymbol named && !IsBindingRoot(named))
+            ? $"({TypeName(type)})" : "";
 
     private static string? Accessor(ITypeSymbol type)
     {

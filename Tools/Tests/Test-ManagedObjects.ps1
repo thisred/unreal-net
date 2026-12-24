@@ -40,6 +40,8 @@ public struct FFriendGroup
 {
     [UProperty] public UFriendState? Leader { get; set; }
     [UProperty] public UFriendState?[] Members { get; set; }
+    [UProperty] public ABeaconBase? Captain { get; set; }
+    [UProperty] public ABeaconUnit?[] Observers { get; set; }
     [UProperty] public EFriendRank Rank { get; set; }
 }
 
@@ -103,6 +105,18 @@ public partial class UFriendState : URelationship
 
     [UProperty(VisibleInstanceOnly = true)]
     public partial AActor? Requester { get; set; }
+
+    [UProperty(VisibleInstanceOnly = true)]
+    public partial ABeaconBase? TypedRequester { get; set; }
+
+    [UProperty(BlueprintReadWrite = true)]
+    public partial ABeaconBase?[] Watchers { get; set; }
+
+    [UProperty(BlueprintReadWrite = true)]
+    public partial Dictionary<int, ABeaconUnit?> Units { get; set; }
+
+    [UProperty(BlueprintReadWrite = true)]
+    public partial HashSet<ABeaconBase?> Audience { get; set; }
 
     [UProperty(VisibleInstanceOnly = true)]
     public partial UObject? RelatedState { get; set; }
@@ -185,8 +199,66 @@ public partial class UFriendState : URelationship
         return [group.Members[0], group.Members[1], known["Main"]];
     }
 
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial ABeaconBase? ExchangeBeacon(ABeaconBase? next, ref ABeaconUnit? current, out ABeaconBase?[] snapshot,
+        Dictionary<int, ABeaconUnit?> candidates, HashSet<ABeaconBase?> expected);
+
+    private ABeaconBase? ExchangeBeacon_Implementation(ABeaconBase? next, ref ABeaconUnit? current,
+        out ABeaconBase?[] snapshot, Dictionary<int, ABeaconUnit?> candidates, HashSet<ABeaconBase?> expected)
+    {
+        if (candidates[5] != TypedRequester || candidates[0] != null || !expected.SetEquals(Audience))
+            throw new InvalidOperationException("Lost Actor types in a native event container.");
+        var previous = current;
+        current = (ABeaconUnit?)next;
+        snapshot = [previous, next];
+        return previous;
+    }
+
+    internal void BindRequester(ABeaconUnit actor)
+    {
+        if (TypedRequester != null || Watchers.Length != 0 || Units.Count != 0 || Audience.Count != 0)
+            throw new InvalidOperationException("Non-empty Actor defaults.");
+        TypedRequester = actor;
+        TypedRequester = null;
+        if (TypedRequester != null) throw new InvalidOperationException("Failed to clear a typed Actor property.");
+        TypedRequester = actor;
+        Watchers = [null];
+        WatchersLive.Add(actor);
+        Units = new() { [0] = null };
+        UnitsLive.Set(5, actor);
+        Audience = [null];
+        if (!AudienceLive.Add(actor) || AudienceLive.Add(actor))
+            throw new InvalidOperationException("Lost Actor identity in a live set.");
+
+        // Bypass the generated setter to check that UE also enforces the property class.
+        var wrong = World.SpawnTargetPoint(new FVector(0, 0, 500));
+        try
+        {
+            try { WriteActorReference(nameof(TypedRequester), wrong); throw new InvalidOperationException("Accepted a target point."); }
+            catch (ArgumentException) { }
+            try
+            {
+                WriteContainer<AActor?[], ScriptContainers.References<AActor?, ScriptContainers.ActorReference>>(
+                    nameof(Watchers), [actor, wrong]);
+                throw new InvalidOperationException("Accepted an unrelated actor in the array.");
+            }
+            catch (ArgumentException) { }
+            if (TypedRequester != actor || Watchers is not [null, var retained] || retained != actor)
+                throw new InvalidOperationException("A rejected write changed the original Actor references.");
+        }
+        finally { wrong.Destroy(); }
+    }
+
     internal void VerifyCalls(int visit)
     {
+        ABeaconUnit? active = null;
+        var requester = TypedRequester ?? throw new InvalidOperationException("Lost the active Actor script.");
+        if (ExchangeBeacon(requester, ref active, out var first, Units, Audience) != null || active != requester ||
+            first.Length != 2 || first[0] != null || first[1] != requester ||
+            ExchangeBeacon(null, ref active, out var second, Units, Audience) != requester || active != null ||
+            second.Length != 2 || second[0] != requester || second[1] != null)
+            throw new InvalidOperationException("Typed Actor input, result or ref/out did not round-trip.");
+
         // Run in Shipping too. Both native events must dispatch back into the active DLL.
         int previous = LastSignal;
         int total = 13;
@@ -243,7 +315,7 @@ public partial class UFriendState : URelationship
         throw new InvalidOperationException("A typed container accepted the wrong UE class.");
     }
 
-    internal void RecordVisit(AActor actor, int visit)
+    internal void RecordVisit(ABeaconUnit actor, int visit)
     {
         ProxyVisit = visit;
         Reputation = 100 + visit;
@@ -256,15 +328,22 @@ public partial class UFriendState : URelationship
         RelatedState = this;
         ((UPriorityFriend)this).Memo = $"visit-{visit}";
         Rank = visit == 2 ? EFriendRank.Regular : EFriendRank.Favorite;
-        Squad = new FFriendGroup { Leader = this, Rank = Rank, Members = [this] };
+        Squad = new FFriendGroup { Leader = this, Rank = Rank, Members = [this], Captain = actor, Observers = [null] };
         Groups = [];
         GroupsLive.Add(Squad);
         SquadLive.Members.Add(null);
         GroupsLive.At(0).Members.Add(this);
+        GroupsLive.At(0).Observers.Add(actor);
     }
 
-    internal void VerifyVisit(AActor actor, int visit)
+    internal void VerifyVisit(ABeaconUnit actor, int visit)
     {
+        if (!ReferenceEquals(TypedRequester, actor) || ReferenceEquals(Requester, actor) ||
+            WatchersLive.Count != 2 || WatchersLive[0] != null || WatchersLive[1] != actor ||
+            UnitsLive.Count != 2 || UnitsLive[5] != actor || Units[0] != null ||
+            AudienceLive.Count != 2 || !AudienceLive.Contains(actor) || !AudienceLive.Contains(null) ||
+            Squad.Captain != actor || GroupsLive.At(0).Observers[1] != actor || Groups[0].Observers[1] != actor)
+            throw new InvalidOperationException("Typed Actor fields did not resolve to the current script during reload or rollback.");
         if (Reputation != 100 + visit || Affinity != -0.5f * visit || Online != (visit % 2 == 0) ||
             FriendLabel != $"好友 {visit} {GetPathName()}" || !FriendIds.SequenceEqual(new[] { visit, -17, 42 }) ||
             MeetingPoint != new FVector(visit, -2.5, 3.75) || Requester?.Id != actor.Id ||
@@ -327,6 +406,9 @@ namespace __GAME__;
 [UClass]
 public abstract partial class ABeaconBase : AActor<int>
 {
+    [UProperty(VisibleInstanceOnly = true)]
+    public partial ABeaconUnit? Partner { get; set; }
+
     [UProperty(29, BlueprintReadWrite = true)]
     public partial int VisitStamp { get; set; }
 
@@ -412,12 +494,16 @@ $probe = @'
 
     private void CheckRecovery()
     {
+        if (!ReferenceEquals(Partner, this)) throw new InvalidOperationException("Wrong Actor script during recovery.");
+        ExpectBlocked(() => Partner = null);
         int previous = DistanceMoved == 10 ? 1 : 2;
         VerifyBaseState(previous);
         ExpectBlocked(() => VisitStamp = 0);
         ExpectBlocked(() => AdjustBeacon(0));
         var state = RetainedState ?? throw new InvalidOperationException("Missing recovery proxy.");
         state.VerifyVisit(this, previous);
+        ExpectBlocked(() => state.TypedRequester = null);
+        ExpectBlocked(() => state.WatchersLive.Add(null));
         ExpectBlocked(() => state.Reputation = 0);
         ExpectBlocked(() => state.FriendLabel = "rejected");
         ExpectBlocked(() => state.AdjustBonus(5));
@@ -464,6 +550,8 @@ $probe = @'
             catch (ArgumentException) { }
             state = World.NewObject<UPriorityFriend>();
             state.VerifyDefaults();
+            state.BindRequester(this);
+            Partner = this;
             RetainedState = state;
         }
         else
@@ -473,7 +561,7 @@ $probe = @'
             state.VerifyVisit(this, visit - 1);
         }
 
-        if (!state.IsValid() || state.GetClassPath() != "/Script/OrbitBridge.PriorityFriend" ||
+        if (Partner != this || !state.IsValid() || state.GetClassPath() != "/Script/OrbitBridge.PriorityFriend" ||
             string.IsNullOrEmpty(state.GetPathName()) || state.ProxyVisit != 0)
             throw new InvalidOperationException("Invalid UFriendState class, path or stale managed proxy.");
         state.RecordVisit(this, visit);

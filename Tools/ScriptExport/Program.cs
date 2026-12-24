@@ -307,14 +307,16 @@ internal static class Program
         if (references.Count != 0)
         {
             // Require the exact gameplay type, not an unrelated class with the same short name.
-            var exported = objects.ToHashSet();
+            var exportedObjects = objects.ToHashSet();
             code.AppendLine();
             foreach (var target in references.OrderBy(type => type.Name, StringComparer.Ordinal))
             {
-                if (!exported.Contains(target))
-                    throw new InvalidDataException($"Referenced managed UObject {target.FullName} is not included in this export.");
+                bool actor = target.IsAssignableTo(typeof(AActor));
+                if (!(actor ? exportedActors : exportedObjects).Contains(target))
+                    throw new InvalidDataException($"Referenced managed {(actor ? "Actor" : "UObject")} {target.FullName} is not included in this export.");
                 code.AppendLine($"class {target.Name};");
             }
+            editor?.RequireNativeReferences(references, ordered);
         }
         foreach (var field in ordered.SelectMany(s => s.Fields))
         {
