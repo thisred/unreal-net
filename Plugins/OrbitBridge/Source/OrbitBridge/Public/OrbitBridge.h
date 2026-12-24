@@ -10,7 +10,7 @@ class ORBITBRIDGE_API FOrbitBridge
     static uint32 Mount(UWidgetTree* Tree, FString& Error);
     static void Unmount(uint32 Id);
     static bool HasPanel();
-    static bool ReloadWorld(int32 Version, FString& Error);
+    static bool ReloadWorld(int32 Version, FString& Error, UWorld* ExpectedWorld = nullptr);
 #if WITH_EDITOR
     // Returns 1 while compiling, 0 when applied, 2 for no changes, 3 for an edit
     // requiring a full build (no delta applied), and a negative value on failure.

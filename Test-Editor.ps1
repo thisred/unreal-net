@@ -40,8 +40,8 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
         throw "Editor test failed. Inspect $log."
     }
     $messages = @($run[0].entries | ForEach-Object { $_.event.message })
-    if ($Phase -eq 'Methods' -and $messages -notcontains 'Verified two in-place method updates, DLL replacement and restore.') {
-        throw "The in-place update test was skipped or incomplete. Inspect $log."
+    if ($Phase -eq 'Methods' -and $messages -notcontains 'Verified unified compile with two method edits, no-op, StopPIE, Prepare, DLL cancellation, replacement and restore.') {
+        throw "The unified compile test was skipped or incomplete. Inspect $log."
     }
     if ($TestName -eq $test -and $messages -notcontains 'Found all eight C# actions in the Tools menu.') {
         throw "The Tools menu was not verified. Inspect $log."

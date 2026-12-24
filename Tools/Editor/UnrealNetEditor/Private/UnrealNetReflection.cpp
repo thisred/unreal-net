@@ -52,6 +52,11 @@ FUnrealNetClassSpec FUnrealNetClassSpec::Declared() const
     return Local;
 }
 
+FString FUnrealNetReflection::ManagedRoot()
+{
+    return FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Binaries/UnrealNet/Win64/Managed"));
+}
+
 namespace
 {
 using FLayoutMap = TMap<FString, FUnrealNetClassSpec>;
@@ -59,11 +64,6 @@ using FClassMap = TMap<FString, TUniquePtr<FUnrealNetDynamicClass>>;
 FLayoutMap NativeLayouts;
 FLayoutMap ActiveLayouts;
 FClassMap DynamicClasses;
-
-FString ManagedRoot()
-{
-    return FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("Binaries/UnrealNet/Win64/Managed"));
-}
 
 bool ReadEnums(const FJsonObject& Actor, FUnrealNetClassSpec& Spec)
 {

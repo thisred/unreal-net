@@ -291,10 +291,11 @@ bool FOrbitBridge::HasPanel()
     return OrbitNative::Active != 0;
 }
 
-bool FOrbitBridge::ReloadWorld(int32 Version, FString& Error)
+bool FOrbitBridge::ReloadWorld(int32 Version, FString& Error, UWorld* ExpectedWorld)
 {
     using namespace OrbitNative;
-    if (!IsInGameThread() || !WorldId || Dispatching || Unmounting || (Version != 1 && Version != 2))
+    if (!IsInGameThread() || !WorldId || Dispatching || Unmounting || (Version != 1 && Version != 2) ||
+        (ExpectedWorld && (ExpectedWorld != BoundWorld.Get() || ExpectedWorld->bIsTearingDown)))
     {
         Error = TEXT("No idle Orbit world or invalid version.");
         return false;

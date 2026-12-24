@@ -47,14 +47,21 @@ bool CheckUnrealNetMenu(FAutomationTestBase& Test)
     }
     for (const TCHAR* Name :
          {TEXT("UnrealNet.CreateActor"), TEXT("UnrealNet.OpenProject"), TEXT("UnrealNet.Compile"),
-          TEXT("UnrealNet.Methods"), TEXT("UnrealNet.Patch"), TEXT("UnrealNet.Restore"),
-          TEXT("UnrealNet.Preview"), TEXT("UnrealNet.Persist")})
+          TEXT("UnrealNet.Manual"), TEXT("UnrealNet.Restore"), TEXT("UnrealNet.Preview"), TEXT("UnrealNet.Persist")})
     {
         if (!Section->FindEntry(Name))
         {
             Test.AddError(FString::Printf(TEXT("Missing menu entry %s"), Name));
             return false;
         }
+    }
+    UToolMenu* Manual = UToolMenus::Get()->FindMenu(TEXT("LevelEditor.MainMenu.Tools.UnrealNet.Manual"));
+    const FToolMenuSection* Overrides = Manual ? Manual->FindSection(TEXT("UnrealNet")) : nullptr;
+    if (!Overrides || !Overrides->FindEntry(TEXT("UnrealNet.Methods")) || !Overrides->FindEntry(TEXT("UnrealNet.Patch")) ||
+        Section->FindEntry(TEXT("UnrealNet.Methods")) || Section->FindEntry(TEXT("UnrealNet.Patch")))
+    {
+        Test.AddError(TEXT("Expected both C# update overrides in the Manual submenu only."));
+        return false;
     }
     Test.AddInfo(TEXT("Found all eight C# actions in the Tools menu."));
     return true;
@@ -825,12 +832,17 @@ namespace
 // distinct method result through DistanceMoved, with the private change count in the hundreds.
 class FUnrealNetMethodCommand final : public IAutomationLatentCommand
 {
-    enum class EPhase { Setup, Compile, Original, First, Second, Patch, Restore, Stop, Finish };
+    enum class EPhase
+    {
+        Setup, Compile, Original, First, Second, NoOp, ReflectedField, NativeMetadata, Cancel, Patch, Restore, Stop, Finish
+    };
+    using EResult = EUnrealNetCompileResult;
     FAutomationTestBase& Test;
     const FString Source;
     FString LastWritten;
     TWeakObjectPtr<AActor> Beacon;
     EPhase Phase = EPhase::Setup;
+    EResult ExpectedResult = EResult::None;
     double Deadline = FPlatformTime::Seconds() + 90.0;
 
     bool OwnsFixture() const
@@ -850,35 +862,39 @@ class FUnrealNetMethodCommand final : public IAutomationLatentCommand
         return true;
     }
 
-    bool Advance(EPhase Next, const TCHAR* Action = nullptr)
+    bool Advance(EPhase Next, EResult Expected = EResult::None)
     {
         Phase = Next;
+        ExpectedResult = Expected;
         Deadline = FPlatformTime::Seconds() + 90.0;
-        return Action && !FUnrealNetActions::Start(Action) ? Fail(TEXT("Action did not start.")) : false;
+        if (Next == EPhase::Restore)
+            return FUnrealNetActions::Start(TEXT("restore")) ? false : Fail(TEXT("Restore did not start."));
+        if (Expected != EResult::None && !FUnrealNetActions::Start(TEXT("compile")))
+            return Fail(TEXT("Compile C# did not start."));
+        return false;
     }
 
-    bool Edit(int32 Value)
+    bool Edit(EPhase Next, EResult Expected, const TCHAR* Expression, const TCHAR* Member = TEXT(""))
     {
         const FString Body = FString::Printf(
             TEXT("namespace PlayLab;\n")
             TEXT("public sealed partial class APlayLabBeacon\n{\n")
             TEXT("    private int _last, _changes;\n")
             TEXT("    private System.Func<int>? _bound;\n")
-            TEXT("    private int Value() { return GameEntry.Revision == 1 ? %d : 44; }\n")
+            TEXT("    private int Value() { return %s; }\n")
+            TEXT("%s")
             TEXT("    public override void Tick(float dt)\n    {\n")
             TEXT("        if (_bound == null) _bound = Value;\n")
             TEXT("        int current = _bound();\n")
             TEXT("        if (current != _last) { ++_changes; _last = current; }\n")
             TEXT("        DistanceMoved = 100 * _changes + current;\n")
-            TEXT("    }\n}\n"), Value);
+            TEXT("    }\n}\n"), Expression, Member);
         if ((!LastWritten.IsEmpty() && !OwnsFixture()) ||
             !FFileHelper::SaveStringToFile(Body, *Source, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM,
                                           &IFileManager::Get(), LastWritten.IsEmpty() ? FILEWRITE_NoReplaceExisting : FILEWRITE_None))
             return Fail(TEXT("Cannot write fixture or it was changed externally."));
         LastWritten = Body;
-        if (Value == 11)
-            return Advance(EPhase::Compile, TEXT("compile"));
-        return Advance(Value == 22 ? EPhase::First : EPhase::Second, TEXT("methods"));
+        return Advance(Next, Expected);
     }
 
   public:
@@ -891,9 +907,12 @@ class FUnrealNetMethodCommand final : public IAutomationLatentCommand
         if (FUnrealNetActions::IsBusy())
             return false;
         if (Phase == EPhase::Setup)
-            return Edit(11);
-        if (!FUnrealNetActions::Succeeded())
-            return Fail(TEXT("C# action failed. See LogUnrealNetEditor."));
+            return Edit(EPhase::Compile, EResult::Compiled, TEXT("11"));
+        const bool bRejected = ExpectedResult == EResult::StopPIE || ExpectedResult == EResult::Prepare ||
+                               ExpectedResult == EResult::Cancelled;
+        if (FUnrealNetActions::Succeeded() == bRejected ||
+            (ExpectedResult != EResult::None && FUnrealNetActions::LastResult() != ExpectedResult))
+            return Fail(TEXT("Unexpected compile result. See LogUnrealNetEditor."));
         if (Phase == EPhase::Compile)
         {
             FStartPIECommand(false).Update();
@@ -905,11 +924,11 @@ class FUnrealNetMethodCommand final : public IAutomationLatentCommand
                 return false;
             if (!OwnsFixture() || !IFileManager::Get().Delete(*Source, true))
                 return Fail(TEXT("Could not remove the test fixture."));
-            return Advance(EPhase::Finish, TEXT("compile"));
+            return Advance(EPhase::Finish, EResult::Compiled);
         }
         if (Phase == EPhase::Finish)
         {
-            Test.AddInfo(TEXT("Verified two in-place method updates, DLL replacement and restore."));
+            Test.AddInfo(TEXT("Verified unified compile with two method edits, no-op, StopPIE, Prepare, DLL cancellation, replacement and restore."));
             return true;
         }
         UWorld* World = GEditor->PlayWorld;
@@ -930,17 +949,43 @@ class FUnrealNetMethodCommand final : public IAutomationLatentCommand
         const auto* Property = FindFProperty<FIntProperty>(Beacon->GetClass(), TEXT("DistanceMoved"));
         if (!Property)
             return Fail(TEXT("Missing DistanceMoved."));
-        const int32 Expected = Phase == EPhase::First ? 222 : Phase == EPhase::Second ? 333 : Phase == EPhase::Patch ? 144 : 111;
+        const int32 Expected = Phase == EPhase::Original || Phase == EPhase::Restore ? 111 :
+                               Phase == EPhase::First ? 222 : Phase == EPhase::Patch ? 144 : 333;
         const int32 X = Phase == EPhase::Patch ? 135 : Phase == EPhase::Restore ? 145 : 110;
         if (Property->GetPropertyValue_InContainer(Beacon.Get()) != Expected || Beacon->GetActorLocation().X != X)
+        {
+            if (bRejected || Phase == EPhase::NoOp)
+                return Fail(TEXT("A rejected or empty compile changed the live script state."));
             return false; // The template's async move and the next Tick may occur on separate frames.
+        }
+        if (Beacon->GetClass()->FindPropertyByName(TEXT("ExtraValue")))
+            return Fail(TEXT("The live class gained a field while PIE was running."));
         Test.AddInfo(FString::Printf(TEXT("PIE Beacon %u X=%d DistanceMoved=%d"), Beacon->GetUniqueID(), X, Expected));
-        if (Phase == EPhase::Original || Phase == EPhase::First)
-            return Edit(Phase == EPhase::Original ? 22 : 33);
+        if (Phase == EPhase::Original)
+            return Edit(EPhase::First, EResult::MethodsUpdated, TEXT("22"));
+        if (Phase == EPhase::First)
+            return Edit(EPhase::Second, EResult::MethodsUpdated, TEXT("33"));
         if (Phase == EPhase::Second)
-            return Advance(EPhase::Patch, TEXT("patch"));
+            return Advance(EPhase::NoOp, EResult::Unchanged);
+        // Each rejected edit also changes Value. The cached delegate must still return 33.
+        if (Phase == EPhase::NoOp)
+            return Edit(EPhase::ReflectedField, EResult::StopPIE, TEXT("55"),
+                        TEXT("    [Orbit.Contracts.UProperty(17, BlueprintReadWrite = true)] public partial int ExtraValue { get; set; }\n"));
+        if (Phase == EPhase::ReflectedField)
+            return Edit(EPhase::NativeMetadata, EResult::Prepare, TEXT("66"),
+                        TEXT("    [Orbit.Contracts.UProperty(17, BlueprintReadWrite = true, ClampMin = 0)] public partial int ExtraValue { get; set; }\n"));
+        if (Phase == EPhase::NativeMetadata)
+        {
+            FUnrealNetActions::SetNextReplacementDecision(false);
+            return Edit(EPhase::Cancel, EResult::Cancelled, TEXT("((System.Func<int>)(() => 44))()"));
+        }
+        if (Phase == EPhase::Cancel)
+        {
+            FUnrealNetActions::SetNextReplacementDecision(true);
+            return Advance(EPhase::Patch, EResult::DllReplaced);
+        }
         if (Phase == EPhase::Patch)
-            return Advance(EPhase::Restore, TEXT("restore"));
+            return Advance(EPhase::Restore);
         FEndPlayMapCommand().Update();
         return Advance(EPhase::Stop);
     }
