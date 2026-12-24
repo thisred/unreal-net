@@ -17,7 +17,7 @@ $sdkRoot = $PSScriptRoot
 if ($Restore -and $Command -ne 'hotfix') { throw '-Restore applies to hotfix only.' }
 if ($Open -and $Command -ne 'prepare') { throw '-Open applies to prepare only.' }
 if ($ActorName -and $Command -ne 'actor') { throw '-ActorName applies to actor only.' }
-if ($Candidate -and $Command -notin 'actor','compile') { throw 'Only the editor compiler can stage candidates.' }
+if ($Candidate -and $Command -notin 'actor','compile','patch') { throw 'Only the editor compiler can stage candidates.' }
 if ($Command -eq 'init') {
     if ($PSBoundParameters.ContainsKey('Engine')) {
         New-UnrealNetProject $Project -EngineRoot $Engine

@@ -1,6 +1,13 @@
 $patchDir = "$managed/Patch"
 $sessionFile = "$patchDir/session.txt"
 
+# Candidate builds pass a single machine-readable reason to the editor. Normal CLI
+# callers still receive the original exception, including the suggested next step.
+function Stop-UnrealNetBuild([string] $Message, [string] $Reason = 'Prepare', [string] $Detail = $Message) {
+    if ($Candidate) { Write-Host "[UnrealNet:$Reason] $Detail" }
+    throw $Message
+}
+
 function Get-UnrealNetSession {
     if (![IO.File]::Exists($sessionFile)) { return }
     $number = 0
@@ -11,11 +18,11 @@ function Get-UnrealNetSession {
 
 function Assert-UnrealNetPackage {
     $repair = if ($editorMode) { 'Close the editor and run prepare.' } else { 'Rebuild the game.' }
-    if (!(Test-Path -LiteralPath $stateFile)) { throw "Missing build manifest. $repair" }
+    if (!(Test-Path -LiteralPath $stateFile)) { Stop-UnrealNetBuild "Missing build manifest. $repair" }
     $manifest = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
     # A project may contain a byte-for-byte copy of the SDK list. Its presence changes discovery.
     if ($manifest.PSObject.Properties['AutomaticComponents'] -and $manifest.AutomaticComponents -ne $automaticComponents) {
-        throw "Component discovery mode changed. $repair"
+        Stop-UnrealNetBuild "Component discovery mode changed. $repair"
     }
     $checks = @{
         Player = $player
@@ -26,13 +33,14 @@ function Assert-UnrealNetPackage {
     }
     if (!$editorMode) { $checks.Game = "$managed/Orbit.Game.dll" }
     foreach ($key in $checks.Keys) {
-        if ((Get-FileHash -LiteralPath $checks[$key]).Hash -ne $manifest.$key) {
-            throw "Package mismatch ($key). $repair"
+        if (![IO.File]::Exists($checks[$key]) -or (Get-FileHash -LiteralPath $checks[$key]).Hash -ne $manifest.$key) {
+            Stop-UnrealNetBuild "Package mismatch ($key). $repair"
         }
     }
     foreach ($key in 'Bindings','Contracts') {
-        if ((Get-FileHash -LiteralPath "$work/References/Orbit.$key.dll").Hash -ne $manifest.$key) {
-            throw "Generated $key changed. $repair"
+        $reference = "$work/References/Orbit.$key.dll"
+        if (![IO.File]::Exists($reference) -or (Get-FileHash -LiteralPath $reference).Hash -ne $manifest.$key) {
+            Stop-UnrealNetBuild "Generated $key changed. $repair"
         }
     }
 }
@@ -101,26 +109,93 @@ function Stop-UnrealNetGame([Diagnostics.Process] $Process) {
     Write-Host "Stopped $name (PID $($Process.Id))."
 }
 
+# Only used to explain a *failed* comparison. Never infer compatibility from a name,
+# an individual member or the formatting of a generated header.
+function Get-UnrealNetChangedDeclaration($Before, $After, [switch] $Native) {
+    function Read-EditorDeclarations($Manifest) {
+        $items = [ordered]@{}
+        foreach ($section in 'actors','components','objects') {
+            if (!$Manifest.PSObject.Properties[$section]) { continue }
+            foreach ($type in $Manifest.$section) {
+                $items[$type.nativeName] = $type.schema
+                if ($Native) { continue }
+                foreach ($kind in 'fields','functions') {
+                    if (!$type.PSObject.Properties[$kind]) { continue }
+                    foreach ($slot in $type.$kind) {
+                        $items["$($type.nativeName).$($slot.name)"] = ConvertTo-Json $slot -Compress -Depth 32
+                    }
+                }
+            }
+        }
+        return $items
+    }
+    function Read-NativeDeclarations([string] $File) {
+        $result = [ordered]@{}
+        $classes = '(?ms)^UCLASS\([^\r\n]*\)\r?\nclass ORBITBRIDGE_API (\w+)\b.*?^\};'
+        $members = '(?m)^ +U(?:PROPERTY|FUNCTION)\([^\r\n]*\)\r?\n +[^\r\n=(;]+? (\w+) *(?:[=(;])[^\r\n]*'
+        foreach ($block in [regex]::Matches([IO.File]::ReadAllText($File), $classes)) {
+            $class = $block.Groups[1].Value
+            # Include a class on BOTH sides if a field edit moved it to native registration.
+            if ($previous.Contains($class) -and $proposedTypes.Contains($class)) { continue }
+            foreach ($member in [regex]::Matches($block.Value, $members)) {
+                $result["$class.$($member.Groups[1].Value)"] = $member.Value
+            }
+            $result[$class] = $block.Value
+        }
+        return $result
+    }
+    $previous = Read-EditorDeclarations $Before
+    $proposedTypes = Read-EditorDeclarations $After
+    $old = $previous
+    $new = $proposedTypes
+    if ($Native) {
+        $old = Read-NativeDeclarations "$root/$header"
+        $new = Read-NativeDeclarations "$work/Check/$header"
+    }
+    # Prefer changed members over their containing class, including deletions.
+    $fallback = if ($Native) { 'OrbitScriptTypes.h' } else { 'EditorTypes.json' }
+    foreach ($key in @($new.Keys) + @($old.Keys)) {
+        if ($old[$key] -ceq $new[$key]) { continue }
+        if ($key.Contains('.')) { return $key }
+        $fallback = $key
+    }
+    return $fallback
+}
+
 function Publish-UnrealNetModule([int] $Version, [string] $Destination) {
     if ($Version -eq 2 -and ($features.Count -or [IO.File]::Exists("$managed/Orbit.Features.json"))) {
-        throw 'V1/V2 patching is for single-entry projects. For gameplay packages use method updates in PIE or rebuild the package.'
+        Stop-UnrealNetBuild 'V1/V2 patching is for single-entry projects. For gameplay packages use method updates in PIE or rebuild the package.' Feature 'Orbit.Features.json'
     }
     Build-UnrealNetModule $Version | Out-Host
     Export-UnrealNetScripts $Version "$work/Check" | Out-Host
     if ($editorMode) {
         $types = "$work/Check/Intermediate/UnrealNet/EditorTypes.json"
         if ($Candidate) {
+            if (![IO.File]::Exists("$managed/NativeTypes.json") -or ![IO.File]::Exists("$managed/EditorTypes.json")) {
+                Stop-UnrealNetBuild 'Missing editor type descriptions. Close the editor and run prepare.'
+            }
             $baseline = Get-Content -LiteralPath "$managed/NativeTypes.json" -Raw | ConvertFrom-Json
             $proposed = Get-Content -LiteralPath $types -Raw | ConvertFrom-Json
             if ($baseline.staticHash -cne $proposed.staticHash) {
-                throw 'Static UE declarations changed. Close the editor and run prepare.'
+                $change = Get-UnrealNetChangedDeclaration $baseline $proposed -Native
+                Stop-UnrealNetBuild "Static UE declarations changed ($change). Close the editor and run prepare." Prepare $change
             }
+        }
+        # Offline compile can register changed editor layouts. A PIE patch must match the
+        # currently published layout, which can differ from the last native build.
+        if ((!$Candidate -or $Version -eq 2) -and
+            (Get-FileHash -LiteralPath $types).Hash -cne (Get-FileHash -LiteralPath "$managed/EditorTypes.json").Hash) {
+            $message = 'UE reflection types changed. Stop PIE and use Compile C# in the editor.'
+            if (!$Candidate) { throw $message }
+            $active = Get-Content -LiteralPath "$managed/EditorTypes.json" -Raw | ConvertFrom-Json
+            $change = Get-UnrealNetChangedDeclaration $active $proposed
+            Stop-UnrealNetBuild "$message ($change)" StopPIE $change
+        }
+        if ($Candidate) {
             $Destination = "$managed/Stage/$Candidate"
             if (Test-Path -LiteralPath $Destination) { throw 'This editor candidate already exists.' }
             [IO.Directory]::CreateDirectory($Destination) | Out-Null
             Copy-Item -LiteralPath $types -Destination "$Destination/EditorTypes.json"
-        } elseif ((Get-FileHash -LiteralPath $types).Hash -ne (Get-FileHash -LiteralPath "$managed/EditorTypes.json").Hash) {
-            throw 'UE reflection types changed. Stop PIE and use Compile C# in the editor.'
         }
         if ($Version -eq 1) {
             Export-UnrealNetPreviews
