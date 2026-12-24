@@ -14,7 +14,11 @@ internal static class ActorEmitter
         "BeginLoadAsset", "PollLoadAsset", "ReleaseLoadAsset", "ReadWorldClock",
         "ReadInputKey", "ReadPlayerView", "GetPlayerPawn", "AddMovementInput", "AddLookInput",
         "FindActorByTag", "QueryCollision", "SetOverlapSink",
-        "BindInputAction", "UnbindInputAction", "AddInputMapping", "RemoveInputMapping"
+        "BindInputAction", "UnbindInputAction", "AddInputMapping", "RemoveInputMapping",
+        "PlayerActorKind", "ReadLocalController", "ReadPossession", "ChangePossession",
+        "ReadControlRotation", "WriteControlRotation", "AddActorLookInput", "ReadPawnControl", "AddPawnMovementInput",
+        "CharacterBody", "CharacterCanJump", "CharacterJump", "CharacterLaunch", "ReadCharacterMovementState",
+        "CharacterMaxWalkSpeed", "CharacterJumpZVelocity"
     ];
 
     internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body,
@@ -49,6 +53,11 @@ internal static class ActorEmitter
             code.AppendLine("{");
             code.AppendLine($"    {method.Owner}* Target = {resolve};");
             code.AppendLine("    if (!Target) return -1;");
+            // The lifespan timer destroys the actor directly in UE. Apply DestroyActor's ownership check here too.
+            if (method is ("AActor", "SetLifeSpan", "void", ["float"]))
+            {
+                code.AppendLine("    if (!OwnsActor(Key)) return -3;");
+            }
             code.AppendLine($"    {conversion.Native}");
             code.AppendLine("    return 0;");
             code.AppendLine("}");

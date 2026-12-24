@@ -24,7 +24,15 @@ int32 LocalController(uint32 Mount, int32 Index, APlayerController*& Controller)
     if (Index < 0)
         return -2;
     Controller = UGameplayStatics::GetPlayerController(World, Index);
-    return IsValid(Controller) && !Controller->IsActorBeingDestroyed() && Controller->IsLocalController() ? 0 : 1;
+    // A local player can still refer to the previous world's controller during travel.
+    return IsValid(Controller) && Controller->GetWorld() == World && !Controller->IsActorBeingDestroyed() &&
+                   Controller->IsLocalController() ? 0 : 1;
+}
+
+static APawn* CurrentPawn(APlayerController* Controller)
+{
+    APawn* Pawn = Controller->GetPawn();
+    return IsValid(Pawn) && !Pawn->IsActorBeingDestroyed() && Pawn->GetWorld() == Controller->GetWorld() ? Pawn : nullptr;
 }
 
 int32 LoadInputAsset(const TCHAR* Name, int32 Length, UClass* AssetClass, UObject*& Out)
@@ -141,7 +149,7 @@ int32 CDECL BindInputAction(uint32 Mount, int32 Index, const TCHAR* Name, int32 
     if (!Controller->PlayerInput->IsA<UEnhancedPlayerInput>())
         return -4;
     UInputComponent* PCInput = ReadyInputComponent(Controller);
-    UInputComponent* PawnInput = ReadyInputComponent(Controller->GetPawn());
+    UInputComponent* PawnInput = ReadyInputComponent(CurrentPawn(Controller));
     auto* PCEnhanced = Cast<UEnhancedInputComponent>(PCInput);
     auto* PawnEnhanced = Cast<UEnhancedInputComponent>(PawnInput);
     UEnhancedInputComponent* Target = PCEnhanced ? PCEnhanced : PawnEnhanced;
@@ -230,8 +238,8 @@ int32 CDECL ReadPlayerView(uint32 Mount, int32 Index, FOrbitVector* Location, do
     const APlayerCameraManager* Camera = Controller->PlayerCameraManager;
     if (!IsValid(Camera) || Camera->GetCameraCacheTime() <= 0.f)
     {
-        APawn* Pawn = Controller->GetPawn();
-        if (!IsValid(Pawn) || Pawn->IsActorBeingDestroyed())
+        APawn* Pawn = CurrentPawn(Controller);
+        if (!Pawn)
             return 1;
         Pawn->GetActorEyesViewPoint(Eye, Aim);
     }
@@ -251,8 +259,8 @@ int32 CDECL GetPlayerPawn(uint32 Mount, int32 Index, uint64* Key, uint8* Grounde
     APlayerController* Controller;
     if (const int32 Status = LocalController(Mount, Index, Controller))
         return Status;
-    APawn* Pawn = Controller->GetPawn();
-    if (!IsValid(Pawn) || Pawn->IsActorBeingDestroyed())
+    APawn* Pawn = CurrentPawn(Controller);
+    if (!Pawn)
         return 1;
     *Key = BorrowActor(Pawn);
     const UPawnMovementComponent* Movement = Pawn->GetMovementComponent();
@@ -268,8 +276,8 @@ int32 CDECL AddMovementInput(uint32 Mount, int32 Index, const FOrbitVector* Dire
     APlayerController* Controller;
     if (const int32 Status = LocalController(Mount, Index, Controller))
         return Status;
-    APawn* Pawn = Controller->GetPawn();
-    if (!IsValid(Pawn) || Pawn->IsActorBeingDestroyed())
+    APawn* Pawn = CurrentPawn(Controller);
+    if (!Pawn)
         return 1;
     Pawn->AddMovementInput(ToVector(*Direction), Scale);
     return 0;

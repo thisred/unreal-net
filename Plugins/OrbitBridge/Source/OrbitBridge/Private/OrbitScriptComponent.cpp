@@ -16,10 +16,10 @@ UOrbitScriptComponent::UOrbitScriptComponent()
     PrimaryComponentTick.bRunOnAnyThread = false;
 }
 
-AOrbitManagedActor* UOrbitScriptComponent::GetManagedOwner() const
+IOrbitManagedOwner* UOrbitScriptComponent::GetManagedOwner() const
 {
-    auto* Actor = Cast<AOrbitManagedActor>(GetOwner());
-    return Actor && Actor->ScriptBridge.Get() == this ? Actor : nullptr;
+    auto* Actor = Cast<IOrbitManagedOwner>(GetOwner());
+    return Actor && Actor->GetOrbitScriptBridge() == this ? Actor : nullptr;
 }
 
 #if WITH_EDITOR
@@ -138,7 +138,7 @@ int32 UOrbitScriptComponent::ReadReference(const FOrbitComponentReference& Refer
 
 int32 UOrbitScriptComponent::ReadScriptValue(int32 Slot, uint64& Out) const
 {
-    if (const AOrbitManagedActor* Actor = GetManagedOwner())
+    if (const IOrbitManagedOwner* Actor = GetManagedOwner())
         return Actor->ReadScriptValue(Slot, Out);
     Out = 0;
     return Slot == -1 ? 0 : -2;
@@ -146,25 +146,25 @@ int32 UOrbitScriptComponent::ReadScriptValue(int32 Slot, uint64& Out) const
 
 int32 UOrbitScriptComponent::WriteScriptValue(int32 Slot, uint32 Bits)
 {
-    AOrbitManagedActor* Actor = GetManagedOwner();
+    IOrbitManagedOwner* Actor = GetManagedOwner();
     return Actor ? Actor->WriteScriptValue(Slot, Bits) : -2;
 }
 
 int32 UOrbitScriptComponent::TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite)
 {
-    AOrbitManagedActor* Actor = GetManagedOwner();
+    IOrbitManagedOwner* Actor = GetManagedOwner();
     return Actor ? Actor->TransferScriptValue(Slot, Kind, Data, Count, bWrite) : -2;
 }
 
 int32 UOrbitScriptComponent::InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out)
 {
-    AOrbitManagedActor* Actor = GetManagedOwner();
+    IOrbitManagedOwner* Actor = GetManagedOwner();
     return Actor ? Actor->InvokeScriptEvent(Slot, Argument, Out) : -2;
 }
 
 int32 UOrbitScriptComponent::InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame)
 {
-    AOrbitManagedActor* Actor = GetManagedOwner();
+    IOrbitManagedOwner* Actor = GetManagedOwner();
     return Actor ? Actor->InvokeScriptFrame(Slot, Frame) : -2;
 }
 

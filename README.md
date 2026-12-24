@@ -52,6 +52,7 @@ public partial int StackCount { get; set; }
 | 已经由原生头生成的简单 Actor | 若当前关卡没有放置该原生类实例，可以用「编译 C#」更新，`SpawnActor<T>` 在 PIE 中优先使用动态类 |
 | 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor 上可使用 0 到 16 个参数，包括对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
 | 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
+| 新增或改动 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 的原生声明、默认玩家标记 | 关闭编辑器，运行 `prepare -Open`。只改方法体仍可热更 |
 | 重写原生伤害、组件、Actor 类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
 升级插件或移动 SDK 后先关闭编辑器，重新运行一次 `prepare`。之后可以直接双击 `.uproject`。运行 `prepare` 会刷新原生声明和编辑器基线。
@@ -669,7 +670,7 @@ view.Scan.SetIsEnabled(!complete);
 
 切换时保留 UE 实例、[ScanState](Managed/Contracts/IScanScreen.cs) 中显式复制的字段和脚本的 `State`。普通业务对象的字段会重新初始化。加载失败时旧版可以继续响应，但候选 DLL 已经写入 UE 世界的内容不会自动撤销。避免在 `Open` 和 `OnReload` 中销毁共享对象。
 
-当前每个进程支持一个活动游戏世界和至多一个面板，UE 对象只能在游戏线程访问。暂未支持自定义 Character 或 Widget 父类、任意虚函数覆盖和运行中新增 UE 反射成员。示例将 FText 转为普通字符串，未保留本地化键。当前没有通用批量提交、方法级差分或性能基准。
+当前每个进程支持一个活动游戏世界和至多一个面板，UE 对象只能在游戏线程访问。暂未支持自定义 Widget 父类、任意虚函数覆盖和运行中新增 UE 反射成员。示例将 FText 转为普通字符串，未保留本地化键。当前没有通用批量提交、方法级差分或性能基准。
 
 仅加载可信本地 DLL。接口指纹用于兼容性检查，无法验证发布者。
 
@@ -706,7 +707,7 @@ public sealed partial class AGuard : AActor
 }
 ```
 
-1. 关闭编辑器，在 `Managed/Game` 中写脚本。使用 A 开头的公开类，直接继承 `AActor` 或 `AActor<TState>`。需要保留的数据放在共享程序集的无托管引用值类型 `TState` 中。构造函数执行时尚未关联 UE 实例，访问场景请从 `BeginPlay` 开始。
+1. 关闭编辑器，在 `Managed/Game` 中写脚本。使用 A 开头的公开类，直接继承 `AActor`、`AActor<TState>`、`APawn`、`ACharacter` 或 `APlayerController`。泛型版本的 `TState` 是共享程序集中的无托管引用值类型。构造函数执行时尚未关联 UE 实例，访问场景请从 `BeginPlay` 开始。
 2. 运行 `./Generate.ps1` 并编译 `OrbitEditor Win64 Development`。生成器写出 [OrbitScriptTypes.h](Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h)，UHT 注册可作为蓝图父类的原生 Actor。创建蓝图时搜索 `Monster` 或新生成的 `Guard`。C# 的 sealed 只约束托管子类，生成的原生 Actor 允许蓝图继承。
 3. 在蓝图默认值中配置 `Max Health`，添加模型和碰撞体，从蓝图直接调用 `Hit`。内置 [BP_Monster](Content/Orbit/Blueprints/BP_Monster.uasset) 的父类路径为 `/Script/OrbitBridge.Monster`，默认血量从 100 调为 180。引擎内部使用默认子组件传递生命周期，无需手动挂脚本。
 4. 关卡中可以直接摆放蓝图。C# 代码也可调用 `world.SpawnActor<AMonster>(position)` 创建原生实例。泛型创建返回常驻的 `AActor` 代理，热更时按同一对象句柄重建 C# 行为实例。要使用蓝图中的网格和默认值，请先[加载蓝图类](#从-c-创建-actor-蓝图并访问场景组件)再创建实例。
@@ -887,8 +888,52 @@ private void UpdateCarry()
 
 - [本地玩家](Managed/Bindings/WorldInput.cs) 支持按键按下、刚按下、刚松开和模拟量，也可通过 `AddMovementInput` 和 `AddLookInput` 提交输入。`GetInputKey` 读取原始 UE 键名，不解析 Enhanced Input 的动作映射。控制器未就绪时读取返回默认值。`GetPlayerPawn(out bool grounded)` 同时查询移动组件的着地状态。
 - [场景查询](Managed/Bindings/WorldQueries.cs) 默认使用 Visibility 通道。射线、盒体扫掠和盒体阻挡检测均可同时忽略一个 Actor 和一个图元组件。盒体传正的半尺寸，单位为厘米。`hit.Location` 是扫掠形状接触时的中心，`hit.ImpactPoint` 是表面接触点。查询未命中时返回 `false`。移动重载 `SetActorLocation(position, out var hit)` 的返回值仍表示移动结果，用 `hit.BlockingHit` 判断阻挡。
-- `World.FindActorByTag("Lab")` 按 Actor 标签查找第一个匹配对象，建议用唯一标签并缓存结果。玩家、场景命中和标签查询可以取得 UE 已有对象的代理，不能通过 `Destroy()` 销毁借用的 Actor。跨帧缓存时检查 `IsValid()`，热更后用 `GetComponent<T>()` 找回已有手柄。
+- `World.FindActorByTag("Lab")` 按 Actor 标签查找第一个匹配对象，建议用唯一标签并缓存结果。玩家、场景命中和标签查询可以取得 UE 已有对象的代理。借用的 Actor 由 UE 管理，调用 `Destroy()` 或 `SetLifeSpan()` 会抛出 `NotSupportedException`。跨帧缓存时检查 `IsValid()`，热更后用 `GetComponent<T>()` 找回已有手柄。
 - 使用自定义 `Managed/Api.json` 时，请将 `UPhysicsHandleComponent` 加入 `$auto`。升级 SDK 后先重新运行 `prepare`，Shipping 需要重新 `build`。独立回归可运行 [Test-WorldQueries.ps1](Tools/Tests/Test-WorldQueries.ps1)。
+
+### 用 C# 指定玩家角色和控制器
+
+在新项目的 `Managed/Player.cs` 中加入下面两个类。角色沿用 UE 的胶囊体、骨骼网格组件和角色移动组件。单人控制器按 W 前进，按空格跳跃。请用带地面碰撞和 Player Start 的关卡测试，模板的 Entry 空地图没有地面。
+
+```csharp
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+[UClass(DefaultPawn = true)]
+public sealed partial class ARunner : ACharacter
+{
+    public override void BeginPlay()
+    {
+        MaxWalkSpeed = 520;
+        JumpZVelocity = 600;
+    }
+}
+
+[UClass(DefaultPlayerController = true)]
+public sealed partial class ARunnerController : APlayerController
+{
+    public override void Tick(float deltaSeconds)
+    {
+        if (!IsLocalController() || GetPawn() is not ACharacter hero) return;
+        if (World.GetInputKey("W").IsDown)
+            hero.AddMovementInput(hero.GetActorForwardVector());
+        var space = World.GetInputKey("SpaceBar");
+        if (space.WasJustPressed) hero.Jump();
+        if (space.WasJustReleased) hero.StopJumping();
+    }
+}
+```
+
+在 `Config/DefaultEngine.ini` 的现有段中设置下面的值，然后关闭编辑器，运行 `./unreal-net.ps1 prepare <项目目录> -Open`。确认关卡的 GameMode Override 没有覆盖项目设置。UE 登录时会自动创建控制器、生成并控制角色，无需手写 GameMode 或调用 `SpawnActor` 创建控制器。
+
+```ini
+[/Script/EngineSettings.GameMapsSettings]
+GlobalDefaultGameMode=/Script/OrbitBridge.OrbitPlayerGameMode
+```
+
+每种默认标记最多选一个类，允许只指定其中一种，另一种沿用 `AGameModeBase` 的默认值。最后一个标记移除时也要移除上述配置。已有 GameMode 蓝图的项目可直接用普通 `[UClass]`，在蓝图里把 Default Pawn Class 和 Player Controller Class 选成生成的类或其子蓝图。插件不会改写项目的 GameMode 设置。
+
+[玩家接口](Managed/Bindings/PlayerControl.cs) 也能操作现有蓝图角色。`World.GetPlayerController()` 和 `World.GetPlayerPawn()` 在对象就绪前返回 `null`。它们与 `FindActor` 返回同一份常驻代理，可用 `is ACharacter` 判断类型。热更时替换的是 C# 行为实例，跨版本识别同一对象请用 `Id`。控制权可在有权限的一端通过 `Possess` 和 `UnPossess` 切换。裸 `APawn` 需自行处理移动输入，走路和跳跃建议用 `ACharacter`。已有 Enhanced Input 映射时可用下节的动作回调驱动角色，避免同时轮询同一按键。
 
 ### 在 C# 里声明默认组件和绑定 Enhanced Input
 
@@ -1094,7 +1139,7 @@ public sealed class CounterScript : ActorScript<int>
 
 ### 查看哪些引擎方法可以直接调用
 
-运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 42 个入口用于对象登记、创建、脚本交互、玩家输入、场景查询和重叠订阅等固定操作。
+运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 58 个入口用于对象登记、创建、脚本交互、玩家控制、角色移动、场景查询和重叠订阅等固定操作。
 
 | UE 5.7.4 声明类 | 扫描 | 必选 | 自动 | 跳过 |
 |---|---:|---:|---:|---:|

@@ -7,77 +7,129 @@
 #include "OrbitScriptComponent.h"
 #include "UObject/UnrealType.h"
 
-AOrbitManagedActor::AOrbitManagedActor()
+static UOrbitScriptComponent* CreateOrbitScriptBridge(AActor& Owner)
 {
-    SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("OrbitRoot")));
+    // Characters own a capsule and controllers own a transform. Never replace a native root.
+    if (!Owner.GetRootComponent())
+        Owner.SetRootComponent(Owner.CreateDefaultSubobject<USceneComponent>(TEXT("OrbitRoot")));
     // A registered native component gets BeginPlay before the owning Blueprint's ReceiveBeginPlay.
-    ScriptBridge = CreateDefaultSubobject<UOrbitScriptComponent>(TEXT("OrbitActorBridge"));
-    ScriptBridge->bEditableWhenInherited = false;
+    auto* Bridge = Owner.CreateDefaultSubobject<UOrbitScriptComponent>(TEXT("OrbitActorBridge"));
+    Bridge->bEditableWhenInherited = false;
+    return Bridge;
 }
 
-void AOrbitManagedActor::SetScriptType(const TCHAR* ManagedType)
+AOrbitManagedActor::AOrbitManagedActor()
 {
-    if (ScriptBridge)
+    ScriptBridge = CreateOrbitScriptBridge(*this);
+}
+
+AOrbitManagedPawn::AOrbitManagedPawn()
+{
+    ScriptBridge = CreateOrbitScriptBridge(*this);
+}
+
+AOrbitManagedCharacter::AOrbitManagedCharacter()
+{
+    ScriptBridge = CreateOrbitScriptBridge(*this);
+}
+
+AOrbitManagedPlayerController::AOrbitManagedPlayerController()
+{
+    ScriptBridge = CreateOrbitScriptBridge(*this);
+}
+
+void IOrbitManagedOwner::SetScriptType(const TCHAR* ManagedType)
+{
+    if (auto* ScriptBridge = GetOrbitScriptBridge())
         ScriptBridge->ScriptType = ManagedType;
 }
 
-int32 AOrbitManagedActor::CallScriptFunction(int32 Index, int32 Value)
+int32 IOrbitManagedOwner::CallScriptFunction(int32 Index, int32 Value)
 {
+    auto* ScriptBridge = GetOrbitScriptBridge();
     return IsValid(ScriptBridge) ? ScriptBridge->CallScriptFunction(Index, Value) : -1;
 }
 
-int32 AOrbitManagedActor::CallScriptFrame(int32 Index, FOrbitCallFrame& Frame)
+int32 IOrbitManagedOwner::CallScriptFrame(int32 Index, FOrbitCallFrame& Frame)
 {
+    auto* ScriptBridge = GetOrbitScriptBridge();
     return IsValid(ScriptBridge) ? ScriptBridge->CallScriptFrame(Index, Frame) : -1;
 }
 
-void AOrbitManagedActor::PreserveScriptFailure(int32 Error)
+void IOrbitManagedOwner::PreserveScriptFailure(int32 Error)
 {
+    auto* ScriptBridge = GetOrbitScriptBridge();
     if (IsValid(ScriptBridge) && ScriptBridge->ActiveFrame)
         ScriptBridge->ActiveFrame->PreserveFailure(Error);
 }
 
-int32 AOrbitManagedActor::ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const
+int32 IOrbitManagedOwner::ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const
 {
+    const auto* ScriptBridge = GetOrbitScriptBridge();
     return IsValid(ScriptBridge) ? ScriptBridge->ReadReference(Reference, Out) : -1;
 }
 
-int32 AOrbitManagedActor::ReadDefaultComponent(UActorComponent* Component, uint64& Out) const
+int32 IOrbitManagedOwner::ReadDefaultComponent(UActorComponent* Component, uint64& Out) const
 {
     Out = 0;
-    if (!IsValid(Component) || Component->GetOwner() != this)
+    if (!IsValid(Component) || Cast<IOrbitManagedOwner>(Component->GetOwner()) != this)
         return -1;
     return OrbitNative::TrackActorComponent(Component, &Out);
 }
 
-int32 AOrbitManagedActor::ReadScriptValue(int32 Slot, uint64& Out) const
+int32 IOrbitManagedOwner::ReadScriptValue(int32 Slot, uint64& Out) const
 {
     Out = 0;
     return -2;
 }
 
-int32 AOrbitManagedActor::WriteScriptValue(int32 Slot, uint32 Bits)
+int32 IOrbitManagedOwner::WriteScriptValue(int32 Slot, uint32 Bits)
 {
     return -2;
 }
 
-int32 AOrbitManagedActor::TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite)
+int32 IOrbitManagedOwner::TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite)
 {
     return -2;
 }
 
-int32 AOrbitManagedActor::InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out)
+int32 IOrbitManagedOwner::InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out)
 {
     return -2;
 }
 
-int32 AOrbitManagedActor::InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame)
+int32 IOrbitManagedOwner::InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame)
 {
     return -2;
+}
+
+// A qualified Super call keeps pawn-specific damage checks and avoids reentering the generated override.
+float AOrbitManagedActor::InvokeOrbitParentDamage(float Amount, const FDamageEvent& Event,
+                                                  AController* InstigatorController, AActor* Causer)
+{
+    return Super::TakeDamage(Amount, Event, InstigatorController, Causer);
+}
+
+float AOrbitManagedPawn::InvokeOrbitParentDamage(float Amount, const FDamageEvent& Event,
+                                                 AController* InstigatorController, AActor* Causer)
+{
+    return Super::TakeDamage(Amount, Event, InstigatorController, Causer);
+}
+
+float AOrbitManagedCharacter::InvokeOrbitParentDamage(float Amount, const FDamageEvent& Event,
+                                                      AController* InstigatorController, AActor* Causer)
+{
+    return Super::TakeDamage(Amount, Event, InstigatorController, Causer);
+}
+
+float AOrbitManagedPlayerController::InvokeOrbitParentDamage(float Amount, const FDamageEvent& Event,
+                                                             AController* InstigatorController, AActor* Causer)
+{
+    return Super::TakeDamage(Amount, Event, InstigatorController, Causer);
 }
 
 // FDamageEvent may be a derived point or radial event. Keep its actual reference on the synchronous UE stack.
-struct AOrbitManagedActor::FDamageCall
+struct IOrbitManagedOwner::FDamageCall
 {
     const FDamageEvent& Event;
     AController* Controller;
@@ -85,11 +137,12 @@ struct AOrbitManagedActor::FDamageCall
     bool bCalled = false;
 };
 
-float AOrbitManagedActor::DispatchManagedDamage(float Amount, const FDamageEvent& Event, AController* Controller,
+float IOrbitManagedOwner::DispatchManagedDamage(float Amount, const FDamageEvent& Event, AController* Controller,
                                                 AActor* Causer)
 {
+    auto* ScriptBridge = GetOrbitScriptBridge();
     if (!IsInGameThread() || !IsValid(ScriptBridge) || !ScriptBridge->ActorKey)
-        return Super::TakeDamage(Amount, Event, Controller, Causer);
+        return InvokeOrbitParentDamage(Amount, Event, Controller, Causer);
     if (ActiveDamage || !FMath::IsFinite(Amount))
         return 0.f;
     FDamageCall Call{Event, Controller, Causer};
@@ -102,19 +155,20 @@ float AOrbitManagedActor::DispatchManagedDamage(float Amount, const FDamageEvent
     return FMath::IsFinite(Result) ? Result : 0.f;
 }
 
-int32 AOrbitManagedActor::CallParentDamage(uint32 ScriptId, float Amount, float& Out)
+int32 IOrbitManagedOwner::CallParentDamage(uint32 ScriptId, float Amount, float& Out)
 {
+    const auto* ScriptBridge = GetOrbitScriptBridge();
     if (!ActiveDamage || ActiveDamage->bCalled || !FMath::IsFinite(Amount) || !IsValid(ScriptBridge) ||
         ScriptBridge->GetUniqueID() != ScriptId)
         return -1;
     ActiveDamage->bCalled = true;
-    Out = Super::TakeDamage(Amount, ActiveDamage->Event, ActiveDamage->Controller, ActiveDamage->Causer);
+    Out = InvokeOrbitParentDamage(Amount, ActiveDamage->Event, ActiveDamage->Controller, ActiveDamage->Causer);
     return 0;
 }
 
 int32 CDECL OrbitNative::CallParentDamage(uint64 ActorKey, uint32 ScriptId, float Amount, float* Out)
 {
-    auto* Actor = Cast<AOrbitManagedActor>(ResolveActor(ActorKey));
+    auto* Actor = Cast<IOrbitManagedOwner>(ResolveActor(ActorKey));
     return Actor && Out ? Actor->CallParentDamage(ScriptId, Amount, *Out) : -1;
 }
 

@@ -27,6 +27,7 @@
 #include "OrbitHost.h"
 #include "OrbitInput.h"
 #include "OrbitMapping.h"
+#include "OrbitPlayers.h"
 #include "OrbitQueries.h"
 #include "OrbitScriptComponent.h"
 #include "OrbitScriptTypes.h"

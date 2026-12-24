@@ -231,7 +231,11 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
     foreach ($expected in 'ObjectKind', 'GetObjectName', 'LoadAsset', 'ComponentKind', 'GetComponentName',
         'AddComponent', 'DestroyComponent', 'GetStaticMesh', 'BeginLoadAsset', 'PollLoadAsset', 'ReleaseLoadAsset', 'ReadWorldClock',
         'ReadInputKey', 'ReadPlayerView', 'GetPlayerPawn', 'AddMovementInput', 'AddLookInput', 'FindActorByTag', 'QueryCollision', 'SetOverlapSink',
-        'BindInputAction', 'UnbindInputAction', 'AddInputMapping', 'RemoveInputMapping') {
+        'BindInputAction', 'UnbindInputAction', 'AddInputMapping', 'RemoveInputMapping',
+        'PlayerActorKind', 'ReadLocalController', 'ReadPossession', 'ChangePossession',
+        'ReadControlRotation', 'WriteControlRotation', 'AddActorLookInput', 'ReadPawnControl', 'AddPawnMovementInput',
+        'CharacterBody', 'CharacterCanJump', 'CharacterJump', 'CharacterLaunch', 'ReadCharacterMovementState',
+        'CharacterMaxWalkSpeed', 'CharacterJumpZVelocity') {
         $adapter = [regex]::Match($managed, "internal const int $($expected)Slot = (\d+);")
         if (!$adapter.Success -or $slots[$ui.Count + [int]$adapter.Groups[1].Value] -cne $expected) {
             throw "Missing or mismatched adapter $expected."
@@ -240,11 +244,11 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
     if (!$managed.Contains('public UStaticMesh? GetStaticMesh()') -or !$managed.Contains('_world.Function(ActorWorld.GetStaticMeshSlot)') -or
         !$managed.Contains('_world.GetObjectProxy<UStaticMesh>(key)') -or !$managed.Contains('_world.GetObjectProxy<UTexture>(__key)') -or
         !$managed.Contains('newMesh?.GetNativeKey(_world) ?? 0UL') -or !$managed.Contains('value?.GetNativeKey(_world) ?? 0UL') -or
-        $probe -cmatch 'GetStaticMesh|LoadAsset|ReadWorldClock|UStaticMeshComponent_|TextureParameterValue|QueryCollision|SetOverlapSink|ReadInputKey|GetPlayerPawn|UPhysicsHandleComponent_|BindInputAction|UnbindInputAction|AddInputMapping|RemoveInputMapping') {
+        $probe -cmatch 'GetStaticMesh|LoadAsset|ReadWorldClock|UStaticMeshComponent_|TextureParameterValue|QueryCollision|SetOverlapSink|ReadInputKey|GetPlayerPawn|UPhysicsHandleComponent_|BindInputAction|UnbindInputAction|AddInputMapping|RemoveInputMapping|PlayerActorKind|ReadPossession|CharacterJump|AddPawnMovementInput') {
         throw 'Missing typed asset proxies, wrong world dispatch or asset operations leaked into UIKit.'
     }
     foreach ($expected in 'TrackObject(Target->CreateDynamicMaterialInstance(', 'Cast<UMaterialInstanceDynamic>(ResolveTrackedObject(Key))',
-        'TrackObject(Target->GetStaticMesh().Get(), Out)', 'Target->SetStaticMesh(Object0)',
+        'if (!OwnsActor(Key)) return -3;', 'TrackObject(Target->GetStaticMesh().Get(), Out)', 'Target->SetStaticMesh(Object0)',
         'Cast<UStaticMesh>(ResolveTrackedObject(Arg0))', 'Cast<UTexture>(ResolveTrackedObject(Arg1))',
         'Target->SetTextureParameterValue(', 'TrackObject(Target->K2_GetTextureParameterValue(',
         'Target->SetScalarParameterValue(', 'Target->K2_GetScalarParameterValue(', 'Target->SetVectorParameterValue(',

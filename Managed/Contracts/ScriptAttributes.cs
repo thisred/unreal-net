@@ -3,6 +3,11 @@ namespace Orbit.Contracts;
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class UClassAttribute : Attribute
 {
+    /// <summary>Select this Pawn or Character as the default pawn of the generated OrbitPlayerGameMode.</summary>
+    public bool DefaultPawn { get; set; }
+
+    /// <summary>Select this player controller for the generated OrbitPlayerGameMode.</summary>
+    public bool DefaultPlayerController { get; set; }
 }
 
 [AttributeUsage(AttributeTargets.Enum)]

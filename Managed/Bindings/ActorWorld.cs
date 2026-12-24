@@ -21,7 +21,7 @@ public sealed unsafe partial class ActorWorld
 
     private readonly uint _mount;
     private readonly int _thread = Environment.CurrentManagedThreadId;
-    private readonly ProxyCache<ActorId, AActor> _actors = new(static (world, id) => new AActor(world, id));
+    private readonly ProxyCache<ActorId, AActor> _actors = new(CreateActorProxy);
     private readonly ProxyCache<ulong, UActorComponent> _components = new(UActorComponent.CreateProxy);
     private readonly ProxyCache<ulong, UObject> _objects = new(UObject.CreateProxy);
     private readonly Dictionary<ulong, ActorClass> _classes = [];
@@ -123,6 +123,10 @@ public sealed unsafe partial class ActorWorld
             if (result == -2)
             {
                 throw new ArgumentException("Invalid Blueprint class path.", nameof(path));
+            }
+            if (result == -3)
+            {
+                throw new NotSupportedException("Select the player controller class in GameMode and let UE create it during login.");
             }
             if (result == -4)
             {

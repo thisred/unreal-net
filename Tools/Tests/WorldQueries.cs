@@ -25,6 +25,9 @@ internal static class WorldQueries
         var far = world.SpawnTargetPoint(start with { X = 300 });
         try
         {
+            near.SetLifeSpan(30);
+            Require(near.GetLifeSpan() > 0, "owned actor lifetime");
+            near.SetLifeSpan(0);
             var first = AddBox(near);
             var second = AddBox(far);
             await world.NextFrameAsync();
@@ -85,6 +88,7 @@ internal static class WorldQueries
         }
         await VerifyOverlapsAsync(beacon);
         await VerifyEnhancedInputAsync(world);
+        await QueryLab.PlayerProbes.VerifyAsync(beacon);
     }
 
     private static async Task VerifyEnhancedInputAsync(ActorWorld world)
@@ -100,6 +104,16 @@ internal static class WorldQueries
         using var mapping = world.AddInputMappingContext(context, 42);
         using (world.AddInputMappingContext(context, 42)) { }
         Reject<InvalidOperationException>(() => world.AddInputMappingContext(context, 45));
+
+        // Reload can enter mid-press. Adding a mapping may also reset an ongoing action on the next frame.
+        // Synchronize on a real release before counting exactly one complete injected press.
+        await world.NextFrameAsync();
+        bool released = false;
+        using (world.BindInputAction(name, ETriggerEvent.Completed, _ => released = true))
+        {
+            for (int i = 0; i < 24 && !released; i++) await world.NextFrameAsync();
+            Require(released, "input release after mapping rebuild");
+        }
 
         int started = 0, triggered = 0, completed = 0, canceled = 0, once = 0;
         bool correctValue = true;
@@ -249,12 +263,18 @@ internal static class WorldQueries
         {
             Require(world.GetPlayerPawn()?.Id == pawn.Id && pawn.IsValid(), "borrowed player");
             Reject<NotSupportedException>(pawn.Destroy);
+            Reject<NotSupportedException>(() => pawn.SetLifeSpan(1));
+        }
+        if (world.GetPlayerController() is { } controller)
+        {
+            Reject<NotSupportedException>(controller.Destroy);
+            Reject<NotSupportedException>(() => controller.SetLifeSpan(1));
         }
         if (world.TryGetPlayerViewPoint(out var eye, out var view))
             Require(double.IsFinite(eye.X) && double.IsFinite(view.Yaw), "viewpoint");
         const int absent = 99;
         Require(world.GetPlayerPawn(out bool grounded, absent) == null && !grounded &&
-            !world.TryGetPlayerViewPoint(out _, out _, absent) &&
+            world.GetPlayerController(absent) == null && !world.TryGetPlayerViewPoint(out _, out _, absent) &&
             !world.GetInputKey("E", absent).IsDown, "missing local player");
         Reject<ArgumentException>(() => world.GetInputKey("UnrealNet_NoSuchKey"));
     }

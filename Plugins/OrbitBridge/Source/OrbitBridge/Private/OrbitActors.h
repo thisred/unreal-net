@@ -55,6 +55,7 @@ uint64 BorrowActor(AActor* Actor);
 FVector ToVector(const FOrbitVector& Value);
 FOrbitVector FromVector(const FVector& Value);
 AActor* ResolveActor(uint64 Key);
+bool OwnsActor(uint64 Key);
 UActorComponent* ResolveActorComponent(uint64 Key);
 USceneComponent* ResolveSceneComponent(uint64 Key);
 UPrimitiveComponent* ResolvePrimitiveComponent(uint64 Key);

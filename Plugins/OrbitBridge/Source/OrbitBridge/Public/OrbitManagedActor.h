@@ -2,20 +2,29 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "OrbitBlueprintCalls.h"
 #include "OrbitComponentReference.h"
+#include "UObject/Interface.h"
 #include "OrbitManagedActor.generated.h"
 
 class UOrbitScriptComponent;
 struct FOrbitCallFrame;
 
-UCLASS(Abstract, Blueprintable, BlueprintType)
-class ORBITBRIDGE_API AOrbitManagedActor : public AActor
+UINTERFACE(MinimalAPI, meta = (CannotImplementInterfaceInBlueprint))
+class UOrbitManagedOwner : public UInterface
+{
+    GENERATED_BODY()
+};
+
+// Generated actor classes share one dispatch contract while retaining their native UE parent.
+class ORBITBRIDGE_API IOrbitManagedOwner
 {
     GENERATED_BODY()
 
   public:
-    AOrbitManagedActor();
     int32 CallParentDamage(uint32 ScriptId, float Amount, float& Out);
 
   protected:
@@ -34,8 +43,77 @@ class ORBITBRIDGE_API AOrbitManagedActor : public AActor
 
   private:
     friend class UOrbitScriptComponent;
+    virtual UOrbitScriptComponent* GetOrbitScriptBridge() const = 0;
+    virtual float InvokeOrbitParentDamage(float Amount, const FDamageEvent& Event, AController* InstigatorController,
+                                          AActor* Causer) = 0;
+
     struct FDamageCall;
     FDamageCall* ActiveDamage = nullptr;
+};
+
+UCLASS(Abstract, Blueprintable, BlueprintType)
+class ORBITBRIDGE_API AOrbitManagedActor : public AActor, public IOrbitManagedOwner
+{
+    GENERATED_BODY()
+
+  public:
+    AOrbitManagedActor();
+
+  private:
+    virtual UOrbitScriptComponent* GetOrbitScriptBridge() const override final { return ScriptBridge.Get(); }
+    virtual float InvokeOrbitParentDamage(float Amount, const FDamageEvent& Event, AController* InstigatorController,
+                                          AActor* Causer) override final;
+
+    UPROPERTY()
+    TObjectPtr<UOrbitScriptComponent> ScriptBridge;
+};
+
+UCLASS(Abstract, Blueprintable, BlueprintType)
+class ORBITBRIDGE_API AOrbitManagedPawn : public APawn, public IOrbitManagedOwner
+{
+    GENERATED_BODY()
+
+  public:
+    AOrbitManagedPawn();
+
+  private:
+    virtual UOrbitScriptComponent* GetOrbitScriptBridge() const override final { return ScriptBridge.Get(); }
+    virtual float InvokeOrbitParentDamage(float Amount, const FDamageEvent& Event, AController* InstigatorController,
+                                          AActor* Causer) override final;
+
+    UPROPERTY()
+    TObjectPtr<UOrbitScriptComponent> ScriptBridge;
+};
+
+UCLASS(Abstract, Blueprintable, BlueprintType)
+class ORBITBRIDGE_API AOrbitManagedCharacter : public ACharacter, public IOrbitManagedOwner
+{
+    GENERATED_BODY()
+
+  public:
+    AOrbitManagedCharacter();
+
+  private:
+    virtual UOrbitScriptComponent* GetOrbitScriptBridge() const override final { return ScriptBridge.Get(); }
+    virtual float InvokeOrbitParentDamage(float Amount, const FDamageEvent& Event, AController* InstigatorController,
+                                          AActor* Causer) override final;
+
+    UPROPERTY()
+    TObjectPtr<UOrbitScriptComponent> ScriptBridge;
+};
+
+UCLASS(Abstract, Blueprintable, BlueprintType)
+class ORBITBRIDGE_API AOrbitManagedPlayerController : public APlayerController, public IOrbitManagedOwner
+{
+    GENERATED_BODY()
+
+  public:
+    AOrbitManagedPlayerController();
+
+  private:
+    virtual UOrbitScriptComponent* GetOrbitScriptBridge() const override final { return ScriptBridge.Get(); }
+    virtual float InvokeOrbitParentDamage(float Amount, const FDamageEvent& Event, AController* InstigatorController,
+                                          AActor* Causer) override final;
 
     UPROPERTY()
     TObjectPtr<UOrbitScriptComponent> ScriptBridge;

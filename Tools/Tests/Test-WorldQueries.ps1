@@ -26,6 +26,12 @@ if (!$text.Contains($anchor)) { throw "Missing game module dependencies in $rule
 $dependency = 'PrivateDependencyModuleNames.AddRange(new[] { "EnhancedInput", "InputCore" });'
 [IO.File]::WriteAllText($rules, $text.Replace($anchor, "$dependency`n        $anchor"))
 Copy-Item -LiteralPath "$PSScriptRoot/QueryLab.cpp" -Destination "$game/Source/QueryLab/QueryLab.cpp"
+# UE must create and possess the C# player using only the generated game mode and project settings.
+$settings = "$game/Config/DefaultEngine.ini"
+$config = [IO.File]::ReadAllText($settings)
+$maps = '[/Script/EngineSettings.GameMapsSettings]'
+if (!$config.Contains($maps)) { throw "Missing GameMapsSettings in $settings." }
+[IO.File]::WriteAllText($settings, $config.Replace($maps, "$maps`nGlobalDefaultGameMode=/Script/OrbitBridge.OrbitPlayerGameMode"))
 @'
 [/Script/Engine.InputSettings]
 DefaultPlayerInputClass=/Script/EnhancedInput.EnhancedPlayerInput
@@ -51,10 +57,10 @@ $components = @'
 $source = $source.Replace($property, "$components`n`n$property")
 $hook = 'await World.NextFrameAsync();'
 if ($source.Split($hook, [StringSplitOptions]::None).Length -ne 2) { throw "Expected one frame wait in $beacon." }
-Copy-Item -LiteralPath "$PSScriptRoot/WorldQueries.cs" -Destination "$game/Managed"
+Copy-Item -LiteralPath "$PSScriptRoot/WorldQueries.cs","$PSScriptRoot/PlayerProbes.cs" -Destination "$game/Managed"
 [IO.File]::WriteAllText($beacon, $source.Replace($hook, "$hook`n            await WorldQueries.VerifyAsync(this);"))
 if ($InitOnly) { return $game }
 
 & $cli build $game -Engine $Engine
 & $cli verify $game -Engine $Engine
-Write-Host "PASS V1 -> V2 -> V1 queries, default components, overlap events, Enhanced Input and physics handle. Report at $game/out/Verify.json"
+Write-Host "PASS V1 -> V2 -> V1 player classes, movement, queries, default components, overlap events, Enhanced Input and physics handle. Report at $game/out/Verify.json"

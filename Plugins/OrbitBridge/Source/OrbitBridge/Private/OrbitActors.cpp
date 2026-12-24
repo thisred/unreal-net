@@ -17,6 +17,7 @@
 #include "Engine/Texture.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -307,6 +308,12 @@ AActor* ResolveActor(uint64 Key)
     return InCurrentWorld(ActorWorld.Get(), Actor) ? Actor : nullptr;
 }
 
+bool OwnsActor(uint64 Key)
+{
+    const FTrackedActor* Ref = IsInGameThread() ? Actors.Find(Key) : nullptr;
+    return Ref && Ref->bOwned;
+}
+
 uint64 FindActorKey(AActor* Actor)
 {
     if (!IsInGameThread() || !InCurrentWorld(ActorWorld.Get(), Actor))
@@ -399,6 +406,9 @@ int32 CDECL LoadActorClass(uint32 Mount, const TCHAR* Path, int32 Length, uint64
         !Class->IsChildOf(AActor::StaticClass()) ||
         Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
         return -4;
+    // GameMode assigns a player connection and performs the controller's login initialization.
+    if (Class->IsChildOf(APlayerController::StaticClass()))
+        return -3;
     if (const uint64* Cached = ClassKeys.Find(ObjectPath))
     {
         *Out = *Cached;
@@ -506,7 +516,7 @@ int32 CDECL DestroyActor(uint64 Key)
     AActor* Actor = ResolveActor(Key);
     if (!Actor)
         return -1;
-    if (!Actors.FindChecked(Key).bOwned)
+    if (!OwnsActor(Key))
         return -3;
     return Actor->Destroy() ? 0 : -2;
 }

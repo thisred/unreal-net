@@ -49,10 +49,10 @@ public sealed unsafe partial class ActorWorld
     }
 
     /// <summary>Borrow the local player's currently possessed pawn, or null before possession.</summary>
-    public AActor? GetPlayerPawn(int playerIndex = 0) => GetPlayerPawn(out _, playerIndex);
+    public APawn? GetPlayerPawn(int playerIndex = 0) => GetPlayerPawn(out _, playerIndex);
 
     /// <summary>Also query IsMovingOnGround on the pawn's movement component if present.</summary>
-    public AActor? GetPlayerPawn(out bool grounded, int playerIndex = 0)
+    public APawn? GetPlayerPawn(out bool grounded, int playerIndex = 0)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(playerIndex);
         var read = (delegate* unmanaged[Cdecl]<uint, int, ulong*, byte*, int>)Function(GetPlayerPawnSlot);
@@ -68,7 +68,7 @@ public sealed unsafe partial class ActorWorld
             throw new InvalidOperationException("UE returned a pawn outside the current world.");
         }
         grounded = onGround != 0;
-        return _actors.Get(this, new ActorId(key));
+        return (APawn)_actors.Get(this, new ActorId(key));
     }
 
     /// <summary>Submit world-space input to the local pawn. Returns false if the pawn is unavailable.</summary>

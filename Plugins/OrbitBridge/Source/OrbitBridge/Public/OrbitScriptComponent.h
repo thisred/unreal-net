@@ -5,7 +5,7 @@
 #include "OrbitComponentReference.h"
 #include "OrbitScriptComponent.generated.h"
 
-class AOrbitManagedActor;
+class IOrbitManagedOwner;
 struct FOrbitCallFrame;
 
 UCLASS(BlueprintType, ClassGroup = (Orbit), meta = (BlueprintSpawnableComponent))
@@ -47,9 +47,9 @@ class ORBITBRIDGE_API UOrbitScriptComponent : public UActorComponent
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
   private:
-    friend class AOrbitManagedActor;
+    friend class IOrbitManagedOwner;
 
-    AOrbitManagedActor* GetManagedOwner() const;
+    IOrbitManagedOwner* GetManagedOwner() const;
 
     uint64 ActorKey = 0;
     uint32 AttemptedMount = 0;

@@ -17,6 +17,8 @@ internal sealed record ScriptProperty(PropertyInfo Property, string Name, string
 
 internal sealed record ScriptEnum(Type Type, (string Name, byte Value)[] Entries);
 
+internal enum ScriptActorBase { Actor, Pawn, Character, PlayerController }
+
 internal enum FunctionKind
 {
     Callable,
@@ -42,7 +44,10 @@ internal sealed partial class ScriptSurface
     };
 
     internal ulong Schema { get; }
-    internal bool IsActor { get; }
+    internal ScriptActorBase? ActorBase { get; }
+    internal bool IsActor => ActorBase.HasValue;
+    internal bool DefaultPawn { get; }
+    internal bool DefaultPlayerController { get; }
     internal bool OverridesDamage { get; }
     internal Dictionary<string, int> LiveSlots { get; } = new(StringComparer.Ordinal);
     internal Dictionary<string, int> EventSlots { get; } = new(StringComparer.Ordinal);
@@ -59,21 +64,39 @@ internal sealed partial class ScriptSurface
             "ScriptType", "SendScriptEvent", "ReadScriptValue", "CallScriptFunction", "BeginPlay", "EndPlay",
             "TickComponent", "BindRegisteredActor", "DetachActor", "ReadReference", "SetScriptType", "ScriptBridge",
             "WriteScriptValue", "TransferScriptValue", "InvokeScriptEvent", "DispatchManagedDamage", "CallParentDamage",
-            "CallScriptFrame", "InvokeScriptFrame", "DispatchBlueprintFrame", "ReadDefaultComponent"
+            "CallScriptFrame", "InvokeScriptFrame", "DispatchBlueprintFrame", "ReadDefaultComponent",
+            "GetOrbitScriptBridge", "InvokeOrbitParentDamage"
         };
-        IsActor = type.IsDefined(typeof(UClassAttribute), false);
         bool component = type.IsDefined(typeof(OrbitScriptAttribute), false);
-        if (IsActor)
+        if (type.GetCustomAttribute<UClassAttribute>(inherit: false) is { } actor)
         {
-            if (component || type.Name.Length < 2 || type.Name[0] != 'A' ||
-                !(type.BaseType == typeof(AActor) ||
-                    type.BaseType is { IsGenericType: true } parent && parent.GetGenericTypeDefinition() == typeof(AActor<>)))
+            ActorBase = ResolveActorBase(type.BaseType);
+            if (component || type.Name.Length < 2 || type.Name[0] != 'A' || !IsActor)
             {
-                throw new InvalidDataException($"[UClass] requires an A-prefixed class derived directly from AActor or AActor<TState>: {type}.");
+                throw new InvalidDataException($"[UClass] requires an A-prefixed class derived directly from AActor, AActor<TState>, APawn, ACharacter or APlayerController: {type}.");
+            }
+            DefaultPawn = actor.DefaultPawn;
+            DefaultPlayerController = actor.DefaultPlayerController;
+            if (DefaultPawn && DefaultPlayerController)
+            {
+                throw new InvalidDataException($"Cannot select both DefaultPawn and DefaultPlayerController on {type}.");
+            }
+            if (DefaultPawn && ActorBase is not (ScriptActorBase.Pawn or ScriptActorBase.Character))
+            {
+                throw new InvalidDataException($"DefaultPawn requires APawn or ACharacter: {type}.");
+            }
+            if (DefaultPlayerController && ActorBase != ScriptActorBase.PlayerController)
+            {
+                throw new InvalidDataException($"DefaultPlayerController requires APlayerController: {type}.");
             }
             foreach (var member in typeof(AActor).GetMembers(flags))
             {
                 names.Add(member.Name);
+            }
+            if (ActorBase != ScriptActorBase.Actor)
+            {
+                names.UnionWith(type.BaseType!.GetMembers(flags).Select(member => member.Name));
+                ReservePlayerMembers(names);
             }
             var damage = type.GetMethod(nameof(AActor.TakeDamage), flags, [typeof(float)]);
             OverridesDamage = damage != null && damage.DeclaringType == type &&
@@ -153,8 +176,15 @@ internal sealed partial class ScriptSurface
         }
 
         // The native class and the candidate DLL must agree on both slot order and signatures.
-        var shape = new StringBuilder(IsActor ? "orbit-actor-v2/" : "orbit-script-v2/").Append(type.FullName)
-            .Append(OverridesDamage ? "|override:TakeDamage" : "");
+        var shape = new StringBuilder(IsActor ? "orbit-actor-v2/" : "orbit-script-v2/").Append(type.FullName);
+        // Preserve the existing schema for AActor, AActor<TState> and component scripts.
+        if (ActorBase is { } actorBase && actorBase != ScriptActorBase.Actor)
+        {
+            shape.Append("|base:A").Append(actorBase);
+        }
+        if (DefaultPawn) shape.Append("|default:Pawn");
+        if (DefaultPlayerController) shape.Append("|default:PlayerController");
+        if (OverridesDamage) shape.Append("|override:TakeDamage");
         foreach (var field in Properties)
         {
             shape.Append(field.Live ? "|live:" : "|read:").Append(field.NativeType).Append(':').Append(field.Name).Append('=').Append(field.Default);
@@ -175,6 +205,40 @@ internal sealed partial class ScriptSurface
             AppendFunction(shape, function, nullability);
         }
         Schema = BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape.ToString())));
+    }
+
+    private static ScriptActorBase? ResolveActorBase(Type? parent)
+    {
+        if (parent == typeof(AActor) ||
+            parent is { IsGenericType: true } && parent.GetGenericTypeDefinition() == typeof(AActor<>))
+        {
+            return ScriptActorBase.Actor;
+        }
+        if (parent == typeof(APawn)) return ScriptActorBase.Pawn;
+        if (parent == typeof(ACharacter)) return ScriptActorBase.Character;
+        if (parent == typeof(APlayerController)) return ScriptActorBase.PlayerController;
+        return null;
+    }
+
+    // UE also reserves reflected fields and native subobject names that aren't members of the C# proxies.
+    private void ReservePlayerMembers(HashSet<string> names)
+    {
+        names.UnionWith(["PlayerState", "InputComponent"]);
+        if (ActorBase == ScriptActorBase.PlayerController)
+        {
+            names.UnionWith(["Pawn", "Character", "Player", "TransformComponent", "TransformComponent0",
+                "ControlRotation", "PlayerCameraManager", "PlayerCameraManagerClass", "PlayerInput", "MyHUD",
+                "AcknowledgedPawn", "OnPossessedPawnChanged", "bShowMouseCursor", "bEnableClickEvents"]);
+            return;
+        }
+        names.UnionWith(["Controller", "PreviousController", "AutoPossessPlayer", "AutoPossessAI", "AIControllerClass",
+            "BaseEyeHeight", "bUseControllerRotationPitch", "bUseControllerRotationYaw", "bUseControllerRotationRoll"]);
+        if (ActorBase == ScriptActorBase.Character)
+        {
+            names.UnionWith(["Mesh", "CapsuleComponent", "CharacterMovement", "ArrowComponent",
+                "CharacterMesh0", "CollisionCylinder", "CharMoveComp", "Arrow", "JumpMaxCount",
+                "JumpCurrentCount", "JumpMaxHoldTime", "bIsCrouched", "bPressedJump"]);
+        }
     }
 
     internal static FunctionKind KindOf(MethodInfo method)

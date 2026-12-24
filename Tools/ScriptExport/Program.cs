@@ -100,7 +100,12 @@ internal static class Program
         code.AppendLine("#include \"OrbitScriptBuffer.h\"");
         code.AppendLine("#include \"OrbitScriptComponent.h\"");
         var actors = new List<Type>();
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "OrbitManagedActor", "OrbitScriptComponent" };
+        Type? defaultPawn = null, defaultController = null;
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "OrbitManagedActor", "OrbitManagedOwner", "OrbitScriptComponent", "OrbitManagedPawn", "OrbitManagedCharacter",
+            "OrbitManagedPlayerController", "OrbitPlayerGameMode", "Actor", "Pawn", "Character", "Controller", "PlayerController"
+        };
         var entries = new List<(Type Type, string Name, ScriptSurface Surface)>();
         var enums = new Dictionary<Type, ScriptEnum>();
         var structs = new Dictionary<Type, ScriptStruct>();
@@ -129,6 +134,14 @@ internal static class Program
             }
             if (surface.IsActor)
             {
+                if (surface.DefaultPawn)
+                {
+                    defaultPawn = SelectDefault(defaultPawn, type, nameof(UClassAttribute.DefaultPawn));
+                }
+                if (surface.DefaultPlayerController)
+                {
+                    defaultController = SelectDefault(defaultController, type, nameof(UClassAttribute.DefaultPlayerController));
+                }
                 actors.Add(type);
                 editor?.IncludeActor(type, surface);
             }
@@ -141,6 +154,11 @@ internal static class Program
                 structs.TryAdd(structure.Type, structure);
             }
             entries.Add((type, name, surface));
+        }
+        bool hasGameMode = defaultPawn != null || defaultController != null;
+        if (hasGameMode)
+        {
+            code.AppendLine("#include \"GameFramework/GameModeBase.h\"");
         }
         if (entries.Any(entry => entry.Surface.Functions.Any(FunctionEmitter.UsesContainers) ||
             entry.Surface.Properties.Any(p => p.Structure != null || ScriptSurface.UsesContainer(p.Property.PropertyType))))
@@ -207,6 +225,10 @@ internal static class Program
                 Console.WriteLine($"{type.FullName} {surface.Schema:X16} | {surface.Properties.Count} properties | {surface.Functions.Count} functions{components}");
             }
         }
+        if (hasGameMode)
+        {
+            EmitPlayerGameMode(code, defaultPawn, defaultController);
+        }
         code.AppendLine();
         code.AppendLine("inline UClass* OrbitFindManagedActorClass(const FString& ManagedType)");
         code.AppendLine("{");
@@ -218,6 +240,38 @@ internal static class Program
         code.AppendLine("    return nullptr;");
         code.AppendLine("}");
         return code.ToString().ReplaceLineEndings("\n");
+    }
+
+    private static Type SelectDefault(Type? current, Type next, string role)
+    {
+        if (current != null)
+        {
+            throw new InvalidDataException($"Duplicate {role} selections: {current.FullName} and {next.FullName}.");
+        }
+        return next;
+    }
+
+    // Only projects that explicitly select this GameMode use these defaults. UE still owns login and possession.
+    private static void EmitPlayerGameMode(StringBuilder code, Type? pawn, Type? controller)
+    {
+        code.AppendLine();
+        code.AppendLine("UCLASS(Blueprintable, BlueprintType)");
+        code.AppendLine("class ORBITBRIDGE_API AOrbitPlayerGameMode : public AGameModeBase");
+        code.AppendLine("{");
+        code.AppendLine("    GENERATED_BODY()");
+        code.AppendLine("  public:");
+        code.AppendLine("    AOrbitPlayerGameMode(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)");
+        code.AppendLine("    {");
+        if (pawn != null)
+        {
+            code.AppendLine($"        DefaultPawnClass = {pawn.Name}::StaticClass();");
+        }
+        if (controller != null)
+        {
+            code.AppendLine($"        PlayerControllerClass = {controller.Name}::StaticClass();");
+        }
+        code.AppendLine("    }");
+        code.AppendLine("};");
     }
 
     private static string DelegateName(string owner, MethodInfo method)
@@ -257,7 +311,7 @@ internal static class Program
         if (surface.IsActor)
         {
             code.AppendLine("UCLASS(Blueprintable, BlueprintType)");
-            code.AppendLine($"class ORBITBRIDGE_API {name} : public AOrbitManagedActor");
+            code.AppendLine($"class ORBITBRIDGE_API {name} : public AOrbitManaged{surface.ActorBase}");
         }
         else
         {
