@@ -75,7 +75,7 @@ public partial int StackCount { get; set; }
 | 给 Actor [声明默认组件](#在-c-里声明默认组件和绑定-enhanced-input)、调整 `Parent` 挂点 | 停止 PIE，点「编译 C#」。创建 Actor 时可以用 `Root = true` 指定场景根 |
 | 新增原生属性元数据、`[ActorDefaults]`、`[CameraDefaults]` 或组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
 | 反射属性、函数、事件、委托、[结构体](#用结构体保存好友分组)或容器引用 [自定义 Actor](#直接引用自定义-actor)、[组件](#直接引用自定义组件) 或 [UObject](#让蓝图直接引用具体的-uobject-类型) | 简单类停止 PIE 后点「编译 C#」，支持嵌套结构体、自引用和双向引用。关联到必须由 UHT 注册的类时仍需 `prepare` |
-| 新增或改动 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 的原生声明、默认玩家标记 | 关闭编辑器，运行 `prepare -Open`。只改方法体仍可热更 |
+| 添加 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 或切换默认玩家 | 停止 PIE，点「编译 C#」，重新播放。原生角色默认参数和伤害重写仍需 `prepare` |
 | 重写原生伤害，删除或改名已有类，更换父类，切换抽象与具体类，改变绑定范围 | 关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
 升级插件或移动 SDK 后先关闭编辑器，重新运行一次 `prepare`。之后可以直接双击 `.uproject`。运行 `prepare` 会刷新原生声明和编辑器基线。
@@ -1352,14 +1352,18 @@ public sealed partial class ARunnerController : APlayerController
 }
 ```
 
-在 `Config/DefaultEngine.ini` 的现有段中设置下面的值，然后关闭编辑器，运行 `./unreal-net.ps1 prepare <项目目录> -Open`。确认关卡的 GameMode Override 没有覆盖项目设置。UE 登录时会自动创建控制器、生成并控制角色，无需手写 GameMode 或调用 `SpawnActor` 创建控制器。
+首次接入可以在项目设置的「地图和模式」中选择 `OrbitPlayerGameMode`，也可以在关闭编辑器时修改 `Config/DefaultEngine.ini` 的以下配置。确认关卡的 GameMode Override 没有覆盖项目设置。UE 登录时会自动创建控制器、生成并控制角色。
 
 ```ini
 [/Script/EngineSettings.GameMapsSettings]
 GlobalDefaultGameMode=/Script/OrbitBridge.OrbitPlayerGameMode
 ```
 
-每种默认标记最多选一个类，允许只指定其中一种，另一种沿用 `AGameModeBase` 的默认值。最后一个标记移除时也要移除上述配置。已有 GameMode 蓝图的项目可直接用普通 `[UClass]`，在蓝图里把 Default Pawn Class 和 Player Controller Class 选成生成的类或其子蓝图。插件不会改写项目的 GameMode 设置。
+选好游戏模式后，停止 PIE，点「编译 C#」。现在可以直接增加 `APawn`、`ACharacter` 和 `APlayerController` 子类、添加反射成员、设定默认类或继承其他 C# 玩家类。再次播放时，游戏模式在登录前读取新的选择。`ACharacter` 的根仍是胶囊体，默认组件可以挂在胶囊体下。控制器由 UE 创建，不能用「预览动态 C# Actor」或 `SpawnActor` 创建。
+
+每种默认标记最多选一个具体类。移除标记后相应位置沿用 `AGameModeBase` 的默认值。已有 GameMode 蓝图的项目可直接用普通 `[UClass]`，在蓝图中指定已保存的派生蓝图。插件不会改写项目的 GameMode 设置。包含 `[CharacterDefaults]`、`[CameraDefaults]` 或原生伤害重写的继承树仍需 `prepare`。
+
+[玩家测试](Tools/Tests/Test-DynamicPlayers.ps1)检查三类玩家、继承、角色移动组件、控制权切换和编辑器重开。加 `-WithShipping` 会再验证打包后的角色、控制器和 Pawn 都使用保存的蓝图类。
 
 [玩家接口](Managed/Bindings/PlayerControl.cs) 也能操作现有蓝图角色。`World.GetPlayerController()` 和 `World.GetPlayerPawn()` 在对象就绪前返回 `null`。它们与 `FindActor` 返回同一份常驻代理，可用 `is ACharacter` 判断类型。热更时替换的是 C# 行为实例，跨版本识别同一对象请用 `Id`。控制权可在有权限的一端通过 `Possess` 和 `UnPossess` 切换。裸 `APawn` 需自行处理移动输入，走路和跳跃建议用 `ACharacter`。已有 Enhanced Input 映射时可用下节的动作回调驱动角色，避免同时轮询同一按键。
 

@@ -78,6 +78,19 @@ function Get-UnrealNetBlueprintLayouts($Manifest) {
             if ($abstract -and ($layout.abstract -isnot [bool] -or !$layout.abstract)) {
                 throw "Invalid abstract flag for $($layout.nativeName)."
             }
+            $actorBase = $null
+            if ($layout.PSObject.Properties['actorBase']) {
+                if ($kind -cne 'Actor' -or $layout.actorBase -isnot [string] -or
+                    $layout.actorBase -cnotin 'Pawn','Character','PlayerController') {
+                    throw "Invalid player base for $($layout.nativeName)."
+                }
+                $actorBase = $layout.actorBase
+            }
+            $defaultPlayer = $null -ne $layout.PSObject.Properties['defaultPlayer']
+            if ($defaultPlayer -and (!$actorBase -or $abstract -or
+                $layout.defaultPlayer -isnot [bool] -or !$layout.defaultPlayer)) {
+                throw "Invalid default player flag for $($layout.nativeName)."
+            }
             $references = @()
             if ($layout.PSObject.Properties['references']) {
                 $references = $layout.references
@@ -96,6 +109,8 @@ function Get-UnrealNetBlueprintLayouts($Manifest) {
                 Kind = $kind
                 Parent = $parent
                 Abstract = $abstract
+                ActorBase = $actorBase
+                DefaultPlayer = $defaultPlayer
                 References = $references
                 Layout = $layout
             }
@@ -135,6 +150,10 @@ function Assert-UnrealNetBlueprints {
             if ($saved[0].Kind -cne $matching[0].Kind) {
                 throw 'The saved class kind has changed.'
             }
+            if ($saved[0].ActorBase -cne $matching[0].ActorBase -or
+                $saved[0].DefaultPlayer -ne $matching[0].DefaultPlayer) {
+                throw 'The saved player base or default player selection has changed.'
+            }
             if ($saved[0].Abstract -ne $matching[0].Abstract -or ![object]::Equals($saved[0].Parent, $matching[0].Parent)) {
                 throw 'The saved parent or abstract flag has changed.'
             }
@@ -157,7 +176,8 @@ function Assert-UnrealNetBlueprints {
             $parent = $matching[0].Parent
             while ($null -ne $parent) {
                 if (!$visited.Add($parent)) { throw "Cycle in managed parents at $parent." }
-                if (!$byManagedName.ContainsKey($parent) -or $byManagedName[$parent].Kind -cne $matching[0].Kind) {
+                if (!$byManagedName.ContainsKey($parent) -or $byManagedName[$parent].Kind -cne $matching[0].Kind -or
+                    $byManagedName[$parent].ActorBase -cne $matching[0].ActorBase) {
                     throw "Missing or incompatible managed parent $parent."
                 }
                 $ancestor = $byManagedName[$parent]

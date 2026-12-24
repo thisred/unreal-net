@@ -452,8 +452,16 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
             switch (Spec.Kind)
             {
             case EUnrealNetClassKind::Actor:
-                CastChecked<AOrbitBlueprintActor>(Object)->ConfigureScript(
-                    Spec.ManagedName, Spec.Schema, Slots, Functions, Enums, Class, Spec.Components.Num());
+                if (!VisitOrbitBlueprintActor(Object, [&](auto* Actor)
+                    {
+                        Actor->ConfigureScript(Spec.ManagedName, Spec.Schema, Slots, Functions, Enums, Class,
+                                               Spec.Components.Num());
+                        return true;
+                    }))
+                {
+                    Error = TEXT("Unexpected C# Actor host: ") + Spec.ManagedName;
+                    return false;
+                }
                 break;
             case EUnrealNetClassKind::ActorComponent:
                 Configure(CastChecked<UOrbitBlueprintComponent>(Object));

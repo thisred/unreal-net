@@ -11,11 +11,12 @@ internal static partial class SurfaceTests
     internal static void Run()
     {
         string bootstrap = Program.Generate([]);
-        if (bootstrap.Contains("OrbitScriptTypes.generated.h") || bootstrap.Contains("UCLASS(") ||
+        if (!bootstrap.Contains("OrbitScriptTypes.generated.h") || !bootstrap.Contains("AOrbitPlayerGameMode : public AGameModeBase") ||
+            !bootstrap.Contains("""OrbitNative::ConfigurePlayerDefaults(*this, TEXT(""), TEXT(""), ErrorMessage);""") ||
             !bootstrap.Contains("inline UClass* OrbitFindManagedActorClass(") ||
             !bootstrap.Contains("inline UClass* OrbitFindManagedObjectClass("))
         {
-            throw new InvalidDataException("An empty project needs both class resolvers without a UHT-generated include.");
+            throw new InvalidDataException("An empty project needs both class resolvers and the configurable game mode.");
         }
         string header = Program.Generate([typeof(ProbeScript), typeof(AProbeActor), typeof(EmptyScript)]);
         if (header != Program.Generate([typeof(EmptyScript), typeof(ProbeScript), typeof(AProbeActor)]) ||

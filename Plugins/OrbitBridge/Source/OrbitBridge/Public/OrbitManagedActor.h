@@ -10,6 +10,7 @@
 #include "UObject/Interface.h"
 #include "OrbitManagedActor.generated.h"
 
+class AGameModeBase;
 class UOrbitScriptComponent;
 struct FOrbitCallFrame;
 
@@ -236,3 +237,161 @@ class ORBITBRIDGE_API AOrbitBlueprintRootActor : public AOrbitBlueprintActor
   public:
     AOrbitBlueprintRootActor();
 };
+
+// UE requires a reflected dispatch function on each native player parent. They share the
+// serialized layout, while existing Actor Blueprints keep their original top-level fields.
+USTRUCT()
+struct ORBITBRIDGE_API FOrbitBlueprintPlayerLayout
+{
+    GENERATED_BODY()
+
+    UPROPERTY()
+    TObjectPtr<UClass> ManagedDeclaringClass;
+
+    UPROPERTY()
+    FString ManagedClassName;
+
+    UPROPERTY()
+    uint64 ManagedSchema = 0;
+
+    UPROPERTY()
+    TArray<FName> ManagedPropertySlots;
+
+    UPROPERTY()
+    int32 ManagedDefaultComponentCount = 0;
+
+    UPROPERTY()
+    TMap<FName, FOrbitBlueprintEnum> ManagedPropertyEnums;
+
+    UPROPERTY()
+    TArray<FOrbitBlueprintFunction> ManagedFunctionSlots;
+
+#if !WITH_EDITORONLY_DATA
+    mutable TArray<const FProperty*> CookedProperties;
+#endif
+};
+
+UCLASS(Abstract, Blueprintable, BlueprintType)
+class ORBITBRIDGE_API AOrbitBlueprintPawn : public AOrbitManagedPawn
+{
+    GENERATED_BODY()
+
+  public:
+    void ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
+                         const TArray<FOrbitBlueprintFunction>& Functions,
+                         const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass = nullptr,
+                         int32 DefaultComponentCount = 0);
+    const FString& GetManagedName() const;
+    uint64 GetManagedSchema() const;
+
+    UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    int32 DispatchManagedFunction(FName Method, int32 Argument);
+
+    UFUNCTION(BlueprintCallable, Category = "C#",
+              meta = (BlueprintInternalUseOnly = "true", AutoCreateRefTerm = "Inputs"))
+    FOrbitBlueprintPacket DispatchManagedFrame(FName Method, const TArray<FOrbitBlueprintValue>& Inputs);
+
+  protected:
+    virtual void PostInitializeComponents() override;
+    virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite) override;
+    virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override;
+    virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) override;
+    virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const override;
+    virtual int32 WriteScriptValue(int32 Slot, uint32 Bits) override;
+
+  private:
+    friend struct FOrbitBlueprintBinding;
+
+    UPROPERTY()
+    FOrbitBlueprintPlayerLayout ManagedPlayerLayout;
+};
+
+UCLASS(Abstract, Blueprintable, BlueprintType)
+class ORBITBRIDGE_API AOrbitBlueprintCharacter : public AOrbitManagedCharacter
+{
+    GENERATED_BODY()
+
+  public:
+    void ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
+                         const TArray<FOrbitBlueprintFunction>& Functions,
+                         const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass = nullptr,
+                         int32 DefaultComponentCount = 0);
+    const FString& GetManagedName() const;
+    uint64 GetManagedSchema() const;
+
+    UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    int32 DispatchManagedFunction(FName Method, int32 Argument);
+
+    UFUNCTION(BlueprintCallable, Category = "C#",
+              meta = (BlueprintInternalUseOnly = "true", AutoCreateRefTerm = "Inputs"))
+    FOrbitBlueprintPacket DispatchManagedFrame(FName Method, const TArray<FOrbitBlueprintValue>& Inputs);
+
+  protected:
+    virtual void PostInitializeComponents() override;
+    virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite) override;
+    virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override;
+    virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) override;
+    virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const override;
+    virtual int32 WriteScriptValue(int32 Slot, uint32 Bits) override;
+
+  private:
+    friend struct FOrbitBlueprintBinding;
+
+    UPROPERTY()
+    FOrbitBlueprintPlayerLayout ManagedPlayerLayout;
+};
+
+UCLASS(Abstract, Blueprintable, BlueprintType)
+class ORBITBRIDGE_API AOrbitBlueprintPlayerController : public AOrbitManagedPlayerController
+{
+    GENERATED_BODY()
+
+  public:
+    void ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
+                         const TArray<FOrbitBlueprintFunction>& Functions,
+                         const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass = nullptr,
+                         int32 DefaultComponentCount = 0);
+    const FString& GetManagedName() const;
+    uint64 GetManagedSchema() const;
+
+    UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    int32 DispatchManagedFunction(FName Method, int32 Argument);
+
+    UFUNCTION(BlueprintCallable, Category = "C#",
+              meta = (BlueprintInternalUseOnly = "true", AutoCreateRefTerm = "Inputs"))
+    FOrbitBlueprintPacket DispatchManagedFrame(FName Method, const TArray<FOrbitBlueprintValue>& Inputs);
+
+  protected:
+    virtual void PostInitializeComponents() override;
+    virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite) override;
+    virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override;
+    virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) override;
+    virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const override;
+    virtual int32 WriteScriptValue(int32 Slot, uint32 Bits) override;
+
+  private:
+    friend struct FOrbitBlueprintBinding;
+
+    UPROPERTY()
+    FOrbitBlueprintPlayerLayout ManagedPlayerLayout;
+};
+
+template <typename TObject, typename TVisitor>
+bool VisitOrbitBlueprintActor(TObject* Object, TVisitor&& Visit)
+{
+    if (auto* Host = Cast<AOrbitBlueprintActor>(Object))
+        return Visit(Host);
+    if (auto* Host = Cast<AOrbitBlueprintPawn>(Object))
+        return Visit(Host);
+    if (auto* Host = Cast<AOrbitBlueprintCharacter>(Object))
+        return Visit(Host);
+    if (auto* Host = Cast<AOrbitBlueprintPlayerController>(Object))
+        return Visit(Host);
+    return false;
+}
+
+namespace OrbitNative
+{
+ORBITBRIDGE_API void ConfigurePlayerDefaults(AGameModeBase& Mode, const FString& NativePawn,
+                                             const FString& NativeController, FString& Error);
+}

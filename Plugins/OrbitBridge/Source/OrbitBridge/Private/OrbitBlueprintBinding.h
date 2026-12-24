@@ -5,11 +5,21 @@
 #include "OrbitScriptBuffer.h"
 #include "UObject/UnrealType.h"
 
-// Actors, components and UObjects keep the same reflected fields directly on their CDOs.
+// Actors, components and UObjects keep their reflected layouts on their CDOs.
 // Templates only adapt that storage and the per-instance managed call bridge.
 // Property and K2 marshalling operate on the actual UObject, including Blueprint children.
 struct FOrbitBlueprintBinding
 {
+  private:
+    template <typename T> static auto& Layout(T* Instance)
+    {
+        if constexpr (requires { Instance->ManagedPlayerLayout; })
+            return Instance->ManagedPlayerLayout;
+        else
+            return *Instance;
+    }
+
+  public:
     template <typename T>
     static const FString& Configure(T* Instance, const FString& Name, uint64 Schema, const TArray<FName>& Slots,
                                     const TArray<FOrbitBlueprintFunction>& Functions,
@@ -22,31 +32,32 @@ struct FOrbitBlueprintBinding
         if (Type->HasAnyClassFlags(CLASS_Native) ||
             (DeclaringClass ? Type != DeclaringClass : !Type->GetSuperClass()->HasAnyClassFlags(CLASS_Native)))
             return Instance->GetManagedName();
-        Instance->ManagedDeclaringClass = Type;
-        Instance->ManagedClassName = Name;
-        Instance->ManagedSchema = Schema;
-        Instance->ManagedPropertySlots = Slots;
+        auto& Data = Layout(Instance);
+        Data.ManagedDeclaringClass = Type;
+        Data.ManagedClassName = Name;
+        Data.ManagedSchema = Schema;
+        Data.ManagedPropertySlots = Slots;
         if constexpr (std::is_base_of_v<AActor, T>)
-            Instance->ManagedDefaultComponentCount = DefaultComponentCount;
+            Data.ManagedDefaultComponentCount = DefaultComponentCount;
 #if !WITH_EDITORONLY_DATA
-        Instance->CookedProperties.Reset();
+        Data.CookedProperties.Reset();
 #endif
-        Instance->ManagedPropertyEnums = Enums;
-        Instance->ManagedFunctionSlots = Functions;
-        return Instance->ManagedClassName;
+        Data.ManagedPropertyEnums = Enums;
+        Data.ManagedFunctionSlots = Functions;
+        return Data.ManagedClassName;
     }
 
     template <typename T> static const FString& GetManagedName(const T* Instance)
     {
         static const FString Empty;
         const auto* Defaults = FindDefaults(Instance);
-        return Defaults ? Defaults->ManagedClassName : Empty;
+        return Defaults ? Layout(Defaults).ManagedClassName : Empty;
     }
 
     template <typename T> static uint64 GetManagedSchema(const T* Instance)
     {
         const auto* Defaults = FindDefaults(Instance);
-        return Defaults ? Defaults->ManagedSchema : 0;
+        return Defaults ? Layout(Defaults).ManagedSchema : 0;
     }
 
     template <typename T> static int32 Read(const T* Instance, int32 Slot, uint64& Out)
@@ -86,7 +97,7 @@ struct FOrbitBlueprintBinding
         const FProperty* Field = FindProperty(Defaults, Slot);
         if (!Field || (bWrite && Field->HasAnyPropertyFlags(CPF_BlueprintReadOnly)))
             return -2;
-        return TransferProperty(Instance, Field, Defaults->ManagedPropertyEnums, Kind, Data, Count, bWrite);
+        return TransferProperty(Instance, Field, Layout(Defaults).ManagedPropertyEnums, Kind, Data, Count, bWrite);
     }
 
     template <typename T> static int32 DispatchFunction(T* Instance, FName Method, int32 Argument)
@@ -97,7 +108,7 @@ struct FOrbitBlueprintBinding
         if (!Defaults)
             return -1;
         // Saved graphs name methods. Alphabetical slots can shift after recompilation.
-        const int32 Slot = Defaults->ManagedFunctionSlots.IndexOfByPredicate(
+        const int32 Slot = Layout(Defaults).ManagedFunctionSlots.IndexOfByPredicate(
             [Method](const FOrbitBlueprintFunction& Entry)
             { return Entry.Name == Method && Entry.bDispatch && Entry.Result.IsNone(); });
         return Slot == INDEX_NONE ? -1 : Instance->CallScriptFunction(Slot, Argument);
@@ -110,7 +121,7 @@ struct FOrbitBlueprintBinding
             return {};
         const auto* Defaults = FindDefaults(Instance);
         FOrbitBlueprintPacket Packet;
-        if (!Defaults || !TryDispatchFrame(Instance, Defaults->ManagedFunctionSlots, Method, Inputs, Packet,
+        if (!Defaults || !TryDispatchFrame(Instance, Layout(Defaults).ManagedFunctionSlots, Method, Inputs, Packet,
                                            [Instance](int32 Slot, FOrbitCallFrame& Frame)
                                            { return Instance->CallScriptFrame(Slot, Frame); }))
         {
@@ -148,7 +159,7 @@ struct FOrbitBlueprintBinding
             if (!IsValid(Defaults) || Defaults->GetClass() != Type)
                 return nullptr;
             // Assets saved before the class marker only supported a single generated layer.
-            const UClass* DeclaringClass = Defaults->ManagedDeclaringClass.Get();
+            const UClass* DeclaringClass = Layout(Defaults).ManagedDeclaringClass.Get();
             if (DeclaringClass == Type || (!DeclaringClass && Type->GetSuperClass()->HasAnyClassFlags(CLASS_Native)))
                 return Defaults;
         }
@@ -160,8 +171,10 @@ struct FOrbitBlueprintBinding
         if (!IsInGameThread())
             return nullptr;
         const auto* Defaults = FindDefaults(Instance);
-        return Defaults && Defaults->ManagedFunctionSlots.IsValidIndex(Slot) ? &Defaults->ManagedFunctionSlots[Slot]
-                                                                             : nullptr;
+        if (!Defaults)
+            return nullptr;
+        const auto& Functions = Layout(Defaults).ManagedFunctionSlots;
+        return Functions.IsValidIndex(Slot) ? &Functions[Slot] : nullptr;
     }
 
     template <typename T> static const FProperty* FindManagedField(const T* Defaults, FName Name)
@@ -178,13 +191,16 @@ struct FOrbitBlueprintBinding
     template <typename T>
     static const FProperty* FindProperty(const T* Defaults, int32 Slot, bool* OutDefaultComponent = nullptr)
     {
-        if (!Defaults || !Defaults->ManagedPropertySlots.IsValidIndex(Slot))
+        if (!Defaults)
+            return nullptr;
+        const auto& Data = Layout(Defaults);
+        if (!Data.ManagedPropertySlots.IsValidIndex(Slot))
             return nullptr;
         if constexpr (std::is_base_of_v<AActor, T>)
         {
             // Only the initial binding may fetch SCS slots. Ordinary component references keep
             // their usual live transfer path, even when both properties have the same UE class.
-            if (Slot >= Defaults->ManagedPropertySlots.Num() - Defaults->ManagedDefaultComponentCount)
+            if (Slot >= Data.ManagedPropertySlots.Num() - Data.ManagedDefaultComponentCount)
             {
                 if (!OutDefaultComponent)
                     return nullptr;
@@ -194,16 +210,16 @@ struct FOrbitBlueprintBinding
 #if !WITH_EDITORONLY_DATA
         if (IsInGameThread())
         {
-            auto& Properties = Defaults->CookedProperties;
+            auto& Properties = Data.CookedProperties;
             if (Properties.IsEmpty())
-                Properties.SetNumZeroed(Defaults->ManagedPropertySlots.Num());
+                Properties.SetNumZeroed(Data.ManagedPropertySlots.Num());
             auto& Field = Properties[Slot];
             if (!Field)
-                Field = FindManagedField(Defaults, Defaults->ManagedPropertySlots[Slot]);
+                Field = FindManagedField(Defaults, Data.ManagedPropertySlots[Slot]);
             return Field;
         }
 #endif
-        return FindManagedField(Defaults, Defaults->ManagedPropertySlots[Slot]);
+        return FindManagedField(Defaults, Data.ManagedPropertySlots[Slot]);
     }
 
     static int32 ReadProperty(const UObject* Instance, const FProperty* Property, uint64& Out);

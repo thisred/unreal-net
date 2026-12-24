@@ -69,6 +69,14 @@ enum class EUnrealNetClassKind : uint8
     Object
 };
 
+enum class EUnrealNetActorBase : uint8
+{
+    Actor,
+    Pawn,
+    Character,
+    PlayerController
+};
+
 struct FUnrealNetClassSpec
 {
     FString ManagedName;
@@ -89,6 +97,8 @@ struct FUnrealNetClassSpec
     TMap<FString, FString> References = {};
     TArray<FUnrealNetComponentSpec> Components = {};
     int32 InheritedComponentCount = 0;
+    EUnrealNetActorBase ActorBase = EUnrealNetActorBase::Actor;
+    bool bDefaultPlayer = false;
 
     bool HasExplicitRoot() const { return !Components.IsEmpty() && Components[0].bRoot; }
 

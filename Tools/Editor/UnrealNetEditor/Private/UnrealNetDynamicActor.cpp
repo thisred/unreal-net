@@ -65,7 +65,7 @@ UBlueprint* OpenParent(const FUnrealNetClassSpec& Saved, FString& Error)
         for (const auto& Method : Declared.Functions)
             NumVariables += Method.Kind == TEXT("Delegate");
         if (Asset->NewVariables.Num() == NumVariables &&
-            (Matches(Cast<AOrbitBlueprintActor>(Defaults)) || Matches(Cast<UOrbitBlueprintComponent>(Defaults)) ||
+            (VisitOrbitBlueprintActor(Defaults, Matches) || Matches(Cast<UOrbitBlueprintComponent>(Defaults)) ||
              Matches(Cast<UOrbitBlueprintSceneComponent>(Defaults)) || Matches(Cast<UOrbitBlueprintObject>(Defaults))))
             return Asset;
     }

@@ -210,6 +210,7 @@ internal static class Program
             "OrbitManagedPlayerController", "OrbitPlayerGameMode", "OrbitHUD", "OrbitScenePreview",
             "OrbitManagedObject", "OrbitWorldSubsystem", "OrbitBlueprintActor", "OrbitBlueprintCalls", "OrbitComponentReference",
             "OrbitBlueprintComponent", "OrbitBlueprintSceneComponent", "OrbitBlueprintObject", "OrbitBlueprintRootActor",
+            "OrbitBlueprintPawn", "OrbitBlueprintCharacter", "OrbitBlueprintPlayerController", "OrbitBlueprintPlayerLayout",
             "Actor", "ActorComponent", "SceneComponent", "Pawn", "Character", "Controller", "PlayerController",
             "None", "Object", "Class", "Field", "Struct",
             "ScriptStruct", "Enum", "Function", "Interface", "Package", "World", "Engine", "GameInstance", "Subsystem"
@@ -276,7 +277,6 @@ internal static class Program
             }
             entries.Add((type, name, surface, defaults));
         }
-        bool hasGameMode = defaultPawn != null || defaultController != null;
         // Compare the actual gameplay types. Matching only the UE name can bind a class
         // from a different namespace or assembly when exporting a subset of modules.
         var exportedClasses = entries.Where(entry => entry.Surface.IsUClass).Select(entry => entry.Type).ToHashSet();
@@ -297,11 +297,8 @@ internal static class Program
         }
         if (objects.Count != 0) code.AppendLine("#include \"OrbitManagedObject.h\"");
         if (actors.Any(previews.ContainsKey)) code.AppendLine("#include \"OrbitScenePreview.h\"");
-        if (hasGameMode)
-        {
-            code.AppendLine("#include \"GameFramework/GameModeBase.h\"");
-            code.AppendLine("#include \"OrbitHUD.h\"");
-        }
+        code.AppendLine("#include \"GameFramework/GameModeBase.h\"");
+        code.AppendLine("#include \"OrbitHUD.h\"");
         var ordered = ScriptSurface.OrderedStructures(structs.Values);
         var references = entries.SelectMany(entry => entry.Surface.ObjectReferences)
             .Concat(ordered.SelectMany(s => s.Fields).Select(f => f.ManagedObjectType).OfType<Type>()).ToHashSet();
@@ -318,10 +315,7 @@ internal static class Program
         {
             code.AppendLine($"#include \"{header}\"");
         }
-        if (entries.Count != 0 || enums.Count != 0 || structs.Count != 0)
-        {
-            code.AppendLine("#include \"OrbitScriptTypes.generated.h\"");
-        }
+        code.AppendLine("#include \"OrbitScriptTypes.generated.h\"");
         if (componentTypes.Count != 0) code.AppendLine("#define ORBIT_HAS_MANAGED_COMPONENTS 1");
         if (references.Count != 0)
         {
@@ -390,10 +384,8 @@ internal static class Program
                 Console.WriteLine($"{type.FullName} {surface.Schema:X16} | {surface.Properties.Count} properties | {surface.Functions.Count} functions{components}");
             }
         }
-        if (hasGameMode)
-        {
-            EmitPlayerGameMode(code, defaultPawn, defaultController);
-        }
+        // A project may select its first player class after the editor has already started.
+        EmitPlayerGameMode(code, defaultPawn, defaultController);
         EmitClassLookup(code, "Actor", actors);
         EmitClassLookup(code, "Object", objects.Where(type => !type.IsAbstract));
         if (componentTypes.Count != 0)
@@ -454,6 +446,11 @@ internal static class Program
         {
             code.AppendLine($"        PlayerControllerClass = {controller.Name}::StaticClass();");
         }
+        code.AppendLine("    }");
+        code.AppendLine("    virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override");
+        code.AppendLine("    {");
+        code.AppendLine($"        OrbitNative::ConfigurePlayerDefaults(*this, TEXT(\"{pawn?.FullName}\"), TEXT(\"{controller?.FullName}\"), ErrorMessage);");
+        code.AppendLine("        Super::InitGame(MapName, Options, ErrorMessage);");
         code.AppendLine("    }");
         code.AppendLine("};");
     }

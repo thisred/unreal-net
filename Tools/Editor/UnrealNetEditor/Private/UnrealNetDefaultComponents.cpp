@@ -44,7 +44,8 @@ bool Read(const FJsonObject& Item, FUnrealNetClassSpec& Spec, TSet<FName>& Names
         if (Part.Name.IsNone() || Names.Contains(Part.Name) || Part.Name == TEXT("OrbitRoot") ||
             Part.Name == TEXT("OrbitActorBridge") || Part.Name == USceneComponent::GetDefaultSceneRootVariableName() ||
             Spec.NativeRoot()->FindPropertyByName(Part.Name) || Spec.NativeRoot()->FindFunctionByName(Part.Name) ||
-            (Part.bRoot && (!Part.bScene || !Spec.Components.IsEmpty() || !Parent.IsEmpty())) ||
+            (Part.bRoot && (!Part.bScene || !Spec.Components.IsEmpty() || !Parent.IsEmpty() ||
+                            Spec.ActorBase != EUnrealNetActorBase::Actor)) ||
             (!Parent.IsEmpty() && (!Part.bScene || !Parents.Contains(Part.Parent))))
         {
             Error = TEXT("Conflicting component or invalid attachment: ") + Spec.ManagedName + TEXT(".") + Name;

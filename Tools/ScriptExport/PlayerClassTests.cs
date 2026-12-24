@@ -37,26 +37,72 @@ internal static partial class SurfaceTests
             }
         }
         using var manifest = JsonDocument.Parse(editor.Serialize(all));
-        var layouts = manifest.RootElement.GetProperty("actors").EnumerateArray().Select(a => a.GetProperty("nativeName").GetString());
-        string native = Program.Generate(players, report: false);
-        if (!layouts.SequenceEqual([nameof(AEditorFields), nameof(AStatefulProbe)]) ||
+        var layouts = manifest.RootElement.GetProperty("actors").EnumerateArray()
+            .ToDictionary(a => a.GetProperty("nativeName").GetString()!);
+        string native = Program.Generate([typeof(APlayerWithCamera)], report: false);
+        if (layouts.Count != 5 || layouts.ContainsKey(nameof(APlayerWithCamera)) ||
+            layouts[nameof(AEditorFields)].TryGetProperty("actorBase", out _) ||
+            layouts[nameof(AStatefulProbe)].TryGetProperty("actorBase", out _) ||
+            layouts[nameof(AScoutPawn)].GetProperty("actorBase").GetString() != "Pawn" ||
+            layouts[nameof(AScoutCharacter)].GetProperty("actorBase").GetString() != "Character" ||
+            layouts[nameof(AScoutController)].GetProperty("actorBase").GetString() != "PlayerController" ||
+            layouts.Values.Any(c => c.TryGetProperty("defaultPlayer", out _)) ||
             manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(native))))
         {
-            throw new InvalidDataException("Player classes must stay in the static editor schema.");
+            throw new InvalidDataException("Player roots must be dynamic unless they need native behavior such as a damage override.");
         }
         Reject("Missing [UClass]", typeof(AUserPawnBase));
         Reject("Missing [UClass]", typeof(AIndirectPawn));
         Reject("Duplicate generated UE class", typeof(AOrbitManagedPawn));
         Reject("Duplicate generated UE class", typeof(AOrbitManagedOwner));
+        Reject("Duplicate generated UE class", typeof(AOrbitBlueprintPawn));
+        Reject("Duplicate generated UE class", typeof(AOrbitBlueprintCharacter));
+        Reject("Duplicate generated UE class", typeof(AOrbitBlueprintPlayerController));
+        Reject("Duplicate generated UE class", typeof(AOrbitBlueprintPlayerLayout));
         Reject("duplicate UE member", typeof(APawnFieldCollision));
         Reject("duplicate UE member", typeof(ACharacterFieldCollision));
         Reject("duplicate UE member", typeof(AControllerFieldCollision));
         Reject("duplicate UE member", typeof(ABridgeCollision));
         VerifyPlayerGameMode();
+        VerifyEditorPlayers();
         VerifyActorInheritance();
         VerifyCharacterDefaults();
         VerifyHudCommands();
-        Console.WriteLine("PASS  native player bases, schema compatibility, static editor classes and inherited names.");
+        Console.WriteLine("PASS  dynamic player bases, schema compatibility, native fallbacks and inherited names.");
+    }
+
+    private static void VerifyEditorPlayers()
+    {
+        Type[] players = [typeof(AEditorHeroBase), typeof(AEditorHero), typeof(AInputBase), typeof(AInputLeaf),
+            typeof(AViewBase), typeof(AEditorDrone)];
+        VerifyDynamicReferences(players);
+        using var document = JsonDocument.Parse(Manifest(players));
+        var actors = document.RootElement.GetProperty("actors").EnumerateArray()
+            .ToDictionary(a => a.GetProperty("managedName").GetString()!);
+        foreach (var type in players)
+        {
+            var layout = actors[type.FullName!];
+            var expected = new ScriptSurface(type);
+            if (layout.GetProperty("actorBase").GetString() != expected.ActorBase.ToString() ||
+                layout.GetProperty("schema").GetString() != expected.Schema.ToString("X16") ||
+                layout.TryGetProperty("parent", out var parent) != (expected.ManagedBase != null) ||
+                expected.ManagedBase != null && parent.GetString() != expected.ManagedBase.FullName ||
+                layout.TryGetProperty("defaultPlayer", out var selected) != (type == typeof(AEditorHero) || type == typeof(AInputLeaf)) ||
+                selected.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.True))
+                throw new InvalidDataException($"Unexpected inherited player base, parent, schema or selection for {type}.");
+        }
+        var hero = actors[typeof(AEditorHero).FullName!];
+        if (hero.GetProperty("references")[0].GetString() != typeof(AInputBase).FullName ||
+            hero.GetProperty("defaultComponents")[1].GetProperty("parent").GetString() != "Pivot" ||
+            actors[typeof(AEditorDrone).FullName!].GetProperty("fields").GetArrayLength() != 2)
+            throw new InvalidDataException("Dynamic players lost typed controller references, attached cameras or inherited slots.");
+        using var drone = JsonDocument.Parse(Manifest(typeof(ADefaultDrone)));
+        var pawn = drone.RootElement.GetProperty("actors")[0];
+        if (pawn.GetProperty("actorBase").GetString() != "Pawn" || !pawn.GetProperty("defaultPlayer").GetBoolean())
+            throw new InvalidDataException("Pawn selection was not included in the editor manifest.");
+        VerifyNativeReferences([typeof(AConfiguredRunner)], [typeof(APlayerLayoutConflict)],
+            [typeof(AEditorHeroBase), typeof(AEditorHero), typeof(AInputBase), typeof(AInputLeaf), typeof(ANativeHero)]);
+        Console.WriteLine("PASS  dynamic player inheritance, typed player dependencies, cameras and default selections.");
     }
 
     private static void VerifyCharacterDefaults()
@@ -105,8 +151,7 @@ internal static partial class SurfaceTests
 
     private static void VerifyPlayerGameMode()
     {
-        Type[] native = [typeof(ADefaultHero), typeof(ADefaultCommander)];
-        Type[] all = [.. native, typeof(AEditorFields)];
+        Type[] all = [typeof(ADefaultHero), typeof(ADefaultCommander), typeof(AEditorFields)];
         var editor = new EditorSchema();
         string header = Program.Generate(all, editor, report: false);
         int include = header.IndexOf("#include \"GameFramework/GameModeBase.h\"", StringComparison.Ordinal);
@@ -118,6 +163,9 @@ internal static partial class SurfaceTests
             !header.Contains("DefaultPawnClass = ADefaultHero::StaticClass();") ||
             !header.Contains("PlayerControllerClass = ADefaultCommander::StaticClass();") ||
             !header.Contains("#include \"OrbitHUD.h\"") || !header.Contains("HUDClass = AOrbitHUD::StaticClass();") ||
+            !header.Contains("virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override") ||
+            !header.Contains("""OrbitNative::ConfigurePlayerDefaults(*this, TEXT("Orbit.ScriptExport.ADefaultHero"), TEXT("Orbit.ScriptExport.ADefaultCommander"), ErrorMessage);""" +
+                "\n        Super::InitGame(MapName, Options, ErrorMessage);") ||
             header.Contains("return AOrbitPlayerGameMode::StaticClass();"))
         {
             throw new InvalidDataException("Expected the optional native game mode after the selected player classes.");
@@ -125,18 +173,22 @@ internal static partial class SurfaceTests
         string normal = Program.Generate([typeof(AScoutCharacter), typeof(AScoutController)], report: false);
         string pawnOnly = Program.Generate([typeof(ADefaultDrone)], report: false);
         string controllerOnly = Program.Generate([typeof(ADefaultCommander)], report: false);
-        if (normal.Contains("GameModeBase.h") || normal.Contains("AOrbitPlayerGameMode") || normal.Contains("OrbitHUD.h") ||
+        if (!normal.Contains("AOrbitPlayerGameMode") || !normal.Contains("HUDClass = AOrbitHUD::StaticClass();") ||
+            !normal.Contains("""OrbitNative::ConfigurePlayerDefaults(*this, TEXT(""), TEXT(""), ErrorMessage);""") ||
+            normal.Contains("DefaultPawnClass =") || normal.Contains("PlayerControllerClass =") ||
+            !pawnOnly.Contains("""OrbitNative::ConfigurePlayerDefaults(*this, TEXT("Orbit.ScriptExport.ADefaultDrone"), TEXT(""), ErrorMessage);""") ||
+            !controllerOnly.Contains("""OrbitNative::ConfigurePlayerDefaults(*this, TEXT(""), TEXT("Orbit.ScriptExport.ADefaultCommander"), ErrorMessage);""") ||
             !pawnOnly.Contains("DefaultPawnClass = ADefaultDrone::StaticClass();") || pawnOnly.Contains("PlayerControllerClass =") ||
             !controllerOnly.Contains("PlayerControllerClass = ADefaultCommander::StaticClass();") || controllerOnly.Contains("DefaultPawnClass ="))
         {
             throw new InvalidDataException("Unspecified player defaults must remain inherited.");
         }
         using var manifest = JsonDocument.Parse(editor.Serialize(all));
-        string staticHeader = Program.Generate(native, report: false);
+        string staticHeader = Program.Generate([], report: false);
         if (manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(staticHeader))) ||
-            manifest.RootElement.GetProperty("actors").GetArrayLength() != 1)
+            manifest.RootElement.GetProperty("actors").GetArrayLength() != 3)
         {
-            throw new InvalidDataException("Player defaults must be part of the native editor layout.");
+            throw new InvalidDataException("Selecting dynamic player classes must leave the native editor layout unchanged.");
         }
         Reject("DefaultPawn requires", typeof(AInvalidDefaultPawn));
         Reject("DefaultPlayerController requires", typeof(AInvalidDefaultController));
@@ -198,6 +250,25 @@ public class AUserPawnBase : APawn { }
 [UClass] public sealed class AIndirectPawn : AUserPawnBase { }
 [UClass] public sealed class AOrbitManagedPawn : AActor { }
 [UClass] public sealed class AOrbitManagedOwner : AActor { }
+[UClass] public sealed class AOrbitBlueprintPawn : APawn { }
+[UClass] public sealed class AOrbitBlueprintCharacter : ACharacter { }
+[UClass] public sealed class AOrbitBlueprintPlayerController : APlayerController { }
+[UClass] public sealed class AOrbitBlueprintPlayerLayout : AActor { }
+[UClass] public sealed class APlayerLayoutConflict : ACharacter
+{
+    [UProperty(0)] public int ManagedPlayerLayout { get; private set; }
+}
+[UClass] public sealed class AEditorDrone : AViewBase { }
+[UClass] public abstract class AEditorHeroBase : ACharacter
+{
+    [DefaultComponent] public USceneComponent Pivot { get; private set; } = null!;
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public AInputBase? Driver { get; set; }
+}
+[UClass(DefaultPawn = true)] public sealed class AEditorHero : AEditorHeroBase
+{
+    [DefaultComponent(Parent = nameof(Pivot))] public UCameraComponent Camera { get; private set; } = null!;
+}
+[UClass, CharacterDefaults(MaxWalkSpeed = 400)] public sealed class ANativeHero : AEditorHeroBase { }
 
 [UClass]
 public sealed class APawnFieldCollision : APawn

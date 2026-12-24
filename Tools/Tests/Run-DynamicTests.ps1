@@ -4,7 +4,7 @@ param(
     [Alias('Project')] [string] $Destination,
     [Alias('Sdk')] [string] $SdkRoot = "$PSScriptRoot/../..",
     [string] $Engine,
-    [Parameter(Mandatory)] [ValidateSet('Components','Objects','Hierarchy','References')] [string] $Kind,
+    [Parameter(Mandatory)] [ValidateSet('Components','Objects','Hierarchy','References','Players')] [string] $Kind,
     [Parameter(Mandatory)] [string] $Source,
     [Parameter(Mandatory)] [string] $Probe,
     [string] $Baseline,
@@ -27,6 +27,13 @@ $plugin = "$game/Plugins/OrbitBridge"
 $native = @("$plugin/Binaries/Win64/UnrealEditor-OrbitBridge.dll", "$plugin/Binaries/Win64/UnrealEditor-UnrealNetEditor.dll",
     "$plugin/Source/OrbitBridge/Public/OrbitScriptTypes.h")
 $hashes = (Get-FileHash -LiteralPath $native).Hash
+if ($Kind -eq 'Players') {
+    $settings = "$game/Config/DefaultEngine.ini"
+    $config = [IO.File]::ReadAllText($settings)
+    $maps = '[/Script/EngineSettings.GameMapsSettings]'
+    if (!$config.Contains($maps) -or $config.Contains('GlobalDefaultGameMode=')) { throw "Unexpected GameMapsSettings in $settings." }
+    [IO.File]::WriteAllText($settings, $config.Replace($maps, "$maps`nGlobalDefaultGameMode=/Script/OrbitBridge.OrbitPlayerGameMode"))
+}
 
 # Register the new classes and then change the layout in the same editor session.
 $Source = $Source.Replace('__GAME__', $name)
@@ -85,7 +92,7 @@ if ($Kind -eq 'References' -and $Baseline) {
     if ($guard -cnotcontains 'Protected the existing native target.') { throw 'Missing native class protection.' }
 }
 $messages = Invoke-DynamicTest 'UnrealNet.Editor.PlayReload' "Dynamic$Kind"
-$subject = switch ($Kind) { Objects { 'UObject' } Components { 'components' } Hierarchy { 'hierarchy' } References { 'references' } }
+$subject = if ($Kind -eq 'Objects') { 'UObject' } else { $Kind.ToLowerInvariant() }
 $calls = @($messages | ForEach-Object {
     if ($_ -match "^Dynamic $subject V(\d+) visit (\d+)$") { "$($Matches[1])/$($Matches[2])" }
 })
@@ -105,6 +112,7 @@ $expected = switch ($Kind) {
     Objects { 'Verified saved UObject BP_OdWallet.' }
     Components { 'Verified component menu BP_DcBattery and BP_DcMount.' }
     Hierarchy { 'Verified saved C# hierarchies.' }
+    Players { 'Verified saved C# player classes.' }
     References { 'Verified saved typed references on BP_DrHub.' }
 }
 if ($saved -cnotcontains $expected -or $restored -cnotcontains $expected) { throw "Missing $subject Blueprint coverage." }

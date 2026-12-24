@@ -4,6 +4,8 @@
 #include "OrbitManagedActor.h"
 #include "OrbitScriptBuffer.h"
 #include "OrbitScriptComponent.h"
+#include "GameFramework/GameModeBase.h"
+#include "OrbitHUD.h"
 #include "OrbitScriptTypes.generated.h"
 
 UENUM(BlueprintType)
@@ -335,6 +337,22 @@ class ORBITBRIDGE_API UOrbitScanTargetScriptComponent : public UOrbitScriptCompo
         case 3: return ReadReference(SignalSource, Out);
         default: return -2;
         }
+    }
+};
+
+UCLASS(Blueprintable, BlueprintType)
+class ORBITBRIDGE_API AOrbitPlayerGameMode : public AGameModeBase
+{
+    GENERATED_BODY()
+  public:
+    AOrbitPlayerGameMode(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
+    {
+        HUDClass = AOrbitHUD::StaticClass();
+    }
+    virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override
+    {
+        OrbitNative::ConfigurePlayerDefaults(*this, TEXT(""), TEXT(""), ErrorMessage);
+        Super::InitGame(MapName, Options, ErrorMessage);
     }
 };
 

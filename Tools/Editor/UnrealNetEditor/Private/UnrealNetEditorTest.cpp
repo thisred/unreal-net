@@ -28,6 +28,8 @@
 #include "UObject/UnrealType.h"
 
 FString CheckDynamicHierarchy(AActor* Owner, int32 Revision, int32 Visit);
+FString CheckDynamicPlayers(UWorld* World, int32 Revision, int32 Visit);
+FString CheckPlayerLayouts(bool bUpdated, bool bSaved);
 FString CheckDynamicReferences(UObject* Hub, int32 Revision, int32 Visit);
 namespace UnrealNetReferenceFixture { bool CheckPreviewStruct(UObject* Hub, bool bAfter); }
 
@@ -358,6 +360,7 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
     TStrongObjectPtr<UBlueprint> RulesBlueprint;
     TWeakObjectPtr<AActor> PreviewOwner;
     const bool bReferences = FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicReferences"));
+    const bool bPlayers = FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicPlayers"));
     EPhase Phase = EPhase::Compile;
     double Deadline = FPlatformTime::Seconds() + 90.0;
 
@@ -412,9 +415,13 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
             Battery->RegisterComponent();
             Value->SetPropertyValue_InContainer(Battery, 73);
         }
-        const FString Source = FPaths::ProjectDir() / (bReferences ? TEXT("Managed/DynamicReferences.cs") :
-            bHierarchy ? TEXT("Managed/DynamicHierarchy.cs") :
-            bObject ? TEXT("Managed/DynamicObjects.cs") : TEXT("Managed/DynamicComponents.cs"));
+        return RecompileSource(bReferences ? TEXT("DynamicReferences.cs") : bHierarchy ? TEXT("DynamicHierarchy.cs") :
+                               bObject ? TEXT("DynamicObjects.cs") : TEXT("DynamicComponents.cs"));
+    }
+
+    bool RecompileSource(const TCHAR* Filename)
+    {
+        const FString Source = FPaths::ProjectDir() / TEXT("Managed") / Filename;
         if (IFileManager::Get().Copy(*Source, *(Source + TEXT(".next"))) != COPY_OK ||
             !FUnrealNetActions::Start(TEXT("compile")))
             return Fail(TEXT("The dynamic recompile did not start."));
@@ -604,6 +611,12 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
 
         const int32 Revision = Phase == EPhase::Patch ? 2 : 1;
         const int32 Visit = Phase == EPhase::Patch ? 2 : Phase == EPhase::Restore ? 3 : 1;
+        if (bPlayers)
+        {
+            const FString Error = CheckDynamicPlayers(World, Revision, Visit);
+            if (!Error.IsEmpty()) return Fail(Error);
+            Test.AddInfo(FString::Printf(TEXT("Dynamic players V%d visit %d"), Revision, Visit));
+        }
         if (bReferences)
         {
             const FString Error = CheckDynamicReferences(RetainedObject(Current), Revision, Visit);
@@ -715,6 +728,13 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
             const FString Project(FApp::GetProjectName());
             if (UClass* Current = FUnrealNetReflection::Find(Project + TEXT(".A") + Project + TEXT("Beacon")))
                 BeaconClass = Current;
+            if (bPlayers)
+            {
+                Error = CheckPlayerLayouts(Phase == EPhase::Recompile, false);
+                if (!Error.IsEmpty()) return Fail(Error);
+                if (Phase == EPhase::Compile)
+                    return RecompileSource(TEXT("DynamicPlayers.cs"));
+            }
             const bool bHierarchy = FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicHierarchy"));
             const bool bObject = bReferences || bHierarchy || FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicObjects"));
             if (bObject || FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicComponents")))

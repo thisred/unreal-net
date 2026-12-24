@@ -16,6 +16,7 @@
 #include "Engine/Texture.h"
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
+#include "GameFramework/GameModeBase.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -25,6 +26,7 @@
 #include "OrbitBlueprintComponent.h"
 #include "OrbitBlueprintObject.h"
 #include "OrbitBridge.h"
+#include "OrbitManagedActor.h"
 #include "OrbitManagedObject.h"
 #include "OrbitScriptComponent.h"
 #include "OrbitScriptTypes.h"
@@ -38,6 +40,12 @@
 FOrbitBridge::FEditorActorResolver& FOrbitBridge::EditorActorResolver()
 {
     static FEditorActorResolver Resolver;
+    return Resolver;
+}
+
+FOrbitBridge::FEditorPlayerDefaults& FOrbitBridge::EditorPlayerDefaults()
+{
+    static FEditorPlayerDefaults Resolver;
     return Resolver;
 }
 
@@ -446,7 +454,12 @@ UClass* ResolveCookedClass(UClass* Native, const FString& Name)
             return IsValid(Script) && Script->GetManagedName().Equals(Name, ESearchCase::CaseSensitive) &&
                    Script->GetManagedSchema() == Factory->Schema;
         };
+        // ACharacter derives from APawn. Verify the precise native family before using the
+        // managed name and schema, including when loading a default player before world mount.
         const bool bMatches =
+            Native->IsChildOf<ACharacter>() ? Matches(Cast<AOrbitBlueprintCharacter>(Defaults)) :
+            Native->IsChildOf<APawn>() ? Matches(Cast<AOrbitBlueprintPawn>(Defaults)) :
+            Native->IsChildOf<APlayerController>() ? Matches(Cast<AOrbitBlueprintPlayerController>(Defaults)) :
             Native->IsChildOf<AActor>() ? Matches(Cast<AOrbitBlueprintActor>(Defaults)) :
             Native->IsChildOf<USceneComponent>() ? Matches(Cast<UOrbitBlueprintSceneComponent>(Defaults)) :
             Native->IsChildOf<UActorComponent>() ? Matches(Cast<UOrbitBlueprintComponent>(Defaults)) :
@@ -491,6 +504,40 @@ UClass* ResolveManagedFactory(EManagedFactory Kind, const FString& Name)
 #endif
 }
 } // namespace
+
+void ConfigurePlayerDefaults(AGameModeBase& Mode, const FString& NativePawn, const FString& NativeController,
+                             FString& Error)
+{
+    // InitGame runs before login, possession and the managed world mount. Resolve each
+    // selection on the GameMode instance, without retaining PIE classes on a native CDO.
+    FString Pawn = NativePawn;
+    FString Controller = NativeController;
+#if WITH_EDITOR
+    FOrbitBridge::EditorPlayerDefaults().ExecuteIfBound(Pawn, Controller);
+#endif
+    const auto Resolve = [&Error](const FString& Prepared, const FString& Selected, UClass* Current,
+                                  UClass* Fallback, UClass* Required) -> UClass*
+    {
+        // Respect an explicit override on a derived GameMode, including a disabled pawn.
+        UClass* Generated = Prepared.IsEmpty() ? Fallback : OrbitFindManagedActorClass(Prepared);
+        if (Current != Generated)
+            return Current;
+        if (Selected.IsEmpty())
+            return Fallback;
+        UClass* Type = ResolveManagedFactory(EManagedFactory::Actor, Selected);
+        if (IsValid(Type) && Type->IsChildOf(Required) &&
+            !Type->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
+            return Type;
+        Error = FString::Printf(TEXT("Cannot resolve C# default %s '%s'."), *Required->GetName(), *Selected);
+        UE_LOG(LogTemp, Error, TEXT("%s"), *Error);
+        return nullptr;
+    };
+    const auto* Defaults = GetDefault<AGameModeBase>();
+    Mode.DefaultPawnClass = Resolve(NativePawn, Pawn, Mode.DefaultPawnClass.Get(), Defaults->DefaultPawnClass.Get(),
+                                    APawn::StaticClass());
+    Mode.PlayerControllerClass = Resolve(NativeController, Controller, Mode.PlayerControllerClass.Get(),
+                                         Defaults->PlayerControllerClass.Get(), APlayerController::StaticClass());
+}
 
 static int32 TrackActorClass(UClass* Class, const FString& ObjectPath, uint64* Out)
 {

@@ -48,6 +48,12 @@ UClass* FUnrealNetClassSpec::NativeRoot() const
     case EUnrealNetClassKind::Object:
         return UOrbitBlueprintObject::StaticClass();
     default:
+        if (ActorBase == EUnrealNetActorBase::Pawn)
+            return AOrbitBlueprintPawn::StaticClass();
+        if (ActorBase == EUnrealNetActorBase::Character)
+            return AOrbitBlueprintCharacter::StaticClass();
+        if (ActorBase == EUnrealNetActorBase::PlayerController)
+            return AOrbitBlueprintPlayerController::StaticClass();
         return HasExplicitRoot() ? AOrbitBlueprintRootActor::StaticClass() : AOrbitBlueprintActor::StaticClass();
     }
 }
@@ -85,6 +91,24 @@ FClassMap DynamicClasses;
 // During compilation the candidate route table is used, including for forward
 // references. Always dereference the Blueprint again after Kismet reinstancing.
 TMap<FString, FString> ReferenceRoutes;
+
+// The generated game mode supplies native defaults. Only replace defaults owned by
+// the editor layout, so a class that still requires UHT keeps its native selection.
+void SelectPlayers(FString& Pawn, FString& Controller)
+{
+    if (NativeLayouts.Contains(Pawn))
+        Pawn.Reset();
+    if (NativeLayouts.Contains(Controller))
+        Controller.Reset();
+    for (const auto& Pair : ActiveLayouts)
+    {
+        if (Pair.Value.bDefaultPlayer)
+        {
+            FString& Target = Pair.Value.ActorBase == EUnrealNetActorBase::PlayerController ? Controller : Pawn;
+            Target = Pair.Key;
+        }
+    }
+}
 
 void IndexReferences(const FLayoutMap& Layouts)
 {
@@ -327,6 +351,29 @@ bool ReadClassGroup(const FJsonObject& Data, const FString& Group, TSet<FName>& 
                 return false;
             }
         }
+        if (Item->HasField(TEXT("actorBase")) || Item->HasField(TEXT("defaultPlayer")))
+        {
+            FString Base;
+            if (!bActor || !Item->TryGetStringField(TEXT("actorBase"), Base) ||
+                (Item->HasField(TEXT("defaultPlayer")) &&
+                 (!Item->TryGetBoolField(TEXT("defaultPlayer"), Spec.bDefaultPlayer) ||
+                  !Spec.bDefaultPlayer || Spec.bAbstract)))
+            {
+                Error = TEXT("Invalid player declaration on ") + Spec.ManagedName;
+                return false;
+            }
+            if (Base == TEXT("Pawn"))
+                Spec.ActorBase = EUnrealNetActorBase::Pawn;
+            else if (Base == TEXT("Character"))
+                Spec.ActorBase = EUnrealNetActorBase::Character;
+            else if (Base == TEXT("PlayerController"))
+                Spec.ActorBase = EUnrealNetActorBase::PlayerController;
+            else
+            {
+                Error = TEXT("Unknown C# Actor base on ") + Spec.ManagedName;
+                return false;
+            }
+        }
         Names.Add(FName(*Spec.NativeName.RightChop(1)));
         Spec.Schema = FCString::Strtoui64(*Hash, nullptr, 16);
         if (!ReadReferences(*Item, Spec))
@@ -396,7 +443,8 @@ bool LinkLayout(FUnrealNetClassSpec& Spec, const FLayoutMap& Parents, FString& E
     if (Spec.ManagedParent.IsEmpty())
         return true;
     const auto* Parent = Parents.Find(Spec.ManagedParent);
-    if (!Parent || Parent->Kind != Spec.Kind || !HasPrefix(Spec.Fields, Parent->Fields) ||
+    if (!Parent || Parent->Kind != Spec.Kind || Parent->ActorBase != Spec.ActorBase ||
+        !HasPrefix(Spec.Fields, Parent->Fields) ||
         !HasPrefix(Spec.Functions, Parent->Functions) || !HasPrefix(Spec.Components, Parent->Components) ||
         Spec.HasExplicitRoot() != Parent->HasExplicitRoot())
     {
@@ -430,8 +478,19 @@ bool OrderLayouts(FLayoutMap& Layouts, FString& Error)
 {
     TArray<FString> Queue;
     TMap<FString, TArray<FString>> Children;
+    bool bPawn = false, bController = false;
     for (const auto& Pair : Layouts)
     {
+        if (Pair.Value.bDefaultPlayer)
+        {
+            bool& Selected = Pair.Value.ActorBase == EUnrealNetActorBase::PlayerController ? bController : bPawn;
+            if (Selected)
+            {
+                Error = TEXT("Duplicate default C# player selection: ") + Pair.Key;
+                return false;
+            }
+            Selected = true;
+        }
         if (!ValidateTargets(Pair.Value, Layouts, Error))
             return false;
         if (Pair.Value.ManagedParent.IsEmpty())
@@ -507,7 +566,7 @@ bool HasEditorInstances(UClass* Class, UWorld* World, const TSet<FString>& Repla
             for (const FString& Key : Replacing)
             {
                 const UClass* Owner = FUnrealNetReflection::Find(Key);
-                if (Owner && Component->GetOuter() == Owner && Owner->IsChildOf<AOrbitBlueprintActor>())
+                if (Owner && Component->GetOuter() == Owner && Owner->IsChildOf<AActor>())
                     return false;
             }
         }
@@ -525,7 +584,7 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
             return false;
         }
         const auto& Next = Proposed.FindChecked(Pair.Key);
-        if (Pair.Value.Kind != Next.Kind || Pair.Value.NativeName != Next.NativeName ||
+        if (Pair.Value.Kind != Next.Kind || Pair.Value.ActorBase != Next.ActorBase || Pair.Value.NativeName != Next.NativeName ||
             Pair.Value.ManagedParent != Next.ManagedParent || Pair.Value.bAbstract != Next.bAbstract)
         {
             Error = TEXT("Changing a C# class name, base or abstract flag requires prepare: ") + Pair.Key;
@@ -603,6 +662,7 @@ bool LoadParents(const FLayoutMap& Proposed, FString& Error)
             return false;
         auto* Old = Saved.Find(Pair.Key);
         if (!Old || Old->NativeName != Pair.Value.NativeName || Old->Kind != Pair.Value.Kind ||
+            Old->ActorBase != Pair.Value.ActorBase ||
             Old->ManagedParent != Pair.Value.ManagedParent || Old->bAbstract != Pair.Value.bAbstract)
         {
             Error = TEXT("Conflicting generated C# description: ") + Json;
@@ -876,6 +936,7 @@ void RestoreLayouts(FClassMap& Replaced, FUnrealNetAssetWrites& Writes)
 void FUnrealNetReflection::Initialize()
 {
     FOrbitBridge::EditorActorResolver().BindStatic(&FUnrealNetReflection::Find);
+    FOrbitBridge::EditorPlayerDefaults().BindStatic(&SelectPlayers);
     FOrbitBridge::EditorComponentResolver().BindStatic(&FUnrealNetReflection::Find);
     FOrbitBridge::EditorObjectResolver().BindStatic(&FUnrealNetReflection::Find);
     if (!FPaths::FileExists(ManagedRoot() / TEXT("NativeTypes.json")))
@@ -906,6 +967,7 @@ void FUnrealNetReflection::Initialize()
 void FUnrealNetReflection::Shutdown()
 {
     FOrbitBridge::EditorActorResolver().Unbind();
+    FOrbitBridge::EditorPlayerDefaults().Unbind();
     FOrbitBridge::EditorComponentResolver().Unbind();
     FOrbitBridge::EditorObjectResolver().Unbind();
     DynamicClasses.Empty();
@@ -1049,6 +1111,11 @@ bool FUnrealNetReflection::Preview(const FString& ActorName, FString& Error)
     {
         if (Pair.Value.Kind != EUnrealNetClassKind::Actor || Pair.Value.bAbstract || Pair.Value.NativeName != ActorName)
             continue;
+        if (Pair.Value.ActorBase == EUnrealNetActorBase::PlayerController)
+        {
+            Error = TEXT("A PlayerController is created by the GameMode. Set DefaultPlayerController and start PIE.");
+            return false;
+        }
         UClass* Class = Find(Pair.Key);
         if (!Class)
             break;

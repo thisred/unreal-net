@@ -34,7 +34,7 @@ internal sealed class EditorSchema
             return;
         }
         _classes.Add(type, surface);
-        if (hasPreview || (surface.IsActor && surface.ActorBase != ScriptActorBase.Actor) || surface.OverridesDamage ||
+        if (hasPreview || surface.OverridesDamage || type.IsDefined(typeof(CharacterDefaultsAttribute), false) ||
             type.IsDefined(typeof(ActorDefaultsAttribute), false) ||
             surface.ActorClasses.Count != 0 || !CanDescribe(type, surface))
             _nativeClasses.Add(type);
@@ -44,6 +44,7 @@ internal sealed class EditorSchema
     {
         bool Reserved(string name) => BlueprintMembers.Contains(name) || surface.IsActor &&
             (name.Equals("ManagedDefaultComponentCount", StringComparison.OrdinalIgnoreCase) ||
+             surface.ActorBase != ScriptActorBase.Actor && name.Equals("ManagedPlayerLayout", StringComparison.OrdinalIgnoreCase) ||
              name.Equals("DefaultSceneRoot", StringComparison.OrdinalIgnoreCase));
 
         // Blueprint asset names and generated struct members need suffix space in FName.
@@ -132,6 +133,8 @@ internal sealed class EditorSchema
             nativeName = pair.Key.Name,
             kind = pair.Value.IsObject ? "Object" :
                 pair.Value.IsComponent ? (pair.Value.IsSceneComponent ? "SceneComponent" : "ActorComponent") : null,
+            actorBase = pair.Value.ActorBase == ScriptActorBase.Actor ? null : pair.Value.ActorBase?.ToString(),
+            defaultPlayer = pair.Value.DefaultPawn || pair.Value.DefaultPlayerController ? true : (bool?)null,
             parent = pair.Value.ManagedBase?.FullName,
             @abstract = pair.Key.IsAbstract ? true : (bool?)null,
             references = pair.Value.ObjectReferences.Count == 0 ? null :

@@ -17,6 +17,9 @@ class ORBITBRIDGE_API FOrbitBridge
     static int32 UpdateMethods(UWorld* World, bool bPoll, FString& Error);
     DECLARE_DELEGATE_RetVal_OneParam(UClass*, FEditorActorResolver, const FString&);
     static FEditorActorResolver& EditorActorResolver();
+    // Start with the prepared managed names. The active editor layout may replace or clear either role.
+    DECLARE_DELEGATE_TwoParams(FEditorPlayerDefaults, FString&, FString&);
+    static FEditorPlayerDefaults& EditorPlayerDefaults();
     DECLARE_DELEGATE_RetVal_OneParam(UClass*, FEditorComponentResolver, const FString&);
     static FEditorComponentResolver& EditorComponentResolver();
     DECLARE_DELEGATE_RetVal_OneParam(UClass*, FEditorObjectResolver, const FString&);

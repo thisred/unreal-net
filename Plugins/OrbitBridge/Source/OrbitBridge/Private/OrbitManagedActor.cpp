@@ -216,66 +216,57 @@ AOrbitBlueprintRootActor::AOrbitBlueprintRootActor()
 {
 }
 
-void AOrbitBlueprintActor::ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
-                                           const TArray<FOrbitBlueprintFunction>& Functions,
-                                           const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass,
-                                           int32 DefaultComponentCount)
-{
-    SetScriptType(*FOrbitBlueprintBinding::Configure(this, Name, Schema, Slots, Functions, Enums, DeclaringClass,
-                                                      DefaultComponentCount));
-}
+// Each native parent owns its reflected K2 functions. Keep their forwarding and initialization identical.
+#define ORBIT_IMPLEMENT_BLUEPRINT_ACTOR(Host)                                                                  \
+    void Host::ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,                 \
+                               const TArray<FOrbitBlueprintFunction>& Functions,                               \
+                               const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass,          \
+                               int32 DefaultComponentCount)                                                    \
+    {                                                                                                          \
+        SetScriptType(*FOrbitBlueprintBinding::Configure(this, Name, Schema, Slots, Functions, Enums,          \
+                                                        DeclaringClass, DefaultComponentCount));               \
+    }                                                                                                          \
+    const FString& Host::GetManagedName() const { return FOrbitBlueprintBinding::GetManagedName(this); }       \
+    uint64 Host::GetManagedSchema() const { return FOrbitBlueprintBinding::GetManagedSchema(this); }           \
+    void Host::PostInitializeComponents()                                                                      \
+    {                                                                                                          \
+        Super::PostInitializeComponents();                                                                     \
+        SetScriptType(*GetManagedName());                                                                      \
+    }                                                                                                          \
+    int32 Host::DispatchManagedFunction(FName Method, int32 Argument)                                          \
+    {                                                                                                          \
+        return FOrbitBlueprintBinding::DispatchFunction(this, Method, Argument);                               \
+    }                                                                                                          \
+    FOrbitBlueprintPacket Host::DispatchManagedFrame(FName Method, const TArray<FOrbitBlueprintValue>& Inputs) \
+    {                                                                                                          \
+        return FOrbitBlueprintBinding::DispatchFrame(this, Method, Inputs);                                    \
+    }                                                                                                          \
+    int32 Host::InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out)                                      \
+    {                                                                                                          \
+        return FOrbitBlueprintBinding::InvokeEvent(this, Slot, Argument, Out);                                 \
+    }                                                                                                          \
+    int32 Host::InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame)                                          \
+    {                                                                                                          \
+        return FOrbitBlueprintBinding::InvokeFrame(this, Slot, Frame);                                         \
+    }                                                                                                          \
+    int32 Host::ReadScriptValue(int32 Slot, uint64& Out) const                                                 \
+    {                                                                                                          \
+        return FOrbitBlueprintBinding::Read(this, Slot, Out);                                                  \
+    }                                                                                                          \
+    int32 Host::WriteScriptValue(int32 Slot, uint32 Bits)                                                      \
+    {                                                                                                          \
+        return FOrbitBlueprintBinding::Write(this, Slot, Bits);                                                \
+    }                                                                                                          \
+    int32 Host::TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite)              \
+    {                                                                                                          \
+        return FOrbitBlueprintBinding::Transfer(this, Slot, Kind, Data, Count, bWrite);                        \
+    }
 
-const FString& AOrbitBlueprintActor::GetManagedName() const
-{
-    return FOrbitBlueprintBinding::GetManagedName(this);
-}
-
-uint64 AOrbitBlueprintActor::GetManagedSchema() const
-{
-    return FOrbitBlueprintBinding::GetManagedSchema(this);
-}
-
-void AOrbitBlueprintActor::PostInitializeComponents()
-{
-    Super::PostInitializeComponents();
-    SetScriptType(*GetManagedName());
-}
-
-int32 AOrbitBlueprintActor::DispatchManagedFunction(FName Method, int32 Argument)
-{
-    return FOrbitBlueprintBinding::DispatchFunction(this, Method, Argument);
-}
-
-FOrbitBlueprintPacket AOrbitBlueprintActor::DispatchManagedFrame(FName Method,
-                                                                 const TArray<FOrbitBlueprintValue>& Inputs)
-{
-    return FOrbitBlueprintBinding::DispatchFrame(this, Method, Inputs);
-}
-
-int32 AOrbitBlueprintActor::InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out)
-{
-    return FOrbitBlueprintBinding::InvokeEvent(this, Slot, Argument, Out);
-}
-
-int32 AOrbitBlueprintActor::InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame)
-{
-    return FOrbitBlueprintBinding::InvokeFrame(this, Slot, Frame);
-}
-
-int32 AOrbitBlueprintActor::ReadScriptValue(int32 Slot, uint64& Out) const
-{
-    return FOrbitBlueprintBinding::Read(this, Slot, Out);
-}
-
-int32 AOrbitBlueprintActor::WriteScriptValue(int32 Slot, uint32 Bits)
-{
-    return FOrbitBlueprintBinding::Write(this, Slot, Bits);
-}
-
-int32 AOrbitBlueprintActor::TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite)
-{
-    return FOrbitBlueprintBinding::Transfer(this, Slot, Kind, Data, Count, bWrite);
-}
+ORBIT_IMPLEMENT_BLUEPRINT_ACTOR(AOrbitBlueprintActor)
+ORBIT_IMPLEMENT_BLUEPRINT_ACTOR(AOrbitBlueprintPawn)
+ORBIT_IMPLEMENT_BLUEPRINT_ACTOR(AOrbitBlueprintCharacter)
+ORBIT_IMPLEMENT_BLUEPRINT_ACTOR(AOrbitBlueprintPlayerController)
+#undef ORBIT_IMPLEMENT_BLUEPRINT_ACTOR
 
 int32 FOrbitBlueprintBinding::InvokeBlueprintEvent(UObject* Instance, const FOrbitBlueprintFunction& Entry,
                                                    int32 Argument, int32& Out)
