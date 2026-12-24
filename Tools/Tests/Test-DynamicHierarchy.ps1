@@ -80,6 +80,7 @@ foreach ($row in 'AActor AHiRoot AHiUnit AHiPawnItem', 'UObject UHiBase UHiBase 
             GetComponents<UHiHinge>() is not [var hinge] || hinge != Hinge || Cell.Charge != expected)
             throw new InvalidDataException("Missing, duplicate or reset managed default component.");
         // NEXT: if (Pointer.GetAttachParent()?.Id != Hinge.Id) throw new InvalidDataException("Missing new attachment.");
+        // NEXT: if (Score(2, 7) != expected + 27 + Bonus + 100 * GameEntry.Revision) throw new InvalidDataException("Changed Score signature failed.");
         Cell.Charge++;
     }
 '@
@@ -163,5 +164,9 @@ $baseline = if ($WithNativeBase) {
     # Prepare with AHiRoot and AHiUnit, then add their leaf and the three other families.
     $source.Substring(0, $source.LastIndexOf('[UClass]', $source.IndexOf('class AHiPawnItem')))
 }
+# Move an inherited callable from the one-int dispatcher to a two-input frame in the same editor session.
+$revised = $source.Replace('Score(int delta)', 'Score(int delta, int offset)').
+    Replace('base.Score(delta)', 'base.Score(delta, offset)').
+    Replace('Points + delta + 100 *', 'Points + 10 * delta + offset + 100 *')
 & "$PSScriptRoot/Run-DynamicTests.ps1" -Destination $Destination -SdkRoot $SdkRoot -Engine $Engine `
-    -Kind Hierarchy -Source $source -Probe $probe -Baseline $baseline -ShippingProbe $shipping
+    -Kind Hierarchy -Source $source -RevisedSource $revised -Probe $probe -Baseline $baseline -ShippingProbe $shipping

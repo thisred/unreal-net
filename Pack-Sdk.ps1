@@ -30,6 +30,7 @@ $files = [ordered]@{
         'Private/UnrealNetDynamicClass.h','Private/UnrealNetDynamicClass.cpp','Private/UnrealNetDynamicTest.cpp',
         'Private/UnrealNetReflection.h','Private/UnrealNetReflection.cpp','Private/UnrealNetPersistenceTest.cpp',
         'Private/UnrealNetFunctionGraphs.h','Private/UnrealNetFunctionGraphs.cpp',
+        'Private/UnrealNetPinTest.cpp',
         'Private/UnrealNetFrameGraphs.h','Private/UnrealNetFrameGraphs.cpp',
         'Private/UnrealNetDelegateGraphs.h','Private/UnrealNetDelegateGraphs.cpp',
         'Private/UnrealNetEnums.h','Private/UnrealNetEnums.cpp',

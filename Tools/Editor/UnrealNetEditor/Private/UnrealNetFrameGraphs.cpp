@@ -178,7 +178,7 @@ bool AddOutput(UEdGraph& Graph, UK2Node_CallFunction* Dispatch, UK2Node_Function
     const FEdGraphPinType OutputType = Type->PinType(TypeName);
     if (OutputType.PinCategory.IsNone())
         return false;
-    UEdGraphPin* Pin = Result->CreateUserDefinedPin(Name, OutputType, EGPD_Input);
+    UEdGraphPin* Pin = Result->FindPin(Name) ? nullptr : Result->CreateUserDefinedPin(Name, OutputType, EGPD_Input, false);
     if (!Pin || Pin->PinName != Name)
         return false;
     if (!Dispatch)
@@ -232,7 +232,8 @@ bool Build(UEdGraph& Graph, UClass* Parent, UK2Node_FunctionEntry* Entry, const 
             PinType.bIsReference = true;
             PinType.bIsConst = true;
         }
-        UEdGraphPin* Pin = Entry->CreateUserDefinedPin(Param.Name, PinType, EGPD_Output);
+        UEdGraphPin* Pin = Entry->FindPin(Param.Name) ? nullptr :
+            Entry->CreateUserDefinedPin(Param.Name, PinType, EGPD_Output, false);
         if (!Pin || Pin->PinName != Param.Name)
             return false;
         ++InputCount;

@@ -7,15 +7,53 @@
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_FunctionResult.h"
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "UObject/MetaData.h"
+#include "UObject/Package.h"
 #include "UnrealNetClassSpec.h"
 #include "UnrealNetDelegateGraphs.h"
 #include "UnrealNetFrameGraphs.h"
 
 namespace UnrealNetFunctions
 {
+bool CanMigrate(const FUnrealNetFunctionSpec& Old, const FUnrealNetFunctionSpec& Next)
+{
+    if (Old == Next)
+        return true;
+    if (Old.Name != Next.Name || Old.Kind != TEXT("Callable") || Next.Kind != Old.Kind)
+        return false;
+    // A single int input uses the compact dispatcher. Treat it like a regular frame pin
+    // when adding a second argument. K2 reconnects retained pins by name, not position.
+    const auto Result = [](const auto& Fn) -> FString
+    {
+        return Fn.Result.IsEmpty() ? (Fn.bReturnsInt ? TEXT("int32") : TEXT("void")) : Fn.Result;
+    };
+    if (Result(Old) != Result(Next))
+        return false;
+    const auto Pins = [](const auto& Fn)
+    {
+        auto Parameters = Fn.Parameters;
+        if (!Fn.Argument.IsNone())
+            Parameters.Add(FUnrealNetParameterSpec{Fn.Argument, TEXT("int32"), TEXT("in")});
+        return Parameters;
+    };
+    const auto Previous = Pins(Old);
+    const auto Updated = Pins(Next);
+    for (const auto& Pin : Previous)
+        if (!Updated.Contains(Pin))
+            return false;
+    for (const auto& Pin : Updated)
+    {
+        // A reference or container input requires an actual connection on every caller.
+        if (!Previous.Contains(Pin) && (Pin.Direction != TEXT("in") || Pin.Type.Contains(TEXT("<"))))
+            return false;
+    }
+    return true;
+}
+
 namespace
 {
 using K2 = UEdGraphSchema_K2;
+constexpr TCHAR SignatureKey[] = TEXT("UnrealNetFunctionSignature");
 
 bool HasFunction(const FUnrealNetClassSpec& Spec, FName Name)
 {
@@ -43,7 +81,13 @@ FGuid GraphId(const FUnrealNetClassSpec& Owner, const FUnrealNetFunctionSpec& Fn
 UEdGraph* OwnedGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const FUnrealNetFunctionSpec& Fn)
 {
     UEdGraph* Graph = FindObjectFast<UEdGraph>(Blueprint, Fn.Name);
-    if (!Graph || Graph->GraphGuid != GraphId(Owner, Fn))
+    if (!Graph)
+        return nullptr;
+    // Old packages have only a signature-derived graph GUID. Once a signature evolves,
+    // keep that GUID for FMemberReference and record the current contract separately.
+    const auto& Stamp = Graph->GetPackage()->GetMetaData().GetValue(Graph, SignatureKey);
+    const FGuid Signature = GraphId(Owner, Fn);
+    if (Stamp.IsEmpty() ? Graph->GraphGuid != Signature : Stamp != Graph->GraphGuid.ToString() + Signature.ToString())
         return nullptr;
     const bool bRegistered = Fn.Kind == TEXT("Delegate") ? Blueprint->DelegateSignatureGraphs.Contains(Graph)
                                                          : Blueprint->FunctionGraphs.Contains(Graph);
@@ -89,7 +133,9 @@ bool AddScalarBody(UEdGraph* Graph, UClass* Parent, UK2Node_FunctionEntry* Entry
     Integer.PinCategory = K2::PC_Int;
     if (!Fn.Argument.IsNone())
     {
-        UEdGraphPin* Pin = Entry->CreateUserDefinedPin(Fn.Argument, Integer, EGPD_Output);
+        // Scope uniqueness to the new node. The old skeleton can still reserve this parameter name.
+        UEdGraphPin* Pin = Entry->FindPin(Fn.Argument) ? nullptr :
+            Entry->CreateUserDefinedPin(Fn.Argument, Integer, EGPD_Output, false);
         if (!Pin || Pin->PinName != Fn.Argument)
             return false;
     }
@@ -110,7 +156,8 @@ bool AddScalarBody(UEdGraph* Graph, UClass* Parent, UK2Node_FunctionEntry* Entry
         Result->FunctionReference = Entry->FunctionReference;
         Result->NodePosX = Call ? 800 : 320;
         Result->NodePosY = 0;
-        UEdGraphPin* Output = Result->CreateUserDefinedPin(K2::PN_ReturnValue, Integer, EGPD_Input);
+        UEdGraphPin* Output = Result->FindPin(K2::PN_ReturnValue) ? nullptr :
+            Result->CreateUserDefinedPin(K2::PN_ReturnValue, Integer, EGPD_Input, false);
         if (!Output || Output->PinName != K2::PN_ReturnValue)
             return false;
         if (!Call)
@@ -122,25 +169,44 @@ bool AddScalarBody(UEdGraph* Graph, UClass* Parent, UK2Node_FunctionEntry* Entry
     return true;
 }
 
-bool AddGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const FUnrealNetFunctionSpec& Fn)
+bool BuildGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const FUnrealNetFunctionSpec& Fn,
+                UEdGraph* Graph = nullptr)
 {
-    UEdGraph* Graph =
-        FBlueprintEditorUtils::CreateNewGraph(Blueprint, Fn.Name, UEdGraph::StaticClass(), K2::StaticClass());
-    if (!Graph)
-        return false;
-    Graph->GraphGuid = GraphId(Owner, Fn);
-    // Register first so rollback can identify even an incomplete graph. AddFunctionGraph would compile immediately.
     const bool bDelegate = Fn.Kind == TEXT("Delegate");
-    if (bDelegate)
-        Blueprint->DelegateSignatureGraphs.Add(Graph);
+    if (Graph)
+    {
+        Graph->Modify();
+        Graph->bEditable = true;
+        const auto Nodes = Graph->Nodes;
+        for (UEdGraphNode* Node : Nodes)
+            if (Node)
+                Node->DestroyNode();
+        Graph->GetPackage()->GetMetaData().SetValue(
+            Graph, SignatureKey, *(Graph->GraphGuid.ToString() + GraphId(Owner, Fn).ToString()));
+    }
     else
-        Blueprint->FunctionGraphs.Add(Graph);
+    {
+        Graph = FBlueprintEditorUtils::CreateNewGraph(Blueprint, Fn.Name, UEdGraph::StaticClass(), K2::StaticClass());
+        if (!Graph)
+            return false;
+        Graph->GraphGuid = GraphId(Owner, Fn);
+        // Register first so rollback can identify even an incomplete graph.
+        if (bDelegate)
+            Blueprint->DelegateSignatureGraphs.Add(Graph);
+        else
+            Blueprint->FunctionGraphs.Add(Graph);
+    }
     FBlueprintEditorUtils::CreateFunctionGraph<UClass>(Blueprint, Graph, true, nullptr);
     TArray<UK2Node_FunctionEntry*> Entries;
     Graph->GetNodesOfClass(Entries);
     if (Entries.Num() != 1)
         return false;
     UK2Node_FunctionEntry* Entry = Entries[0];
+    // When a skeleton for this graph already exists, UE can pre-populate
+    // argument pins from the old signature. Only keep the execution pin.
+    for (int32 Index = Entry->Pins.Num() - 1; Index >= 0; --Index)
+        if (Entry->Pins[Index]->PinType.PinCategory != K2::PC_Exec)
+            Entry->RemovePin(Entry->Pins[Index]);
     Entry->MetaData.Category = FText::FromString(TEXT("C#"));
     if (Fn.Kind == TEXT("Callable"))
         Entry->AddExtraFlags(FUNC_Final);
@@ -189,9 +255,21 @@ bool Sync(UBlueprint* Blueprint, const FUnrealNetClassSpec& Previous, const FUnr
     }
     for (const FUnrealNetFunctionSpec& Fn : Next.Functions)
     {
-        if (HasFunction(Previous, Fn.Name))
+        if (const auto* Old = Previous.Functions.FindByPredicate([&](const auto& Entry) { return Entry.Name == Fn.Name; }))
         {
             const UEdGraph* Graph = OwnedGraph(Blueprint, Next, Fn);
+            if (!Graph && *Old != Fn && Fn.Kind == TEXT("Callable") && Old->Kind == Fn.Kind)
+            {
+                if (UEdGraph* Existing = OwnedGraph(Blueprint, Previous, *Old))
+                {
+                    if (!BuildGraph(Blueprint, Next, Fn, Existing))
+                    {
+                        Error = TEXT("Failed to rebuild the C# function graph: ") + Fn.Name.ToString();
+                        return false;
+                    }
+                    continue;
+                }
+            }
             if (!Graph || (Fn.Kind == TEXT("Delegate") && !UnrealNetDelegates::OwnsVariable(*Blueprint, *Graph)))
             {
                 Error = FString::Printf(TEXT("Missing or replaced managed function graph %s.%s"), *Next.ManagedName,
@@ -210,7 +288,7 @@ bool Sync(UBlueprint* Blueprint, const FUnrealNetClassSpec& Previous, const FUnr
                                     *Fn.Name.ToString());
             return false;
         }
-        if (!AddGraph(Blueprint, Next, Fn))
+        if (!BuildGraph(Blueprint, Next, Fn))
         {
             Error = FString::Printf(TEXT("Failed to build K2 graph for %s.%s"), *Next.ManagedName, *Fn.Name.ToString());
             return false;

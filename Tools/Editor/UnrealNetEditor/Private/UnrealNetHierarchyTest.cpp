@@ -30,6 +30,7 @@
 namespace UnrealNetSavedHierarchy
 {
 using FSchemas = TMap<FString, uint64>;
+bool CheckPinMigration(FString& Error);
 
 bool ReadSchemas(FSchemas& Schemas)
 {
@@ -120,7 +121,8 @@ bool CheckLayer(UClass* Type, UClass* Parent, UClass* Root, UClass* Leaf, const 
     const auto* Describe = Type->FindFunctionByName(TEXT("DescribePoints"));
     const auto* ReadBonus = Type->FindFunctionByName(TEXT("ReadBonus"));
     if (!Score || Score->GetOuter() != Root || !Score->HasAnyFunctionFlags(FUNC_BlueprintCallable) ||
-        Score->NumParms != 2 || !FindFProperty<FIntProperty>(Score, TEXT("Delta")) ||
+        Score->NumParms != 3 || !FindFProperty<FIntProperty>(Score, TEXT("Delta")) ||
+        !FindFProperty<FIntProperty>(Score, TEXT("Offset")) ||
         !CastField<FIntProperty>(Score->GetReturnProperty()) || !Describe || Describe->GetOuter() != Root ||
         (Leaf ? !ReadBonus || ReadBonus->GetOuter() != Leaf : ReadBonus != nullptr))
         return false;
@@ -242,19 +244,22 @@ bool CheckFamily(const FSchemas& Schemas, bool bReopen, const TArray<FString>& N
     return true;
 }
 
-bool CallInt(UObject* Object, UClass* DeclaredOn, FName Method, bool bWithDelta, int32 Expected)
+bool CallInt(UObject* Object, UClass* DeclaredOn, FName Method, int32 InputCount, int32 Expected)
 {
     UFunction* Function = Object->FindFunction(Method);
-    if (!Function || Function->GetOuter() != DeclaredOn || Function->NumParms != (bWithDelta ? 2 : 1) ||
+    if (!Function || Function->GetOuter() != DeclaredOn || Function->NumParms != InputCount + 1 ||
         !Function->HasAnyFunctionFlags(FUNC_BlueprintCallable))
         return false;
     const auto* Result = CastField<FIntProperty>(Function->GetReturnProperty());
     const auto* Delta = FindFProperty<FIntProperty>(Function, TEXT("Delta"));
-    if (!Result || bWithDelta != (Delta != nullptr))
+    const auto* Offset = FindFProperty<FIntProperty>(Function, TEXT("Offset"));
+    if (!Result || (InputCount >= 1) != (Delta != nullptr) || (InputCount == 2) != (Offset != nullptr))
         return false;
     FStructOnScope Args(Function);
     if (Delta)
         Delta->SetPropertyValue_InContainer(Args.GetStructMemory(), 2);
+    if (Offset)
+        Offset->SetPropertyValue_InContainer(Args.GetStructMemory(), 7);
     Object->ProcessEvent(Function, Args.GetStructMemory());
     return Result->GetPropertyValue_InContainer(Args.GetStructMemory()) == Expected;
 }
@@ -277,7 +282,7 @@ bool CheckInheritedDelegate(UObject* Wallet, UClass* Root, int32 Visit)
         Event->AddDelegate(Listener, Wallet);
     Receipt->SetPropertyValue_InContainer(Wallet, 0);
     const int32 Expected = 17 + Visit + 2;
-    const bool bNotified = CallInt(Wallet, Root, TEXT("Notify"), true, Expected);
+    const bool bNotified = CallInt(Wallet, Root, TEXT("Notify"), 1, Expected);
     if (Visit == 3)
         Event->RemoveDelegate(Listener, Wallet);
     return bNotified && Receipt->GetPropertyValue_InContainer(Wallet) == Expected;
@@ -310,9 +315,9 @@ FString CheckDynamicHierarchy(AActor* Owner, int32 Revision, int32 Visit)
         };
         if (!HasInt(TEXT("Capacity"), 30) || !HasInt(TEXT("Points"), 17 + Visit) || !HasInt(TEXT("Bonus"), 5))
             return TEXT("Missing inherited or local values on ") + Leaf->GetName();
-        if (!CallInt(Instance, Root, TEXT("Available"), false, 30 - (17 + Visit)) ||
-            !CallInt(Instance, Root, TEXT("Score"), true, 17 + Visit + 5 + 2 + 100 * Revision) ||
-            !CallInt(Instance, Leaf, TEXT("ReadBonus"), false, 5))
+        if (!CallInt(Instance, Root, TEXT("Available"), 0, 30 - (17 + Visit)) ||
+            !CallInt(Instance, Root, TEXT("Score"), 2, 17 + Visit + 5 + 27 + 100 * Revision) ||
+            !CallInt(Instance, Leaf, TEXT("ReadBonus"), 0, 5))
             return TEXT("Available, Score or ReadBonus did not reach the active DLL on ") + Leaf->GetName();
         if (Reference == TEXT("RetainedState") && !CheckInheritedDelegate(Instance, Root, Visit))
             return TEXT("The inherited PointsChanged subscription did not reach the current wallet.");
@@ -347,6 +352,15 @@ bool FUnrealNetSavedHierarchyTest::RunTest(const FString&)
     }
     const bool bReopen = FParse::Param(FCommandLine::Get(), TEXT("UnrealNetReopenHierarchy"));
     FString Error;
+    if (!bReopen)
+    {
+        if (!CheckPinMigration(Error))
+        {
+            AddError(TEXT("Callable pin migration failed. ") + Error);
+            return false;
+        }
+        AddInfo(TEXT("Verified Blueprint call links, defaults and graph identity after pin changes and rollback."));
+    }
     if (!CheckFamily<AOrbitBlueprintRootActor>(Schemas, bReopen,
                                               {TEXT("AHiRoot"), TEXT("AHiUnit"), TEXT("AHiPawnItem")}, Error) ||
         !CheckFamily<UOrbitBlueprintObject>(Schemas, bReopen, {TEXT("UHiBase"), TEXT("UHiWallet")}, Error) ||

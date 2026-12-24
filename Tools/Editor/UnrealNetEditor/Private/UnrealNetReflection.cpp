@@ -16,6 +16,7 @@
 #include "UnrealNetClassSpec.h"
 #include "UnrealNetContainers.h"
 #include "UnrealNetDefaultComponents.h"
+#include "UnrealNetFunctionGraphs.h"
 #include "UnrealNetDynamicActor.h"
 #include "UnrealNetDynamicClass.h"
 #include "UnrealNetEnums.h"
@@ -732,7 +733,8 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
                 [&Field](const auto& Old) { return Old.Name == Field.Name; });
             // Keep the declaring class and UE property type stable. Two existing
             // values cannot both migrate into the same destination.
-            if ((Source && (Target || !Source->FormerName.IsNone() ||
+            if ((!Source && !Target) ||
+                (Source && (Target || !Source->FormerName.IsNone() ||
                             !Source->Name.IsEqual(Field.FormerName, ENameCase::CaseSensitive) ||
                             !Source->Kind.Equals(Field.Kind, ESearchCase::CaseSensitive) ||
                             (Source - Pair.Value.Fields.GetData() < Pair.Value.InheritedFieldCount) !=
@@ -748,12 +750,10 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
         {
             const auto* Method = Next.Functions.FindByPredicate([&Old](const FUnrealNetFunctionSpec& Entry)
                                                                 { return Entry.Name == Old.Name; });
-            if (!Method || Method->Kind != Old.Kind || Method->Argument != Old.Argument ||
-                Method->bReturnsInt != Old.bReturnsInt || Method->Result != Old.Result ||
-                Method->Parameters != Old.Parameters)
+            if (!Method || !UnrealNetFunctions::CanMigrate(Old, *Method))
             {
                 Error =
-                    TEXT("Cannot remove or change pins of a live C# function. Add a new name and migrate callers: ") +
+                    TEXT("Incompatible C# function change. Keep existing pins and result, or migrate to a new name: ") +
                     Pair.Key + TEXT(".") + Old.Name.ToString();
                 return false;
             }

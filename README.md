@@ -505,7 +505,11 @@ public void RecordReward(int amount)
 2. 在子蓝图的事件图里添加 `Event On Reward`，将执行引脚和 `Amount` 连接到 `Record Reward`。没有实现时，`BlueprintImplementableEvent` 默认不执行逻辑，返回整数的事件默认返回 0。
 3. 在子蓝图的 `Event BeginPlay` 后调用 `Grant`，编译并保存蓝图。也可以从 C# 调用 `Grant()`。模板中 `GameEntry.Revision` 在原版为 1，补丁版为 2。每次调用子蓝图上的 `Grant`，预期分别得到 12 和 19。
 
-[函数图生成器](Tools/Editor/UnrealNetEditor/Private/UnrealNetFunctionGraphs.cpp) 在父蓝图里生成真正的 K2 函数图。普通方法是可调用的最终函数，两种事件允许子蓝图重写。新增方法会保留已有图的标识，调用时按方法名查找当前 C# 槽位。为保护现有连线，动态更新拒绝删除、重命名或改变函数种类、参数名和签名。需要调整接口时先加一个新名字，迁移子蓝图调用方，保留原入口。方法体仍可在 PIE 中热更。已发布的游戏要新增函数或修改连线需要重新打包。
+[函数图生成器](Tools/Editor/UnrealNetEditor/Private/UnrealNetFunctionGraphs.cpp) 在父蓝图里生成真正的 K2 函数图。普通方法是可调用的最终函数，两种事件允许子蓝图重写。新增方法会保留已有图的标识，调用时按方法名查找当前 C# 槽位。停止 PIE 后，可以给普通可调用函数增加按值传入的非容器参数，或重新排列原参数。插件保留函数图标识，按引脚名称和类型匹配旧连线及手填值。新增引脚使用 UE 默认值。
+
+例如将 `int Score(int delta)` 改为 `int Score(int delta, int offset)`，旧节点的 `delta` 连线继续有效，`offset` 初始为 `0`。改为 `Score(int offset, int delta)` 后，两项仍各自保留原值。已有 C# 调用方需要跟着修改。
+
+删除或重命名已发布的函数、删除或改名旧引脚、改类型、改返回值、增加 `ref/out` 或容器引脚、改变事件或委托签名都需要新建入口并迁移调用方。方法体仍可在 PIE 中热更。已发布的游戏要新增函数或修改连线需要重新打包。
 
 #### 测量 Actor 属性和蓝图函数
 
@@ -1583,7 +1587,7 @@ public sealed partial class UChargeCell : UActorComponent
 
 1. 在 C# Actor 的 `BeginPlay` 中写 `var cell = GetComponent<UChargeCell>() ?? AddComponent<UChargeCell>();`，再调用 `cell.SpendCharge(5)`。停止 PIE，选择 **工具 → C# · Unreal .NET → 编译 C#**。进入 PIE 即可验证。动态创建的场景组件会挂到现有根节点上。
 2. 要把电池保存到 Actor 蓝图或关卡里，选择 **创建 C# 派生蓝图…**，输入 `UChargeCell`。在「添加组件」里搜索 `BP_ChargeCell`，挂到 Actor 上，再保存 Actor 蓝图或关卡。临时类和生成的父蓝图不会出现在菜单中。把 `Content/UnrealNet/` 下的 `BP_ChargeCell.uasset`、`Generated/CS_ChargeCell.uasset` 和 `Generated/CS_ChargeCell.json` 一起提交。描述文件由插件自动维护。
-3. 再加一个反射属性，停止 PIE 后重新编译。原有同名同类型的属性保留实例值，新属性使用声明的默认值。保存有改动的蓝图和关卡。已经发布的函数和委托需要保留原有签名，改引脚时先用新名字迁移调用方。
+3. 再加一个反射属性，停止 PIE 后重新编译。原有同名同类型的属性保留实例值，新属性使用声明的默认值。保存有改动的蓝图和关卡。普通函数可以增加非容器值参数或调整参数顺序。改动既有引脚的名称或类型时请先增加新函数并迁移调用方。
 
 该流程也支持两种组件的 [C# 继承链](#在编辑器里添加子类)和[强类型引用](#直接引用自定义组件)。也可将具体组件声明为 `[DefaultComponent]`。[调整属性元数据](#调整详情面板里的-c-属性)后直接编译即可，组件选择器仍需 `prepare`。在方法里调用 `GetComponent<T>()` 或 `AddComponent<T>()` 不会引入这种反射依赖。发布前重新 `build`，确保引用的子蓝图纳入烘焙。
 
