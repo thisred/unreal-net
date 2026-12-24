@@ -135,6 +135,8 @@ internal sealed partial class ScriptSurface
                 throw new InvalidDataException($"Actor settings are not supported on a {root.Name}: {type}.");
             names.UnionWith(root.GetMembers(flags).Select(member => member.Name));
             if (IsComponent) ReserveComponentMembers(names);
+            IsWidget = type.IsSubclassOf(typeof(UUserWidget));
+            if (IsWidget) ReserveWidgetMembers(names);
             if (type.IsAssignableTo(typeof(USubsystem)))
             {
                 names.UnionWith(["OnWorldStart", "OnWorldStop", "Initialize", "Deinitialize", "ShouldCreateSubsystem",
@@ -282,11 +284,17 @@ internal sealed partial class ScriptSurface
             if (IsUClass && member is PropertyInfo reflected &&
                 (reflected.GetMethod is { IsVirtual: true, IsFinal: false } || reflected.SetMethod is { IsVirtual: true, IsFinal: false }) &&
                 (reflected.IsDefined(typeof(UPropertyAttribute)) || reflected.IsDefined(typeof(DefaultComponentAttribute)) ||
-                    reflected.IsDefined(typeof(ActorClassPropertyAttribute))))
+                    reflected.IsDefined(typeof(ActorClassPropertyAttribute)) || reflected.IsDefined(typeof(BindWidgetAttribute))))
                 throw new InvalidDataException($"Reflected properties must be non-virtual: {type.Name}.{reflected.Name}.");
             string? formerName = member is PropertyInfo previous ? ReadFormerName(previous) : null;
             if (formerName != null && (!IsUClass || !member.IsDefined(typeof(UPropertyAttribute))))
                 throw new InvalidDataException($"[FormerlySerializedAs] requires a [UProperty] on a [UClass] or [UStruct]: {type.Name}.{member.Name}.");
+            if (member is PropertyInfo widget && widget.GetCustomAttribute<BindWidgetAttribute>() is { } widgetBinding)
+            {
+                CheckName(names, widget.Name);
+                AddBoundWidget(type, widget, widgetBinding);
+                continue;
+            }
             if (member is PropertyInfo selection && selection.GetCustomAttribute<ActorClassPropertyAttribute>() is { } actorClass)
             {
                 CheckName(names, selection.Name);
@@ -422,6 +430,9 @@ internal sealed partial class ScriptSurface
             shape.Append("|editor-preview:").Append(scene.Name).Append(':').Append(scene.LightScaleProperty);
         if (OverridesDamage) shape.Append("|override:TakeDamage");
         foreach (var contract in DeclaredInterfaces) AppendInterface(shape, "implements", contract);
+        foreach (var widget in BoundWidgets.Where(w => w.Property.DeclaringType == type))
+            shape.Append(widget.Optional ? "|optional-widget:" : "|widget:")
+                .Append(widget.Property.PropertyType.Name).Append(':').Append(widget.Property.Name);
         foreach (var field in Properties.Skip(InheritedPropertyCount))
         {
             shape.Append(field.Live ? "|live:" : "|read:").Append(field.NativeType).Append(':').Append(field.Name).Append('=').Append(field.Default);
@@ -518,8 +529,14 @@ internal sealed partial class ScriptSurface
         Functions.AddRange(parent.Functions);
         Components.AddRange(parent.Components);
         ActorClasses.AddRange(parent.ActorClasses);
+        BoundWidgets.AddRange(parent.BoundWidgets);
 
         var inherited = new Dictionary<string, MemberInfo>(StringComparer.Ordinal);
+        foreach (var widget in BoundWidgets)
+        {
+            CheckName(names, widget.Property.Name);
+            inherited.Add(widget.Property.Name, widget.Property);
+        }
         foreach (var field in Properties)
         {
             CheckName(names, field.Name);

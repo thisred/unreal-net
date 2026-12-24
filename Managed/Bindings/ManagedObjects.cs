@@ -24,6 +24,8 @@ internal sealed class ManagedObjectScope(Func<string, Type> resolve, Func<Type, 
     {
         if (type.IsAssignableTo(typeof(USubsystem)))
             throw new InvalidOperationException("UE creates subsystems. Use World.GetSubsystem<T>() to access one.");
+        if (type.IsAssignableTo(typeof(UUserWidget)))
+            throw new InvalidOperationException("Use World.CreateWidget<T>() to create a Widget Blueprint.");
         if (!Writable) throw new InvalidOperationException("Cannot create a UObject during script recovery.");
         return CheckObjectType(type);
     }

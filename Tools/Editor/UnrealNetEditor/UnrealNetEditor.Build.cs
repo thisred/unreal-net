@@ -8,7 +8,8 @@ public class UnrealNetEditor : ModuleRules
         PrivateDependencyModuleNames.AddRange(new[]
         {
             "Core", "CoreUObject", "Engine", "GameplayTags", "OrbitBridge", "Slate", "SlateCore", "DirectoryWatcher", "InputCore",
-            "ToolMenus", "ToolWidgets", "UnrealEd", "BlueprintGraph", "Json", "Kismet", "KismetCompiler", "AssetRegistry"
+            "ToolMenus", "ToolWidgets", "UnrealEd", "BlueprintGraph", "Json", "Kismet", "KismetCompiler", "AssetRegistry",
+            "UMG", "UMGEditor"
         });
     }
 }

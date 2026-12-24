@@ -23,6 +23,7 @@ $files = [ordered]@{
         'Test-ShiftMath.ps1','Test-ShiftNames.ps1','Test-ShiftClasses.ps1','Test-ShiftSoft.ps1',
         'Test-ShiftWeak.ps1','Test-ShiftInterfaces.ps1','Test-ShiftBases.ps1',
         'Test-ShiftActorBases.ps1','Test-ShiftSubsystems.ps1','Test-ShiftFramework.ps1',
+        'Test-ShiftWidgets.ps1',
         'WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
     'Tools/Tests/Gameplay' = @('Test-Graph.ps1')
     'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1','Features.ps1','Chunks.ps1')
@@ -47,6 +48,7 @@ $files = [ordered]@{
         'Private/UnrealNetShiftWeakTest.cpp','Private/UnrealNetShiftInterfacesTest.cpp',
         'Private/UnrealNetShiftBasesTest.cpp','Private/UnrealNetShiftActorBasesTest.cpp',
         'Private/UnrealNetShiftSubsystemsTest.cpp','Private/UnrealNetShiftFrameworkTest.cpp',
+        'Private/UnrealNetShiftWidgetsTest.cpp',
         'Private/UnrealNetShiftMethodsTest.cpp',
         'Private/UnrealNetReflection.h','Private/UnrealNetReflection.cpp','Private/UnrealNetPersistenceTest.cpp',
         'Private/UnrealNetFunctionGraphs.h','Private/UnrealNetFunctionGraphs.cpp',
@@ -63,7 +65,7 @@ $files = [ordered]@{
         'Private/UnrealNetFrameTest.h','Private/UnrealNetFrameTest.cpp'
     )
     'Tools/UhtExport' = @('UhtExport.csproj','OrbitExport.cs')
-    'Tools/BehaviorGenerator' = @('Orbit.BehaviorGenerator.csproj','BehaviorGenerator.cs','BehaviorGenerator.Calls.cs','BehaviorGenerator.Structs.cs','BehaviorGenerator.Containers.cs','BehaviorGenerator.Components.cs')
+    'Tools/BehaviorGenerator' = @('Orbit.BehaviorGenerator.csproj','BehaviorGenerator.cs','BehaviorGenerator.Calls.cs','BehaviorGenerator.Structs.cs','BehaviorGenerator.Containers.cs','BehaviorGenerator.Components.cs','BehaviorGenerator.Widgets.cs')
     'Tools/Generator' = @(
         'Orbit.Generator.csproj','Program.cs','Api.json','ActorEmitter.cs','ArrayEmitter.cs','ComponentCatalog.cs',
         'ComponentQueryEmitter.cs','CoverageReport.cs','CoverageReport.html','DirectEmitter.cs','EnumCatalog.cs',
@@ -79,13 +81,14 @@ $files = [ordered]@{
         'HudCanvas.cs','ScenePreview.cs','CharacterDefaults.cs','ActorDefaults.cs','RuntimeInput.cs','GameAutomation.cs',
         'ScriptContainers.cs','ScriptElements.cs','ScriptMath.cs','NativeText.cs','ScriptText.cs','ScriptClass.cs',
         'SoftReferences.cs','ScriptWeak.cs','ScriptInterface.cs','NativeObjectBases.cs','NativeActorBases.cs',
-        'Subsystems.cs','GameFramework.cs',
+        'Subsystems.cs','GameFramework.cs','Widgets.cs','WidgetRuntime.cs',
         'ScriptAccess.cs','ScriptBuffer.cs','ScriptCollections.cs','ScriptFrame.cs','ScriptStruct.cs','ScriptValue.cs','StatefulActor.cs','UActorComponent.cs',
         'UObject.cs','ManagedObjects.cs','UPrimitiveComponent.cs','USceneComponent.cs','WidgetHandle.cs','WorldArrays.cs','WorldTime.cs',
         'WorldInput.cs','WorldQueries.cs','WorldOverlaps.cs','EnhancedInput.cs','PlayerActors.cs','PlayerControl.cs'
     )
     'Managed/Contracts' = @(
         'ScriptSurface.Containers.cs','ScriptSurface.Components.cs','ScriptSurface.Defaults.cs','ScriptSurface.Metadata.cs','ScriptSurface.Network.cs','ScriptSurface.Interfaces.cs',
+        'ScriptSurface.Widgets.cs',
         'Orbit.Contracts.csproj','ActorScript.cs','IGameEntry.cs','ScriptAttributes.cs','ScriptSurface.cs','ScriptSurface.Functions.cs','ScriptSurface.Structs.cs'
     )
     'Managed/Host' = @(
@@ -96,7 +99,7 @@ $files = [ordered]@{
     $runtime = @('OrbitBridge.Build.cs')
     "$runtime/Private" = @(
         'OrbitTravel.cpp','OrbitTravel.h','OrbitReflectedCall.h',
-        'OrbitActors.cpp','OrbitActors.h','OrbitCookedFactories.inl','OrbitBridge.cpp','OrbitClick.h','OrbitHost.cpp','OrbitHost.h',
+        'OrbitActors.cpp','OrbitActors.h','OrbitWidgets.cpp','OrbitCookedFactories.inl','OrbitBridge.cpp','OrbitClick.h','OrbitHost.cpp','OrbitHost.h',
         'OrbitHUD.cpp','OrbitScenePreview.cpp',
         'OrbitElementCodec.h','OrbitElements.cpp','OrbitInput.cpp','OrbitInput.h','OrbitMapping.cpp','OrbitMapping.h',
         'OrbitQueries.cpp','OrbitQueries.h','OrbitOverlaps.cpp','OrbitPlayers.cpp','OrbitPlayers.h','OrbitAudio.cpp','OrbitAudio.h',

@@ -5,6 +5,7 @@
 #include "Components/ActorComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
+#include "Components/Widget.h"
 #include "Engine/AssetManager.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/CollisionProfile.h"
@@ -174,6 +175,10 @@ bool CanUseObject(UObject* Object)
     UWorld* Owner = Object->GetWorld();
     if (ULevel* Level = Cast<ULevel>(Object))
         return Owner == World && World->ContainsLevel(Level);
+    // Bound controls, like their UUserWidget, must belong to this specific PIE/game world.
+    if (Object->IsA<UWidget>())
+        return Owner == World && !Object->IsTemplate() &&
+               !Object->HasAnyFlags(RF_BeginDestroyed | RF_FinishDestroyed);
     if (Cast<IOrbitObjectBinding>(Object))
     {
         if (Object->IsTemplate() || Object->HasAnyFlags(RF_BeginDestroyed | RF_FinishDestroyed))
@@ -447,8 +452,6 @@ uint64 BorrowActor(AActor* Actor)
 
 namespace
 {
-enum class EManagedFactory { Actor, Object, Component, ClassReference };
-
 #if WITH_EDITOR
 FString DynamicClassIdentity(const UClass* Class)
 {
@@ -526,6 +529,7 @@ UClass* ResolveCookedClass(UClass* Native, const FString& Name)
     return nullptr;
 }
 #endif
+} // namespace
 
 UClass* ResolveManagedFactory(EManagedFactory Kind, const FString& Name)
 {
@@ -559,7 +563,6 @@ UClass* ResolveManagedFactory(EManagedFactory Kind, const FString& Name)
     return ResolveCookedClass(Native, Name);
 #endif
 }
-} // namespace
 
 bool IsClassValue(const UClass* Base, const UClass* Value)
 {

@@ -1408,6 +1408,33 @@ public sealed partial class AShiftGameMode : AGameModeBase { }
 
 用 `World.GetGameMode<AShiftGameMode>()`、`World.GetGameState<AShiftGameState>()`、`World.GetPlayerState<AShiftPlayerState>(0)` 和 `World.GetGameInstance<UShiftGameInstance>()` 获取当前实例。玩家索引对应 GameState 的 PlayerArray。查询时若实例不存在或尚未绑定，结果可为空。客户端没有权威 GameMode。
 
+### 让 C# 控制 Widget Blueprint
+
+```csharp
+using Orbit.Bindings;
+using Orbit.Contracts;
+using UMG = Orbit.Bindings.UMG;
+
+[UClass]
+public sealed partial class UShiftDashboard : UUserWidget
+{
+    [BindWidget] public partial UMG.UTextBlock Title { get; }
+    [BindWidget] public partial UMG.UProgressBar Meter { get; }
+    [BindWidget(Optional = true)] public partial UMG.UImage? Icon { get; }
+
+    public void SetProgress(float fraction)
+    {
+        Title.SetText("Power");
+        Meter.SetPercent(fraction);
+        Icon?.SetIsEnabled(fraction > 0);
+    }
+}
+```
+
+运行 `prepare`，用生成的类作为 Widget Blueprint 的父类，添加同名、同类型的控件。可绑定 `UWidget`、`UTextBlock`、`UButton`、`UImage`、`UProgressBar`。可选控件缺失时返回 `null`。旧面板的控件和这里的控件同名，可以像上例那样使用命名空间别名。
+
+在有本地玩家的世界调用 `World.CreateWidget<UShiftDashboard>("/Game/UI/WBP_ShiftDashboard.WBP_ShiftDashboard_C")`，取得实例后调用 `AddToViewport()`。用 `RemoveFromParent()` 移除。需要在移除后继续使用时，用强引用属性保存实例。更改绑定声明后重新运行 `prepare` 并编译对应蓝图。
+
 ### 用一个函数传入多个值、返回数组和更新数量
 
 [AMonster.Rewards.cs](Managed/Game/AMonster.Rewards.cs) 定义了 `ResolveLoot`、`RollLoot`、`DecorateLoot` 和 `LootResolved`。以蓝图调用 `ResolveLoot` 为例，输入名称、权重、来源 Actor、姿态和初始数量，可同时得到字符串返回值、更新的数量和奖励明细。下面的调用发生在怪物脚本中，`sourceActor` 是同一世界中另一只已登记的怪物。

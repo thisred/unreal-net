@@ -172,3 +172,13 @@
 ```
 
 仅测试进程选择 C# GameInstance，PIE 会话临时覆盖 GameMode，沿用原有角色和控制器。核对 C# 和 UE 查询到同一组游戏实例、游戏规则、游戏状态和玩家状态，测试跨帧读写、函数和类型选择。脚本检查工程配置、地图及三个蓝图未发生修改。
+
+## UMG 绑定
+
+```powershell
+./Tools/Tests/Test-ShiftWidgets.ps1 -Project $game -SeedOnly
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftWidgets.ps1 -Project $game -Engine $engine -Prepared
+```
+
+测试在内存中创建两个 Widget Blueprint，一个有可选图标，一个没有。用 C# 创建界面、加入视口、读写标题、按钮和进度条，再从 UE 端修改控件并读回，最后移除并释放引用。蓝图不落盘。

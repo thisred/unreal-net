@@ -11,6 +11,8 @@ struct FOrbitCallFrame;
 
 namespace OrbitNative
 {
+enum class EManagedFactory { Actor, Object, Component, ClassReference };
+UClass* ResolveManagedFactory(EManagedFactory Kind, const FString& Name);
 UClass* ResolveClassValue(const FString& Path);
 bool IsClassValue(const UClass* Base, const UClass* Value);
 
@@ -68,6 +70,8 @@ UObject* ResolveTrackedObject(uint64 Key);
 int32 TrackObject(UObject* Object, uint64* Out);
 int32 CDECL ObjectKind(uint64 Key, uint8* Out);
 int32 CDECL NewManagedObject(uint32 Mount, const TCHAR* ManagedType, int32 Length, uint64* Out);
+int32 CDECL ManagedWidget(uint64 Key, int32 Op, const TCHAR* Text, int32 Count, TCHAR* Buffer, int32 Capacity,
+                          uint64* Out);
 int32 CDECL ReadManagedObjectType(uint64 Key, TCHAR* Out, int32 Capacity);
 int32 CDECL AddManagedComponent(uint64 ActorKey, const TCHAR* ManagedType, int32 Length, uint64* Out);
 int32 CDECL GetObjectName(uint64 Key, TCHAR* Out, int32 Capacity);

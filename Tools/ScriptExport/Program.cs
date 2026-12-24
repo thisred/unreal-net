@@ -262,6 +262,7 @@ internal static class Program
             }
             string defaults = CharacterDefaultsEmitter.Generate(surface, extraHeaders);
             if ((surface.NativeObjectHeader ?? surface.NativeActorHeader) is { } nativeHeader) extraHeaders.Add(nativeHeader);
+            foreach (var widget in surface.BoundWidgets) extraHeaders.Add(widget.Header);
             // These subsystem roots declare Within, so UHT-generated outer accessors need the owner type.
             if (type.BaseType == typeof(UGameInstanceSubsystem)) extraHeaders.Add("Engine/GameInstance.h");
             if (type.BaseType == typeof(ULocalPlayerSubsystem)) extraHeaders.Add("Engine/LocalPlayer.h");
@@ -680,6 +681,12 @@ internal static class Program
 
     private static void EmitMembers(StringBuilder code, Type type, string name, ScriptSurface surface)
     {
+        foreach (var widget in surface.BoundWidgets.Where(w => w.Property.DeclaringType == type))
+        {
+            code.AppendLine();
+            code.AppendLine(widget.Optional ? "    UPROPERTY(meta=(BindWidgetOptional))" : "    UPROPERTY(meta=(BindWidget))");
+            code.AppendLine($"    TObjectPtr<{widget.Property.PropertyType.Name}> {widget.Property.Name};");
+        }
         foreach (var field in surface.Properties.Skip(surface.InheritedPropertyCount))
         {
             string init = field.Default.Length == 0 ? "" : " = " + field.Default;
@@ -800,7 +807,9 @@ internal static class Program
     // UE treats shadowing a member as a build error. Keep common property names such as Count and Data usable.
     private static string BindingArgument(ScriptSurface surface, string name)
     {
-        while (surface.Properties.Any(property => property.Name == name) ||
+        while ((surface.IsWidget && name == "Slot") ||
+            surface.Properties.Any(property => property.Name == name) ||
+            surface.BoundWidgets.Any(widget => widget.Property.Name == name) ||
             surface.Functions.Any(function => function.Name == name) ||
             surface.Components.Any(component => component.Name == name) ||
             surface.ActorClasses.Any(selection => selection.Property.Name == name))

@@ -71,7 +71,8 @@ internal sealed partial class ScriptSurface
             if (!IsEnumIdentifier(name) || !names.Add(name) ||
                 ((IsObject || IsInterface) && (name.Length > 1023 || name is "CallScriptFunction" or "CallScriptFrame" or
                     "StaticClass" or "FOrbitCallFrame" or "MoveTemp")) ||
-                (!multicast && Properties.Any(field => field.Name.Equals(name, StringComparison.OrdinalIgnoreCase))))
+                (!multicast && (Properties.Any(field => field.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ||
+                    BoundWidgets.Any(widget => widget.Property.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))))
             {
                 throw new InvalidDataException($"Invalid Blueprint parameter name '{name}' on {method.Name}.");
             }

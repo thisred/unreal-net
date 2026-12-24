@@ -22,6 +22,10 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             static (node, _) => node is ClassDeclarationSyntax,
             static (item, _) => (INamedTypeSymbol)item.TargetSymbol);
         context.RegisterSourceOutput(classes, ValidateInheritance);
+        var widgets = context.SyntaxProvider.ForAttributeWithMetadataName(BindWidget,
+            static (node, _) => node is PropertyDeclarationSyntax or IndexerDeclarationSyntax,
+            static (item, _) => (IPropertySymbol)item.TargetSymbol);
+        context.RegisterSourceOutput(widgets, EmitBoundWidget);
         var structures = context.SyntaxProvider.ForAttributeWithMetadataName("Orbit.Contracts.UStructAttribute",
             static (node, _) => node is TypeDeclarationSyntax,
             static (item, _) => (INamedTypeSymbol)item.TargetSymbol);
@@ -248,7 +252,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
     {
         if (member.GetAttributes().Any(a => IsFunctionAttribute(a) || a.AttributeClass?.ToDisplayString() is
             "Orbit.Contracts.UPropertyAttribute" or "Orbit.Contracts.OrbitPropertyAttribute" or
-            "Orbit.Contracts.DefaultComponentAttribute" or "Orbit.Bindings.ActorClassPropertyAttribute"))
+            "Orbit.Contracts.DefaultComponentAttribute" or "Orbit.Bindings.ActorClassPropertyAttribute" or BindWidget))
             return true;
         const string suffix = "_Implementation";
         return member is IMethodSymbol && member.Name.EndsWith(suffix, StringComparison.Ordinal) &&

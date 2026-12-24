@@ -47,6 +47,14 @@ public sealed class OrbitScriptAttribute : Attribute
 {
 }
 
+/// <summary>Bind a named Blueprint control to a public get-only partial property on a managed UUserWidget.</summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class BindWidgetAttribute : Attribute
+{
+    /// <summary>Allow the control to be missing. The property must then be nullable.</summary>
+    public bool Optional { get; set; }
+}
+
 /// <summary>Create a default component on a [UClass] Actor. Use a public auto-property with a private setter.</summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class DefaultComponentAttribute : Attribute
