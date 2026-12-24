@@ -437,6 +437,10 @@ function Assert-AutomaticComponents($Root, $Tool, $Api, $Surface) {
     $model.components += $external
     $model.properties += @{ owner = $external.name; name = 'bEnabled'; type = 'bool'; writable = $true }
     $model.methods += @(
+        @{ owner = 'UGameMathLibrary'; name = 'Offset'; libraryModule = 'GameProbe'; result = 'int32'
+           args = @('int32','int32'); parameterNames = @('Base','Delta'); exposed = $true; blueprintCallable = $true }
+        @{ owner = 'UGameMathLibrary'; name = 'InternalOp'; libraryModule = 'GameProbe'; result = 'void'
+           args = @(); parameterNames = @(); exposed = $true; internalOnly = $true; blueprintCallable = $true }
         @{ owner = $external.name; name = 'Amplify'; result = 'FVector'; args = @('FVector const&', 'const float')
            parameterNames = @('Point', 'Factor'); exposed = $true; blueprintCallable = $true }
         @{ owner = $external.name; name = 'ServerAmplify'; result = 'void'; args = @(); parameterNames = @()
@@ -458,6 +462,19 @@ function Assert-AutomaticComponents($Root, $Tool, $Api, $Surface) {
         !$native.Contains('Target->ProcessEvent(Function, Data)') -or $native.Contains('Target->Amplify(')) {
         throw 'External functions must use checked reflected frames and skip RPCs and unsupported signatures.'
     }
+    if (!$managed.Contains('public static int Offset(ActorWorld world, int @base, int delta)') -or
+        $managed.Contains('InternalOp(') -or !$native.Contains('Owner->GetDefaultObject()') -or
+        !$native.Contains('ReflectedCall::Resolve(Target, TEXT("Offset"), 2, true, true)')) {
+        throw 'Project function libraries must check the world and use a static reflected call.'
+    }
+    $oldSchema = (Get-Content -Raw -LiteralPath "$game/out/Bindings/coverage.json" | ConvertFrom-Json).schema
+    $model.methods | Where-Object owner -CEQ 'UGameMathLibrary' | ForEach-Object { $_.libraryModule = 'DifferentModule' }
+    $model | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$game/$Surface"
+    $details = & dotnet $Tool $game --standalone $PSScriptRoot 2>&1 | Out-String
+    if ($LASTEXITCODE -or (Get-Content -Raw -LiteralPath "$game/out/Bindings/coverage.json" | ConvertFrom-Json).schema -ceq $oldSchema) {
+        throw "A library module change must invalidate the binding schema. $details"
+    }
+    $model.methods = @($model.methods | Where-Object owner -CNE 'UGameMathLibrary')
     $external.module = '../Invalid'
     $model | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$game/$Surface"
     $details = & dotnet $Tool $game --standalone $PSScriptRoot 2>&1 | Out-String

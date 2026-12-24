@@ -103,7 +103,15 @@ internal static class ActorEmitter
             string arguments = conversion.Parameters.Length == 0 ? "" : ", " + conversion.Parameters;
             code.AppendLine($"static int32 CDECL {method.Owner}_{method.Name}(uint64 Key{arguments})");
             code.AppendLine("{");
-            if (reflected.TryGetValue(method.Owner, out int kind))
+            if (method.LibraryModule is { } module)
+            {
+                code.AppendLine("    if (!IsInGameThread() || !Key || Key != WorldId || !BoundWorld.IsValid() || BoundWorld->bIsTearingDown) return -1;");
+                code.AppendLine($"    UClass* Owner = FindObject<UClass>(FTopLevelAssetPath(TEXT(\"/Script/{module}\"), TEXT(\"{method.Owner[1..]}\")));");
+                code.AppendLine("    if (!Owner || !Owner->IsChildOf(UBlueprintFunctionLibrary::StaticClass())) return -3;");
+                code.AppendLine("    UObject* Target = Owner->GetDefaultObject();");
+                code.AppendLine("    if (!IsValid(Target)) return -3;");
+            }
+            else if (reflected.TryGetValue(method.Owner, out int kind))
             {
                 code.AppendLine("    UActorComponent* Target = ResolveActorComponent(Key);");
                 code.AppendLine("    if (!Target) return -1;");
@@ -130,6 +138,8 @@ internal static class ActorEmitter
     {
         code.AppendLine("\npublic sealed partial class ActorWorld\n{");
         int tail = Adapters.Length + methods.Length;
+        if (methods.Any(m => m.Method.LibraryModule != null))
+            code.AppendLine("    internal uint LibraryMount => _mount;");
         code.AppendLine($"    internal const int FunctionCount = {tail + TrailingAdapters.Length};");
         for (int i = 0; i < Adapters.Length; i++)
         {
@@ -142,12 +152,14 @@ internal static class ActorEmitter
         code.AppendLine("}");
         foreach (var group in methods.GroupBy(m => m.Proxy))
         {
-            string modifier = group.Key == "UMaterialInstanceDynamic" ? "sealed " : "";
+            bool library = group.First().Method.LibraryModule != null;
+            string modifier = library ? "static " : group.Key == "UMaterialInstanceDynamic" ? "sealed " : "";
             code.AppendLine($"\npublic {modifier}unsafe partial class {group.Key}\n{{");
             foreach (var binding in group)
             {
                 var conversion = binding.Code;
-                code.AppendLine($"    public {conversion.Declaration}\n    {{\n        {conversion.Body}\n    }}");
+                string scope = library ? "static " : "";
+                code.AppendLine($"    public {scope}{conversion.Declaration}\n    {{\n        {conversion.Body}\n    }}");
                 if (conversion.GenericDeclaration != null)
                 {
                     code.AppendLine($"    public {conversion.GenericDeclaration}\n    {{\n        {conversion.GenericBody}\n    }}");

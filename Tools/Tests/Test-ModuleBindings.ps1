@@ -59,7 +59,20 @@ IMPLEMENT_MODULE(FDefaultModuleImpl, BindingProbeRuntime)
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Kismet/BlueprintFunctionLibrary.h"
 #include "ProbeBaseComponent.generated.h"
+
+UCLASS()
+class BINDINGPROBERUNTIME_API UProbeMathLibrary : public UBlueprintFunctionLibrary
+{
+    GENERATED_BODY()
+public:
+    UFUNCTION(BlueprintPure, Category="Probe")
+    static int32 Offset(int32 Value, int32 Delta) { return Value + Delta; }
+
+    UFUNCTION(BlueprintCallable, Category="Probe", meta=(BlueprintInternalUseOnly="true"))
+    static void HiddenHelper() {}
+};
 
 UCLASS(meta=(BlueprintSpawnableComponent))
 class BINDINGPROBERUNTIME_API UProbeBaseComponent : public UActorComponent
@@ -94,6 +107,15 @@ $dependency = 'PublicDependencyModuleNames.Add("BindingProbeRuntime");'
 #include "Engine/DataTable.h"
 #include "ProbeBaseComponent.h"
 #include "ProbeDerivedComponent.generated.h"
+
+UCLASS()
+class $($name.ToUpperInvariant())_API UProbeGameLibrary : public UBlueprintFunctionLibrary
+{
+    GENERATED_BODY()
+public:
+    UFUNCTION(BlueprintCallable, Category="Probe")
+    static FVector MovePoint(FVector Point, double Distance) { return Point + FVector(Distance, 0, 0); }
+};
 
 UCLASS()
 class UProbePrimaryAsset : public UPrimaryDataAsset
@@ -172,6 +194,10 @@ internal static class ModuleProbe
         var probe = visit == 0 ? beacon.AddComponent<UProbeDerivedComponent>() :
             beacon.GetComponent<UProbeDerivedComponent>() ?? throw new InvalidOperationException("Missing component after reload.");
         var parent = beacon.GetComponent<UProbeBaseComponent>();
+        if (UProbeMathLibrary.Offset(beacon.World, visit, 5) != visit + 5 ||
+            UProbeGameLibrary.MovePoint(beacon.World, new FVector(1, 2, 3), 2) != new FVector(3, 2, 3) ||
+            typeof(UProbeMathLibrary).GetMethod("HiddenHelper") != null)
+            throw new InvalidOperationException("Plugin or project Blueprint library dispatch failed.");
         if (parent is null || !ReferenceEquals(parent, probe) || !ReferenceEquals(beacon.GetComponent<UProbeDerivedComponent>(), probe))
             throw new InvalidOperationException("Component identity differs across module boundaries.");
         if (probe.ProbeSeed != 37 || typeof(UProbeBaseComponent).GetProperty(nameof(UProbeBaseComponent.ProbeSeed)) is not { CanWrite: false })

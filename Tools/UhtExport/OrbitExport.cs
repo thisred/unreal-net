@@ -15,7 +15,7 @@ public static class OrbitExport
 {
     private sealed record Method(string Owner, string Name, string Result, string[] Args,
         string[]? ParameterNames = null, bool? BlueprintCallable = null, bool? InternalOnly = null,
-        bool? Deprecated = null, bool? Networked = null, bool? Exposed = null);
+        bool? Deprecated = null, bool? Networked = null, bool? Exposed = null, string? LibraryModule = null);
     private sealed record Event(string Owner, string Name);
     private sealed record Widget(string Name, string Type);
     private sealed record EnumValue(string Name, int Value);
@@ -58,6 +58,19 @@ public static class OrbitExport
         {
             methods.AddRange(ReadFunctions(owner, enums, includeInlineParameters: true,
                 reflected: owner.HeaderFile.Module.ShortName != "Engine"));
+        }
+
+        if (automatic)
+        {
+            var libraryRoot = FindClass(session, "Engine", "UBlueprintFunctionLibrary");
+            foreach (var owner in session.Modules.Where(m => IsRuntimeModule(m) && m.Module.ModuleType == UHTModuleType.GameRuntime)
+                .SelectMany(m => m.Headers).Where(h => h.HeaderFileType is UhtHeaderFileType.Public or UhtHeaderFileType.Classes)
+                .SelectMany(h => h.Children).OfType<UhtClass>())
+            {
+                if (owner.DefineScope == UhtDefineScope.None && owner.IsChildOf(libraryRoot) &&
+                    !owner.ClassFlags.HasFlag(EClassFlags.Deprecated) && owner.SourceName == "U" + owner.EngineName)
+                    methods.AddRange(ReadFunctions(owner, enums, reflected: true, library: true));
+            }
         }
 
         var surface = new
@@ -360,15 +373,16 @@ public static class OrbitExport
     }
 
     private static IEnumerable<Method> ReadFunctions(UhtClass owner, HashSet<UhtEnum>? enums = null,
-        bool includeInlineParameters = false, bool reflected = false)
+        bool includeInlineParameters = false, bool reflected = false, bool library = false)
     {
         const EFunctionFlags required = EFunctionFlags.Public | EFunctionFlags.Native;
-        const EFunctionFlags excluded = EFunctionFlags.Static | EFunctionFlags.EditorOnly | EFunctionFlags.Delegate;
+        const EFunctionFlags excluded = EFunctionFlags.EditorOnly | EFunctionFlags.Delegate;
         var inline = enums != null && !reflected ? InlineDefinitions(owner) : null;
         Func<UhtProperty, string> typeName = enums != null ? FunctionType : TypeName;
         foreach (UhtFunction method in owner.Children.OfType<UhtFunction>())
         {
             if (method.DefineScope != UhtDefineScope.None || !method.FunctionFlags.HasFlag(required) ||
+                method.FunctionFlags.HasFlag(EFunctionFlags.Static) != library ||
                 (method.FunctionFlags & excluded) != 0 || method.Deprecated)
             {
                 continue;
@@ -407,7 +421,7 @@ public static class OrbitExport
                     method.MetaData.GetValueOrDefault("Category").Equals("Editor", StringComparison.OrdinalIgnoreCase),
                 IsMarked(method, "DeprecatedFunction") || HasDeprecatedDeclaration(method) ||
                     method.MetaData.GetValueOrDefault("DisplayName").Contains("(Deprecated)", StringComparison.OrdinalIgnoreCase),
-                flags.HasFlag(EFunctionFlags.Net), exposed);
+                flags.HasFlag(EFunctionFlags.Net), exposed, library ? owner.HeaderFile.Module.ShortName : null);
         }
     }
 

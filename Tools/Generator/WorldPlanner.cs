@@ -24,8 +24,20 @@ internal static class WorldPlanner
         }
         ancestry.Remove("UObject");
         var candidates = methods.Where(m => !IsPanel(m.Owner)).ToArray();
+        var libraries = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var library in candidates.Where(m => m.LibraryModule != null).GroupBy(m => m.Owner))
+        {
+            string module = library.First().LibraryModule!;
+            if (!automaticComponents || !library.Key.StartsWith('U') || library.Key.Length < 2 ||
+                !DirectEmitter.Identifier(library.Key) || !DirectEmitter.Identifier(module) ||
+                library.Any(m => m.LibraryModule != module) || !ancestry.TryAdd(library.Key, [library.Key]))
+                throw new InvalidDataException($"Invalid function library {library.Key}.");
+            libraries.Add(library.Key, module);
+        }
         foreach (var method in candidates)
         {
+            if (method.LibraryModule != libraries.GetValueOrDefault(method.Owner))
+                throw new InvalidDataException($"Inconsistent function library {method.Owner}.");
             if (!ancestry.ContainsKey(method.Owner))
             {
                 throw new InvalidDataException($"Missing component proxy {method.Owner}. Run Export-Uht.ps1.");
@@ -69,6 +81,7 @@ internal static class WorldPlanner
         {
             enabled.UnionWith(components);
             enabled.UnionWith(external);
+            enabled.UnionWith(libraries.Keys);
         }
         bool Conflicts(string proxy, string name) =>
             name == proxy || name is "GetType" or "ToString" or "GetHashCode" or "Equals" or "MemberwiseClone" or "Finalize" or "ReferenceEquals" ||
@@ -83,7 +96,7 @@ internal static class WorldPlanner
             string proxy = method.Owner;
             int slot = ActorEmitter.Adapters.Length + bindings.Count;
             string? reason = Policy(method, enabled, ambiguous, explicitBinding);
-            bool reflected = external.Contains(method.Owner);
+            bool reflected = method.LibraryModule != null || external.Contains(method.Owner);
             var code = reason != null ? null : reflected
                 ? DirectEmitter.TryConvert(method, slot, enums, components, reflected: true)
                 : ActorEmitter.TryConvert(method, slot, enums, components);

@@ -31,8 +31,15 @@ internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> comp
             method.ParameterNames!.Distinct(StringComparer.OrdinalIgnoreCase).Count() != method.Args.Length))
             return null;
         var emitter = new DirectEmitter(enums, components);
-        emitter._values.Add(method.Owner == "AActor" ? "Id.Key" : "_key");
+        bool library = method.LibraryModule != null;
+        emitter._values.Add(library ? "world.LibraryMount" : method.Owner == "AActor" ? "Id.Key" : "_key");
         var used = new HashSet<string>(StringComparer.Ordinal) { "_key", "_world" };
+        if (library)
+        {
+            used.Add("world");
+            emitter._declarations.Add("ActorWorld world");
+            emitter._before.Add("ArgumentNullException.ThrowIfNull(world);");
+        }
         bool dimension = method is { Owner: "UCapsuleComponent", Name: "SetCapsuleSize" or "SetCapsuleRadius" or "SetCapsuleHalfHeight" }
             or { Owner: "USphereComponent", Name: "SetSphereRadius" };
         for (int i = 0; i < method.Args.Length; i++)
@@ -66,9 +73,11 @@ internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> comp
         }
         string name = method.Name.StartsWith("K2_", StringComparison.Ordinal) ? method.Name[3..] : method.Name;
         emitter._types.Add("int");
-        emitter._before.Add($"var __call = (delegate* unmanaged[Cdecl]<{string.Join(", ", emitter._types)}>)_world.Function({slot});");
+        string context = library ? "world" : "_world";
+        emitter._before.Add($"var __call = (delegate* unmanaged[Cdecl]<{string.Join(", ", emitter._types)}>){context}.Function({slot});");
         emitter._before.AddRange(emitter._pins);
         string invoke = $"Check(__call({string.Join(", ", emitter._values)}));";
+        if (library) invoke = "AActor." + invoke;
         if (emitter._pins.Count > 0)
         {
             invoke = "{\n            " + invoke + "\n        }";
@@ -79,7 +88,7 @@ internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> comp
             string.Join("\n        ", emitter._before.Concat(emitter._after)));
     }
 
-    private static bool Identifier(string name) => !string.IsNullOrEmpty(name) && char.IsAsciiLetter(name[0]) &&
+    internal static bool Identifier(string name) => !string.IsNullOrEmpty(name) && char.IsAsciiLetter(name[0]) &&
         name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
 
     // Reuse direct bindings' argument validation, marshalling and return conversion.
@@ -88,7 +97,8 @@ internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> comp
     {
         call = "Target->ProcessEvent(Function, Data)";
         string returns = method.Result == "void" ? "false" : "true";
-        _native.Add($"UFunction* Function = ReflectedCall::Resolve(Target, TEXT(\"{method.Name}\"), {method.Args.Length}, {returns});");
+        string library = method.LibraryModule == null ? "" : ", true";
+        _native.Add($"UFunction* Function = ReflectedCall::Resolve(Target, TEXT(\"{method.Name}\"), {method.Args.Length}, {returns}{library});");
         _native.Add("if (!Function) return -3;");
         _native.Add("FStructOnScope Frame(Function);");
         _native.Add("uint8* Data = Frame.GetStructMemory();");

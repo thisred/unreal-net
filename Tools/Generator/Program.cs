@@ -16,6 +16,7 @@ internal sealed record Method(string Owner, string Name, string Result, string[]
     public bool Deprecated { get; init; }
     public bool Networked { get; init; }
     public bool Exposed { get; init; }
+    public string? LibraryModule { get; init; }
 }
 internal sealed record Signal(string Owner, string Name);
 internal sealed record Widget(string Name, string Type);
@@ -109,7 +110,8 @@ internal static class Program
         int actors = world.Count(m => m.Method.Owner == "AActor");
         int materials = world.Count(m => m.Method.Owner == "UMaterialInstanceDynamic");
         int propertyCount = world.Count(m => m.Property != null);
-        int components = world.Length - actors - materials - propertyCount;
+        int libraryCalls = world.Count(m => m.Method.LibraryModule != null);
+        int components = world.Length - actors - materials - propertyCount - libraryCalls;
         if (actors == 0 || components == 0)
         {
             throw new InvalidDataException("The world requires AActor and USceneComponent methods.");
@@ -155,6 +157,7 @@ internal static class Program
         CoverageReport.Write(root, schema, plan.Coverage);
         Console.WriteLine($"Orbit {schema} | {model.Methods.Length} UMG calls | {actors} actor calls | " +
             $"{components} component calls | " + (propertyCount == 0 ? "" : $"{propertyCount} component properties | ") +
+            (libraryCalls == 0 ? "" : $"{libraryCalls} library calls | ") +
             $"{materials} material calls | {ActorEmitter.Adapters.Length + ActorEmitter.TrailingAdapters.Length} world adapters | " +
             $"{model.Events.Length} events | {model.Widgets.Length} widgets");
     }
@@ -170,6 +173,8 @@ internal static class Program
 
     private static object Signature(Method method)
     {
+        if (method.LibraryModule != null)
+            return new { method.Owner, method.Name, method.Result, method.Args, method.LibraryModule };
         return new { method.Owner, method.Name, method.Result, method.Args };
     }
 
