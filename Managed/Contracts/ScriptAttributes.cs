@@ -50,6 +50,12 @@ public sealed class DefaultComponentAttribute : Attribute
 public class UPropertyAttribute : Attribute
 {
     public bool BlueprintReadWrite { get; set; }
+    /// <summary>Replicate a live Actor property from the server. The getter and setter must be partial.</summary>
+    public bool Replicated { get; set; }
+    /// <summary>Replicate and notify this Actor's parameterless [UFunction] on receipt. Use nameof(OnRep_Score).</summary>
+    public string? ReplicatedUsing { get; set; }
+    internal bool IsReplicated => Replicated || ReplicatedUsing != null;
+    internal bool IsLive => BlueprintReadWrite || VisibleInstanceOnly || IsReplicated;
     /// <summary>Keep runtime state writable from C# and read-only on Blueprint instances.</summary>
     public bool VisibleInstanceOnly { get; set; }
     /// <summary>Details panel category. Separate nested categories with |.</summary>
@@ -90,6 +96,14 @@ public class UFunctionAttribute : Attribute
 {
     public bool BlueprintNativeEvent { get; set; }
     public bool BlueprintImplementableEvent { get; set; }
+    /// <summary>Run on the server. Declare a public partial void RPC and a private void Name_Implementation.</summary>
+    public bool Server { get; set; }
+    /// <summary>Run on the Actor's owning client when called by the server.</summary>
+    public bool Client { get; set; }
+    /// <summary>Run on the server and relevant clients when called by the server.</summary>
+    public bool NetMulticast { get; set; }
+    /// <summary>Request reliable delivery for a Server, Client or NetMulticast RPC. Defaults to unreliable.</summary>
+    public bool Reliable { get; set; }
 }
 
 /// <summary>Broadcasts a BlueprintAssignable dynamic multicast delegate on the UE instance.</summary>

@@ -57,6 +57,24 @@ void IOrbitManagedOwner::SetScriptTickGroup(ETickingGroup Group)
         ScriptBridge->PrimaryComponentTick.TickGroup = Group;
 }
 
+void IOrbitManagedOwner::NotifyScriptReplication(int32 Index)
+{
+    if (!IsInGameThread() || Index < 0)
+        return;
+    auto* ScriptBridge = GetOrbitScriptBridge();
+    if (!IsValid(ScriptBridge) || ScriptBridge->IsBeingDestroyed() || ScriptBridge->IsTemplate())
+        return;
+    if (ScriptBridge->IsScriptBound())
+    {
+        ScriptBridge->CallScriptFunction(Index, 0);
+        return;
+    }
+    // UE can deliver the initial bunch before PostNetInit/BeginPlay. Keep only
+    // the slot: the eventual callback reads the latest replicated property.
+    if (!ScriptBridge->AttemptedMount)
+        PendingScriptRepNotifies.AddUnique(Index);
+}
+
 int32 IOrbitManagedOwner::CallScriptFunction(int32 Index, int32 Value)
 {
     auto* ScriptBridge = GetOrbitScriptBridge();

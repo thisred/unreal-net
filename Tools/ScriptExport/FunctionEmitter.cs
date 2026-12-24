@@ -42,11 +42,14 @@ internal static class FunctionEmitter
         return string.Join(", ", parameters.Select(p => $"{ParameterType(p, reflected)} {ScriptSurface.ParameterName(p)}"));
     }
 
-    internal static void EmitFunction(StringBuilder code, string owner, MethodInfo method, int slot, FunctionKind kind)
+    internal static void EmitFunction(StringBuilder code, string owner, MethodInfo method, int slot, FunctionKind kind,
+        bool repNotify)
     {
         var parameters = method.GetParameters();
         string result = ScriptSurface.NativeType(method.ReturnType);
         string specifier = kind == FunctionKind.Callable ? "" : $"{kind}, ";
+        if (ScriptSurface.IsRpc(kind))
+            specifier += ScriptSurface.IsReliable(method) ? "Reliable, " : "Unreliable, ";
         code.AppendLine();
         code.AppendLine($"    UFUNCTION(BlueprintCallable, {specifier}Category = \"Orbit|{owner}\")");
         string declaration = $"    {result} {method.Name}({Arguments(parameters, true)})";
@@ -61,7 +64,12 @@ internal static class FunctionEmitter
         }
         code.AppendLine(declaration);
         code.AppendLine("    {");
-        if (ScriptSurface.UsesFrame(method))
+        if (repNotify)
+        {
+            // Initial network state can arrive before BeginPlay binds the C# instance.
+            code.AppendLine($"        NotifyScriptReplication({slot});");
+        }
+        else if (ScriptSurface.UsesFrame(method))
         {
             EmitManagedCall(code, method, parameters, result, slot);
         }

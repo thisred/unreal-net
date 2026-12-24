@@ -153,6 +153,8 @@ internal sealed partial class ScriptSurface
             }
             if (options.HasMetadata)
                 throw new InvalidDataException($"Editor metadata requires a class property, not a [UStruct] member: {type.Name}.{member.Name}.");
+            if (options.IsReplicated)
+                throw new InvalidDataException($"Replication requires a [UClass] Actor property: {type.Name}.{member.Name}.");
             CheckName(names, member.Name);
             var value = member.PropertyType;
             bool reference = IsReference(value);

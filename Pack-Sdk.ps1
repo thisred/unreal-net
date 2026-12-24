@@ -17,7 +17,7 @@ $files = [ordered]@{
     'Tools/Benchmarks' = @('ActorBenchmark.cs','ContainerBenchmark.cs','ElementBenchmark.cs','NestedBenchmark.cs','OperationTiming.cs')
     'Tools/Tests' = @('Test-WorldQueries.ps1','Test-ModuleBindings.ps1','Test-ManagedObjects.ps1','Test-ManagedComponents.ps1',
         'Test-DynamicComponents.ps1','Test-DynamicObjects.ps1','Test-DynamicHierarchy.ps1','Test-DynamicReferences.ps1',
-        'Test-DynamicPlayers.ps1','Run-DynamicTests.ps1',
+        'Test-DynamicPlayers.ps1','Test-Network.ps1','Run-DynamicTests.ps1',
         'WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
     'Tools/Tests/Gameplay' = @('Test-Graph.ps1')
     'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1','Features.ps1','Chunks.ps1')
@@ -63,7 +63,7 @@ $files = [ordered]@{
         'WorldInput.cs','WorldQueries.cs','WorldOverlaps.cs','EnhancedInput.cs','PlayerActors.cs','PlayerControl.cs'
     )
     'Managed/Contracts' = @(
-        'ScriptSurface.Containers.cs','ScriptSurface.Components.cs','ScriptSurface.Metadata.cs',
+        'ScriptSurface.Containers.cs','ScriptSurface.Components.cs','ScriptSurface.Metadata.cs','ScriptSurface.Network.cs',
         'Orbit.Contracts.csproj','ActorScript.cs','IGameEntry.cs','ScriptAttributes.cs','ScriptSurface.cs','ScriptSurface.Functions.cs','ScriptSurface.Structs.cs'
     )
     'Managed/Host' = @(

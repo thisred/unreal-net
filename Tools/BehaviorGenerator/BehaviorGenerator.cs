@@ -63,7 +63,8 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
                 return;
             }
         }
-        if (member is IMethodSymbol ordinary && !ordinary.IsPartialDefinition && !UsesFrame(ordinary))
+        if (member is IMethodSymbol ordinary && !ordinary.IsPartialDefinition && !UsesFrame(ordinary) &&
+            !IsRpc(attribute) && !Flag(attribute, "Reliable"))
         {
             return;
         }
@@ -82,11 +83,12 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         if (member is IPropertySymbol property)
         {
             string? accessor = Accessor(property.Type);
-            if ((!Flag(attribute, "BlueprintReadWrite") && !Flag(attribute, "VisibleInstanceOnly")) || accessor == null ||
+            if ((!Flag(attribute, "BlueprintReadWrite") && !Flag(attribute, "VisibleInstanceOnly") && !IsReplicated(attribute)) ||
+                accessor == null ||
                 property.GetMethod?.DeclaredAccessibility != Accessibility.Public ||
                 property.SetMethod is not { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false })
             {
-                Error(context, member, "Expected a public partial BlueprintReadWrite or VisibleInstanceOnly property with get and set. Use a supported scalar, object reference, enum, struct or non-null UE container.");
+                Error(context, member, "Expected a public partial BlueprintReadWrite, VisibleInstanceOnly or replicated property with get and set. Use a supported scalar, object reference, enum, struct or non-null UE container.");
                 return;
             }
             suffix = "Property";
@@ -153,6 +155,14 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
     private static bool HasClassAttribute(INamedTypeSymbol type) =>
         type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UClassAttribute");
 
+    private static bool IsRpc(AttributeData attribute) =>
+        Flag(attribute, "Server") || Flag(attribute, "Client") || Flag(attribute, "NetMulticast");
+
+    private static bool IsReplicated(AttributeData attribute) => Flag(attribute, "Replicated") ||
+        attribute.NamedArguments.Any(pair => pair.Key == "ReplicatedUsing" && pair.Value.Value is string);
+
+    private static bool IsActorRoot(string? root) => root != null && root != "UObject" && !IsComponentRoot(root);
+
     private static bool IsBindingRoot(INamedTypeSymbol type) =>
         type.ContainingType == null && type.ContainingNamespace.ToDisplayString() == "Orbit.Bindings" &&
         type.MetadataName is "UObject" or "AActor" or "AActor`1" or "APawn" or "ACharacter" or "APlayerController"
@@ -185,6 +195,10 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             Error(context, type, "Select a concrete [UClass] as the default pawn or player controller.");
         foreach (var property in type.GetMembers().OfType<IPropertySymbol>())
         {
+            if (property.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() is
+                    "Orbit.Contracts.UPropertyAttribute" or "Orbit.Contracts.OrbitPropertyAttribute" && IsReplicated(a)) &&
+                (!property.IsPartialDefinition || !IsActorRoot(root)))
+                Error(context, property, "Replicated properties require a public partial property on a [UClass] Actor.");
             if ((property.IsVirtual || property.IsAbstract || property.IsOverride) && IsReflectedMember(property))
                 Error(context, property, "Declare the reflected property once on its owning class, without virtual or override.");
             ValidateComponentProperty(context, property, root);
@@ -219,7 +233,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         const string suffix = "_Implementation";
         return member is IMethodSymbol && member.Name.EndsWith(suffix, StringComparison.Ordinal) &&
             member.ContainingType.GetMembers(member.Name[..^suffix.Length]).Any(eventMethod =>
-                eventMethod.GetAttributes().Any(a => IsFunctionAttribute(a) && Flag(a, "BlueprintNativeEvent")));
+                eventMethod.GetAttributes().Any(a => IsFunctionAttribute(a) && (Flag(a, "BlueprintNativeEvent") || IsRpc(a))));
     }
 
     private static bool Overrides(ISymbol member, ISymbol original)

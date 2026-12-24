@@ -117,7 +117,8 @@ internal sealed class ScriptBinder(ActorWorld world)
                     : thunk.CreateDelegate<Action<ScriptFrame>>(script);
                 continue;
             }
-            calls[i] = BindMethod(script, kind == FunctionKind.BlueprintNativeEvent
+            // RPC entry points send via UE. Incoming calls must run the implementation directly.
+            calls[i] = BindMethod(script, ScriptSurface.IsNativeEvent(kind)
                 ? ScriptSurface.NativeImplementation(method) : method);
         }
         return calls;

@@ -11,6 +11,9 @@ namespace Orbit.Contracts;
 internal sealed record ScriptProperty(PropertyInfo Property, string Name, string NativeType, string Default)
 {
     internal bool Live { get; init; }
+    internal bool BlueprintReadWrite { get; init; }
+    internal bool Replicated { get; init; }
+    internal string? ReplicatedUsing { get; init; }
     internal bool Buffered { get; init; }
     internal ScriptPropertyMetadata? Metadata { get; init; }
     internal string? FormerName { get; init; }
@@ -29,7 +32,10 @@ internal enum FunctionKind
     Callable,
     BlueprintNativeEvent,
     BlueprintImplementableEvent,
-    Delegate
+    Delegate,
+    Server,
+    Client,
+    NetMulticast
 }
 
 internal sealed partial class ScriptSurface
@@ -155,6 +161,9 @@ internal sealed partial class ScriptSurface
                 throw new InvalidDataException($"DefaultPlayerController requires APlayerController: {type}.");
             }
             names.UnionWith(typeof(AActor).GetMembers(flags).Select(member => member.Name));
+            names.UnionWith(["NotifyScriptReplication", "GetLifetimeReplicatedProps", "ValidateGeneratedRepEnums",
+                "OutLifetimeProps", "bReplicates", "OnRep_Owner", "OnRep_Instigator", "OnRep_AttachmentReplication",
+                "OnRep_ReplicateMovement", "OnRep_ReplicatedMovement"]);
             if (ActorBase != ScriptActorBase.Actor)
             {
                 var nativeBase = ActorBase switch
@@ -229,19 +238,21 @@ internal sealed partial class ScriptSurface
                 {
                     throw new InvalidDataException($"Expected readable and writable instance property {type.Name}.{p.Name}.");
                 }
+                if (attr.IsReplicated) ValidateReplication(p, attr);
                 if (IsObject) ValidateObjectProperty(p, attr);
                 var field = Describe(p, attr);
                 if (attr.BlueprintReadWrite && attr.VisibleInstanceOnly)
                     throw new InvalidDataException($"VisibleInstanceOnly and BlueprintReadWrite conflict on {type.Name}.{p.Name}.");
-                if (attr.BlueprintReadWrite || attr.VisibleInstanceOnly)
+                if (attr.IsLive)
                 {
                     if (!p.IsDefined(typeof(GeneratedBindingAttribute)) || !p.SetMethod.IsPublic ||
-                        (field.ManagedObjectType != null && p.SetMethod.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit))) ||
+                        ((field.ManagedObjectType != null || attr.IsReplicated) && p.SetMethod.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit))) ||
                         field.NativeType == "FOrbitComponentReference")
                     {
                         throw new InvalidDataException($"Use a supported generated public partial property for {type.Name}.{p.Name}.");
                     }
-                    field = field with { Live = true };
+                    field = field with { Live = true, BlueprintReadWrite = attr.BlueprintReadWrite,
+                        Replicated = attr.IsReplicated, ReplicatedUsing = attr.ReplicatedUsing };
                     LiveSlots.Add(p.Name, Properties.Count);
                 }
                 CheckName(names, field.Name);
@@ -253,6 +264,7 @@ internal sealed partial class ScriptSurface
             {
                 CheckName(names, method.Name);
                 var kind = KindOf(method);
+                if (IsRpc(kind)) ValidateRpc(method);
                 if (kind != FunctionKind.Callable)
                 {
                     if (IsUClass && method.IsVirtual && !method.IsFinal)
@@ -262,10 +274,12 @@ internal sealed partial class ScriptSurface
                         throw new InvalidDataException($"Blueprint events must be partial methods: {type.Name}.{method.Name}.");
                     }
                     EventSlots.Add(method.Name, Functions.Count);
-                    if (kind == FunctionKind.BlueprintNativeEvent)
+                    if (IsNativeEvent(kind))
                     {
                         CheckName(names, method.Name + "_Implementation");
-                        _ = NativeImplementation(method);
+                        var implementation = NativeImplementation(method);
+                        if (IsRpc(kind) && !implementation.IsPrivate)
+                            throw new InvalidDataException($"Expected a private RPC implementation: {type.Name}.{implementation.Name}.");
                     }
                 }
                 Functions.Add(method);
@@ -299,6 +313,7 @@ internal sealed partial class ScriptSurface
 
         // Resolve conditions after collecting every property so declaration order is immaterial.
         if (metadata != null) ApplyMetadata(metadata);
+        if (DeclaresNetworking) ValidateRepNotifies(type);
 
         // The native class and the candidate DLL must agree on both slot order and signatures.
         string prefix = IsObject ? "orbit-object-v1/" : IsActor ? "orbit-actor-v2/" :
@@ -319,6 +334,8 @@ internal sealed partial class ScriptSurface
         {
             shape.Append(field.Live ? "|live:" : "|read:").Append(field.NativeType).Append(':').Append(field.Name).Append('=').Append(field.Default);
             if (field.NativeFormerName is { } former) shape.Append("|formerName:").Append(former);
+            if (field.Replicated)
+                shape.Append(field.BlueprintReadWrite ? "|replicated:rw:" : "|replicated:ro:").Append(field.ReplicatedUsing);
             field.Metadata?.AppendTo(shape);
             AppendObjectReference(shape, field.ManagedObjectType);
             if (field.Enumeration is { } enumeration)
@@ -392,7 +409,7 @@ internal sealed partial class ScriptSurface
         {
             CheckName(names, method.Name);
             inherited.Add(method.Name, method);
-            if (KindOf(method) == FunctionKind.BlueprintNativeEvent)
+            if (IsNativeEvent(KindOf(method)))
             {
                 var implementation = NativeImplementation(method);
                 CheckName(names, implementation.Name);
@@ -486,6 +503,8 @@ internal sealed partial class ScriptSurface
             throw new InvalidDataException($"Expected exactly one function or delegate attribute on {method.Name}.");
         }
         var attribute = attributes[0];
+        if (attribute.Server || attribute.Client || attribute.NetMulticast || attribute.Reliable)
+            return RpcKind(method, attribute);
         if (attribute is UDelegateAttribute)
         {
             if (attribute.BlueprintNativeEvent || attribute.BlueprintImplementableEvent || method.ReturnType != typeof(void))
@@ -546,9 +565,15 @@ internal sealed partial class ScriptSurface
         {
             return new(p, p.Name, "FOrbitComponentReference", "");
         }
-        if ((attribute.BlueprintReadWrite || attribute.VisibleInstanceOnly) && value == null)
+        if (attribute.IsLive && value == null)
         {
             var type = p.PropertyType;
+            if (attribute.IsReplicated)
+            {
+                if (type == typeof(int)) value = 0;
+                if (type == typeof(bool)) value = false;
+                if (type == typeof(float)) value = 0f;
+            }
             if (type.IsEnum)
             {
                 var enumeration = DescribeEnum(type);

@@ -8,7 +8,9 @@ internal static class PropertyOptions
     {
         var options = field.Metadata;
         string access = options?.VisibleInstanceOnly == true ? "VisibleInstanceOnly, BlueprintReadOnly"
-            : field.Live ? "EditAnywhere, BlueprintReadWrite" : "EditAnywhere, BlueprintReadOnly";
+            : field.BlueprintReadWrite ? "EditAnywhere, BlueprintReadWrite" : "EditAnywhere, BlueprintReadOnly";
+        if (field.Replicated)
+            access += field.ReplicatedUsing is { } notify ? $", ReplicatedUsing = {notify}" : ", Replicated";
         if (options == null) return access;
 
         var fields = new List<string>();

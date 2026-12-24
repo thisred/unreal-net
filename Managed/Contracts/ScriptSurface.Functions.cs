@@ -79,6 +79,7 @@ internal sealed partial class ScriptSurface
             }
         }
         shape.Append('|').Append(kind).Append(':');
+        if (IsRpc(kind)) shape.Append(IsReliable(method) ? "reliable:" : "unreliable:");
         if (!UsesFrame(method))
         {
             // Keep the ABI of existing int-only scripts and Blueprint assets.

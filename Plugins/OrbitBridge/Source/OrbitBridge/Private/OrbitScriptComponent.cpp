@@ -97,8 +97,10 @@ bool FOrbitComponentBinding::BindRegisteredActor(bool bBeforeOwner)
     TGuardValue<bool> Guard(ScriptDispatch.bDispatching, true);
     // UE does not guarantee a component order. The Actor's script constructor
     // needs its typed default components bound before its BeginPlay callback.
-    if (GetManagedOwner())
+    TArray<int32> InitialRepNotifies;
+    if (IOrbitManagedOwner* ManagedOwner = GetManagedOwner())
     {
+        InitialRepNotifies = MoveTemp(ManagedOwner->PendingScriptRepNotifies);
         for (UActorComponent* Part : TInlineComponentArray<UActorComponent*>(Owner))
         {
             if (!IsValid(Part) || !Part->IsRegistered() || Part->IsBeingDestroyed())
@@ -120,6 +122,19 @@ bool FOrbitComponentBinding::BindRegisteredActor(bool bBeforeOwner)
         ActorKey = 0;
         UE_LOG(LogTemp, Error, TEXT("Orbit script %s failed to start (%d)."), *Name, Result);
         return false;
+    }
+    if (ActorKey && !InitialRepNotifies.IsEmpty())
+    {
+        // The managed instance is now fully registered. A notification may
+        // synchronously destroy the actor or retire this binding.
+        const uint64 BoundKey = ActorKey;
+        TGuardValue<bool> AllowNotifications(ScriptDispatch.bDispatching, false);
+        for (int32 Slot : InitialRepNotifies)
+        {
+            if (ActorKey != BoundKey || !IsValid(Component) || Component->IsBeingDestroyed())
+                break;
+            CallScriptFunction(Slot, 0);
+        }
     }
     return ActorKey != 0;
 }
@@ -399,6 +414,8 @@ int32 CDECL OrbitNative::InvokeScriptFrame(uint64 OwnerKey, uint32 ScriptId, int
 void FOrbitComponentBinding::EndScript(EEndPlayReason::Type EndPlayReason)
 {
     // Destroy can be called from inside a script callback, including BeginPlay.
+    if (IOrbitManagedOwner* ManagedOwner = GetManagedOwner())
+        ManagedOwner->PendingScriptRepNotifies.Reset();
     const uint64 RetiredKey = ActorKey;
     ActorKey = 0;
     AttemptedMount = 0;

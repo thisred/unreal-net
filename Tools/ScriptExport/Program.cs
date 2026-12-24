@@ -238,6 +238,7 @@ internal static class Program
                 throw new InvalidDataException($"[FormerlySerializedAs] requires a [UStruct] on {type.FullName}.");
             var surface = new ScriptSurface(type);
             ActorDefaultsEmitter.Validate(type, surface);
+            if (surface.Properties.Any(p => p.Replicated)) extraHeaders.Add("Net/UnrealNetwork.h");
             string defaults = CharacterDefaultsEmitter.Generate(type, surface, extraHeaders);
             if (surface.Schema == 0)
             {
@@ -543,6 +544,8 @@ internal static class Program
         code.AppendLine(surface.IsActor
             ? $"        SetScriptType(TEXT(\"{type.FullName}\"));"
             : $"        ScriptType = TEXT(\"{type.FullName}\");");
+        if (surface.DeclaresNetworking)
+            code.AppendLine("        bReplicates = true;");
         foreach (var component in surface.Components.Where(c => c.Property.DeclaringType == type))
         {
             code.AppendLine($"        this->{component.Name} = CreateDefaultSubobject<{component.NativeType}>(TEXT(\"{component.Name}\"));");
@@ -597,6 +600,17 @@ internal static class Program
             code.AppendLine($"    UPROPERTY({PropertyOptions.Generate(field)}, Category = \"{category}\")");
             code.AppendLine($"    {field.NativeType} {field.Name}{init};");
         }
+        var replicated = surface.Properties.Skip(surface.InheritedPropertyCount).Where(p => p.Replicated).ToArray();
+        if (replicated.Length != 0)
+        {
+            code.AppendLine();
+            code.AppendLine("    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override");
+            code.AppendLine("    {");
+            code.AppendLine("        Super::GetLifetimeReplicatedProps(OutLifetimeProps);");
+            foreach (var field in replicated)
+                code.AppendLine($"        DOREPLIFETIME({name}, {field.Name});");
+            code.AppendLine("    }");
+        }
         for (int i = surface.InheritedFunctionCount; i < surface.Functions.Count; i++)
         {
             var method = surface.Functions[i];
@@ -608,7 +622,8 @@ internal static class Program
                 code.AppendLine($"    {DelegateName(name, method)} {method.Name};");
                 continue;
             }
-            FunctionEmitter.EmitFunction(code, type.Name, method, i, kind);
+            FunctionEmitter.EmitFunction(code, type.Name, method, i, kind,
+                replicated.Any(field => field.ReplicatedUsing == method.Name));
         }
         if (surface.OverridesDamage)
         {

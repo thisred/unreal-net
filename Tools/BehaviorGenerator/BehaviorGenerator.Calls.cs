@@ -27,6 +27,19 @@ public sealed partial class BehaviorGenerator
         bool multicast = attribute.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UDelegateAttribute";
         bool native = Flag(attribute, "BlueprintNativeEvent");
         bool blueprint = Flag(attribute, "BlueprintImplementableEvent");
+        bool rpc = IsRpc(attribute);
+        if (rpc || Flag(attribute, "Reliable"))
+        {
+            int modes = attribute.NamedArguments.Count(pair =>
+                pair.Key is "Server" or "Client" or "NetMulticast" && pair.Value.Value is true);
+            if (modes != 1 || native || blueprint || multicast || !IsActorRoot(ManagedRoot(method.ContainingType)) ||
+                !method.IsPartialDefinition || !method.ReturnsVoid || method.Parameters.Any(p => p.RefKind != RefKind.None))
+            {
+                Error(context, method, "Declare a public partial void RPC on a [UClass] Actor. Use exactly one of Server, Client or NetMulticast, with value parameters and no Blueprint events or delegates.");
+                return false;
+            }
+            native = true;
+        }
         bool entry = native || blueprint || multicast;
         if (multicast && method.Parameters.Any(p => Accessor(p.Type) == "IntMap" || ContainerAccessor(p.Type) != null))
         {

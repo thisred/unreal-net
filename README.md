@@ -638,6 +638,44 @@ public void AnnounceLoot()
 | [`ExchangeState`、`ExchangeCounts` 和 `ExchangeFlags`](Tools/Editor/UnrealNetEditor/Private/UnrealNetInventoryTest.h) | 分别验证嵌套结构、字典和集合的输入、输出、引用写回与返回值。父实例 `StoredInventory.Current.Count` 为 112 → 114 → 115，子实例为 138 → 140 → 141 |
 | `OnInventory` → `CaptureInventory` | 子蓝图转交嵌套结构与两种集合，C# 检查对象引用、枚举和全部成员后记录 1138 → 2140 → 1141 |
 
+### 在 C# 中复制属性并发送 RPC
+
+网络声明由插件生成 UE 原生类型。第一次添加复制属性或 RPC、改变复制策略、可靠性或网络签名时，关闭编辑器并运行 `prepare`。只改方法体仍可用原有的编译流程。多人联机需要客户端和服务器使用相同的反射协议，不能靠单端替换 DLL 改协议。
+
+下面的控制器把准备状态交给服务器维护。客户端在获得控制器后调用 `SetReady(true)`，服务器校验请求后写入复制字段，拥有这个控制器的客户端在 `OnRep_Ready` 中更新界面。
+
+```csharp
+[UClass(DefaultPlayerController = true)]
+public sealed partial class ALobbyController : APlayerController
+{
+    [UProperty(0, BlueprintReadWrite = true, Replicated = true)]
+    public partial int Round { get; set; }
+
+    [UProperty(ReplicatedUsing = nameof(OnRep_Ready))]
+    public partial bool Ready { get; set; }
+
+    [UFunction(Server = true, Reliable = true)]
+    public partial void SetReady(bool ready);
+
+    private void SetReady_Implementation(bool ready)
+    {
+        if (!HasAuthority() || Round != 0) return;
+        Ready = ready;
+    }
+
+    [UFunction]
+    public void OnRep_Ready() { /* 用 Ready 的当前值刷新本地 UI */ }
+}
+```
+
+在项目中使用 `/Script/OrbitBridge.OrbitPlayerGameMode` 或配置能创建此控制器的游戏模式。自定义网络 Actor 应由服务器生成，并正确设置所有权与网络相关性。控制器通常只对所属玩家可见，需要全员共享的状态应放在对所有目标玩家都相关的复制 Actor 上。
+
+- `Replicated` 与 `ReplicatedUsing` 二选一。生成器启用 Actor 复制并调用 `DOREPLIFETIME`。通知方法须在同一个类中声明为无参、返回 `void` 的普通 `[UFunction]`。初始复制早于 C# 绑定时，同一个通知会合并，在 C# 的 `BeginPlay` 完成后读取最新值。
+- `Server`、`Client`、`NetMulticast` 三选一，默认不可靠。RPC 声明为 `public partial void`，接收逻辑写在对应的 `_Implementation` 方法中。客户端通过自己拥有的 Actor 向服务器请求，服务器可以回复所属客户端或向相关客户端多播。服务端应校验传入的对象、范围、权限和频率。
+- 当前范围为自定义 Actor 及其派生类。支持 `int`、`float`、`bool`、`string`、`FVector`、字节枚举、Actor 引用和 `int[]`。RPC 不接受 `ref/out`、默认参数或返回值。未提供组件复制、自定义结构体及 Map、Set 的网络编码。不要依赖一次 RPC 与一次属性更新之间的先后顺序。
+
+运行 [Test-Network.ps1](Tools/Tests/Test-Network.ps1) 可在本机回环地址启动独立的服务器与客户端，检查首次通知、二次更新、三个方向的 RPC 及客户端确认。
+
 ### 单独验证 Win64 Shipping
 
 在未改动的模板上执行以下命令。先关闭项目编辑器，再构建原生模块。
