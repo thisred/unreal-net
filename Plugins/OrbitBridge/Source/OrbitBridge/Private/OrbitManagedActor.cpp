@@ -10,9 +10,9 @@
 #include "OrbitScriptComponent.h"
 #include "UObject/UnrealType.h"
 
-static UOrbitScriptComponent* CreateOrbitScriptBridge(AActor& Owner, FName RootName = TEXT("OrbitRoot"))
+UOrbitScriptComponent* IOrbitManagedOwner::CreateOrbitScriptBridge(AActor& Owner, FName RootName)
 {
-    // Characters own a capsule and controllers own a transform. Never replace a native root.
+    // Some UE bases already own the root. NAME_None leaves the native layout intact.
     if (!RootName.IsNone() && !Owner.GetRootComponent())
         Owner.SetRootComponent(Owner.CreateDefaultSubobject<USceneComponent>(RootName));
     // A registered native component gets BeginPlay before the owning Blueprint's ReceiveBeginPlay.

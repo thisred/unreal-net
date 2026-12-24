@@ -62,6 +62,8 @@ internal sealed partial class ScriptSurface
     internal bool IsComponent { get; }
     internal bool IsSceneComponent { get; }
     internal string? NativeObjectHeader { get; }
+    internal string? NativeActorHeader { get; }
+    private Type? NativeActorRoot { get; }
     internal bool IsUClass => IsActor || IsObject || IsComponent;
     internal Type? ManagedBase { get; }
     internal int InheritedPropertyCount { get; }
@@ -147,16 +149,24 @@ internal sealed partial class ScriptSurface
         {
             if (script || type.Name.Length < 2 || type.Name[0] != 'A' || !type.IsAssignableTo(typeof(AActor)))
             {
-                throw new InvalidDataException($"[UClass] requires an A-prefixed class derived from AActor, AActor<TState>, APawn, ACharacter or APlayerController: {type}.");
+                throw new InvalidDataException($"[UClass] requires an A-prefixed class derived from AActor or a supported Actor base: {type}.");
             }
             ActorBase = ResolveActorBase(type.BaseType);
-            if (!IsActor)
+            if (type.BaseType is { } native && native.Assembly == typeof(AActor).Assembly &&
+                native.GetCustomAttribute<NativeActorBaseAttribute>(inherit: false) is { } binding)
+            {
+                NativeActorRoot = native;
+                NativeActorHeader = binding.Header;
+                ActorBase = ScriptActorBase.Actor;
+            }
+            else if (!IsActor)
             {
                 ManagedBase = type.BaseType!;
                 if (!ManagedBase.IsDefined(typeof(UClassAttribute), false))
                     throw new InvalidDataException($"Missing [UClass] on actor base {ManagedBase.FullName} of {type.FullName}.");
                 parent = new ScriptSurface(ManagedBase);
                 ActorBase = parent.ActorBase;
+                NativeActorRoot = parent.NativeActorRoot;
             }
             DefaultPawn = actor.DefaultPawn;
             DefaultPlayerController = actor.DefaultPlayerController;
@@ -180,7 +190,15 @@ internal sealed partial class ScriptSurface
             names.UnionWith(["NotifyScriptReplication", "GetLifetimeReplicatedProps", "ValidateGeneratedRepEnums",
                 "OutLifetimeProps", "bReplicates", "OnRep_Owner", "OnRep_Instigator", "OnRep_AttachmentReplication",
                 "OnRep_ReplicateMovement", "OnRep_ReplicatedMovement"]);
-            if (ActorBase != ScriptActorBase.Actor)
+            if (NativeActorRoot != null)
+            {
+                names.UnionWith(NativeActorRoot.GetMembers(flags).Select(member => member.Name));
+                names.UnionWith(NativeActorRoot.GetCustomAttribute<NativeActorBaseAttribute>(false)!.ReservedMembers);
+                names.UnionWith([NativeActorRoot.Name, "IOrbitManagedOwner", "UOrbitManagedOwner", "_getUObject",
+                    "CreateOrbitScriptBridge", "OrbitActorBridge", "Super", "ThisClass", "StaticClass",
+                    "RootComponent", "PrimaryActorTick", "Tags", "OnConstruction", "PostInitializeComponents"]);
+            }
+            else if (ActorBase != ScriptActorBase.Actor)
             {
                 var nativeBase = ActorBase switch
                 {
@@ -356,6 +374,7 @@ internal sealed partial class ScriptSurface
             IsSceneComponent ? "orbit-scene-component-v1/" : IsComponent ? "orbit-component-v1/" : "orbit-script-v2/";
         var shape = new StringBuilder(prefix).Append(type.FullName);
         if (NativeObjectHeader != null) shape.Append("|native-object:").Append(type.BaseType!.FullName);
+        if (NativeActorHeader != null) shape.Append("|native-actor:").Append(type.BaseType!.FullName);
         if (type.IsAbstract) shape.Append("|abstract");
         if (parent != null)
             shape.Append("|base:").Append(ManagedBase!.FullName).Append(':').Append(parent.Schema.ToString("X16", CultureInfo.InvariantCulture));

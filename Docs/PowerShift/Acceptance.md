@@ -142,3 +142,13 @@
 ```
 
 在原地图创建 `USaveGame → UShiftSave → UShiftSaveChild` 对象，核对两级属性、父类方法的虚派发、蓝图参数和返回值，以及强引用在 UE GC 后的身份。测试只使用内存对象。
+
+## 原生 Actor 基类
+
+```powershell
+./Tools/Tests/Test-ShiftActorBases.ps1 -Project $game -SeedOnly
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftActorBases.ps1 -Project $game -Engine $engine -Prepared
+```
+
+在 PIE 生成基于 `AStaticMeshActor` 的两级脚本类型和基于 `ACameraActor` 的类型。检查原生根组件、附加组件挂接、标签、Tick、父类函数调用和相机视场角。

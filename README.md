@@ -1375,6 +1375,8 @@ public partial class UShiftSave : USaveGame
 
 用 `World.NewObject<UShiftSave>()` 创建内存中的存档对象，通过强引用属性保持它存活。它可以继续派生 C# 子类，UE 也能识别它的 `USaveGame` 身份。写入存档文件需要另行调用保存逻辑。
 
+`AStaticMeshActor` 和 `ACameraActor` 也能直接作为 C# 基类。它们保留 UE 构造的根组件和原生网格或相机组件。可继续派生、增加属性、实现蓝图方法，也可以挂接新的场景组件。不要给这些类指定替换根的 `ActorDefaults.RootName` 或根默认组件。
+
 ### 用一个函数传入多个值、返回数组和更新数量
 
 [AMonster.Rewards.cs](Managed/Game/AMonster.Rewards.cs) 定义了 `ResolveLoot`、`RollLoot`、`DecorateLoot` 和 `LootResolved`。以蓝图调用 `ResolveLoot` 为例，输入名称、权重、来源 Actor、姿态和初始数量，可同时得到字符串返回值、更新的数量和奖励明细。下面的调用发生在怪物脚本中，`sourceActor` 是同一世界中另一只已登记的怪物。

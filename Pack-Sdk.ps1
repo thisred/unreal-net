@@ -22,6 +22,7 @@ $files = [ordered]@{
         'Test-ShiftPreview.ps1','Test-ShiftReferences.ps1','Test-PowerLab.ps1','Test-ShiftMethods.ps1',
         'Test-ShiftMath.ps1','Test-ShiftNames.ps1','Test-ShiftClasses.ps1','Test-ShiftSoft.ps1',
         'Test-ShiftWeak.ps1','Test-ShiftInterfaces.ps1','Test-ShiftBases.ps1',
+        'Test-ShiftActorBases.ps1',
         'WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
     'Tools/Tests/Gameplay' = @('Test-Graph.ps1')
     'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1','Features.ps1','Chunks.ps1')
@@ -44,7 +45,7 @@ $files = [ordered]@{
         'Private/UnrealNetNameTypeTest.cpp','Private/UnrealNetShiftNamesTest.cpp',
         'Private/UnrealNetShiftClassesTest.cpp','Private/UnrealNetShiftSoftTest.cpp',
         'Private/UnrealNetShiftWeakTest.cpp','Private/UnrealNetShiftInterfacesTest.cpp',
-        'Private/UnrealNetShiftBasesTest.cpp',
+        'Private/UnrealNetShiftBasesTest.cpp','Private/UnrealNetShiftActorBasesTest.cpp',
         'Private/UnrealNetShiftMethodsTest.cpp',
         'Private/UnrealNetReflection.h','Private/UnrealNetReflection.cpp','Private/UnrealNetPersistenceTest.cpp',
         'Private/UnrealNetFunctionGraphs.h','Private/UnrealNetFunctionGraphs.cpp',
@@ -76,7 +77,7 @@ $files = [ordered]@{
         'ComponentLifetime.cs','ComponentQuery.cs','FRotator.cs','FTransform.cs','FVector.cs','MaterialValues.cs',
         'HudCanvas.cs','ScenePreview.cs','CharacterDefaults.cs','ActorDefaults.cs','RuntimeInput.cs','GameAutomation.cs',
         'ScriptContainers.cs','ScriptElements.cs','ScriptMath.cs','NativeText.cs','ScriptText.cs','ScriptClass.cs',
-        'SoftReferences.cs','ScriptWeak.cs','ScriptInterface.cs','NativeObjectBases.cs',
+        'SoftReferences.cs','ScriptWeak.cs','ScriptInterface.cs','NativeObjectBases.cs','NativeActorBases.cs',
         'ScriptAccess.cs','ScriptBuffer.cs','ScriptCollections.cs','ScriptFrame.cs','ScriptStruct.cs','ScriptValue.cs','StatefulActor.cs','UActorComponent.cs',
         'UObject.cs','ManagedObjects.cs','UPrimitiveComponent.cs','USceneComponent.cs','WidgetHandle.cs','WorldArrays.cs','WorldTime.cs',
         'WorldInput.cs','WorldQueries.cs','WorldOverlaps.cs','EnhancedInput.cs','PlayerActors.cs','PlayerControl.cs'

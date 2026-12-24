@@ -225,6 +225,8 @@ internal static class Program
             "None", "Object", "Class", "Field", "Struct",
             "ScriptStruct", "Enum", "Function", "Interface", "Package", "World", "Engine", "GameInstance", "Subsystem"
         };
+        names.UnionWith(typeof(AActor).Assembly.GetExportedTypes()
+            .Where(t => t.IsSubclassOf(typeof(AActor)) && !t.IsGenericType).Select(t => t.Name[1..]));
         var entries = new List<(Type Type, string Name, ScriptSurface Surface, string Defaults)>();
         var extraHeaders = new HashSet<string>(StringComparer.Ordinal);
         var enums = new Dictionary<Type, ScriptEnum>();
@@ -259,7 +261,7 @@ internal static class Program
                 if (ScriptSurface.AssetHeader(target) is { } header) extraHeaders.Add(header);
             }
             string defaults = CharacterDefaultsEmitter.Generate(surface, extraHeaders);
-            if (surface.NativeObjectHeader is { } nativeHeader) extraHeaders.Add(nativeHeader);
+            if ((surface.NativeObjectHeader ?? surface.NativeActorHeader) is { } nativeHeader) extraHeaders.Add(nativeHeader);
             if (surface.Schema == 0)
             {
                 continue;
@@ -548,8 +550,9 @@ internal static class Program
             code.AppendLine(type.IsAbstract
                 ? "UCLASS(Abstract, NotBlueprintable, BlueprintType)"
                 : "UCLASS(Blueprintable, BlueprintType)");
-            var parent = surface.ManagedBase?.Name ?? (surface.NativeObjectHeader != null
-                ? $"{type.BaseType!.Name}, public IOrbitObjectBinding"
+            var parent = surface.ManagedBase?.Name ?? (surface.NativeActorHeader != null
+                ? $"{type.BaseType!.Name}, public IOrbitManagedOwner"
+                : surface.NativeObjectHeader != null ? $"{type.BaseType!.Name}, public IOrbitObjectBinding"
                 : surface.IsObject ? "UOrbitManagedObject" : $"AOrbitManaged{surface.ActorBase}");
             code.AppendLine($"class ORBITBRIDGE_API {name} : public {parent}{interfaces}");
         }
@@ -586,6 +589,8 @@ internal static class Program
     {
         code.AppendLine($"    {name}(){ActorDefaultsEmitter.Initializer(type, surface)}");
         code.AppendLine("    {");
+        if (surface.NativeActorHeader != null)
+            code.AppendLine("        ScriptBridge = IOrbitManagedOwner::CreateOrbitScriptBridge(*this, NAME_None);");
         code.AppendLine(surface.IsActor
             ? $"        SetScriptType(TEXT(\"{type.FullName}\"));"
             : $"        ScriptType = TEXT(\"{type.FullName}\");");
@@ -723,7 +728,28 @@ internal static class Program
         EmitFallback(code, surface, $"ReadScriptValue({slot}, {result})");
         code.AppendLine("        }");
         code.AppendLine("    }");
+        if (surface.NativeActorHeader != null)
+            EmitNativeActorBridge(code, surface);
         code.AppendLine("};");
+    }
+
+    // The first managed class above a native UE base owns one bridge. Its descendants
+    // inherit that bridge and use the same qualified UE damage fallback.
+    private static void EmitNativeActorBridge(StringBuilder code, ScriptSurface surface)
+    {
+        string amount = BindingArgument(surface, "Amount");
+        string damageEvent = BindingArgument(surface, "Event");
+        string controller = BindingArgument(surface, "InstigatorController");
+        string causer = BindingArgument(surface, "Causer");
+        code.AppendLine();
+        code.AppendLine("  private:");
+        code.AppendLine("    UPROPERTY()");
+        code.AppendLine("    TObjectPtr<UOrbitScriptComponent> ScriptBridge;");
+        code.AppendLine("    virtual UOrbitScriptComponent* GetOrbitScriptBridge() const override final { return ScriptBridge.Get(); }");
+        code.AppendLine($"    virtual float InvokeOrbitParentDamage(float {amount}, const FDamageEvent& {damageEvent}, AController* {controller}, AActor* {causer}) override final");
+        code.AppendLine("    {");
+        code.AppendLine($"        return Super::TakeDamage({amount}, {damageEvent}, {controller}, {causer});");
+        code.AppendLine("    }");
     }
 
     // Inherited slots are a stable prefix. Resolve them in the declaring class so

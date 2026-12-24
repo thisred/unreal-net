@@ -178,10 +178,14 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         type.ContainingAssembly.Name == "Orbit.Bindings" &&
         type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Bindings.NativeObjectBaseAttribute");
 
+    private static bool NativeActorRoot(INamedTypeSymbol type) =>
+        type.ContainingAssembly.Name == "Orbit.Bindings" &&
+        type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Bindings.NativeActorBaseAttribute");
+
     private static bool IsBindingRoot(INamedTypeSymbol type) =>
         type.ContainingType == null && type.ContainingNamespace.ToDisplayString() == "Orbit.Bindings" &&
         (type.MetadataName is "UObject" or "AActor" or "AActor`1" or "APawn" or "ACharacter" or "APlayerController"
-            or "UActorComponent" or "USceneComponent" || NativeObjectRoot(type));
+            or "UActorComponent" or "USceneComponent" || NativeObjectRoot(type) || NativeActorRoot(type));
 
     // Every project class in the chain, including an abstract base, must declare [UClass].
     private static string? ManagedRoot(INamedTypeSymbol type)
@@ -305,7 +309,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         bool asset = accessor != "Class" && target.ContainingNamespace.ToDisplayString() == "Orbit.Bindings" &&
             target.MetadataName is "UDataAsset" or "UPrimaryDataAsset" or "UDataTable" or "UPhysicalMaterial" or
                 "UStaticMesh" or "UTexture" or "UTexture2D" or "UMaterialInterface" or "UMaterial" or "USoundBase";
-        if (!asset && !IsBindingRoot(target) && ManagedRoot(target) == null) return null;
+        if (!asset && (!IsBindingRoot(target) || NativeActorRoot(target)) && ManagedRoot(target) == null) return null;
         return $"{accessor}<{TypeName(target)}>";
     }
 

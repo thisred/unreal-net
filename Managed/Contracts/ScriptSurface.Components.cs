@@ -97,7 +97,7 @@ internal sealed partial class ScriptSurface
         };
         if (component.IsRoot)
         {
-            if (ActorBase != ScriptActorBase.Actor || ManagedBase != null)
+            if (ActorBase != ScriptActorBase.Actor || ManagedBase != null || NativeActorRoot != null)
                 throw new InvalidDataException($"Root requires a direct subclass of AActor or AActor<TState> on {member}.");
             if (!component.IsScene || component.Parent != null)
                 throw new InvalidDataException($"Root requires a scene component without Parent on {member}.");

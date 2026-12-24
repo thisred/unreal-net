@@ -29,6 +29,7 @@ class ORBITBRIDGE_API IOrbitManagedOwner
     int32 CallParentDamage(uint32 ScriptId, float Amount, float& Out);
 
   protected:
+    static UOrbitScriptComponent* CreateOrbitScriptBridge(AActor& Owner, FName RootName = TEXT("OrbitRoot"));
     void SetScriptType(const TCHAR* ManagedType);
     void SetScriptTickGroup(ETickingGroup Group);
     void NotifyScriptReplication(int32 Index);

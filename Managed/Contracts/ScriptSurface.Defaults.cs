@@ -115,7 +115,7 @@ internal sealed partial class ScriptSurface
             throw new InvalidDataException($"[ActorDefaults] requires a [UClass] actor on {type.FullName}.");
         if (defaults.RootName is { } name)
         {
-            if (ActorBase != ScriptActorBase.Actor)
+            if (ActorBase != ScriptActorBase.Actor || NativeActorRoot != null)
                 throw new InvalidDataException($"RootName requires a plain AActor on {type.FullName}.");
             if (ManagedBase != null)
                 throw new InvalidDataException($"Declare RootName on the first [UClass] in the hierarchy of {type.FullName}.");
