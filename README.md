@@ -133,7 +133,7 @@ var score = pickup.GetScript<ARewardBase>()?.Score(3);
 | `Content/UnrealNet/BP_MyPickup.uasset` | 自己编辑的子蓝图。创建操作会拒绝覆盖现有同名资产 |
 | 关卡 `.umap` | 在 UE 里保存摆放位置和实例覆盖值 |
 
-已放入地图的父子蓝图都通过运行时的 `AOrbitBlueprintActor` 调用 C#。要从 C# 动态生成带美术资源的子类，使用子类路径，并确保烘焙时包含该资产。泛型 `SpawnActor<AMyPickup>` 选择 C# 基类，不能指定某个子蓝图。
+已放入地图的父子蓝图都通过运行时的 `AOrbitBlueprintActor` 调用 C#。泛型 `SpawnActor<AMyPickup>` 创建注册的 C# 类。要使用美术人员编辑的网格和默认值，请指定子蓝图路径，并确保该资产参与烘焙。
 
 ```csharp
 var type = world.LoadActorClass("/Game/UnrealNet/BP_MyPickup.BP_MyPickup_C");
@@ -141,6 +141,22 @@ var pickup = world.SpawnActor(type, new FVector(100, 0, 0));
 ```
 
 当前已验证 Win64 单人 PIE 和非分区关卡。C# 属性改名或删除后，检查引用旧字段的蓝图节点并重新编译。不要在生成的父蓝图中手写逻辑。打包前会校验父蓝图、配套描述和当前 C# 声明。结构变更需要重新打包，已运行的游戏可以继续热更兼容的行为。
+
+### Shipping 如何选择创建的类型
+
+在独立项目中，`World.SpawnActor<T>()`、`World.NewObject<T>()` 和 `AddComponent<T>()` 共用相同的规则。游戏代码无需区分 PIE 和 Win64 Shipping。
+
+| 创建方式 | Win64 Shipping 中使用的 UE 类 |
+|---|---|
+| 泛型创建，已保存对应的 `CS_` 蓝图 | 烘焙后的 `/Game/UnrealNet/Generated/CS_*` 类，与蓝图强类型引脚一致 |
+| 泛型创建，没有保存对应的蓝图 | UHT 生成的原生类 |
+| 显式加载 `BP_MyPickup.BP_MyPickup_C` 再生成 | 指定的用户子蓝图，保留其覆盖值 |
+
+**保存范围**　为一个类创建派生蓝图时，插件沿继承关系和反射强类型引用双向查找，把相连的类一并保存为 `CS_` 资产。比如 `UInventory` 持有 `AItem?`，为 `AItem` 创建子蓝图时也会保存 `CS_Inventory`。只有选中的类会生成 `BP_`。普通方法中的局部变量不影响保存范围。
+
+**升级旧项目**　更新 SDK 后先运行一次 `prepare -Open`，停止 PIE，点「编译 C#」。检查并提交新增的 `Generated/CS_*.uasset` 和配套的 `.json`。如果有同名原生实例已摆在关卡里，需自行迁移这些实例。工厂只影响新建对象。
+
+**打包和热更**　`build` 校验保存的类型、继承和引用关系，自动把生成类纳入基础包。首次创建时会按需加载对应的蓝图并核对 C# 类型全名和反射布局。如果已登记的资产缺失或不兼容，创建会报错，避免写入错误类型的对象。改变保存范围或布局后需要重新打包。仅修改方法体仍可换 DLL。通过字符串路径加载的用户子蓝图仍由项目安排烘焙。
 
 ### 在编辑器里新增自定义 USTRUCT 属性
 
@@ -832,9 +848,9 @@ Actor、脚本组件和 UObject 可以通过反射属性引用自身或互相引
 
 - **编辑和保存**　点「创建 C# 派生蓝图…」，输入 `AFriendOwner`。插件保存 `Generated/CS_FriendOwner` 和它依赖的 `Generated/CS_FriendState`，只为选中的类创建可编辑的 `BP_FriendOwner`。提交生成的每一对 `.uasset` 和 `.json` 以及子蓝图。缺少引用目标或保存的类型不一致会阻止打包。
 - **已有原生实例**　如果关卡、组件模板或仍存活的对象使用了需要切换为动态类的原生类型，先移除相应实例，或关闭编辑器运行 `prepare -Open`。已保存的动态蓝图不会自动转换成原生类。
-- **发布**　执行 `build`，确保使用的蓝图及依赖都参与烘焙。Shipping 的泛型工厂创建原生类型。烘焙蓝图上的强类型引脚要求对应的 `CS_` 类或其派生类，两套实例不能直接混用。例如给烘焙蓝图的好友字段赋值时，用蓝图的 **Construct Object from Class** 创建 `CS_FriendState` 或它的子类。
+- **发布**　执行 `build`。如果已经保存 `CS_FriendOwner`，`World.NewObject<UFriendState>()` 会创建匹配的 `CS_FriendState`，可以直接赋给 `Friend`。详见 [Shipping 如何选择创建的类型](#shipping-如何选择创建的类型)。
 
-[Test-DynamicReferences.ps1](Tools/Tests/Test-DynamicReferences.ps1) 覆盖四类对象之间的引用、容器、事件、委托、实例迁移、PIE 换版、保存重试、冷启动和打包前检查。加 `-WithNativeTarget` 可以验证已有原生实例会阻止类型切换，移除实例后能重新编译。加 `-WithShipping` 还会在 Win64 下加载烘焙的 Actor，验证自引用和蓝图事件。
+[Test-DynamicReferences.ps1](Tools/Tests/Test-DynamicReferences.ps1) 覆盖四类对象之间的引用、容器、事件、委托、实例迁移、PIE 换版、保存重试、冷启动和打包前检查。加 `-WithNativeTarget` 可以验证已有原生实例会阻止类型切换，移除实例后能重新编译。加 `-WithShipping` 还会在 Win64 下验证泛型创建的对象与显式加载的 `CS_`、`BP_` 实例能互相赋值、调用蓝图事件，并完成 `V1 → V2 → V1` 换版。
 
 同一 DLL 中重复读取同一个对象会得到同一份代理。热更后普通 C# 字段会重置，旧代理的 `IsValid()` 返回 `false`，需要从新代理重新获取容器的实时视图。在 Actor 的 `OnReload` 恢复阶段可以读回对象属性。写属性、创建对象、调用蓝图事件和广播委托请等到恢复完成。
 
