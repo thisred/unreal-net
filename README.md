@@ -67,7 +67,7 @@ public partial int StackCount { get; set; }
 | 新增 [C# UObject](#用-c-创建有原生属性的-uobject)，修改它的反射声明，或让 Actor 的反射字段、函数和委托引用它 | 关闭编辑器，运行 `prepare -Open`。嵌在容器和结构体里的自定义对象也适用。发布时重新 `build` |
 | 新增或更改 [C# Actor 的继承关系](#让多个-actor-共用业务基类)，修改继承链上的反射声明 | 父类和子类一起生成原生类。关闭编辑器后运行 `prepare -Open`，发布时重新 `build` |
 | 新增 [C# ActorComponent 或 SceneComponent](#用-c-定义-actorcomponent-和-scenecomponent)，修改组件的反射声明、继承或默认挂接关系 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
-| 首次在属性、函数、事件、委托或结构体里使用 [自定义 Actor 引用](#直接引用自定义-actor) | 声明方和目标类都需要原生类型。关闭编辑器后运行 `prepare -Open`，发布时重新 `build` |
+| 首次在属性、函数、事件、委托或结构体里使用 [自定义 Actor 引用](#直接引用自定义-actor) 或 [自定义组件引用](#直接引用自定义组件) | 声明方和目标类都需要原生类型。关闭编辑器后运行 `prepare -Open`，发布时重新 `build` |
 | 新增或改动 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 的原生声明、默认玩家标记 | 关闭编辑器，运行 `prepare -Open`。只改方法体仍可热更 |
 | 重写原生伤害、组件、Actor 类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
@@ -246,7 +246,7 @@ public Dictionary<EItemGrade, FItemStack> IndexLoot(int itemId, FItemStack item,
 | `HashSet<T>` | `int`、`string`、上述枚举或可空对象引用 |
 | `T[]` | `int`、自定义 `[UStruct]` 或可空对象引用 |
 
-可空对象引用包括 `AActor?`、`UObject?` 和用 `[UClass]` 声明的 [自定义 Actor](#直接引用自定义-actor) 及 [自定义 UObject](#用-c-创建有原生属性的-uobject)，例如 `AWeaponBase?` 和 `UFriendState?`。
+可空对象引用包括 `AActor?`、`UObject?` 和用 `[UClass]` 声明的 [自定义 Actor](#直接引用自定义-actor)、[自定义组件](#直接引用自定义组件) 及 [自定义 UObject](#用-c-创建有原生属性的-uobject)，例如 `AWeaponBase?`、`UChargeCell?` 和 `UFriendState?`。
 
 这些组合可以用作结构体成员、实时属性、函数和蓝图事件的输入、返回值及 `ref/out`。蓝图使用对应的 Map、Set 和 Array 引脚。集合本身用非空类型声明，清空时赋 `[]`。直接嵌套容器、结构体键和对象键尚未支持。多播委托需要传递字典、集合或对象数组时，用带 `[UStruct]` 的类型包装。
 
@@ -505,6 +505,7 @@ public void AnnounceLoot()
 |---|---|
 | `AActor?` | Actor 引用，可传空。非空值必须是当前世界中已登记的 Actor |
 | `AWeaponBase?` 等自定义 Actor | 蓝图引脚保留声明的类。C# 接收当前版本的脚本实例，可以传入派生类 |
+| `UChargeCell?`、`UScannerMount?` 等自定义组件 | 蓝图引脚保留组件类型。C# 可以直接访问同一世界中其他 Actor 的组件 |
 | `UObject?` | Object 引用，可传空。沿用 UE 弱引用和世界校验，已知类型保留具体代理，其他对象可使用 `GetName()`、`IsValid()`。跨帧使用前检查有效性 |
 | `UFriendState?` 等自定义 UObject | 蓝图显示具体的对象类型。参数、返回值、`ref/out` 和委托都保留这个类型，传空值时使用 `null` |
 | `[UEnum]` 字节枚举 | [编辑器](Tools/Editor/UnrealNetEditor/Private/UnrealNetEnums.cpp) 生成独立的蓝图枚举。UE 重载时使用连续序号，绑定把蓝图的 0、1、2 映射回 C# 的 0、7、42。蓝图应按枚举成员分支，避免直接把序号当成业务数值 |
@@ -1049,6 +1050,7 @@ public partial void LootChanged(int total);
 | `int[]` | `TArray<int32>` | getter 返回副本，修改后要赋回属性 |
 | `AActor?` | `TObjectPtr<AActor>` | 通过当前世界的登记句柄转换，空引用或已销毁的对象读为 `null`，未登记的有效对象会报错 |
 | [自定义 Actor](#直接引用自定义-actor)，例如 `AWeaponBase?` | `TObjectPtr<AWeaponBase>` | 实时读写，接收该类和派生类的当前脚本实例 |
+| [自定义组件](#直接引用自定义组件)，例如 `UScannerMount?` | `TObjectPtr<UScannerMount>` | 实时读写，支持派生组件。组件销毁后读到 `null` |
 | `UObject?` | `TObjectPtr<UObject>` | 可读写通过当前世界校验的对象代理和空引用。C# 代理不持有 UE 强引用 |
 | [自定义 UObject](#用-c-创建有原生属性的-uobject)，例如 `UFriendState?` | `TObjectPtr<UFriendState>` | 用于实时属性，UE 会验证写入的对象类型 |
 | 标记 `[UEnum]` 的枚举 | `UENUM(BlueprintType)` | 公开、E 开头、底层为 `byte`，必须含零值，拒绝别名和 255 |
@@ -1058,7 +1060,7 @@ public partial void LootChanged(int total);
 | `HashSet<int>` | `TSet<int32>` | 独立属性最多 16,383 项，按值读写 |
 | `Dictionary<int, FItemStack>`、`Dictionary<string, UObject?>`、`Dictionary<EItemGrade, int>` 等 | `TMap` | [键和值的组合](#按-id名称或品质查道具)可在结构体成员中使用 |
 | `HashSet<string>`、`HashSet<EItemGrade>`、`HashSet<AActor?>` 等 | `TSet` | 字符串、枚举或可空对象引用 |
-| `UObject?[]`、`AActor?[]`、`AWeaponBase?[]`、`UFriendState?[]` | `TArray` | 保留元素顺序，支持 `null` 元素 |
+| `UObject?[]`、`AActor?[]`、`AWeaponBase?[]`、`UChargeCell?[]`、`UFriendState?[]` | `TArray` | 保留元素顺序，支持 `null` 元素 |
 
 以上属性使用无参的 `[UProperty(BlueprintReadWrite = true)]`。独立的字符串属性最多 65,536 个 UTF-16 代码单元，整数数组最多 65,536 项。枚举成员名和数值、结构体成员名和类型都参与接口校验。修改反射结构或委托签名后要重新打包。具体材质等子类可通过 `UObject?` 属性传递，暂不支持在属性上声明具体代理子类。
 
@@ -1380,7 +1382,7 @@ public override void EndPlay(int reason) => _sensor?.Dispose();
 
 只处理逻辑的组件继承 `UActorComponent`。需要挂接和空间变换的组件继承 `USceneComponent`。在项目的 `Managed` 目录写带 `[UClass]` 的公开类，类名以 U 开头。插件会生成 UE 类，无需手写业务 C++ 或配置 `Api.json`。
 
-下面的扫描机器人自带电池和支架。进入游戏后再创建一个探头，换版时用原来的 ID 找回它。
+下面的扫描机器人自带电池和支架。进入游戏后再创建一个探头，把它保存在 `CurrentProbe` 中。换版后可以直接读取这个属性。
 
 ```csharp
 using Orbit.Bindings;
@@ -1409,7 +1411,7 @@ public class UScannerMount : USceneComponent { }
 public sealed class UScannerProbe : UScannerMount { }
 
 [UClass]
-public sealed class AScannerBot : AActor<ComponentId>
+public sealed partial class AScannerBot : AActor
 {
     [DefaultComponent]
     public UChargeCell Battery { get; private set; } = null!;
@@ -1420,6 +1422,9 @@ public sealed class AScannerBot : AActor<ComponentId>
     [DefaultComponent(Parent = nameof(Pivot))]
     public UScannerMount Mount { get; private set; } = null!;
 
+    [UProperty(VisibleInstanceOnly = true)]
+    public partial UScannerProbe? CurrentProbe { get; set; }
+
     public override void BeginPlay()
     {
         var probe = AddComponent<UScannerProbe>();
@@ -1429,21 +1434,61 @@ public sealed class AScannerBot : AActor<ComponentId>
             return;
         }
         probe.SetRelativeLocation(new FVector(0, 0, 25));
-        State = probe.Id;
+        CurrentProbe = probe;
         Battery.SpendCharge(5);
     }
-
-    public UScannerProbe? CurrentProbe => FindComponent<UScannerProbe>(State);
 }
 ```
 
 1. 关闭项目编辑器，运行 `prepare -Open`。首次升级到含此功能的 SDK 也需要这一步，原生调用表增加了创建组件的入口。蓝图可以从具体组件类派生，也可以在「添加组件」中搜索 `Charge Cell`。组件支持抽象基类、继承的 `[UProperty]`、`[UFunction]`、蓝图事件和 `[UDelegate]`。抽象类只用作基类或查询条件。
 2. Actor 的 `BeginPlay` 开始时已绑定默认组件。组件可以通过 `Owner` 和 `World` 访问所属 Actor 和世界，重写 `BeginPlay()`、`Tick(float)`、`OnReload()`、`EndPlay(int)`。组件可能比 Actor 的 C# 脚本先启动，避免在组件的 `BeginPlay` 中依赖 `Owner.GetScript<AScannerBot>()`。
-3. `GetComponents<UScannerMount>()` 可以找到支架和派生的探头。按标签查找可用 `FindComponentByTag<UScannerProbe>("Scanner")`，先给探头添加对应标签。拿到 UE 组件代理时，用 `proxy.GetScript<UScannerMount>()` 取当前脚本，类型不符、未激活或已销毁时返回 `null`。目前在 Actor 上声明自定义组件引用使用 `[DefaultComponent]`，普通 `[UProperty]` 暂不支持此类引用。
-4. 替换 DLL 时会先按原有 UE 实例重建组件脚本，再绑定 Actor 的默认组件。用实时 UE 属性保存组件数值，用 `ComponentId` 保存实例身份。上例换版后电量仍为 95，`CurrentProbe` 返回新 DLL 中对应原探头的脚本。`TSubclassOf<UActorComponent>` 也能保存在共享值类型状态里，类标识仅在当前进程有效。不要把旧脚本实例带入新 DLL。
+3. `GetComponents<UScannerMount>()` 可以找到支架和派生的探头。按标签查找可用 `FindComponentByTag<UScannerProbe>("Scanner")`，先给探头添加对应标签。拿到 UE 组件代理时，用 `proxy.GetScript<UScannerMount>()` 取当前脚本，类型不符、未激活或已销毁时返回 `null`。需要保存已有组件的引用时，使用下面的可空 `[UProperty]`。
+4. 替换 DLL 时会先按原有 UE 实例重建组件脚本，再绑定 Actor 的默认组件。上例换版后电量仍为 95，`CurrentProbe` 返回新 DLL 中对应原探头的脚本。使用 `AActor<TState>` 时，也可以在共享值类型状态中保存 `ComponentId`，需要时用 `FindComponent<UScannerProbe>(id)` 取回探头。`TSubclassOf<UActorComponent>` 也能保存到该状态中，类标识仅在当前进程有效。
 5. 脚本的 `OnReload` 阶段只读取恢复的属性。等换版成功后再创建自定义组件或销毁组件，例如先 `await World.NextFrameAsync()`。这两项操作在 `OnWorldReload` 返回前也会被拒绝。其他直接修改 UE 世界的操作没有通用回滚保证。
 
 运行 [Test-ManagedComponents.ps1](Tools/Tests/Test-ManagedComponents.ps1) 验证 Win64 Shipping 换版和拒绝新版后的恢复。加 `-Editor` 验证蓝图派生、反射调用、PIE 换版和重新进入游戏。
+
+### 直接引用自定义组件
+
+接上面的扫描机器人示例。给控制器保存当前供电的电池和需要驱动的支架。电池可以装在另一台机器人上，支架数组也可以放入派生类 `UScannerProbe`。
+
+```csharp
+[UClass]
+public sealed partial class UScannerController : UActorComponent
+{
+    [UProperty(BlueprintReadWrite = true)]
+    public partial UChargeCell? ActiveCell { get; set; }
+
+    [UProperty(VisibleInstanceOnly = true)]
+    public partial UScannerMount?[] Targets { get; set; }
+
+    [UFunction]
+    public UChargeCell? SwitchCell(UChargeCell? incoming)
+    {
+        var previous = ActiveCell;
+        ActiveCell = incoming;
+        CellChanged(previous, incoming);
+        return previous;
+    }
+
+    [UDelegate]
+    public partial void CellChanged(UChargeCell? oldCell, UChargeCell? newCell);
+}
+```
+
+在 `AScannerBot.BeginPlay()` 挂接探头成功后加入以下代码。蓝图也可以调用 `SwitchCell`，输入、返回和委托引脚都保留 `UChargeCell` 类型。
+
+```csharp
+var controller = AddComponent<UScannerController>();
+controller.SwitchCell(Battery);
+controller.TargetsLive.Add(probe);
+controller.ActiveCell?.SpendCharge(1);
+```
+
+- `[DefaultComponent]` 让 UE 创建默认子对象。`[UProperty]` 保存已有实例的引用，赋值或清空引用不会创建、挂接、转移或销毁组件。旧的 `[UProperty] public USceneComponent? Anchor { get; private set; }` 仍按场景组件选择器处理。
+- 实时属性用 `public partial` 和 `BlueprintReadWrite` 或 `VisibleInstanceOnly`。引用类型必须是带 `[UClass]` 的可空组件类，支持抽象基类、具体类和蓝图派生实例。可以在 Actor、组件、UObject、`[UStruct]`、函数参数及返回值、`ref/out`、事件和委托中使用。数组元素、字典值和集合元素也可保存组件引用，容器本身保持非空。
+- 读取时按 UE 组件身份查找当前 DLL 的脚本。同类组件各自独立，组件已销毁或未绑定时读到 `null`。写入时拒绝其他世界、旧 DLL 或类型不匹配的实例。热更后重新读取属性，避免缓存上一版脚本。`OnReload` 中可以读取已恢复的引用，等恢复完成后再赋值。
+- 多个组件销毁后，数组保留原有下标，字典保留原有键，失效的值读作 `null`。`HashSet<UChargeCell?>` 中的失效项和显式空值合并为一个 `null`。实时集合按这个规则计数，`Remove(null)` 会移除所有失效项。统计组件集合数量或查找空值时会扫描集合，查找有效组件仍使用 UE 哈希表。
 
 ### 按类型或标签查找组件
 
