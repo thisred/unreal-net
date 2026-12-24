@@ -1315,7 +1315,7 @@ public sealed partial class ARunnerCharacter : ACharacter
 - **跨模块方法**　公开且蓝图可调用的原生实例方法通过 `ProcessEvent` 调用。支持标量、名称、向量和部分常用结构体等签名，例如 `GetComponent<UWidgetComponent>()?.SetManuallyRedraw(true)`。调用时检查参数类型、方向和返回值。RPC、潜在挂起的调用、需要世界上下文的函数及尚未适配的引用和容器参数都会跳过。原有 Engine 组件继续使用直接调用。
 - **项目蓝图函数库**　自动扫描项目和项目插件的 `GameRuntime` 模块，在公开头文件中查找 `UBlueprintFunctionLibrary` 派生类。符合上述参数约束的公开静态蓝图函数生成同名 C# 静态方法。第一个参数传入当前 `ActorWorld`，用于检查游戏线程和世界生命周期。测试插件里的 `Offset(int32 Value, int32 Delta)` 可直接写成 `UProbeMathLibrary.Offset(World, 10, 5)`。声明了 `WorldContext` 的原生函数和引擎自带的函数库暂不导出。
 - **创建**　`[DefaultComponent]` 和 Engine 的 `AddComponent<T>()` 使用[可创建组件清单](Tools/Generator/ComponentCatalog.cs)。外部模块中显式声明 `BlueprintSpawnableComponent`、非抽象且没有特殊外部对象要求的组件可用 `AddComponent<T>()` 动态创建，暂不支持 `[DefaultComponent]`。
-- **检查覆盖范围**　搜索项目的 `out/Bindings/index.html` 可以查看绑定签名和跳过原因。搜索 `UPROPERTY` 查看属性读写权限。[独立回归](Tools/Tests/Test-WorldQueries.ps1) 覆盖了组件查询、创建、属性读写和两轮热更。
+- **检查覆盖范围**　打开项目的 `out/Bindings/index.html`，先选择 UE 模块，再选择其中的声明类，查看 C# 签名和跳过原因。搜索 `UPROPERTY` 查看属性读写权限，搜索 `函数库` 查看静态方法。列表只统计有候选成员的模块。[独立回归](Tools/Tests/Test-WorldQueries.ps1) 覆盖了组件查询、创建、属性读写和两轮热更。
 
 已有 `Managed/Api.json` 的项目继续使用原清单。要切换为自动发现，将该文件移到项目外备份，关闭编辑器后运行 `./unreal-net.ps1 prepare <游戏目录>`。发布 Shipping 包时重新运行 `build`。升级引擎、增加原生类或改变默认组件声明时也需要重新构建。
 

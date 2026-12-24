@@ -467,7 +467,14 @@ function Assert-AutomaticComponents($Root, $Tool, $Api, $Surface) {
         !$native.Contains('ReflectedCall::Resolve(Target, TEXT("Offset"), 2, true, true)')) {
         throw 'Project function libraries must check the world and use a static reflected call.'
     }
-    $oldSchema = (Get-Content -Raw -LiteralPath "$game/out/Bindings/coverage.json" | ConvertFrom-Json).schema
+    $moduleReport = Get-Content -Raw -LiteralPath "$game/out/Bindings/coverage.json" | ConvertFrom-Json
+    $oldSchema = $moduleReport.schema
+    $pluginRows = @($moduleReport.methods | Where-Object module -CEQ 'GameProbe')
+    if ($pluginRows.Count -ne 6 -or @($pluginRows | Where-Object isLibrary).Count -ne 2 -or
+        @($pluginRows | Where-Object status -CEQ 'skipped').Count -ne 3 -or
+        ($moduleReport.methods | Where-Object { $_.owner -ceq 'AActor' -and $_.name -ceq 'K2_GetActorLocation' }).module -cne 'Engine') {
+        throw 'Coverage must preserve the declaring module for selected and skipped methods, libraries and properties.'
+    }
     $model.methods | Where-Object owner -CEQ 'UGameMathLibrary' | ForEach-Object { $_.libraryModule = 'DifferentModule' }
     $model | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$game/$Surface"
     $details = & dotnet $Tool $game --standalone $PSScriptRoot 2>&1 | Out-String

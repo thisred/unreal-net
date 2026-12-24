@@ -2,7 +2,11 @@ namespace Orbit.Generator;
 
 internal sealed record WorldBinding(Method Method, string Proxy, ActorEmitter.Conversion Code, ComponentProperty? Property = null);
 internal sealed record CoverageRow(string Owner, string Name, string Signature, string Status,
-    string Reason, string? Proxy = null, string? Declaration = null, int? Slot = null, string? GenericDeclaration = null);
+    string Reason, string? Proxy = null, string? Declaration = null, int? Slot = null, string? GenericDeclaration = null)
+{
+    public string Module { get; init; } = "Engine";
+    public bool IsLibrary { get; init; }
+}
 internal sealed record BindingPlan(WorldBinding[] Bindings, CoverageRow[] Coverage);
 
 internal static class WorldPlanner
@@ -76,11 +80,11 @@ internal static class WorldPlanner
             foreach (var parent in parents) related[parent].Add(proxy);
         }
         var components = componentTypes.Where(t => t.Module == null).Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
-        var external = componentTypes.Where(t => t.Module != null).Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        var external = componentTypes.Where(t => t.Module != null).ToDictionary(t => t.Name, t => t.Module!, StringComparer.Ordinal);
         if (automaticComponents)
         {
             enabled.UnionWith(components);
-            enabled.UnionWith(external);
+            enabled.UnionWith(external.Keys);
             enabled.UnionWith(libraries.Keys);
         }
         bool Conflicts(string proxy, string name) =>
@@ -96,7 +100,7 @@ internal static class WorldPlanner
             string proxy = method.Owner;
             int slot = ActorEmitter.Adapters.Length + bindings.Count;
             string? reason = Policy(method, enabled, ambiguous, explicitBinding);
-            bool reflected = method.LibraryModule != null || external.Contains(method.Owner);
+            bool reflected = method.LibraryModule != null || external.ContainsKey(method.Owner);
             var code = reason != null ? null : reflected
                 ? DirectEmitter.TryConvert(method, slot, enums, components, reflected: true)
                 : ActorEmitter.TryConvert(method, slot, enums, components);
@@ -153,13 +157,18 @@ internal static class WorldPlanner
             }
             names.Add(field.Key);
             int slot = ActorEmitter.Adapters.Length + bindings.Count;
-            var binding = field.Bind(slot, reflected: external.Contains(field.Owner));
+            var binding = field.Bind(slot, reflected: external.ContainsKey(field.Owner));
             bindings.Add(binding);
             string access = field.Writable ? "{ get; set; }" : "{ get; }";
             coverage.Add(new(field.Owner, field.Name, signature, automaticComponents ? "automatic" : "required",
                 "", field.Owner, binding.Code.Declaration + " " + access, slot));
         }
-        return new(bindings.ToArray(), coverage.OrderBy(r => r.Owner, StringComparer.Ordinal)
+        var rows = coverage.Select(row => row with
+        {
+            Module = libraries.GetValueOrDefault(row.Owner) ?? external.GetValueOrDefault(row.Owner) ?? "Engine",
+            IsLibrary = libraries.ContainsKey(row.Owner)
+        });
+        return new(bindings.ToArray(), rows.OrderBy(r => r.Owner, StringComparer.Ordinal)
             .ThenBy(r => r.Name, StringComparer.Ordinal).ThenBy(r => r.Signature, StringComparer.Ordinal).ToArray());
     }
 

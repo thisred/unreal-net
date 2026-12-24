@@ -30,7 +30,7 @@ nav button { background: white; padding: 14px 20px; border: 1px solid var(--line
 nav button:hover, nav button[aria-pressed=true] { border-color: currentColor; background: var(--wash, white) }
 nav button[aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor }
 strong { font: 650 26px/1.3 system-ui; font-variant-numeric: tabular-nums }
-.filters { display: grid; gap: 10px; grid-template-columns: 2fr 1fr 1.35fr auto; align-items: end; padding: 20px 0 12px }
+.filters { display: grid; gap: 10px; grid-template-columns: 1.7fr 1fr 1.3fr 1.15fr auto; align-items: end; padding: 20px 0 12px }
 label { font-size: 13px; font-weight: 600; color: var(--muted); min-width: 0 }
 input, select, #clear { padding: 8px 10px; margin-top: 5px; border: 1px solid #c4d2dc; background: white;
   border-radius: 7px; width: 100%; color: var(--ink); font-size: 14px; font-weight: 400; height: 40px }
@@ -55,6 +55,7 @@ small { color: var(--muted); display: block; font-size: 12px }
   nav { grid-template-columns: 1fr 1fr; gap: 8px }
   nav button { padding: 10px 16px }
   .filters { grid-template-columns: 1fr 1fr }
+  .filters label:first-child { grid-column: 1 / -1 }
 }
 @media (max-width: 680px) {
   header > div > div { width: 100% }
@@ -64,7 +65,7 @@ small { color: var(--muted); display: block; font-size: 12px }
   nav button { padding: 8px 12px }
   strong { font-size: 21px }
   .filters { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding-top: 12px }
-  .filters label:first-child, .filters label:nth-child(2) { grid-column: 1 / -1 }
+  .filters label:not(:last-of-type) { grid-column: 1 / -1 }
   table, tbody { display: block }
   thead { display: none }
   tr { display: grid; grid-template-columns: 1fr auto; padding: 12px; gap: 8px; border-top: 1px solid var(--line) }
@@ -95,14 +96,15 @@ small { color: var(--muted); display: block; font-size: 12px }
     <button data-status="skipped" class="skipped" aria-pressed="false">跳过<strong></strong></button>
   </nav>
   <div class="filters">
-    <label>全文检索<input id="search" type="search" placeholder="搜索成员、类型、签名、原因或槽位"></label>
+    <label>全文检索<input id="search" type="search" placeholder="搜索模块、成员、签名、原因或槽位"></label>
+    <label>UE 模块<select id="module"><option value="">全部模块</option></select></label>
     <label>UE 声明类<select id="owner"><option value="">全部类</option></select></label>
     <label>跳过原因<select id="reason"><option value="">全部原因</option></select></label>
     <button id="clear">重置筛选</button>
   </div>
   <p id="matches" role="status"></p>
   <table aria-label="UE 成员与 C# 绑定">
-    <thead><tr><th>状态</th><th>UE 声明类与签名</th><th>C# 代理与签名 / 跳过原因</th><th>槽位</th></tr></thead>
+    <thead><tr><th>状态</th><th>UE 模块、声明类与签名</th><th>C# 代理与签名 / 跳过原因</th><th>槽位</th></tr></thead>
     <tbody id="methods"></tbody>
   </table>
   <p id="empty" hidden>没有匹配的成员，请更换关键词或重置筛选。</p>
@@ -113,6 +115,7 @@ small { color: var(--muted); display: block; font-size: 12px }
 const byId = id => document.getElementById(id);
 const { schema, methods } = JSON.parse(byId("coverage").textContent);
 const search = byId("search"), owner = byId("owner"), reason = byId("reason");
+const moduleFilter = byId("module");
 const buttons = document.querySelectorAll("nav button");
 const labels = { required: "必选", automatic: "自动", skipped: "跳过" };
 const reasonGroup = method => method.status === "skipped" ? method.reason.split(" · ")[0] : "";
@@ -140,24 +143,30 @@ function createRow(method) {
   const row = append(byId("methods"), "tr");
   append(append(row, "td"), "span", labels[method.status], "tag " + method.status);
   const native = append(row, "td");
-  append(native, "small", method.owner);
+  append(native, "small", method.module + " · " + method.owner);
   append(native, "code", method.signature);
   const managed = append(row, "td");
   if (method.status === "skipped") {
     append(managed, "span", method.reason, "reason");
   } else {
     append(managed, "small", method.proxy);
-    append(managed, "code", method.declaration);
+    append(managed, "code", (method.isLibrary ? "static " : "") + method.declaration);
     if (method.genericDeclaration) append(managed, "code", method.genericDeclaration);
     if (method.reason) append(managed, "small", method.reason);
   }
   append(append(row, "td"), "code", method.slot ?? "—");
-  const text = [...Object.values(method), labels[method.status]].join(" ").toLowerCase();
+  const text = [...Object.values(method), labels[method.status], method.isLibrary ? "static 函数库" : ""].join(" ").toLowerCase();
   return { method, row, text };
 }
 
 byId("schema").textContent = schema;
-populate(owner, methods.map(m => m.owner));
+populate(moduleFilter, methods.map(m => m.module));
+function updateOwners() {
+  owner.options.length = 1;
+  owner.value = "";
+  populate(owner, methods.filter(m => !moduleFilter.value || m.module === moduleFilter.value).map(m => m.owner));
+}
+updateOwners();
 populate(reason, methods.map(reasonGroup));
 const entries = methods.map(createRow);
 
@@ -166,6 +175,7 @@ function filter() {
   let visible = 0;
   for (const { method, row, text } of entries) {
     row.hidden = Boolean((selected && method.status !== selected)
+      || (moduleFilter.value && method.module !== moduleFilter.value)
       || (owner.value && method.owner !== owner.value)
       || (reason.value && reasonGroup(method) !== reason.value)
       || !words.every(word => text.includes(word)));
@@ -186,12 +196,17 @@ for (const button of buttons) {
   };
 }
 search.oninput = owner.onchange = filter;
+moduleFilter.onchange = () => {
+  updateOwners();
+  filter();
+};
 reason.onchange = () => {
   if (reason.value) selected = "skipped";
   filter();
 };
 byId("clear").onclick = () => {
-  selected = search.value = owner.value = reason.value = "";
+  selected = search.value = moduleFilter.value = reason.value = "";
+  updateOwners();
   filter();
   search.focus();
 };
