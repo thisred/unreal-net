@@ -1,5 +1,5 @@
 # Shared by the editor checks in Test-PowerShift.ps1 and Test-Shift*.ps1.
-param([string] $Suite, [string] $Probe, [string] $Level)
+param([string] $Suite, [string] $Probe, [string] $Level, [switch] $Prepared)
 
 # This is an already-prepared copy. The probe must first appear in C# after UHT has finished.
 $game = (Get-Item -LiteralPath $Project).FullName
@@ -14,8 +14,8 @@ $header = "$plugin/Source/OrbitBridge/Public/OrbitScriptTypes.h"
 $native = @($header, "$plugin/Binaries/Win64/UnrealEditor-OrbitBridge.dll",
     "$plugin/Binaries/Win64/UnrealEditor-UnrealNetEditor.dll")
 $hashes = (Get-FileHash -LiteralPath $native).Hash
-if (![IO.File]::Exists($editor) -or [IO.File]::ReadAllText($header).Contains("A$Probe")) {
-    throw "Expected an available UE editor and no native A$Probe."
+if (![IO.File]::Exists($editor) -or [IO.File]::ReadAllText($header).Contains("A$Probe") -ne [bool]$Prepared) {
+    throw "Check the UE editor and native declaration of A$Probe (expected prepared = $Prepared)."
 }
 $file = "$game/Managed/A$Probe.cs"
 $assets = "$game/Content/UnrealNet"

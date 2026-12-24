@@ -2,16 +2,26 @@
 [CmdletBinding()]
 param(
     [ValidateSet('Native','Managed','Both')][string]$Edition = 'Both',
+    [string]$Project,
     [switch]$HotReload,
     [switch]$NoScreenshots,
     [string]$Engine = (Join-Path $HOME 'Epic Games/UE_5.9')
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot/../..").Path
+if ($Project) {
+    $Project = (Resolve-Path -LiteralPath $Project).Path
+    $name = Split-Path -Leaf $Project
+    if ($name -cnotin 'PowerShiftManaged','PowerShiftNative' -or ![IO.File]::Exists("$Project/$name.uproject") -or
+        ($Edition -ne 'Both' -and "PowerShift$Edition" -ne $name)) {
+        throw 'Expected the matching PowerShiftManaged or PowerShiftNative project directory.'
+    }
+    $Edition = $name.Substring('PowerShift'.Length)
+}
 foreach ($suffix in @('Native','Managed')) {
     if ($Edition -notin @($suffix,'Both')) { continue }
     $name = "PowerShift$suffix"
-    $game = "$repo/Samples/$name"
+    $game = if ($Project) { $Project } else { "$repo/Samples/$name" }
     $dist = "$game/out/Package/Windows/$name"
     $exe = "$dist/Binaries/Win64/$name-Win64-Shipping.exe"
     $reload = $suffix -eq 'Managed' -and $HotReload
@@ -19,6 +29,12 @@ foreach ($suffix in @('Native','Managed')) {
     if (!(Test-Path -LiteralPath $exe)) { throw "Build $name before running this test." }
     if (Get-Process -Name "$name-Win64-Shipping" -ErrorAction SilentlyContinue) { throw "$name is already running." }
     $argsGame = '-windowed -ResX=1440 -ResY=810 -ForceRes -RenderOffscreen -nosound -unattended -NoSplash -NoVSync -ShiftTest'
+    if ($Project) {
+        # Never overwrite the regular player's saves or earlier test reports.
+        $user = [IO.Directory]::CreateDirectory("$game/out/Play-$([guid]::NewGuid().ToString('N'))").FullName
+        $argsGame += ' -UserDir="' + $user + '"'
+        $locations = @("$user/Saved/ShiftTest")
+    }
     if ($NoScreenshots) { $argsGame += ' -NoShiftShots' }
     if ($reload) { $argsGame += ' -ShiftReloadTest' }
     $info = [Diagnostics.ProcessStartInfo]::new($exe, $argsGame)

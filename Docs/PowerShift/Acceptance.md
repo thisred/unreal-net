@@ -49,3 +49,18 @@
 ```
 
 只在构建基线时加入带场景组件选择器的原生 Actor。构建后新增动态 Actor，直接引用和结构体内引用指向两个不同的原生实例。核对函数参数和返回值的真实 UE 类型，修改动态声明，保存并重开关卡。原生目标无需生成额外的蓝图。打包前校验会拒绝丢失、替换和跨两种注册方式重复声明的目标。
+
+## P0-6　原地图和打包回放
+
+让 `$game` 指向只含原示例输入的隔离副本。同级放置 `PowerShiftShared`，供 UE Python 执行原始规则检查。复用之前的工程时先移出本轮新增的测试源文件、测试蓝图及地图，保留编译缓存。下列命令在仓库根目录执行。
+
+```powershell
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-PowerLab.ps1 -Project $game -Engine $engine
+./unreal-net.ps1 build $game -Engine $engine
+./Samples/PowerShiftShared/Test-Play.ps1 -Project $game -HotReload -Engine $engine
+```
+
+验收脚本核对 5 个 Actor 的声明、`Calibration` 地图和 3 个原蓝图。它临时改变 `APowerLab` 预览工厂并恢复，重开后再次检查预览和资产哈希，再分别在编辑器世界和 PIE 执行 `CheckFacility.py`，在 PIE 执行 `TestRules.py`。原关卡继续使用已保存的原生父类，编辑器不对用户资产执行自动换父类。
+
+最后两条命令单独验证 Win64 Shipping。传入 `-Project` 后，回放的用户数据、截图和结果写入副本的 `out/Play-*/Saved/ShiftTest`。压力板压住箱子时执行 V1 → V2 → V1，要求进程正常退出、两次切换都成功且结果为 `PASS step=44`。
