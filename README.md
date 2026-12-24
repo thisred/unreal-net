@@ -72,7 +72,7 @@ public partial int StackCount { get; set; }
 | 新建 [C# 继承链](#在编辑器里添加子类)、扩展已有基类，或给父类增加属性、函数、事件和委托 | 支持以 `AActor`、`AActor<TState>`、`UObject`、`UActorComponent` 和 `USceneComponent` 为根的简单类。停止 PIE，点「编译 C#」 |
 | 新增直接继承 [UActorComponent 或 USceneComponent](#用-c-定义-actorcomponent-和-scenecomponent) 的简单组件，修改其反射属性 | 停止 PIE，点「编译 C#」。需要在「添加组件」里使用时，再点「创建 C# 派生蓝图…」 |
 | 新增默认挂接、原生属性元数据或组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
-| 反射属性、函数、事件、委托或容器引用 [自定义 Actor](#直接引用自定义-actor)、[组件](#直接引用自定义组件) 或 [UObject](#让蓝图直接引用具体的-uobject-类型) | 简单类停止 PIE 后点「编译 C#」，支持自引用和双向引用。[结构体内的强类型引用](#用结构体保存好友分组)及关联原生类仍需 `prepare` |
+| 反射属性、函数、事件、委托、[结构体](#用结构体保存好友分组)或容器引用 [自定义 Actor](#直接引用自定义-actor)、[组件](#直接引用自定义组件) 或 [UObject](#让蓝图直接引用具体的-uobject-类型) | 简单类停止 PIE 后点「编译 C#」，支持嵌套结构体、自引用和双向引用。关联到必须由 UHT 注册的类时仍需 `prepare` |
 | 新增或改动 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 的原生声明、默认玩家标记 | 关闭编辑器，运行 `prepare -Open`。只改方法体仍可热更 |
 | 重写原生伤害，删除或改名已有类，更换父类，切换抽象与具体类，改变绑定范围 | 关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
@@ -191,7 +191,7 @@ public int AddItem()
 }
 ```
 
-结构体和数组读出的是副本，修改后要整体赋回。基本成员类型包括 `int`、`float`、`bool`、`string`、`FVector`、`int[]`。字符串和数组用非空引用类型声明，结构体写入 `default` 时这两类成员会读回空串和空数组。嵌套和集合用法见下文。
+结构体和数组读出的是副本，修改后要整体赋回。基本成员类型包括 `int`、`float`、`bool`、`string`、`FVector`、`int[]`。字符串和数组用非空引用类型声明，结构体写入 `default` 时这两类成员会读回空串和空数组。成员也可以直接使用 C# 自定义 Actor、UObject、ActorComponent 和 SceneComponent 的可空类型，见[用结构体保存好友分组](#用结构体保存好友分组)。
 
 ### 让蓝图交换两组道具
 
@@ -871,7 +871,7 @@ public UFriendState? FindContact(int id) =>
 
 ### 用结构体保存好友分组
 
-在同一个命名空间中声明分组和好友列表。下面的 `Members` 在 `[UStruct]` 内保存具体对象引用，`Rank` 使用不连续的枚举值。结构体内的自定义类引用（包括容器元素）仍需原生注册。此例修改反射声明后关闭编辑器，运行 `prepare -Open`。
+将下面的分组和好友列表放到上面 `UFriendState` 所在的命名空间。停止 PIE，点 **编译 C#**。展开分组后，蓝图的 `Members` 元素类型直接指向好友类。只要关联的类都支持动态注册，就可以同时新增结构体、持有它的类和引用目标。
 
 ```csharp
 [UEnum]
@@ -902,6 +902,10 @@ public sealed partial class UFriendList : UObject
 ```
 
 `GroupsLive.At(0).Members.Add(contact)` 只修改第一组的成员数组。读取 `Groups` 后修改快照时，需要把整个数组赋回属性才会更新 UE。换版后从新代理获取实时视图，恢复阶段只读。
+
+- **保存**　为 `UFriendList` 创建派生蓝图，插件会一并保存 `CS_FriendState`、`CS_FriendList`、`Generated/Structs/UE_FFriendGroup` 和枚举资产。把这些文件及自动生成的类描述一起提交。Win64 Shipping 中可以直接把 `World.NewObject<UFriendState>()` 的结果加入分组。
+- **引用范围**　结构体成员、数组元素、字典的值、集合元素都可以指向自定义类。嵌套结构体也会收集这些依赖。类可以通过结构体引用自身，结构体之间按值递归仍会被拒绝。
+- **修改已发布的布局**　需要改动已发布结构体的成员时，先用新名字声明结构体并迁移使用方。若引用目标或所属类使用默认组件等原生声明，关闭编辑器运行 `prepare -Open`。只改方法体仍可热更。
 
 ### 让蓝图调用 C# 对象并接收通知
 
