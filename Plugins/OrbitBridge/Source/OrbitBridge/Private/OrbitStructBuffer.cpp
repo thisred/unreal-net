@@ -1,5 +1,6 @@
 #include "OrbitScriptBuffer.h"
 
+#include "Components/ActorComponent.h"
 #include "GameFramework/Actor.h"
 #include "OrbitElementCodec.h"
 #include "OrbitManagedObject.h"
@@ -30,7 +31,7 @@ FString ObjectName(const FProperty* Field)
             return TEXT("A") + Object->PropertyClass->GetName() + TEXT("*");
         if (Object->PropertyClass == UObject::StaticClass())
             return TEXT("UObject*");
-        if (IsManagedReference(Object))
+        if (IsManagedReference(Object) || FOrbitScriptBuffer::IsManagedComponentClass(Object->PropertyClass))
             return TEXT("U") + Object->PropertyClass->GetName() + TEXT("*");
     }
     return {};
@@ -337,8 +338,9 @@ class FOrbitStructTransfer
                 if (Reference)
                 {
                     UObject* Object = Reference->GetObjectPropertyValue(Element);
-                    if (!IsValid(Object) || (IsActorReference(Reference) &&
-                                             CastChecked<AActor>(Object)->IsActorBeingDestroyed()))
+                    if (!IsValid(Object) || (IsActorReference(Reference) && CastChecked<AActor>(Object)->IsActorBeingDestroyed()) ||
+                        (FOrbitScriptBuffer::IsManagedComponentClass(Reference->PropertyClass) &&
+                         !FOrbitScriptBuffer::IsLiveComponent(CastChecked<UActorComponent>(Object))))
                     {
                         if (bHasNull)
                         {
@@ -418,6 +420,8 @@ class FOrbitStructTransfer
         {
             if (IsActorReference(Object))
                 return TransferReference<AActor>(Object, Address, 4);
+            if (FOrbitScriptBuffer::IsManagedComponentClass(Object->PropertyClass))
+                return TransferReference<UActorComponent>(Object, Address, FOrbitScriptBuffer::ComponentKind);
             return (Object->PropertyClass == UObject::StaticClass() || IsManagedReference(Object)) &&
                    TransferReference<UObject>(Object, Address, 9);
         }

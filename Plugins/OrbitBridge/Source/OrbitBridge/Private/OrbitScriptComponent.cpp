@@ -528,6 +528,33 @@ bool FOrbitScriptBuffer::IsManagedActorClass(const UClass* Type)
     return Type && Type->IsChildOf(AActor::StaticClass()) && Type->ImplementsInterface(UOrbitManagedOwner::StaticClass());
 }
 
+bool FOrbitScriptBuffer::IsManagedComponentClass(const UClass* Type)
+{
+    return Type && (Type->IsChildOf(UOrbitScriptComponent::StaticClass()) ||
+                    Type->IsChildOf(UOrbitScriptSceneComponent::StaticClass()));
+}
+
+bool FOrbitScriptBuffer::IsLiveComponent(UActorComponent* Component)
+{
+    if (!IsValid(Component) || Component->IsBeingDestroyed())
+        return false;
+    const AActor* Owner = Component->GetOwner();
+    const auto* Binding = FOrbitComponentBinding::From(Component);
+    return IsValid(Owner) && !Owner->IsActorBeingDestroyed() && Binding && Binding->OrbitComponentType() &&
+           Binding->IsScriptBound();
+}
+
+namespace
+{
+// The actor bridge and legacy script wrappers also derive from UOrbitScriptComponent.
+// Only a live [UClass] component has both a component handle and its own script.
+UActorComponent* ResolveScriptComponent(uint64 Key)
+{
+    auto* Component = OrbitNative::ResolveActorComponent(Key);
+    return FOrbitScriptBuffer::IsLiveComponent(Component) ? Component : nullptr;
+}
+}
+
 int32 FOrbitScriptBuffer::TransferTypedObject(const FProperty* Property, void* Address, int32 Kind, void* Data,
                                              int32 Count, bool bWrite)
 {
@@ -550,6 +577,8 @@ int32 FOrbitScriptBuffer::TransferTypedObject(const FProperty* Property, void* A
     UObject* Current = bWrite ? nullptr : Field->GetObjectPropertyValue(Address);
     if (IsManagedActorClass(Field->PropertyClass))
         return TransferChecked(Cast<AActor>(Current));
+    if (IsManagedComponentClass(Field->PropertyClass))
+        return TransferChecked(Cast<UActorComponent>(Current));
     if (Field->PropertyClass->IsChildOf(UOrbitManagedObject::StaticClass()))
         return TransferChecked(Current);
     return -2;
@@ -576,6 +605,25 @@ int32 FOrbitScriptBuffer::Transfer(TObjectPtr<AActor>& Value, int32 Kind, void* 
     if (Key && !Actor)
         return -1;
     Value = Actor;
+    return 0;
+}
+
+int32 FOrbitScriptBuffer::Transfer(TObjectPtr<UActorComponent>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    if (Kind != ComponentKind || !ValidBuffer(Data, Count) || (bWrite && Count != 1))
+        return -2;
+    uint64 Key = 0;
+    if (!bWrite)
+    {
+        if (IsLiveComponent(Value.Get()) && OrbitNative::TrackActorComponent(Value.Get(), &Key) != 0)
+            return -3;
+        return CopyElements(&Key, 1, Data, Count);
+    }
+    FMemory::Memcpy(&Key, Data, sizeof(Key));
+    auto* Component = Key ? ResolveScriptComponent(Key) : nullptr;
+    if (Key && !Component)
+        return -1;
+    Value = Component;
     return 0;
 }
 
@@ -632,6 +680,26 @@ bool FOrbitCallFrame::Get(int32 Index, AActor*& Out) const
     if (*Key && !Actor)
         return false;
     Out = Actor;
+    return true;
+}
+
+bool FOrbitCallFrame::Put(int32 Index, UActorComponent* Value)
+{
+    uint64 Key = 0;
+    if (FOrbitScriptBuffer::IsLiveComponent(Value) && OrbitNative::TrackActorComponent(Value, &Key) != 0)
+        return false;
+    return Store(Index, FComponentValue{Key});
+}
+
+bool FOrbitCallFrame::Get(int32 Index, UActorComponent*& Out) const
+{
+    const auto* Value = Find<FComponentValue>(Index);
+    if (!Value)
+        return false;
+    auto* Component = Value->Key ? ResolveScriptComponent(Value->Key) : nullptr;
+    if (Value->Key && !Component)
+        return false;
+    Out = Component;
     return true;
 }
 
@@ -776,7 +844,24 @@ int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count
 {
     if (Error)
         return Error;
-    if (static_cast<uint32>(Index) >= UE_ARRAY_COUNT(Slots) || !ValidBuffer(Data, Count) || Kind < 1 || Kind > 14)
+    if (static_cast<uint32>(Index) >= UE_ARRAY_COUNT(Slots) || !ValidBuffer(Data, Count))
+        return -2;
+    if (Kind == FOrbitScriptBuffer::ComponentKind)
+    {
+        if (!bWrite)
+        {
+            const auto* Value = Find<FComponentValue>(Index);
+            return Value ? CopyElements(&Value->Key, 1, Data, Count) : -2;
+        }
+        if (Count != 1)
+            return -2;
+        uint64 Key;
+        FMemory::Memcpy(&Key, Data, sizeof(Key));
+        if (Key && !ResolveScriptComponent(Key))
+            return -1;
+        return Store(Index, FComponentValue{Key}) ? 0 : -2;
+    }
+    if (Kind < 1 || Kind > 14)
         return -2;
     FValue& Slot = Slots[Index];
     const bool bEmpty = Slot.IsType<FEmptyVariantState>();

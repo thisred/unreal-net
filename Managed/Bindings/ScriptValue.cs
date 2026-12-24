@@ -189,6 +189,19 @@ public readonly unsafe partial struct ScriptValue
         WriteBuffer(ScriptValueKind.Actor, &key, 1);
     }
 
+    public T? ReadComponentReference<T>() where T : UActorComponent
+    {
+        ulong key;
+        ReadExact(ScriptValueKind.Component, &key, 1);
+        return _access.ResolveComponent<T>(key);
+    }
+
+    public void WriteComponentReference<T>(T? value) where T : UActorComponent
+    {
+        ulong key = _access.GetComponentKey(value);
+        WriteBuffer(ScriptValueKind.Component, &key, 1);
+    }
+
     public UObject? ReadObjectReference()
     {
         ulong key;

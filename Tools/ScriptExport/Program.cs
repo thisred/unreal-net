@@ -282,17 +282,16 @@ internal static class Program
             entries.Add((type, name, surface, defaults));
         }
         bool hasGameMode = defaultPawn != null || defaultController != null;
-        var exportedActors = actors.ToHashSet();
-        var exportedComponents = componentTypes.ToHashSet();
+        // Compare the actual gameplay types. Matching only the UE name can bind a class
+        // from a different namespace or assembly when exporting a subset of modules.
+        var exportedClasses = entries.Where(entry => entry.Surface.IsUClass).Select(entry => entry.Type).ToHashSet();
         foreach (var entry in entries)
         {
-            if (entry.Surface.IsActor && entry.Surface.ManagedBase is { } parent && !exportedActors.Contains(parent))
-                throw new InvalidDataException($"Managed Actor base {parent.FullName} of {entry.Type.FullName} is not included in this export.");
-            if (entry.Surface.IsComponent && entry.Surface.ManagedBase is { } componentBase && !exportedComponents.Contains(componentBase))
-                throw new InvalidDataException($"Managed component base {componentBase.FullName} of {entry.Type.FullName} is not included in this export.");
+            if (entry.Surface.ManagedBase is { } parent && !exportedClasses.Contains(parent))
+                throw new InvalidDataException($"Managed {ClassKind(parent)} base {parent.FullName} of {entry.Type.FullName} is not included in this export.");
             foreach (var component in entry.Surface.Components)
             {
-                if (component.IsManaged && !exportedComponents.Contains(component.Property.PropertyType))
+                if (component.IsManaged && !exportedClasses.Contains(component.Property.PropertyType))
                     throw new InvalidDataException($"Managed component {component.Property.PropertyType.FullName} on {entry.Type.FullName}.{component.Name} is not included in this export.");
             }
         }
@@ -323,14 +322,11 @@ internal static class Program
         if (componentTypes.Count != 0) code.AppendLine("#define ORBIT_HAS_MANAGED_COMPONENTS 1");
         if (references.Count != 0)
         {
-            // Require the exact gameplay type, not an unrelated class with the same short name.
-            var exportedObjects = objects.ToHashSet();
             code.AppendLine();
             foreach (var target in references.OrderBy(type => type.Name, StringComparer.Ordinal))
             {
-                bool actor = target.IsAssignableTo(typeof(AActor));
-                if (!(actor ? exportedActors : exportedObjects).Contains(target))
-                    throw new InvalidDataException($"Referenced managed {(actor ? "Actor" : "UObject")} {target.FullName} is not included in this export.");
+                if (!exportedClasses.Contains(target))
+                    throw new InvalidDataException($"Referenced managed {ClassKind(target)} {target.FullName} is not included in this export.");
                 code.AppendLine($"class {target.Name};");
             }
             editor?.RequireNativeReferences(references, ordered);
@@ -402,6 +398,9 @@ internal static class Program
             EmitClassLookup(code, "Component", componentTypes.Where(type => !type.IsAbstract));
         return code.ToString().ReplaceLineEndings("\n");
     }
+
+    private static string ClassKind(Type type) => type.IsAssignableTo(typeof(AActor)) ? "Actor" :
+        type.IsAssignableTo(typeof(UActorComponent)) ? "component" : "UObject";
 
     private static int InheritanceDepth(Type? parent)
     {

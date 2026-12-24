@@ -2,7 +2,6 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using Orbit.Bindings;
 using Orbit.Contracts;
 
@@ -46,19 +45,8 @@ namespace Orbit.ScriptExport
                     throw new InvalidDataException($"Missing typed Actor transfer for {name}.");
 
             // Check a simple Actor target in isolation, including one referenced only by a loose nested struct.
-            foreach (var native in new Type[][] { scripts, [typeof(ARefCall), typeof(ARefTarget)],
-                [typeof(ARefNested), typeof(ARefTarget)], [typeof(FRefGroup), typeof(ARefTarget)] })
-            {
-                Type[] mixed = [.. native, typeof(AEditorFields), typeof(FItemStack), typeof(EProbeMode)];
-                var editor = new EditorSchema();
-                Program.Generate(mixed, editor, report: false);
-                using var manifest = JsonDocument.Parse(editor.Serialize(mixed));
-                var actors = manifest.RootElement.GetProperty("actors");
-                string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Program.Generate(native, report: false))));
-                if (actors.GetArrayLength() != 1 || actors[0].GetProperty("nativeName").GetString() != nameof(AEditorFields) ||
-                    manifest.RootElement.GetProperty("staticHash").GetString() != hash)
-                    throw new InvalidDataException("Typed Actor references or unrelated editor types crossed the native schema boundary.");
-            }
+            VerifyNativeReferences(scripts, [typeof(ARefCall), typeof(ARefTarget)],
+                [typeof(ARefNested), typeof(ARefTarget)], [typeof(FRefGroup), typeof(ARefTarget)]);
 
             Reject("not included in this export", typeof(ARefCall), typeof(Other.ARefTarget));
             Reject("not included in this export", typeof(FRefGroup));

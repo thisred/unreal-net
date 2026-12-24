@@ -67,6 +67,7 @@ internal static partial class SurfaceTests
         VerifyTypedObjectProperties();
         VerifyTypedObjectCalls();
         VerifyTypedActorReferences();
+        VerifyTypedComponentReferences();
         VerifyObjectInheritance();
         VerifyModuleExport();
         Console.WriteLine("PASS  deterministic Actor and component export, invalid properties, signatures, duplicates and missing markers.");
@@ -256,6 +257,22 @@ internal static partial class SurfaceTests
         Reject("Unsupported Blueprint argument", typeof(AUnmarkedCall));
         Reject("Unsupported Blueprint argument", typeof(AObjectKey));
         Console.WriteLine("PASS  typed UObject function signatures, struct members, reference containers, export dependencies and schema.");
+    }
+
+    private static void VerifyNativeReferences(params Type[][] cases)
+    {
+        foreach (var native in cases)
+        {
+            Type[] mixed = [.. native, typeof(AEditorFields), typeof(FItemStack), typeof(EProbeMode)];
+            var editor = new EditorSchema();
+            Program.Generate(mixed, editor, report: false);
+            using var manifest = JsonDocument.Parse(editor.Serialize(mixed));
+            var actors = manifest.RootElement.GetProperty("actors");
+            string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Program.Generate(native, report: false))));
+            if (actors.GetArrayLength() != 1 || actors[0].GetProperty("nativeName").GetString() != nameof(AEditorFields) ||
+                manifest.RootElement.GetProperty("staticHash").GetString() != hash)
+                throw new InvalidDataException($"Incorrect native editor dependencies for {native[0].FullName}.");
+        }
     }
 
     private static void VerifyObjectInheritance()

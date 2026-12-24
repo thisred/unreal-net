@@ -7,6 +7,8 @@
 #include <type_traits>
 
 class AActor;
+class UActorComponent;
+class FOrbitComponentBinding;
 class IOrbitManagedOwner;
 class UOrbitManagedObject;
 
@@ -19,6 +21,7 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     bool Put(int32 Index, const TMap<int32, int32>& Value);
     bool Put(int32 Index, const TSet<int32>& Value);
     bool Put(int32 Index, AActor* Value);
+    bool Put(int32 Index, UActorComponent* Value);
     bool Put(int32 Index, UObject* Value);
     bool PutMappedEnum(int32 Index, uint8 Byte);
     bool GetMappedEnum(int32 Index, uint8& Byte) const;
@@ -65,22 +68,27 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     }
 
     bool Get(int32 Index, AActor*& Out) const;
+    bool Get(int32 Index, UActorComponent*& Out) const;
     bool Get(int32 Index, UObject*& Out) const;
 
     // Generated classes can reference each other. Defer the upcast and class check until
-    // template instantiation, when both declarations are complete. Actor handles
-    // and tracked UObject handles occupy different frame variants.
+    // template instantiation, when both declarations are complete. Keep component,
+    // actor and tracked UObject handles in separate variants.
+    template <typename T>
+    using TReferenceBase = std::conditional_t<std::is_base_of_v<FOrbitComponentBinding, T>, UActorComponent,
+                           std::conditional_t<std::is_base_of_v<IOrbitManagedOwner, T>, AActor, UObject>>;
+
     template <typename T> bool Put(int32 Index, T* Value)
     {
-        static_assert(std::is_base_of_v<UOrbitManagedObject, T> || std::is_base_of_v<IOrbitManagedOwner, T>);
-        std::conditional_t<std::is_base_of_v<AActor, T>, AActor, UObject>* Object = Value;
+        static_assert(!std::is_same_v<TReferenceBase<T>, UObject> || std::is_base_of_v<UOrbitManagedObject, T>);
+        TReferenceBase<T>* Object = Value;
         return (!Object || Object->IsA(T::StaticClass())) && Put(Index, Object);
     }
 
     template <typename T> bool Get(int32 Index, T*& Out) const
     {
-        static_assert(std::is_base_of_v<UOrbitManagedObject, T> || std::is_base_of_v<IOrbitManagedOwner, T>);
-        std::conditional_t<std::is_base_of_v<AActor, T>, AActor, UObject>* Object;
+        static_assert(!std::is_same_v<TReferenceBase<T>, UObject> || std::is_base_of_v<UOrbitManagedObject, T>);
+        TReferenceBase<T>* Object;
         if (!Get(Index, Object) || (Object && !Object->IsA(T::StaticClass())))
             return false;
         Out = static_cast<T*>(Object);
@@ -136,6 +144,11 @@ struct ORBITBRIDGE_API FOrbitCallFrame
         uint64 Key;
     };
 
+    struct FComponentValue
+    {
+        uint64 Key;
+    };
+
     struct FStructValue
     {
         UScriptStruct* Type;
@@ -152,9 +165,9 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     };
     const FContainerValue* FindContainer(int32 Index, FName Type) const;
 
-    // Kinds 10 and 11 share the struct variant. Later kinds map to variant index (kind - 1).
+    // Kinds 10 and 11 share the struct variant. 15 and 16 are property-only operations.
     using FValue = TVariant<FEmptyVariantState, FString, FVector, TArray<int32>, uint64, FEnumValue, int32, float, bool,
-                            FObjectValue, FStructValue, TMap<int32, int32>, TSet<int32>, FContainerValue>;
+                            FObjectValue, FStructValue, TMap<int32, int32>, TSet<int32>, FContainerValue, FComponentValue>;
     FValue Slots[17];
     int32 Error = 0;
 

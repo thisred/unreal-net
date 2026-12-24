@@ -651,6 +651,7 @@ public abstract partial class AUnitBase : AActor<int>
     protected AUnitBase() { }
     [DefaultComponent] public USceneComponent Pivot { get; private set; } = null!;
     [DefaultComponent] public UUnitStats Stats { get; private set; } = null!;
+    [UProperty(VisibleInstanceOnly = true)] public partial UStatsBase? TrackedStats { get; set; }
     [UProperty(3, BlueprintReadWrite = true)] public partial int Points { get; set; }
     [UProperty(VisibleInstanceOnly = true)] public partial AActor?[] Contacts { get; set; }
     [UProperty(BlueprintReadWrite = true)] public partial AUnitBase? Leader { get; set; }
@@ -700,6 +701,7 @@ public abstract partial class UStatsBase : UActorComponent
 {
     [UProperty(1, BlueprintReadWrite = true)] public partial int Level { get; set; }
     [UProperty(BlueprintReadWrite = true)] public partial AUnitBase? Target { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial UMountBase? SelectedMount { get; set; }
     [UFunction] public abstract string DescribeTarget(string label);
     [UFunction(BlueprintNativeEvent = true)] public partial string FormatLevel(string label);
     protected virtual string FormatLevel_Implementation(string label) => label + Level;
@@ -718,6 +720,7 @@ public sealed partial class UUnitStats : UStatsBase
 {
     [UProperty(VisibleInstanceOnly = true)] public partial AUnitBase?[] Occupants { get; set; }
     [UFunction(BlueprintImplementableEvent = true)] public partial void ShowOccupants(string text);
+    [UFunction(BlueprintImplementableEvent = true)] public partial void ShowStats(UStatsBase? source);
 }
 [UClass] public partial class UUnitMount : UMountBase
 {
@@ -731,6 +734,8 @@ public sealed partial class UUnitStats : UStatsBase
 [OrbitScript] public sealed partial class LegacyUnitScript : ActorScript<int>
 {
     [OrbitProperty(0, BlueprintReadWrite = true)] public partial int Visits { get; set; }
+    [OrbitProperty] public USceneComponent? SceneTarget { get; private set; }
+    [OrbitProperty(BlueprintReadWrite = true)] public partial UUnitStats? CachedStats { get; set; }
     [OrbitFunction] public string Report(string label) => label + Visits;
 }
 
@@ -739,6 +744,8 @@ public struct FUnitLinks
 {
     [UProperty] public AHeroBase? Hero { get; set; }
     [UProperty] public AUnitPawn?[] Pawns { get; set; }
+    [UProperty] public UMountBase? Mount { get; set; }
+    [UProperty] public UStatsBase?[] Stats { get; set; }
 }
 
 [UClass]
@@ -751,6 +758,34 @@ public sealed partial class UUnitRoster : UObject
     [UProperty(BlueprintReadWrite = true)] public partial HashSet<ABuilding?> Sites { get; set; }
     [UProperty(BlueprintReadWrite = true)] public partial FUnitLinks Links { get; set; }
     [UProperty(BlueprintReadWrite = true)] public partial UUnitRoster?[] Allies { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial UUnitBeacon? ActiveBeacon { get; set; }
+    [UProperty(VisibleInstanceOnly = true)] public partial UMountBase?[] Mounts { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial Dictionary<int, UUnitStats?> Profiles { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial HashSet<UUnitBeacon?> Beacons { get; set; }
+    [UDelegate] public partial void MountChanged(UMountBase? next, UStatsBase? source);
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial UMountBase? ExchangeMount(UUnitMount? next, ref UUnitBeacon? selected, out UStatsBase? source);
+    private UMountBase? ExchangeMount_Implementation(UUnitMount? next, ref UUnitBeacon? selected, out UStatsBase? source)
+    {
+        source = Captain?.Stats;
+        var previous = selected;
+        selected = next as UUnitBeacon;
+        return previous;
+    }
+    [UFunction] public UMountBase? SelectMount(UUnitStats? profile, ref UUnitBeacon? selected, out UStatsBase? source)
+    {
+        MountsLive.Add(selected);
+        ProfilesLive.Set(1, profile);
+        BeaconsLive.Add(selected);
+        LinksLive.Stats.Add(profile);
+        MountChanged(selected, profile);
+        return ExchangeMount(ActiveBeacon, ref selected, out source);
+    }
+    [UFunction] public UMountBase?[] ReadMounts(Dictionary<int, UUnitStats?> entries, out HashSet<UUnitBeacon?> markers)
+    {
+        markers = Beacons;
+        return Mounts;
+    }
     [UDelegate] public partial void LeaderChanged(AUnitBase? leader, AActor? proxy);
     [UFunction(BlueprintImplementableEvent = true)] public partial void Highlight(AHero? hero);
     [UFunction(BlueprintNativeEvent = true)]
@@ -779,7 +814,7 @@ public sealed partial class UUnitRoster : UObject
 '@ | Set-Content "$inherited/Inherited.cs"
     $build = & dotnet build "$inherited/Inherited.csproj" -c Release -warnaserror 2>&1 | Out-String
     if ($LASTEXITCODE) { throw "Inherited Actor and component bindings did not compile. $build" }
-    Write-Host 'PASS  Roslyn compiled Actor and component hierarchies, typed references, events, live containers and ActorScript.'
+    Write-Host 'PASS  Roslyn compiled Actor and component hierarchies and references, events, live containers and ActorScript.'
     @'
 using System.Collections.Generic;
 using Orbit.Bindings;
@@ -888,6 +923,10 @@ public class UUnmarkedScene : USceneComponent { }
     [DefaultComponent] public UPart NestedPart { get; private set; } = null!;
 }
 [UClass] public class ULogic : UActorComponent { }
+[UStruct] public struct FBadPart
+{
+    [UProperty] public UPartBase RequiredPartField { get; set; }
+}
 [UClass] public sealed partial class ABadParts : AActor
 {
     [DefaultComponent] public ULogic Brain { get; private set; } = null!;
@@ -898,10 +937,18 @@ public class UUnmarkedScene : USceneComponent { }
     [DefaultComponent(Parent = nameof(Brain))] public UPart NonSceneParent { get; private set; } = null!;
     [DefaultComponent(Parent = nameof(NonSceneParent))] public ULogic NonSceneChild { get; private set; } = null!;
     [UProperty] public UPart? SnapshotPart { get; private set; }
-    [UProperty(BlueprintReadWrite = true)] public partial UPart? ReferencedPart { get; set; }
-    [UProperty(BlueprintReadWrite = true)] public partial ULogic?[] ReferencedParts { get; set; }
-    [UFunction] public UPart? PartResult() => null;
-    [UDelegate] public partial void PartChanged(ULogic? logic);
+    [DefaultComponent, UProperty] public UPart MixedPart { get; private set; } = null!;
+    [UProperty(BlueprintReadWrite = true)] public partial UPart RequiredPart { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial ULogic[] RequiredParts { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial Dictionary<int, UPart> RequiredPartValues { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial UUnmarkedScene? MissingPartClass { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial UOrphanScene? MissingPartBase { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial USceneComponent? NativeScene { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial HashSet<UCameraComponent?> NativeCameras { get; set; }
+    [UFunction] public UPart RequiredPartResult() => null!;
+    [UFunction] public void RequiredPartInput(ref ULogic logic) { }
+    [UFunction(BlueprintImplementableEvent = true)] public partial void NativeComponentInput(UActorComponent? part);
+    [UDelegate] public partial void PartArrayChanged(ULogic?[] parts);
 }
 '@ | Set-Content "$invalid/Invalid.cs"
     $diagnostics = & dotnet build "$invalid/Invalid.csproj" -c Release 2>&1 | Out-String
@@ -914,7 +961,9 @@ public class UUnmarkedScene : USceneComponent { }
         'UnmarkedSet','RequiredActorResult','RequiredActorInput','UnsupportedRoot','ActorArraySignal',
         'UOrphanScene','UCameraSubclass','UWrongScriptBase','ABadComponentName','UComponentPawn','UDoubleMarker',
         'PartWeight','InspectPart','NestedPart','AbstractPart','NullablePart','PublicPart','UnmarkedPart',
-        'NonSceneParent','NonSceneChild','SnapshotPart','ReferencedPart','ReferencedParts','PartResult','PartChanged')
+        'NonSceneParent','NonSceneChild','SnapshotPart','MixedPart','RequiredPartField','RequiredPart','RequiredParts',
+        'RequiredPartValues','MissingPartClass','MissingPartBase','NativeScene','NativeCameras','RequiredPartResult',
+        'RequiredPartInput','NativeComponentInput','PartArrayChanged')
     foreach ($member in $rejected) {
         if ($diagnostics -notmatch "ORBIT001: ${member}:") { throw "Missing diagnostic for $member. $diagnostics" }
     }

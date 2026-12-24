@@ -143,6 +143,8 @@ public abstract partial class UObject
     protected void WriteActorReference(string name, AActor? value) => new ScriptValue(Native, name).WriteActorReference(value);
     protected T? ReadActorReference<T>(string name) where T : AActor => new ScriptValue(Native, name).ReadActorReference<T>();
     protected void WriteActorReference<T>(string name, T? value) where T : AActor => new ScriptValue(Native, name).WriteActorReference<T>(value);
+    protected T? ReadComponentReference<T>(string name) where T : UActorComponent => new ScriptValue(Native, name).ReadComponentReference<T>();
+    protected void WriteComponentReference<T>(string name, T? value) where T : UActorComponent => new ScriptValue(Native, name).WriteComponentReference<T>(value);
     protected UObject? ReadObjectReference(string name) => new ScriptValue(Native, name).ReadObjectReference();
     protected void WriteObjectReference(string name, UObject? value) => new ScriptValue(Native, name).WriteObjectReference(value);
 

@@ -142,6 +142,9 @@ public static class ScriptContainers
         }
     }
 
+    private static bool IsScriptReference<T>() =>
+        typeof(T).IsSubclassOf(typeof(AActor)) || typeof(T).IsSubclassOf(typeof(UActorComponent));
+
     private static IEqualityComparer<T> Comparer<T>()
     {
         if (typeof(T) == typeof(string))
@@ -153,7 +156,7 @@ public static class ScriptContainers
             return (IEqualityComparer<T>)(object)ActorIdentity.Instance;
         }
         // A managed class has one current instance per key, regardless of user-defined Equals.
-        if (typeof(T).IsAssignableTo(typeof(UObject)) || typeof(T).IsSubclassOf(typeof(AActor)))
+        if (typeof(T).IsAssignableTo(typeof(UObject)) || IsScriptReference<T>())
         {
             return (IEqualityComparer<T>)(object)ReferenceEqualityComparer.Instance;
         }
@@ -209,8 +212,8 @@ public static class ScriptContainers
             for (int i = 0; i < count; i++)
             {
                 var item = TCodec.Read(ref reader);
-                // Distinct native actors can both lack a bound script (before BeginPlay or after EndPlay).
-                if (!result.Add(item) && !(item is null && typeof(T).IsSubclassOf(typeof(AActor))))
+                // Multiple actors or components can lack a bound script before BeginPlay or after EndPlay.
+                if (!result.Add(item) && !(item is null && IsScriptReference<T>()))
                 {
                     throw new InvalidDataException("Duplicate UE set element.");
                 }
@@ -361,6 +364,21 @@ public static class ScriptContainers
         public static void Write(ScriptStructWriter writer, T? value)
         {
             writer.WriteActorReference<T>(value);
+        }
+    }
+
+    public readonly struct ComponentReference<T> : IScriptElement<T?> where T : UActorComponent
+    {
+        public static bool SupportsWriterReuse { get { return true; } }
+
+        public static T? Read(ref ScriptStructReader reader)
+        {
+            return reader.ReadComponentReference<T>();
+        }
+
+        public static void Write(ScriptStructWriter writer, T? value)
+        {
+            writer.WriteComponentReference<T>(value);
         }
     }
 

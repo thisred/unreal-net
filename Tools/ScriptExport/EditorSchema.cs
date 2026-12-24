@@ -31,10 +31,10 @@ internal sealed class EditorSchema
         foreach (var target in targets) _actors.Remove(target);
 
         // A standalone struct may be the only consumer. Children precede parents, so this also
-        // retains indirect Actor references without moving unrelated editor structs into staticHash.
+        // retains indirect Actor and component references without moving unrelated editor structs into staticHash.
         foreach (var structure in ordered)
         {
-            if (structure.Fields.Any(field => field.ManagedObjectType?.IsAssignableTo(typeof(AActor)) == true ||
+            if (structure.Fields.Any(field => field.ManagedObjectType?.IsAssignableTo(typeof(ActorBehavior)) == true ||
                 field.Structure != null && _nativeStructs.Contains(field.Structure.Type)))
                 _nativeStructs.Add(structure.Type);
         }

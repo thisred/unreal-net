@@ -246,9 +246,10 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         }
 
         var root = ManagedRoot(reference);
-        if (root == null || IsComponentRoot(root)) return null;
-        // Typed Actor reads resolve the active script instead of casting the native actor proxy.
+        if (root == null) return null;
+        // Typed Actor and component references resolve the script in the active game version.
         string target = TypeName(reference.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
+        if (IsComponentRoot(root)) return $"ComponentReference<{target}>";
         if (root != "UObject") return $"ActorReference<{target}>";
         return container ? $"ObjectReference<{target}>" : "ObjectReference";
     }

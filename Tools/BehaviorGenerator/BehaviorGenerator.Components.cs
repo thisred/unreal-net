@@ -48,7 +48,7 @@ public sealed partial class BehaviorGenerator
         {
             if (bound && !property.IsPartialDefinition && property.Type is INamedTypeSymbol target &&
                 IsComponentRoot(ManagedRoot(target)))
-                Error(context, property, "Declare a custom component with [DefaultComponent] on its Actor.");
+                Error(context, property, "Use a nullable partial [UProperty] for a live component reference or [DefaultComponent] to create the component on an Actor.");
             return;
         }
         if (ownerRoot is null or "UObject" || IsComponentRoot(ownerRoot) || bound)

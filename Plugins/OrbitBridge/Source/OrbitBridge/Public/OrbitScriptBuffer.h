@@ -6,18 +6,23 @@
 #include <type_traits>
 
 class AActor;
+class UActorComponent;
 
 /** Counts are elements. A short read returns the required count without copying. Writes return zero on success. */
 struct ORBITBRIDGE_API FOrbitScriptBuffer
 {
     static const FProperty* FindDeclaredProperty(UClass* Owner, FName Name);
     static bool IsManagedActorClass(const UClass* Type);
+    static bool IsManagedComponentClass(const UClass* Type);
+    static bool IsLiveComponent(UActorComponent* Component);
+    static constexpr uint8 ComponentKind = 17; // ScriptValueKind.Component
     static int32 Transfer(FString& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(FVector& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(TArray<int32>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(TMap<int32, int32>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(TSet<int32>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(TObjectPtr<AActor>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
+    static int32 Transfer(TObjectPtr<UActorComponent>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(TObjectPtr<UObject>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 TransferTypedObject(const FProperty* Property, void* Address, int32 Kind, void* Data, int32 Count,
                                      bool bWrite);

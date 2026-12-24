@@ -18,7 +18,8 @@ internal enum ScriptValueKind
     IntSet = 13,
     Container = 14,
     Element = 15,
-    NestedElement = 16
+    NestedElement = 16,
+    Component = 17
 }
 
 internal sealed unsafe partial class ScriptAccess
@@ -60,6 +61,24 @@ internal sealed unsafe partial class ScriptAccess
         if (value.NativeActor != null)
             ObjectDisposedException.ThrowIf(!ReferenceEquals(ResolveActor<AActor>(value.Id.Key), value), value);
         return value.Id.Key;
+    }
+
+    // References can cross owners. Resolve by the tracked component key, never by
+    // the owner's class or the native script id. Candidate scripts are readable in OnReload.
+    internal T? ResolveComponent<T>(ulong key) where T : UActorComponent
+    {
+        return key != 0 && world.IsComponentValid(key) &&
+            world.ComponentScripts?.Find(key) is T { Access.IsCurrent: true } script ? script : null;
+    }
+
+    internal ulong GetComponentKey(UActorComponent? value)
+    {
+        if (value == null) return 0;
+        if (value.NativeKey == 0 || value.NativeActor == null)
+            throw new ArgumentException("Expected a bound component script.", nameof(value));
+        ulong key = value.GetNativeKey(world);
+        ObjectDisposedException.ThrowIf(!ReferenceEquals(ResolveComponent<UActorComponent>(key), value), value);
+        return key;
     }
 
     internal UObject? ResolveObject(ulong key)
@@ -126,6 +145,16 @@ public abstract partial class ActorBehavior
     protected void WriteActorReference<T>(string name, T? value) where T : AActor
     {
         new ScriptValue(Native, name).WriteActorReference<T>(value);
+    }
+
+    protected T? ReadComponentReference<T>(string name) where T : UActorComponent
+    {
+        return new ScriptValue(Native, name).ReadComponentReference<T>();
+    }
+
+    protected void WriteComponentReference<T>(string name, T? value) where T : UActorComponent
+    {
+        new ScriptValue(Native, name).WriteComponentReference<T>(value);
     }
 
     protected UObject? ReadObjectReference(string name)

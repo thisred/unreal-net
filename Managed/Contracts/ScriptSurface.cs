@@ -325,10 +325,10 @@ internal sealed partial class ScriptSurface
         return ctor != null && (ctor.IsPublic || ctor.IsFamily || ctor.IsFamilyOrAssembly);
     }
 
-    // Both generated Actor and UObject classes need their exact type in the native declaration.
-    // Engine proxies such as APawn have no project [UClass] and cannot bind a managed instance.
+    // A typed pin needs a generated class. Unmarked engine proxies and the USceneComponent
+    // snapshot selector do not represent a managed component instance.
     private static bool IsManagedObjectType(Type type) =>
-        (type.IsSubclassOf(typeof(UObject)) || type.IsSubclassOf(typeof(AActor))) &&
+        (type.IsSubclassOf(typeof(UObject)) || type.IsSubclassOf(typeof(AActor)) || type.IsSubclassOf(typeof(UActorComponent))) &&
         type.IsDefined(typeof(UClassAttribute), false);
 
     // UE invokes the parent's generated methods on child instances. Preserve their original
