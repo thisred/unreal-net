@@ -178,6 +178,7 @@ bool FUnrealNetSavedReferencesTest::RunTest(const FString&)
         return true;
     }
     const bool bReopen = FParse::Param(FCommandLine::Get(), TEXT("UnrealNetReopenReferences"));
+    const bool bUnitChild = FParse::Param(FCommandLine::Get(), TEXT("UnrealNetUnitChild"));
     FString Error = CheckLayout(Lookup(TEXT("UDrHub")));
     if (!Error.IsEmpty())
     {
@@ -215,7 +216,8 @@ bool FUnrealNetSavedReferencesTest::RunTest(const FString&)
         AddError(Error);
         return false;
     }
-    for (const TCHAR* Name : {TEXT("UDrHub"), TEXT("ADrUnit"), TEXT("UDrRecord"), TEXT("UDrCell"), TEXT("UDrMount")})
+    for (const TCHAR* Name : {TEXT("UDrHub"), TEXT("ADrUnit"), TEXT("UDrRecord"), TEXT("UDrCell"), TEXT("UDrMount"),
+                              TEXT("UDrObserver"), TEXT("UDrMonitor")})
     {
         FUnrealNetClassSpec Spec;
         Spec.NativeName = Name;
@@ -223,11 +225,19 @@ bool FUnrealNetSavedReferencesTest::RunTest(const FString&)
         const FString Path = UnrealNetAssets::ParentPath(Spec);
         if (!IsValid(Type) || Type->GetOutermost()->GetName() != Path || !FPackageName::DoesPackageExist(Path) ||
             !FPaths::FileExists(UnrealNetAssets::DescriptionPath(Spec)) ||
-            (Type != Hub && UnrealNetAssets::Exists(UnrealNetAssets::ChildPath(Spec))))
+            (Type != Hub && UnrealNetAssets::Exists(UnrealNetAssets::ChildPath(Spec)) !=
+                (bReopen && bUnitChild && Spec.NativeName == TEXT("ADrUnit"))))
         {
             AddError(TEXT("Missing required generated parent or unexpected editable child for ") + Spec.NativeName);
             return false;
         }
+    }
+    // First verify that saving only the hub did not create any other user assets.
+    // The Shipping probe then exercises an explicitly requested child alongside its CS_ parent.
+    if (bUnitChild && !bReopen && !FUnrealNetReflection::Persist(TEXT("ADrUnit"), Error))
+    {
+        AddError(Error);
+        return false;
     }
     auto* Child = LoadObject<UBlueprint>(nullptr, TEXT("/Game/UnrealNet/BP_DrHub.BP_DrHub"), nullptr, LOAD_NoWarn);
     if (!IsValid(Child) || Child->Status == BS_Error || Child->ParentClass != Hub || !Child->GeneratedClass ||

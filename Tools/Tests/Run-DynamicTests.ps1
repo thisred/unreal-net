@@ -60,6 +60,7 @@ function Invoke-DynamicTest([string]$Test, [string]$ReportName, [switch]$Reopen)
         "-ExecCmds=Automation RunTests $Test", '-TestExit=Automation Test Queue Empty', "-ReportExportPath=$report",
         '-stdout', '-FullStdOutLogOutput', "-UnrealNetDynamic$Kind")
     if ($retainsObject) { $flags += '-UnrealNetObjectGC' }
+    if ($ShippingProbe -and $Test -eq 'UnrealNet.Editor.SavedReferences') { $flags += '-UnrealNetUnitChild' }
     if ($Test -eq 'UnrealNet.Editor.NativeReferenceGuard') { $flags += "-UnrealNetGuardCandidate=$candidate" }
     if ($Reopen) { $flags += "-UnrealNetReopen$Kind" }
     & "$Engine/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" @flags *> "$report.log"
@@ -115,7 +116,7 @@ if ($Kind -eq 'References') {
         $folder = "$root/Content/UnrealNet/Generated"
         [IO.Directory]::CreateDirectory($folder) | Out-Null
         $files = Get-ChildItem "$game/Content/UnrealNet/Generated/CS_Dr*" -File
-        $files | Where-Object BaseName -NE 'CS_DrRecord' | Copy-Item -Destination $folder
+        $files | Where-Object BaseName -NotIn 'CS_DrRecord','CS_DrObserver','CS_DrMonitor' | Copy-Item -Destination $folder
         try {
             Assert-UnrealNetBlueprints
             throw 'Cook accepted a missing referenced Blueprint.'
@@ -123,7 +124,23 @@ if ($Kind -eq 'References') {
             if ($_.Exception.Message -notlike '*Missing generated Blueprint or saved layout for referenced class *UDrRecord.*') { throw }
         }
         $files | Where-Object BaseName -EQ 'CS_DrRecord' | Copy-Item -Destination $folder
-        Assert-UnrealNetBlueprints
+        try {
+            Assert-UnrealNetBlueprints
+            throw 'Cook accepted a native holder for a saved target.'
+        } catch {
+            if ($_.Exception.Message -notlike 'Cannot cook * as native while *UDrHub uses a generated Blueprint.*') { throw }
+        }
+        $files | Where-Object BaseName -In 'CS_DrObserver','CS_DrMonitor' | Copy-Item -Destination $folder
+        $factories = @(Assert-UnrealNetBlueprints)
+        if ($factories.Count -ne 7) { throw 'Unexpected number of generated factories.' }
+        $table = "$root/OrbitCookedFactories.inl"
+        Write-UnrealNetCookedFactories $table $factories
+        $rows = Get-Content -LiteralPath $table
+        if ($rows.Count -ne 7 -or $rows -match 'Beacon|BP_' -or !($rows -match 'ADrUnit::StaticClass')) {
+            throw 'Incorrect native to cooked factory table.'
+        }
+        Write-UnrealNetCookedFactories $table @()
+        if ((Get-Item -LiteralPath $table).Length) { throw 'An empty build kept stale factories.' }
         $path = "$folder/CS_DrRecord.json"
         $data = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
         $data.objects[0].references = @("$name.ADrUnit")

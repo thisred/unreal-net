@@ -8,8 +8,8 @@ param(
     [switch] $WithShipping
 )
 
-# By default all five types first appear after prepare. Saving the hub must include its
-# forward references, its self edge and the record's edge back to the hub.
+# Saving the hub must include its targets, the record's back edge, and the
+# observer hierarchy which points to the hub but is never referenced by it.
 $source = @'
 using Orbit.Bindings;
 using Orbit.Contracts;
@@ -74,6 +74,14 @@ public sealed partial class UDrRecord : UObject
 {
     [UProperty(BlueprintReadWrite = true)] public partial UDrHub? Hub { get; set; }
 }
+
+[UClass]
+public abstract partial class UDrObserver : UObject
+{
+    [UProperty(BlueprintReadWrite = true)] public partial UDrHub? Observed { get; set; }
+}
+
+[UClass] public sealed class UDrMonitor : UDrObserver { }
 '@
 
 $probe = @'
@@ -96,35 +104,52 @@ int expected = DistanceMoved switch { 0 => 17, 10 => 18, 35 => 19, _ => -1 };
             }
             if (RetainedState is not UDrHub hub || hub.Coins != expected || hub.Peer != hub ||
                 hub.Contact?.Hub != hub || hub.Unit == null || hub.Mount == null || hub.Cell == null ||
-                hub.Unit.ResolvePartner(hub.Unit) != hub.Unit ||
                 hub.Mount != GetComponent<UDrMount>() || hub.Cell != GetComponent<UDrCell>() ||
                 hub.Units is not [null, ADrUnit unit] || unit != hub.Unit ||
                 hub.Contacts[0] != null || hub.Contacts[1] != hub.Contact || !hub.Cells.SetEquals([null, hub.Cell]))
                 throw new InvalidDataException("Lost a typed property, cyclic link or container element.");
+            var monitor = World.NewObject<UDrMonitor>();
+            monitor.Observed = hub;
+            if (monitor.Observed != hub) throw new InvalidDataException("Lost an inherited typed reference.");
             var selected = hub.Mount;
             if (hub.Route(hub.Units, ref selected, out var record) != hub.Cell || selected != null || record != hub.Contact)
                 throw new InvalidDataException("Typed BlueprintNativeEvent did not round-trip its arguments.");
             hub.Coins++;
+            __CHECK_PARTNER__
             var before = GetActorLocation();
 '@
 
 $shipping = if ($WithShipping) {
-    # Exercise the cooked class as well as the separate graph created by the native factories.
+    # The generated hub's typed fields and Route pins also require both component factories
+    # to return instances of the matching cooked classes. Neither has a user Blueprint child.
     $cooked = @'
 const string path = "/Game/UnrealNet/Generated/CS_DrUnit.CS_DrUnit_C";
+            const string childPath = "/Game/UnrealNet/BP_DrUnit.BP_DrUnit_C";
+            if (unit.GetClassPath() != path ||
+                monitor.GetClassPath() != "/Game/UnrealNet/Generated/CS_DrMonitor.CS_DrMonitor_C" ||
+                hub.GetClassPath() != "/Game/UnrealNet/Generated/CS_DrHub.CS_DrHub_C" ||
+                hub.Contact?.GetClassPath() != "/Game/UnrealNet/Generated/CS_DrRecord.CS_DrRecord_C")
+                throw new InvalidDataException("A generic factory did not select the generated Blueprint parent.");
             if (DistanceMoved == 0)
             {
+                var child = World.SpawnActor(World.LoadActorClass(childPath), new FVector(0, 1000, 0)).GetScript<ADrUnit>()!;
+                child.Partner = unit;
+                unit.Partner = child;
+                if (child.GetClassPath() != childPath || child.ResolvePartner(unit) != unit || unit.ResolvePartner(child) != child)
+                    throw new InvalidDataException("An explicit user Blueprint lost its class or inherited typed event.");
                 ActiveUnit = World.SpawnActor(World.LoadActorClass(path), new FVector(0, 750, 0));
                 var script = ActiveUnit.GetScript<ADrUnit>()!;
-                script.Partner = script;
+                script.Partner = unit;
+                unit.Partner = script;
             }
             if (ActiveUnit?.GetClassPath() != path || ActiveUnit.GetScript<ADrUnit>() is not ADrUnit cooked ||
-                cooked.Partner != cooked || cooked.ResolvePartner(cooked) != cooked)
-                throw new InvalidDataException("Lost the cooked Actor reference or event.");
-            var before = GetActorLocation();
+                cooked == unit || cooked.Partner != unit || unit.Partner != cooked ||
+                cooked.ResolvePartner(unit) != unit || unit.ResolvePartner(cooked) != cooked)
+                throw new InvalidDataException("Generic and explicit Actor creation did not share a typed reference graph.");
 '@
-    $probe.Replace('var before = GetActorLocation();', $cooked)
+    $probe.Replace('__CHECK_PARTNER__', $cooked)
 }
+$probe = $probe.Replace('__CHECK_PARTNER__', 'if (unit.ResolvePartner(unit) != unit) throw new InvalidDataException("Lost the Actor self reference.");')
 $baseline = if ($WithNativeTarget) {
     $source.Substring(0, $source.IndexOf('[UClass] public sealed class UDrCell'))
 }
