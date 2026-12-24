@@ -209,7 +209,7 @@ internal static class Program
             "OrbitManagedPawn", "OrbitManagedCharacter",
             "OrbitManagedPlayerController", "OrbitPlayerGameMode", "OrbitHUD", "OrbitScenePreview",
             "OrbitManagedObject", "OrbitWorldSubsystem", "OrbitBlueprintActor", "OrbitBlueprintCalls", "OrbitComponentReference",
-            "OrbitBlueprintComponent", "OrbitBlueprintSceneComponent",
+            "OrbitBlueprintComponent", "OrbitBlueprintSceneComponent", "OrbitBlueprintObject",
             "Actor", "ActorComponent", "SceneComponent", "Pawn", "Character", "Controller", "PlayerController",
             "None", "Object", "Class", "Field", "Struct",
             "ScriptStruct", "Enum", "Function", "Interface", "Package", "World", "Engine", "GameInstance", "Subsystem"
@@ -247,7 +247,6 @@ internal static class Program
             }
             if (surface.IsObject)
             {
-                // UObject storage and slot layout are always compiled into the native header.
                 objects.Add(type);
             }
             else if (surface.IsComponent)

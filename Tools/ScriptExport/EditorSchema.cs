@@ -14,17 +14,43 @@ internal sealed class EditorSchema
     private readonly Dictionary<Type, ScriptSurface> _classes = [];
     private readonly HashSet<Type> _nativeStructs = [];
 
+    // Reflected members of UOrbitBlueprintObject and reserved K2 pins in ReadSignature.
+    private static readonly HashSet<string> ObjectMembers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "DispatchManagedFunction", "DispatchManagedFrame", "ManagedClassName", "ManagedSchema",
+        "ManagedPropertySlots", "ManagedPropertyEnums", "ManagedFunctionSlots"
+    };
+    private static readonly HashSet<string> ReservedPins = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "None", "ReturnValue", "Self", "Then", "Execute", "OutputDelegate"
+    };
+
     internal void Include(Type type, ScriptSurface surface)
     {
-        if (!surface.IsComponent && surface.ActorBase != ScriptActorBase.Actor) return;
+        if (!surface.IsObject && !surface.IsComponent && surface.ActorBase != ScriptActorBase.Actor) return;
         if (type.IsAbstract || surface.ManagedBase != null || surface.OverridesDamage ||
             type.IsDefined(typeof(ActorDefaultsAttribute), false) || surface.Components.Count != 0 ||
             surface.ActorClasses.Count != 0 || surface.ObjectReferences.Count != 0) return;
+        if (surface.IsObject && !CanDescribeObject(type, surface)) return;
 
         // The editor has no dynamic representation for component selectors or native property metadata.
         if (surface.Properties.All(p => !PropertyOptions.HasMetadata(p) &&
             (p.Buffered || p.NativeType is "int32" or "float" or "bool")))
             _classes.Add(type, surface);
+    }
+
+    private static bool CanDescribeObject(Type type, ScriptSurface surface)
+    {
+        // Blueprint asset names and generated struct members need suffix space in FName.
+        const int nameSize = 1024;
+        if (type.Name.Length >= nameSize - 64 ||
+            surface.Enumerations.Values.Any(e => e.Entries.Any(item => e.Type.Name.Length + item.Name.Length >= nameSize - 128)) ||
+            surface.Structures.Values.Any(s => s.Type.Name.Length >= nameSize - 128 || s.Fields.Any(f => f.Name.Length >= nameSize - 128)))
+            return false;
+        return !surface.Properties.Any(p => ObjectMembers.Contains(p.Name)) &&
+            !surface.Functions.Any(f => ObjectMembers.Contains(f.Name) ||
+                f.Name.Equals("ExecuteUbergraph", StringComparison.OrdinalIgnoreCase) ||
+                f.GetParameters().Any(p => ReservedPins.Contains(ScriptSurface.ParameterName(p))));
     }
 
     // Resolve incoming dependencies after all candidates are known, independent of assembly order.
@@ -36,10 +62,10 @@ internal sealed class EditorSchema
         foreach (var target in targets) RequireNative(target);
 
         // A standalone struct may be the only consumer. Children precede parents, so this also
-        // retains indirect Actor and component references without moving unrelated editor structs into staticHash.
+        // retains indirect managed references without moving unrelated editor structs into staticHash.
         foreach (var structure in ordered)
         {
-            if (structure.Fields.Any(field => field.ManagedObjectType?.IsAssignableTo(typeof(ActorBehavior)) == true ||
+            if (structure.Fields.Any(field => field.ManagedObjectType != null ||
                 field.Structure != null && _nativeStructs.Contains(field.Structure.Type)))
                 _nativeStructs.Add(structure.Type);
         }
@@ -85,7 +111,8 @@ internal sealed class EditorSchema
         {
             managedName = pair.Key.FullName,
             nativeName = pair.Key.Name,
-            kind = pair.Value.IsComponent ? (pair.Value.IsSceneComponent ? "SceneComponent" : "ActorComponent") : null,
+            kind = pair.Value.IsObject ? "Object" :
+                pair.Value.IsComponent ? (pair.Value.IsSceneComponent ? "SceneComponent" : "ActorComponent") : null,
             schema = pair.Value.Schema.ToString("X16"),
             enums = pair.Value.Enumerations.Count == 0 ? null :
                 pair.Value.Enumerations.Values.OrderBy(e => e.Type.Name, StringComparer.Ordinal).Select(e => new
@@ -111,7 +138,14 @@ internal sealed class EditorSchema
             functions = pair.Value.Functions.Count == 0 ? null : pair.Value.Functions.Select(DescribeFunction)
         }).ToArray();
         var actors = classes.Where(c => c.kind == null);
-        var components = classes.Where(c => c.kind != null).ToArray();
-        return JsonSerializer.Serialize(new { staticHash, actors, components = components.Length == 0 ? null : components }, Options);
+        var components = classes.Where(c => c.kind is "ActorComponent" or "SceneComponent").ToArray();
+        var objects = classes.Where(c => c.kind == "Object").ToArray();
+        return JsonSerializer.Serialize(new
+        {
+            staticHash,
+            actors,
+            components = components.Length == 0 ? null : components,
+            objects = objects.Length == 0 ? null : objects
+        }, Options);
     }
 }

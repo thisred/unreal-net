@@ -45,6 +45,33 @@ function Assert-UnrealNetSlots([string] $Kind, $Saved, $Expected) {
     }
 }
 
+function Get-UnrealNetBlueprintLayouts($Manifest) {
+    # Actors predate the optional components and objects sections and have no kind field.
+    foreach ($section in 'actors','components','objects') {
+        if ($section -ne 'actors' -and !$Manifest.PSObject.Properties[$section]) { continue }
+        if ($Manifest.$section -isnot [array]) { throw "Invalid $section declarations." }
+        $prefix = if ($section -eq 'actors') { 'A' } else { 'U' }
+        foreach ($layout in $Manifest.$section) {
+            if ($layout.nativeName -isnot [string] -or $layout.nativeName.Length -lt 2 -or
+                !$layout.nativeName.StartsWith($prefix, [StringComparison]::Ordinal)) {
+                throw "Invalid native name in $section."
+            }
+            if ($section -eq 'actors') {
+                if ($layout.PSObject.Properties['kind']) { throw 'An Actor cannot declare a component or object kind.' }
+                $kind = 'Actor'
+            } else {
+                if (!$layout.PSObject.Properties['kind'] -or $layout.kind -isnot [string] -or
+                    ($section -eq 'components' -and $layout.kind -cnotin 'ActorComponent','SceneComponent') -or
+                    ($section -eq 'objects' -and $layout.kind -cne 'Object')) {
+                    throw "Invalid class kind in $section."
+                }
+                $kind = $layout.kind
+            }
+            [pscustomobject]@{ Name = $layout.nativeName.Substring(1); Kind = $kind; Layout = $layout }
+        }
+    }
+}
+
 function Assert-UnrealNetBlueprints {
     $folder = "$root/Content/UnrealNet/Generated"
     if (!(Test-Path -LiteralPath $folder -PathType Container)) { return }
@@ -52,48 +79,26 @@ function Assert-UnrealNetBlueprints {
         Where-Object { $_.Extension -in '.uasset','.json' } | Sort-Object -Property BaseName -Unique)
     if (!$assets.Count) { return }
 
-    $types = Get-Content -LiteralPath "$work/EditorTypes.json" -Raw | ConvertFrom-Json
-    $componentTypes = @()
-    if ($types.PSObject.Properties['components']) { $componentTypes = $types.components }
-    if ($types.actors -isnot [array] -or $componentTypes -isnot [array]) {
-        throw 'Invalid Actor or component declarations in EditorTypes.json.'
-    }
+    $types = @(Get-UnrealNetBlueprintLayouts (Get-Content -LiteralPath "$work/EditorTypes.json" -Raw | ConvertFrom-Json))
     foreach ($asset in $assets) {
         $base = $asset.BaseName
         try {
             if (![IO.File]::Exists("$folder/$base.uasset") -or ![IO.File]::Exists("$folder/$base.json")) {
                 throw 'The .uasset and .json files must be saved together.'
             }
-            $saved = Get-Content -LiteralPath "$folder/$base.json" -Raw | ConvertFrom-Json
-            $savedComponents = @()
-            if ($saved.PSObject.Properties['components']) { $savedComponents = $saved.components }
+            $saved = @(Get-UnrealNetBlueprintLayouts (Get-Content -LiteralPath "$folder/$base.json" -Raw | ConvertFrom-Json))
             # UE drops the A/U prefix and ignores case. A saved parent must identify exactly one class.
             $suffix = $base.Substring(3)
-            $actors = @($types.actors | Where-Object nativeName -EQ "A$suffix")
-            $components = @($componentTypes | Where-Object nativeName -EQ "U$suffix")
-            if ($saved.actors -isnot [array] -or $savedComponents -isnot [array] -or
-                ($saved.actors.Count + $savedComponents.Count) -ne 1 -or
-                $actors.Count -ne $saved.actors.Count -or $components.Count -ne $savedComponents.Count) {
-                throw "Expected one matching C# Actor or component for $base."
+            $matching = @($types | Where-Object Name -EQ $suffix)
+            if ($saved.Count -ne 1 -or $matching.Count -ne 1) {
+                throw "Expected one matching C# class for $base."
             }
-            if ($components.Count) {
-                $expected = $components[0]
-                $layout = $savedComponents[0]
-                $nativeName = "U$suffix"
-                if (!$layout.PSObject.Properties['kind'] -or !$expected.PSObject.Properties['kind'] -or
-                    $layout.kind -isnot [string] -or $layout.kind -cnotin 'ActorComponent','SceneComponent' -or
-                    ![object]::Equals($layout.kind, $expected.kind)) {
-                    throw 'The saved component kind has changed.'
-                }
-            } else {
-                $expected = $actors[0]
-                $layout = $saved.actors[0]
-                $nativeName = "A$suffix"
-                if ($layout.PSObject.Properties['kind'] -or $expected.PSObject.Properties['kind']) {
-                    throw 'An Actor cannot declare a component kind.'
-                }
+            if ($saved[0].Kind -cne $matching[0].Kind) {
+                throw 'The saved class kind has changed.'
             }
-            if (![object]::Equals($nativeName, $expected.nativeName) -or ![object]::Equals($layout.nativeName, $expected.nativeName) -or
+            $expected = $matching[0].Layout
+            $layout = $saved[0].Layout
+            if (![object]::Equals($suffix, $matching[0].Name) -or ![object]::Equals($layout.nativeName, $expected.nativeName) -or
                 ![object]::Equals($layout.managedName, $expected.managedName) -or
                 $layout.schema -isnot [string] -or $layout.schema -notmatch '\A[0-9a-f]{16}\z' -or $layout.schema -ne $expected.schema) {
                 throw 'The saved class type or schema has changed.'

@@ -15,6 +15,7 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "OrbitBlueprintComponent.h"
+#include "OrbitBlueprintObject.h"
 #include "OrbitManagedActor.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectHash.h"
@@ -59,7 +60,7 @@ FBPVariableDescription DescribeVariable(const FUnrealNetFieldSpec& Field, const 
 }
 
 // Only the same reflected type may read a snapshot. UE rebuilds array storage and rehashes object sets after
-// resolving their references, including when a Blueprint actor has been replaced at the same level path.
+// resolving their references, including when Kismet replaced a Blueprint instance at the same path.
 struct FSnapshotArchive final : FObjectAndNameAsStringProxyArchive
 {
     explicit FSnapshotArchive(FArchive& Inner) : FObjectAndNameAsStringProxyArchive(Inner, false)
@@ -241,16 +242,21 @@ bool ValidateGeneratedVariables(const UBlueprint& Asset, const FUnrealNetClassSp
     return true;
 }
 
-TArray<UObject*> InstancesAndDefaults(UClass* Type)
+bool InstancesAndDefaults(UClass* Type, TArray<UObject*>& Objects, FString& Error)
 {
-    TArray<UObject*> Objects;
-    // A component added in an Actor Blueprint stores its edited values in an SCS template.
-    // UE reinstantiates these archetypes as well as the live components during compilation.
-    const EObjectFlags Exclude = Type->IsChildOf<UActorComponent>() ? RF_ClassDefaultObject
-                                                                  : RF_ClassDefaultObject | RF_ArchetypeObject;
+    UObject* Defaults = Type->GetDefaultObject();
+    if (!IsValid(Defaults) || Defaults->GetClass() != Type)
+    {
+        Error = TEXT("Missing Blueprint defaults for ") + Type->GetPathName();
+        return false;
+    }
+    // Preserve UObject archetypes and component templates as well as live instances.
+    // Their class defaults must be configured first so added fields have a valid source.
+    const EObjectFlags Exclude = Type->IsChildOf<AActor>() ? RF_ClassDefaultObject | RF_ArchetypeObject
+                                                          : RF_ClassDefaultObject;
     GetObjectsOfClass(Type, Objects, false, Exclude);
-    Objects.Insert(Type->GetDefaultObject(), 0);
-    return Objects;
+    Objects.Insert(Defaults, 0);
+    return true;
 }
 
 bool CaptureInstances(const TArray<UClass*>& Types, const FUnrealNetClassSpec& Spec, FPreviewState& State,
@@ -258,7 +264,10 @@ bool CaptureInstances(const TArray<UClass*>& Types, const FUnrealNetClassSpec& S
 {
     for (UClass* Type : Types)
     {
-        for (UObject* Object : InstancesAndDefaults(Type))
+        TArray<UObject*> Objects;
+        if (!InstancesAndDefaults(Type, Objects, Error))
+            return false;
+        for (UObject* Object : Objects)
         {
             if (!IsValid(Object))
                 continue;
@@ -351,13 +360,16 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
     }
     for (UClass* Type : LoadedHierarchy(Class))
     {
-        for (UObject* Object : InstancesAndDefaults(Type))
+        TArray<UObject*> Objects;
+        if (!InstancesAndDefaults(Type, Objects, Error))
+            return false;
+        for (UObject* Object : Objects)
         {
             if (!IsValid(Object))
                 continue;
             const bool bDefaults = Object->HasAnyFlags(RF_ClassDefaultObject);
             // Reinstancing strips this flag, but the level serializer requires it to copy a transient actor into PIE.
-            if (!Object->IsTemplate() && Class->GetOutermost() == GetTransientPackage() &&
+            if (!Spec.IsObject() && !Object->IsTemplate() && Class->GetOutermost() == GetTransientPackage() &&
                 Object->HasAnyFlags(RF_Transient))
                 Object->SetFlags(RF_NonPIEDuplicateTransient);
             const UObject* Defaults = !bDefaults
@@ -403,6 +415,9 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
             case EUnrealNetClassKind::SceneComponent:
                 Configure(CastChecked<UOrbitBlueprintSceneComponent>(Object));
                 break;
+            case EUnrealNetClassKind::Object:
+                Configure(CastChecked<UOrbitBlueprintObject>(Object));
+                break;
             }
         }
         // The managed descriptor is installed after Blueprint compilation has cached the native CDO differences.
@@ -417,8 +432,9 @@ bool CompileLayout(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, FStri
     FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipSave |
                                                             EBlueprintCompileOptions::SkipFiBSearchMetaUpdate);
     HideGeneratedComponent(Blueprint->GeneratedClass.Get());
-    if (!Blueprint->GeneratedClass || Blueprint->Status == BS_Error ||
-        Blueprint->GeneratedClass->HasAnyClassFlags(CLASS_Abstract))
+    const auto* Generated = Cast<UBlueprintGeneratedClass>(Blueprint->GeneratedClass.Get());
+    if (!Generated || Blueprint->Status == BS_Error || Generated->HasAnyClassFlags(CLASS_Abstract) ||
+        !Blueprint->ParentClass || Generated->GetSuperClass() != Spec.ParentClass())
     {
         Error = TEXT("Failed to compile editor Blueprint for ") + Spec.ManagedName;
         return false;
@@ -493,9 +509,9 @@ bool FUnrealNetDynamicClass::Update(const FUnrealNetClassSpec& Spec, FString& Er
         return false;
     }
     UClass* Parent = Spec.ParentClass();
-    if (!Parent)
+    if (!IsValid(Parent) || !FKismetEditorUtilities::CanCreateBlueprintOfClass(Parent))
     {
-        Error = TEXT("Unknown managed Blueprint parent for ") + Spec.ManagedName;
+        Error = TEXT("Expected a Blueprintable parent for ") + Spec.ManagedName;
         return false;
     }
     if (!Blueprint.IsValid())

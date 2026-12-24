@@ -8,6 +8,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 #include "OrbitBlueprintComponent.h"
+#include "OrbitBlueprintObject.h"
 #include "OrbitManagedActor.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
@@ -40,13 +41,13 @@ UBlueprint* OpenParent(const FUnrealNetClassSpec& Saved, FString& Error)
     const FString Path = ParentPath(Saved);
     const FString ObjectPath = Path + TEXT(".") + FPackageName::GetLongPackageAssetName(Path);
     UBlueprint* Asset = LoadObject<UBlueprint>(nullptr, *ObjectPath, nullptr, LOAD_NoWarn);
-    if (Asset && Asset->GetOutermost()->GetName() == Path &&
-        Asset->ParentClass == Saved.ParentClass() && Asset->GeneratedClass &&
-        Asset->GeneratedClass->GetSuperClass() == Asset->ParentClass)
+    UClass* Parent = Saved.ParentClass();
+    if (IsValid(Parent) && IsValid(Asset) && Asset->GetOutermost()->GetName() == Path && Asset->Status != BS_Error &&
+        Asset->ParentClass == Parent && Asset->GeneratedClass && Asset->GeneratedClass->GetSuperClass() == Parent)
     {
         const auto Matches = [&Saved](const auto* Defaults)
         {
-            return Defaults && Defaults->GetManagedName() == Saved.ManagedName &&
+            return IsValid(Defaults) && Defaults->GetManagedName() == Saved.ManagedName &&
                    Defaults->GetManagedSchema() == Saved.Schema;
         };
         const UObject* Defaults = Asset->GeneratedClass->GetDefaultObject();
@@ -55,7 +56,7 @@ UBlueprint* OpenParent(const FUnrealNetClassSpec& Saved, FString& Error)
             NumVariables += Method.Kind == TEXT("Delegate");
         if (Asset->NewVariables.Num() == NumVariables &&
             (Matches(Cast<AOrbitBlueprintActor>(Defaults)) || Matches(Cast<UOrbitBlueprintComponent>(Defaults)) ||
-             Matches(Cast<UOrbitBlueprintSceneComponent>(Defaults))))
+             Matches(Cast<UOrbitBlueprintSceneComponent>(Defaults)) || Matches(Cast<UOrbitBlueprintObject>(Defaults))))
             return Asset;
     }
     Error = TEXT("Generated Blueprint does not match its C# description. Restore both files: ") + Path;
@@ -64,6 +65,11 @@ UBlueprint* OpenParent(const FUnrealNetClassSpec& Saved, FString& Error)
 
 UBlueprint* Create(const FString& Package, UClass* Parent, FString& Error)
 {
+    if (!IsValid(Parent) || !FKismetEditorUtilities::CanCreateBlueprintOfClass(Parent))
+    {
+        Error = TEXT("Expected a Blueprintable parent for ") + Package;
+        return nullptr;
+    }
     if (Exists(Package) || !FPackageName::IsValidLongPackageName(Package))
     {
         Error = TEXT("Cannot create Blueprint at ") + Package;
@@ -72,7 +78,8 @@ UBlueprint* Create(const FString& Package, UClass* Parent, FString& Error)
     UPackage* Outer = CreatePackage(*Package);
     const FName Name(*FPackageName::GetLongPackageAssetName(Package));
     UBlueprint* Asset = FKismetEditorUtilities::CreateBlueprint(Parent, Outer, Name, BPTYPE_Normal);
-    if (!Asset || !Asset->GeneratedClass || Asset->Status == BS_Error)
+    if (!Asset || !Asset->GeneratedClass || Asset->Status == BS_Error || Asset->ParentClass != Parent ||
+        Asset->GeneratedClass->GetSuperClass() != Parent || !IsValid(Asset->GeneratedClass->GetDefaultObject()))
     {
         Error = TEXT("Cannot compile Blueprint ") + Package;
         return nullptr;

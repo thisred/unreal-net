@@ -2,6 +2,7 @@
 #include "UnrealNetReflection.h"
 
 #include "Containers/Ticker.h"
+#include "Components/ActorComponent.h"
 #include "Dialog/SCustomDialog.h"
 #include "Editor.h"
 #include "Engine/World.h"
@@ -167,10 +168,10 @@ void CreateActorFile()
 void ChooseManagedClass(bool bPersist)
 {
     TSharedRef<SEditableTextBox> Name = SNew(SEditableTextBox).HintText(
-        bPersist ? LOCTEXT("ClassHint", "例如 AMyPickup 或 UMyComponent") : LOCTEXT("PreviewHint", "例如 AMyPickup"));
+        bPersist ? LOCTEXT("ClassHint", "例如 AMyPickup、UMyComponent 或 UMyItem") : LOCTEXT("PreviewHint", "例如 AMyPickup"));
     TSharedRef<SCustomDialog> Dialog =
         SNew(SCustomDialog)
-            .Title(bPersist ? LOCTEXT("PersistTitle", "输入 C# Actor 或组件类名，在 /Game/UnrealNet 创建父蓝图和子蓝图")
+            .Title(bPersist ? LOCTEXT("PersistTitle", "输入 C# Actor、组件或 UObject 类名，在 /Game/UnrealNet 创建父蓝图和子蓝图")
                             : LOCTEXT("PreviewTitle", "预览动态 C# Actor（临时实例，不保存到地图）"))
             .Content()[SNew(SBox).WidthOverride(420)[Name]]
             .Buttons(
@@ -185,13 +186,18 @@ void ChooseManagedClass(bool bPersist)
         const FString ClassName = Name->GetText().ToString().TrimStartAndEnd();
         if (bPersist)
         {
-            if (!FUnrealNetReflection::Persist(ClassName, Error))
+            UClass* Saved = FUnrealNetReflection::Persist(ClassName, Error);
+            if (!Saved)
+            {
                 Finish(false, FText::FromString(Error));
-            else
-                Finish(true, FText::Format(ClassName.StartsWith(TEXT("U"))
-                    ? LOCTEXT("ComponentSaved", "已保存组件蓝图，请在添加组件菜单中搜索 BP_{0}。")
-                    : LOCTEXT("Persisted", "已保存蓝图，请将 /Game/UnrealNet/BP_{0} 拖入关卡。"),
-                    FText::FromString(ClassName.RightChop(1))));
+                return;
+            }
+            FText Message = LOCTEXT("ObjectSaved", "已保存对象蓝图，请在内容浏览器中打开 /Game/UnrealNet/BP_{0}。");
+            if (Saved->IsChildOf<UActorComponent>())
+                Message = LOCTEXT("ComponentSaved", "已保存组件蓝图，请在添加组件菜单中搜索 BP_{0}。");
+            else if (Saved->IsChildOf<AActor>())
+                Message = LOCTEXT("Persisted", "已保存蓝图，请将 /Game/UnrealNet/BP_{0} 拖入关卡。");
+            Finish(true, FText::Format(Message, FText::FromString(ClassName.RightChop(1))));
         }
         else if (!FUnrealNetReflection::Preview(ClassName, Error))
             Finish(false, FText::FromString(Error));

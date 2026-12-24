@@ -149,8 +149,8 @@ bool AddGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const FUn
         bBuilt = UnrealNetDelegates::Build(*Blueprint, Entry, Fn);
     else
     {
-        // K2 binds the self pin to the UFunction's declaring class. The three native hosts
-        // expose the same dispatch signatures, but their instances are not interchangeable.
+        // K2 binds the self pin to the UFunction's declaring class. Each native host
+        // declares its own dispatch functions, including the plain UObject parent.
         UClass* Parent = Blueprint->ParentClass.Get();
         bBuilt = Fn.Result.IsEmpty() ? AddScalarBody(Graph, Parent, Entry, Fn)
                                      : UnrealNetFrames::Build(*Graph, Parent, Entry, Fn);
@@ -167,6 +167,11 @@ bool AddGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const FUn
 bool Sync(UBlueprint* Blueprint, const FUnrealNetClassSpec& Previous, const FUnrealNetClassSpec& Next, FString& Error)
 {
     check(IsInGameThread());
+    if (!IsValid(Blueprint) || !Blueprint->ParentClass || Blueprint->ParentClass != Next.ParentClass())
+    {
+        Error = TEXT("Missing or mismatched Blueprint dispatch parent for ") + Next.ManagedName;
+        return false;
+    }
     if (!UnrealNetDelegates::ValidateNames(Blueprint, Previous, Next, Error))
         return false;
     for (const FUnrealNetFunctionSpec& Fn : Previous.Functions)

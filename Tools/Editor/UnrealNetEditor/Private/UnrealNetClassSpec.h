@@ -48,7 +48,8 @@ enum class EUnrealNetClassKind : uint8
 {
     Actor,
     ActorComponent,
-    SceneComponent
+    SceneComponent,
+    Object
 };
 
 struct FUnrealNetClassSpec
@@ -64,5 +65,9 @@ struct FUnrealNetClassSpec
     EUnrealNetClassKind Kind = EUnrealNetClassKind::Actor;
 
     UClass* ParentClass() const;
-    bool IsComponent() const { return Kind != EUnrealNetClassKind::Actor; }
+    bool IsObject() const { return Kind == EUnrealNetClassKind::Object; }
+    bool IsComponent() const
+    {
+        return Kind == EUnrealNetClassKind::ActorComponent || Kind == EUnrealNetClassKind::SceneComponent;
+    }
 };

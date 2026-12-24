@@ -65,6 +65,7 @@ internal static partial class SurfaceTests
         VerifyScenePreview();
         VerifyManagedObjects();
         VerifyManagedObjectFunctions();
+        VerifyEditorObjects();
         VerifyTypedObjectProperties();
         VerifyTypedObjectCalls();
         VerifyTypedActorReferences();
@@ -105,12 +106,14 @@ internal static partial class SurfaceTests
         string mixed = Program.Generate(scripts, editor, report: false);
         string[] lookups = mixed.Split("inline UClass* OrbitFindManagedObjectClass(");
         using var manifest = JsonDocument.Parse(editor.Serialize(scripts));
+        string nativeHeader = Program.Generate([typeof(UInventoryProbe)], report: false);
         if (lookups.Length != 2 || lookups[0].Contains("return UInventoryProbe::StaticClass();") ||
             !lookups[0].Contains("return AEditorFields::StaticClass();") || lookups[1].Contains("AEditorFields") ||
             !lookups[1].Contains("return UEmptyProbe::StaticClass();") || !lookups[1].Contains("return UInventoryProbe::StaticClass();") ||
             manifest.RootElement.GetProperty("actors").GetArrayLength() != 1 ||
-            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))))
-            throw new InvalidDataException("UObject declarations must be static and resolve separately from Actors.");
+            manifest.RootElement.GetProperty("objects").EnumerateArray().Single().GetProperty("nativeName").GetString() != nameof(UEmptyProbe) ||
+            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(nativeHeader))))
+            throw new InvalidDataException("Objects with native property metadata must stay static while plain objects use the editor layout.");
 
         Reject("Missing [UClass]", Program.SelectScripts([typeof(UUnmarkedProbe)]));
         Reject("U-prefixed", typeof(BadObjectName));
@@ -147,12 +150,15 @@ internal static partial class SurfaceTests
 
         var events = new ScriptSurface(typeof(UObjectEventsProbe));
         using var manifest = JsonDocument.Parse(editor.Serialize(scripts));
+        var objects = manifest.RootElement.GetProperty("objects");
         if (!events.Functions.Select(m => m.Name).SequenceEqual(["Apply", "Changed", "Evaluate", "Finished", "Inspect", "Notify", "Preview"]) ||
             !events.EventSlots.Values.SequenceEqual([0, 1, 2, 3, 5, 6]) || events.Functions.Count(ScriptSurface.UsesFrame) != 4 ||
             header != Program.Generate(scripts.Reverse(), report: false) ||
             manifest.RootElement.GetProperty("actors").GetArrayLength() != 0 ||
-            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))))
-            throw new InvalidDataException("UObject events must have deterministic function slots in the static header.");
+            objects.GetArrayLength() != 2 || objects[0].GetProperty("nativeName").GetString() != nameof(UCallableProbe) ||
+            !objects[1].GetProperty("functions").EnumerateArray().Select(f => f.GetProperty("name").GetString()).SequenceEqual(events.Functions.Select(f => f.Name)) ||
+            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Program.Generate([], report: false)))))
+            throw new InvalidDataException("Editor UObject events must have the same function slots as the native header.");
 
         string[] expected =
         [
@@ -270,7 +276,7 @@ internal static partial class SurfaceTests
             using var manifest = JsonDocument.Parse(editor.Serialize(mixed));
             var actors = manifest.RootElement.GetProperty("actors");
             string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Program.Generate(native, report: false))));
-            if (manifest.RootElement.TryGetProperty("components", out _) ||
+            if (manifest.RootElement.TryGetProperty("components", out _) || manifest.RootElement.TryGetProperty("objects", out _) ||
                 actors.GetArrayLength() != 1 || actors[0].GetProperty("nativeName").GetString() != nameof(AEditorFields) ||
                 manifest.RootElement.GetProperty("staticHash").GetString() != hash)
                 throw new InvalidDataException($"Incorrect native editor dependencies for {native[0].FullName}.");

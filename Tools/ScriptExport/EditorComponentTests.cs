@@ -9,17 +9,17 @@ namespace Orbit.ScriptExport;
 
 internal static partial class SurfaceTests
 {
+    private static string Manifest(params Type[] scripts)
+    {
+        var editor = new EditorSchema();
+        string header = Program.Generate(scripts, editor, report: false);
+        if (header != Program.Generate(scripts, report: false))
+            throw new InvalidDataException("Editor classification changed the shipping header.");
+        return editor.Serialize(scripts);
+    }
+
     private static void VerifyEditorComponents()
     {
-        static string Manifest(params Type[] scripts)
-        {
-            var editor = new EditorSchema();
-            string header = Program.Generate(scripts, editor, report: false);
-            if (header != Program.Generate(scripts, report: false))
-                throw new InvalidDataException("Editor classification changed the shipping header.");
-            return editor.Serialize(scripts);
-        }
-
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Program.Generate([], report: false))));
         string schema = new ScriptSurface(typeof(AEditorFields)).Schema.ToString("X16");
         string actor = $$"""{"managedName":"Orbit.ScriptExport.AEditorFields","nativeName":"AEditorFields","schema":"{{schema}}","fields":[{"name":"Points","kind":"int32","defaultValue":"42","live":false}]}""";
