@@ -71,6 +71,9 @@ internal sealed partial class ScriptSurface
     internal int InheritedComponentCount { get; }
     internal bool DefaultPawn { get; }
     internal bool DefaultPlayerController { get; }
+    internal bool IsGameMode => NativeActorRoot?.IsAssignableTo(typeof(AGameModeBase)) == true;
+    internal Type? GameState { get; }
+    internal Type? PlayerState { get; }
     internal bool OverridesDamage { get; }
     private bool HasDamageBridge { get; }
     internal Dictionary<string, int> LiveSlots { get; } = new(StringComparer.Ordinal);
@@ -101,6 +104,15 @@ internal sealed partial class ScriptSurface
         }
         bool script = type.IsDefined(typeof(OrbitScriptAttribute), false);
         var declaration = type.GetCustomAttribute<UClassAttribute>(inherit: false);
+        if (declaration?.GameState != null || declaration?.PlayerState != null)
+        {
+            if (!type.IsAssignableTo(typeof(AGameModeBase)))
+                throw new InvalidDataException($"GameState and PlayerState settings require a GameMode: {type.FullName}.");
+            GameState = FrameworkClass(type, declaration.GameState, typeof(AGameStateBase), nameof(UClassAttribute.GameState));
+            PlayerState = FrameworkClass(type, declaration.PlayerState, typeof(APlayerState), nameof(UClassAttribute.PlayerState));
+            if (GameState != null && type.IsAssignableTo(typeof(AGameMode)) != GameState.IsAssignableTo(typeof(AGameState)))
+                throw new InvalidDataException($"Pair AGameMode with AGameState and AGameModeBase with AGameStateBase: {type.FullName}.");
+        }
         ScriptSurface? parent = null;
         Dictionary<string, MemberInfo>? inherited = null;
         IsObject = type.IsAssignableTo(typeof(UObject));
@@ -135,6 +147,9 @@ internal sealed partial class ScriptSurface
                 if (type.IsAssignableTo(typeof(ULocalPlayerSubsystem)))
                     names.UnionWith(["GetLocalPlayer", "GetLocalPlayerChecked", "PlayerControllerChanged"]);
             }
+            if (type.IsAssignableTo(typeof(UGameInstance)))
+                names.UnionWith(["Init", "Shutdown", "OnStart", "StartGameInstance", "LocalPlayers", "ReceiveInit",
+                    "ReceiveShutdown", "GetFirstLocalPlayerController", "HandleNetworkError", "HandleTravelError"]);
             // UHT declarations, inherited UObject members and types used in generated native bindings.
             names.UnionWith([type.Name, "None", "Super", "ThisClass", "StaticClass", "GENERATED_BODY",
                 "GetClass", "GetOuter", "GetWorld", "GetFName", "GetFlags", "GetUniqueID", "ProcessEvent",
@@ -205,7 +220,9 @@ internal sealed partial class ScriptSurface
             if (NativeActorRoot != null)
             {
                 names.UnionWith(NativeActorRoot.GetMembers(flags).Select(member => member.Name));
-                names.UnionWith(NativeActorRoot.GetCustomAttribute<NativeActorBaseAttribute>(false)!.ReservedMembers);
+                for (var root = NativeActorRoot; root != null && root != typeof(AActor); root = root.BaseType)
+                    if (root.GetCustomAttribute<NativeActorBaseAttribute>(false) is { } actorBinding)
+                        names.UnionWith(actorBinding.ReservedMembers);
                 names.UnionWith([NativeActorRoot.Name, "IOrbitManagedOwner", "UOrbitManagedOwner", "_getUObject",
                     "CreateOrbitScriptBridge", "OrbitActorBridge", "Super", "ThisClass", "StaticClass",
                     "RootComponent", "PrimaryActorTick", "Tags", "OnConstruction", "PostInitializeComponents"]);
@@ -397,6 +414,8 @@ internal sealed partial class ScriptSurface
         }
         if (DefaultPawn) shape.Append("|default:Pawn");
         if (DefaultPlayerController) shape.Append("|default:PlayerController");
+        if (GameState != null) shape.Append("|game-state:").Append(GameState.FullName);
+        if (PlayerState != null) shape.Append("|player-state:").Append(PlayerState.FullName);
         ActorDefaults?.AppendTo(shape);
         CharacterDefaults?.AppendTo(shape, "character-defaults");
         if (EditorPreview is { } scene)
@@ -570,6 +589,17 @@ internal sealed partial class ScriptSurface
             if (info.ReadState != expected || info.WriteState != expected)
                 throw new InvalidDataException($"Expected {type.Name}{(reference ? "?" : "")} on {member}.");
         }
+    }
+
+    private Type? FrameworkClass(Type owner, Type? target, Type root, string setting)
+    {
+        if (target == null) return null;
+        if (!target.IsSubclassOf(root) || target.IsAbstract || target.IsGenericType ||
+            !target.IsDefined(typeof(UClassAttribute), false))
+            throw new InvalidDataException($"{setting} requires a concrete [UClass] derived from {root.Name} on {owner.FullName}.");
+        // Reuse native dependency validation, including exports spanning multiple game assemblies.
+        ObjectReferences.Add(target);
+        return target;
     }
 
     private static ScriptActorBase? ResolveActorBase(Type? parent)

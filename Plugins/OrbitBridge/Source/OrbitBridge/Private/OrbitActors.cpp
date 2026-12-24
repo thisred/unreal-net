@@ -20,7 +20,9 @@
 #include "Engine/Texture2D.h"
 #include "Engine/World.h"
 #include "GameFramework/GameModeBase.h"
+#include "GameFramework/GameStateBase.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
@@ -640,6 +642,14 @@ void ConfigurePlayerDefaults(AGameModeBase& Mode, const FString& NativePawn, con
                                          Defaults->PlayerControllerClass.Get(), APlayerController::StaticClass());
 }
 
+// These actors are owned by the world and UE login/match flow. Ordinary
+// spawning would bypass initialization or register an extra player state.
+static bool IsFrameworkActor(const UClass* Class)
+{
+    return Class->IsChildOf<APlayerController>() || Class->IsChildOf<AGameModeBase>() ||
+           Class->IsChildOf<AGameStateBase>() || Class->IsChildOf<APlayerState>();
+}
+
 static int32 TrackActorClass(UClass* Class, const FString& ObjectPath, uint64* Out)
 {
     if (const uint64* Cached = ClassKeys.Find(ObjectPath))
@@ -673,7 +683,7 @@ int32 CDECL ReadActorClassProperty(uint64 Owner, const TCHAR* Name, int32 Length
     // A Blueprint may retain an old assignment after its managed constraint changes.
     // Incompatible settings behave like an empty class picker and let game code choose a fallback.
     if (!IsValid(Class) || !Class->IsChildOf(AActor::StaticClass()) ||
-        Class->IsChildOf(APlayerController::StaticClass()) ||
+        IsFrameworkActor(Class) ||
         Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists)) return 0;
     if (BaseLength)
     {
@@ -734,8 +744,7 @@ int32 CDECL LoadActorClass(uint32 Mount, const TCHAR* Path, int32 Length, uint64
         !Class->IsChildOf(AActor::StaticClass()) ||
         Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
         return -4;
-    // GameMode assigns a player connection and performs the controller's login initialization.
-    if (Class->IsChildOf(APlayerController::StaticClass()))
+    if (IsFrameworkActor(Class))
         return -3;
     return TrackActorClass(Class, ObjectPath, Out);
 }
@@ -980,6 +989,49 @@ static int32 FindManagedSubsystem(uint32 Mount, UWorld* World, FString& Route, u
     return TrackObject(System, Out);
 }
 
+static int32 ReadFrameworkObject(UWorld& World, const FString& Request, uint64* Out)
+{
+    if (Request.Equals(TEXT("framework:instance"), ESearchCase::CaseSensitive))
+    {
+        UGameInstance* Instance = World.GetGameInstance();
+        if (!IsValid(Instance) || Instance->GetWorld() != &World || !Cast<IOrbitObjectBinding>(Instance))
+            return 0;
+        return TrackObject(Instance, Out);
+    }
+
+    AActor* Target = nullptr;
+    constexpr TCHAR PlayerPrefix[] = TEXT("framework:player:");
+    if (Request.Equals(TEXT("framework:mode"), ESearchCase::CaseSensitive))
+        Target = World.GetAuthGameMode();
+    else if (Request.Equals(TEXT("framework:state"), ESearchCase::CaseSensitive))
+        Target = World.GetGameState();
+    else if (Request.StartsWith(PlayerPrefix, ESearchCase::CaseSensitive))
+    {
+        const FStringView Number = FStringView(Request).RightChop(UE_ARRAY_COUNT(PlayerPrefix) - 1);
+        if (Number.IsEmpty() || Number.Len() > 10)
+            return -2;
+        int64 Index = 0;
+        for (TCHAR Digit : Number)
+        {
+            if (Digit < '0' || Digit > '9')
+                return -2;
+            Index = Index * 10 + (Digit - '0');
+        }
+        if (Index > MAX_int32)
+            return -2;
+        const AGameStateBase* State = World.GetGameState();
+        if (IsValid(State) && State->PlayerArray.IsValidIndex(static_cast<int32>(Index)))
+            Target = State->PlayerArray[static_cast<int32>(Index)].Get();
+    }
+    else
+        return -2;
+
+    // Discovery may precede BeginPlay, especially during login. Never spawn or
+    // start a script from a getter. A later lookup sees the registered handle.
+    *Out = FindActorKey(Target);
+    return 0;
+}
+
 int32 CDECL NewManagedObject(uint32 Mount, const TCHAR* ManagedType, int32 Length, uint64* Out)
 {
     constexpr int32 MaxPrefix = UE_ARRAY_COUNT(TEXT("subsystem:world:")) - 1;
@@ -997,6 +1049,8 @@ int32 CDECL NewManagedObject(uint32 Mount, const TCHAR* ManagedType, int32 Lengt
         return FindManagedSubsystem(Mount, World, Name, Out);
     if (Length >= NAME_SIZE)
         return -2;
+    if (Name.StartsWith(TEXT("framework:"), ESearchCase::CaseSensitive))
+        return ReadFrameworkObject(*World, Name, Out);
     UClass* Class = ResolveManagedFactory(EManagedFactory::Object, Name);
     if (ResolveWorld(Mount) != World)
         return -1;

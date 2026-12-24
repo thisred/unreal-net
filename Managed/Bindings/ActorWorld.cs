@@ -133,7 +133,7 @@ public sealed unsafe partial class ActorWorld
             }
             if (result == -3)
             {
-                throw new NotSupportedException("Select the player controller class in GameMode and let UE create it during login.");
+                throw new NotSupportedException("UE creates the GameMode, GameState, PlayerState and player controllers. Select their classes in the game settings or GameMode.");
             }
             if (result == -4)
             {

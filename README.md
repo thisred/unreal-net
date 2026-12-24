@@ -1393,6 +1393,21 @@ public sealed partial class UShiftWorldState : UWorldSubsystem
 
 托管回调按世界和脚本版本执行。启动时获取可用的子系统，晚加入的本地玩家在首次查询时激活。反复查询不会重复调用 `OnWorldStart`。退出世界或更换脚本版本时，按激活的逆序调用 `OnWorldStop`，此时 UE 世界或旧代理可能已失效。切换地图时，游戏实例中的原生属性可随 UE 实例保留。需要跨世界保存的状态应放在 UE 属性中。
 
+### 指定游戏规则、状态和游戏实例
+
+```csharp
+[UClass(GameState = typeof(AShiftGameState), PlayerState = typeof(AShiftPlayerState))]
+public sealed partial class AShiftGameMode : AGameModeBase { }
+
+[UClass] public sealed partial class AShiftGameState : AGameStateBase { }
+[UClass] public sealed partial class AShiftPlayerState : APlayerState { }
+[UClass] public sealed partial class UShiftGameInstance : UGameInstance { }
+```
+
+运行 `prepare` 后，在项目的 Maps & Modes 里选择生成的 GameMode 和 GameInstance。地图可以单独覆盖 GameMode。使用带比赛状态的 `AGameMode` 时配套使用 `AGameState`。自定义 GameMode 沿用已有的 `DefaultPawn` 和 `DefaultPlayerController` 声明。
+
+用 `World.GetGameMode<AShiftGameMode>()`、`World.GetGameState<AShiftGameState>()`、`World.GetPlayerState<AShiftPlayerState>(0)` 和 `World.GetGameInstance<UShiftGameInstance>()` 获取当前实例。玩家索引对应 GameState 的 PlayerArray。查询时若实例不存在或尚未绑定，结果可为空。客户端没有权威 GameMode。
+
 ### 用一个函数传入多个值、返回数组和更新数量
 
 [AMonster.Rewards.cs](Managed/Game/AMonster.Rewards.cs) 定义了 `ResolveLoot`、`RollLoot`、`DecorateLoot` 和 `LootResolved`。以蓝图调用 `ResolveLoot` 为例，输入名称、权重、来源 Actor、姿态和初始数量，可同时得到字符串返回值、更新的数量和奖励明细。下面的调用发生在怪物脚本中，`sourceActor` 是同一世界中另一只已登记的怪物。

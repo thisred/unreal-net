@@ -3,11 +3,17 @@ namespace Orbit.Contracts;
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class UClassAttribute : Attribute
 {
-    /// <summary>Select this Pawn or Character as the default pawn of the generated OrbitPlayerGameMode.</summary>
+    /// <summary>Select the default pawn for generated GameModes.</summary>
     public bool DefaultPawn { get; set; }
 
-    /// <summary>Select this player controller for the generated OrbitPlayerGameMode.</summary>
+    /// <summary>Select the player controller for generated GameModes.</summary>
     public bool DefaultPlayerController { get; set; }
+
+    /// <summary>On a GameMode, select a concrete managed GameState from the same UE rules family.</summary>
+    public Type? GameState { get; set; }
+
+    /// <summary>On a GameMode, select the managed PlayerState that UE creates for each participant.</summary>
+    public Type? PlayerState { get; set; }
 }
 
 /// <summary>Expose a public I-prefixed C# interface as a native Blueprint interface.</summary>

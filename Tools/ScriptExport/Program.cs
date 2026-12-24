@@ -332,6 +332,7 @@ internal static class Program
         if (objects.Count != 0) code.AppendLine("#include \"OrbitManagedObject.h\"");
         if (actors.Any(previews.ContainsKey)) code.AppendLine("#include \"OrbitScenePreview.h\"");
         code.AppendLine("#include \"GameFramework/GameModeBase.h\"");
+        extraHeaders.Remove("GameFramework/GameModeBase.h");
         code.AppendLine("#include \"OrbitHUD.h\"");
         var ordered = ScriptSurface.OrderedStructures(structs.Values);
         static bool UsesGameplayTag(Type type) => type == typeof(FGameplayTag) ||
@@ -406,10 +407,11 @@ internal static class Program
                 throw new InvalidDataException($"Conflicting former struct name '{old}' on {structure.Type.FullName}.");
         foreach (var contract in entries.Where(e => e.Surface.IsInterface).OrderBy(e => e.Type.GetInterfaces().Length))
             FunctionEmitter.EmitInterface(code, contract.Type, contract.Surface);
-        // Inheritance and CreateDefaultSubobject<T> require complete classes.
-        // Emit components first, then keep the existing full-name order within each depth.
+        // Default subobjects and the classes assigned by a GameMode constructor
+        // need complete definitions. Keep managed parents before their children.
         foreach (var (type, name, surface, defaults) in entries.Where(e => !e.Surface.IsInterface)
             .OrderByDescending(entry => entry.Surface.IsComponent)
+            .ThenBy(entry => entry.Surface.IsGameMode)
             .ThenBy(entry => InheritanceDepth(entry.Surface.ManagedBase)))
         {
             foreach (var method in surface.Functions.Skip(surface.InheritedFunctionCount)
@@ -426,7 +428,8 @@ internal static class Program
                 code.AppendLine();
                 FunctionEmitter.EmitDelegate(code, method, signature);
             }
-            Emit(code, type, name, surface, PreviewExport.Arguments(previews.GetValueOrDefault(type)), defaults);
+            Emit(code, type, name, surface, PreviewExport.Arguments(previews.GetValueOrDefault(type)), defaults,
+                (defaultPawn, defaultController));
             if (report)
             {
                 string components = surface.Components.Count == 0 ? "" : $" | {surface.Components.Count} default components";
@@ -493,6 +496,14 @@ internal static class Program
         code.AppendLine("  public:");
         code.AppendLine("    AOrbitPlayerGameMode(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)");
         code.AppendLine("    {");
+        EmitPlayerClasses(code, pawn, controller);
+        code.AppendLine("    }");
+        EmitPlayerInit(code, pawn, controller);
+        code.AppendLine("};");
+    }
+
+    private static void EmitPlayerClasses(StringBuilder code, Type? pawn, Type? controller)
+    {
         code.AppendLine("        HUDClass = AOrbitHUD::StaticClass();");
         if (pawn != null)
         {
@@ -502,13 +513,17 @@ internal static class Program
         {
             code.AppendLine($"        PlayerControllerClass = {controller.Name}::StaticClass();");
         }
-        code.AppendLine("    }");
-        code.AppendLine("    virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override");
+    }
+
+    private static void EmitPlayerInit(StringBuilder code, Type? pawn, Type? controller, ScriptSurface? surface = null)
+    {
+        string Argument(string name) => surface == null ? name : BindingArgument(surface, name);
+        string map = Argument("MapName"), options = Argument("Options"), error = Argument("ErrorMessage");
+        code.AppendLine($"    virtual void InitGame(const FString& {map}, const FString& {options}, FString& {error}) override");
         code.AppendLine("    {");
-        code.AppendLine($"        OrbitNative::ConfigurePlayerDefaults(*this, TEXT(\"{pawn?.FullName}\"), TEXT(\"{controller?.FullName}\"), ErrorMessage);");
-        code.AppendLine("        Super::InitGame(MapName, Options, ErrorMessage);");
+        code.AppendLine($"        OrbitNative::ConfigurePlayerDefaults(*this, TEXT(\"{pawn?.FullName}\"), TEXT(\"{controller?.FullName}\"), {error});");
+        code.AppendLine($"        Super::InitGame({map}, {options}, {error});");
         code.AppendLine("    }");
-        code.AppendLine("};");
     }
 
     private static string DelegateName(string owner, MethodInfo method)
@@ -542,7 +557,8 @@ internal static class Program
         code.AppendLine("};");
     }
 
-    private static void Emit(StringBuilder code, Type type, string name, ScriptSurface surface, string? preview, string defaults)
+    private static void Emit(StringBuilder code, Type type, string name, ScriptSurface surface, string? preview,
+        string defaults, (Type? Pawn, Type? Controller) players)
     {
         string interfaces = string.Concat(surface.DeclaredInterfaces.Select(contract => $", public {contract.Name}"));
         code.AppendLine();
@@ -592,12 +608,13 @@ internal static class Program
         {
             if (surface.IsComponent)
                 code.AppendLine($"    virtual const TCHAR* OrbitComponentType() const override {{ return TEXT(\"{type.FullName}\"); }}");
-            EmitActorInitialization(code, type, name, surface, preview, defaults);
+            EmitActorInitialization(code, type, name, surface, preview, defaults, players);
         }
         EmitMembers(code, type, name, surface);
     }
 
-    private static void EmitActorInitialization(StringBuilder code, Type type, string name, ScriptSurface surface, string? preview, string defaults)
+    private static void EmitActorInitialization(StringBuilder code, Type type, string name, ScriptSurface surface,
+        string? preview, string defaults, (Type? Pawn, Type? Controller) players)
     {
         code.AppendLine($"    {name}(){ActorDefaultsEmitter.Initializer(type, surface)}");
         code.AppendLine("    {");
@@ -606,6 +623,13 @@ internal static class Program
         code.AppendLine(surface.IsActor
             ? $"        SetScriptType(TEXT(\"{type.FullName}\"));"
             : $"        ScriptType = TEXT(\"{type.FullName}\");");
+        bool modeRoot = surface.IsGameMode && surface.ManagedBase == null;
+        if (modeRoot)
+            EmitPlayerClasses(code, players.Pawn, players.Controller);
+        if (surface.GameState is { } gameState)
+            code.AppendLine($"        GameStateClass = {gameState.Name}::StaticClass();");
+        if (surface.PlayerState is { } playerState)
+            code.AppendLine($"        PlayerStateClass = {playerState.Name}::StaticClass();");
         if (surface.DeclaresNetworking)
             code.AppendLine("        bReplicates = true;");
         foreach (var component in surface.Components.Where(c => c.Property.DeclaringType == type))
@@ -622,6 +646,8 @@ internal static class Program
         code.Append(ActorDefaultsEmitter.Generate(type, surface));
         code.Append(defaults);
         code.AppendLine("    }");
+        if (modeRoot)
+            EmitPlayerInit(code, players.Pawn, players.Controller, surface);
         if (surface.IsActor && preview != null)
         {
             code.AppendLine("#if WITH_EDITOR");

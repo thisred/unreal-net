@@ -79,6 +79,7 @@ internal static partial class SurfaceTests
         VerifyManagedComponents();
         VerifyPlayerClasses();
         VerifyNativeActorBases();
+        VerifyGameFramework();
         VerifyNetworking();
         VerifyActorDefaults();
         VerifyScenePreview();

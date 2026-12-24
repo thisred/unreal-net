@@ -162,3 +162,13 @@
 ```
 
 核对世界、游戏实例和首个本地玩家的原生子系统及其 Outer。反复获取、调用函数、执行 GC 和读写属性后使用同一代理。验证 `NewObject` 不能创建重复实例。退出 PIE 后在当前测试进程内检查三次停止回调，每个作用域一次。晚加入时的查询和代理回滚另有托管测试。
+
+## 游戏框架
+
+```powershell
+./Tools/Tests/Test-ShiftFramework.ps1 -Project $game -SeedOnly
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftFramework.ps1 -Project $game -Engine $engine -Prepared
+```
+
+仅测试进程选择 C# GameInstance，PIE 会话临时覆盖 GameMode，沿用原有角色和控制器。核对 C# 和 UE 查询到同一组游戏实例、游戏规则、游戏状态和玩家状态，测试跨帧读写、函数和类型选择。脚本检查工程配置、地图及三个蓝图未发生修改。
