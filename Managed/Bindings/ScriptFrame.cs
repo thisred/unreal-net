@@ -15,6 +15,11 @@ internal sealed unsafe partial class ScriptAccess
     {
         CheckEnabled();
         slot = events[name];
+        return AllocateHandle(name);
+    }
+
+    private nint AllocateHandle(string name)
+    {
         var create = (delegate* unmanaged[Cdecl]<nint>)world.Function(ActorWorld.NewScriptFrameSlot);
         nint handle = create();
         if (handle == 0)
@@ -34,6 +39,14 @@ internal sealed unsafe partial class ScriptAccess
     {
         nint handle = CreateHandle(name, out int slot);
         return StartCall(handle, slot);
+    }
+
+    internal ScriptCall RentMember(string name, int operation)
+    {
+        ObjectDisposedException.ThrowIf(!IsCurrent, this);
+        if (operation != 1) CheckEnabled();
+        // Non-negative slots denote owned handles. A proxy dispatches by name, never by a script slot.
+        return StartCall(AllocateHandle(name), 0);
     }
 
     internal ScriptCall BorrowCall(nint handle)
@@ -142,6 +155,9 @@ public readonly ref struct ScriptCall
         _frame.Invoke(_generation);
     }
 
+    internal void InvokeMember(BlueprintProxy proxy, int operation, string name, ReadOnlySpan<byte> kinds)
+        => _frame.Invoke(_generation, proxy, operation, name, kinds);
+
     public void Dispose()
     {
         _frame?.Release(_generation);
@@ -213,7 +229,8 @@ public sealed unsafe class ScriptFrame : IDisposable
         Invoke(_generation);
     }
 
-    internal void Invoke(uint generation)
+    internal void Invoke(uint generation, BlueprintProxy? proxy = null, int operation = 0, string? name = null,
+        ReadOnlySpan<byte> kinds = default)
     {
         Validate(generation);
         int slot = _event;
@@ -224,7 +241,10 @@ public sealed unsafe class ScriptFrame : IDisposable
         _event = Invoking;
         try
         {
-            _access.InvokeFrame(slot, _handle);
+            if (proxy == null)
+                _access.InvokeFrame(slot, _handle);
+            else
+                proxy.Dispatch(operation, name!, kinds, _handle);
         }
         finally
         {

@@ -1435,6 +1435,22 @@ public sealed partial class UShiftDashboard : UUserWidget
 
 在有本地玩家的世界调用 `World.CreateWidget<UShiftDashboard>("/Game/UI/WBP_ShiftDashboard.WBP_ShiftDashboard_C")`，取得实例后调用 `AddToViewport()`。用 `RemoveFromParent()` 移除。需要在移除后继续使用时，用强引用属性保存实例。更改绑定声明后重新运行 `prepare` 并编译对应蓝图。
 
+### 从 C# 调用已有蓝图
+
+```csharp
+[BlueprintProxy("/Game/PowerShift/Blueprints/BP_Lift.BP_Lift_C")]
+public sealed partial class LiftProxy : BlueprintProxy
+{
+    [BlueprintMember] public partial float Progress { get; set; }
+    [BlueprintMember("Drive")]
+    public partial float Move(float deltaSeconds, bool requested, bool occupied, bool restart);
+}
+```
+
+对已有实例调用 `new LiftProxy(lift)`，即可读写 `Progress` 并通过 `Move` 调用蓝图的 `Drive`。构造器接受 Actor、组件或 UObject。代理使用已加载的类，支持蓝图生成类和 `/Script/模块.类名` 路径。它不创建新 UE 类，添加代理无需重新生成 C++。字段按反射名访问，函数按声明顺序校验参数，支持 `ref/out`。字段只读时在 C# 只声明 getter。类不匹配抛出 `InvalidCastException`，成员名称、签名或访问权限不匹配抛出 `InvalidOperationException`。
+
+只访问公开的蓝图可见属性和可调用的同步实例函数。禁止直接写入复制字段，不通过此接口调用 RPC。组件可作为代理目标，通用组件类型暂不能作为参数或返回值。
+
 ### 用一个函数传入多个值、返回数组和更新数量
 
 [AMonster.Rewards.cs](Managed/Game/AMonster.Rewards.cs) 定义了 `ResolveLoot`、`RollLoot`、`DecorateLoot` 和 `LootResolved`。以蓝图调用 `ResolveLoot` 为例，输入名称、权重、来源 Actor、姿态和初始数量，可同时得到字符串返回值、更新的数量和奖励明细。下面的调用发生在怪物脚本中，`sourceActor` 是同一世界中另一只已登记的怪物。

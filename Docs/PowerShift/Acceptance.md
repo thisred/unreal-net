@@ -182,3 +182,13 @@
 ```
 
 测试在内存中创建两个 Widget Blueprint，一个有可选图标，一个没有。用 C# 创建界面、加入视口、读写标题、按钮和进度条，再从 UE 端修改控件并读回，最后移除并释放引用。蓝图不落盘。
+
+## 已有蓝图的 C# 代理
+
+```powershell
+./Tools/Tests/Test-ShiftProxies.ps1 -Project $game -Engine $engine
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftProxies.ps1 -Project $game -Engine $engine -Prepared
+```
+
+代理实际的 `BP_Calibration`、`BP_Rules` 和 `BP_Lift`。测试反射属性、别名、驱动升降台的方法以及内存 K2 蓝图定义的函数。错误类型、只读属性写入和错误签名必须失败。验证错误调用未改变升降台进度。

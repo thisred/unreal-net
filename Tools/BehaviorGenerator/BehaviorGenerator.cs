@@ -26,6 +26,18 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             static (node, _) => node is PropertyDeclarationSyntax or IndexerDeclarationSyntax,
             static (item, _) => (IPropertySymbol)item.TargetSymbol);
         context.RegisterSourceOutput(widgets, EmitBoundWidget);
+        var proxies = context.SyntaxProvider.ForAttributeWithMetadataName(ProxyAttribute,
+            static (node, _) => node is TypeDeclarationSyntax,
+            static (item, _) => (INamedTypeSymbol)item.TargetSymbol);
+        context.RegisterSourceOutput(proxies, EmitProxy);
+        var members = context.SyntaxProvider.ForAttributeWithMetadataName(MemberAttribute,
+            static (node, _) => node is MemberDeclarationSyntax,
+            static (item, _) => item.TargetSymbol);
+        context.RegisterSourceOutput(members, static (source, member) =>
+        {
+            if (!member.ContainingType.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == ProxyAttribute))
+                Error(source, member, "Declare [BlueprintMember] on a [BlueprintProxy] class.");
+        });
         var structures = context.SyntaxProvider.ForAttributeWithMetadataName("Orbit.Contracts.UStructAttribute",
             static (node, _) => node is TypeDeclarationSyntax,
             static (item, _) => (INamedTypeSymbol)item.TargetSymbol);

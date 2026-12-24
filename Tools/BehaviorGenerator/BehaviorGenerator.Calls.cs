@@ -119,12 +119,14 @@ public sealed partial class BehaviorGenerator
         code.AppendLine($"        __orbitFrame[{slot}].Write{accessor}({cast}{expression});");
     }
 
-    private static void EmitEvent(StringBuilder code, IMethodSymbol method, string name)
+    private static void EmitEvent(StringBuilder code, IMethodSymbol method, string name, string? proxy = null)
     {
         string parameters = string.Join(", ", method.Parameters.Select(p => Modifier(p) + TypeName(p.Type) + " " + Escape(p.Name)));
         code.AppendLine($"public partial {TypeName(method.ReturnType)} {name}({parameters})");
         code.AppendLine("    {");
-        code.AppendLine($"        using var __orbitFrame = this.OpenBlueprintCall(nameof(this.{name}));");
+        code.AppendLine(proxy == null
+            ? $"        using var __orbitFrame = this.OpenBlueprintCall(nameof(this.{name}));"
+            : $"        using var __orbitFrame = {proxy};");
         foreach (var p in method.Parameters.Where(p => p.RefKind != RefKind.Out))
         {
             Write(code, p.Type, p.Ordinal, Escape(p.Name));

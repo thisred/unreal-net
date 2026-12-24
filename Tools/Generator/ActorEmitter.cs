@@ -27,7 +27,8 @@ internal static class ActorEmitter
          "PlaySound2D", "AddRuntimeInputMapping", "SetControllerInput",
          "HasLaunchFlag", "GetSavedDirectory", "RequestGameScreenshot", "SendPlayerKey", "RequestGameExit",
          "ReadActorClassProperty", "ReadMapPackageName", "MountIoStoreChunk", "OpenGameLevel",
-         "GetObjectClassPath", "GetObjectPath", "NewManagedObject", "ReadManagedObjectType", "AddManagedComponent", "ManagedWidget"];
+         "GetObjectClassPath", "GetObjectPath", "NewManagedObject", "ReadManagedObjectType", "AddManagedComponent", "ManagedWidget",
+         "BlueprintMember"];
 
     internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body,
         string? GenericDeclaration = null, string? GenericBody = null);
