@@ -73,7 +73,8 @@ public partial int StackCount { get; set; }
 | 新建 [C# 继承链](#在编辑器里添加子类)、扩展已有基类，或给父类增加属性、函数、事件和委托 | 支持以 `AActor`、`AActor<TState>`、`UObject`、`UActorComponent` 和 `USceneComponent` 为根的简单类。停止 PIE，点「编译 C#」 |
 | 新增直接继承 [UActorComponent 或 USceneComponent](#用-c-定义-actorcomponent-和-scenecomponent) 的简单组件，修改其反射属性 | 停止 PIE，点「编译 C#」。需要在「添加组件」里使用时，再点「创建 C# 派生蓝图…」 |
 | 给 Actor [声明默认组件](#在-c-里声明默认组件和绑定-enhanced-input)、调整 `Parent` 挂点 | 停止 PIE，点「编译 C#」。创建 Actor 时可以用 `Root = true` 指定场景根 |
-| 新增原生属性元数据、`[ActorDefaults]`、`[CameraDefaults]` 或组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
+| 调整 `[UProperty]` 分类、提示、数值范围、编辑条件或实例可见性 | 停止 PIE，点「编译 C#」，保留同名同类型的值 |
+| 新增 `[ActorDefaults]`、`[CameraDefaults]` 或组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
 | 反射属性、函数、事件、委托、[结构体](#用结构体保存好友分组)或容器引用 [自定义 Actor](#直接引用自定义-actor)、[组件](#直接引用自定义组件) 或 [UObject](#让蓝图直接引用具体的-uobject-类型) | 简单类停止 PIE 后点「编译 C#」，支持嵌套结构体、自引用和双向引用。关联到必须由 UHT 注册的类时仍需 `prepare` |
 | 添加 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 或切换默认玩家 | 停止 PIE，点「编译 C#」，重新播放。原生角色默认参数和伤害重写仍需 `prepare` |
 | 重写原生伤害，删除或改名已有类，更换父类，切换抽象与具体类，改变绑定范围 | 关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
@@ -824,7 +825,7 @@ public override void OnReload()
 
 要给蓝图作者一个可编辑的子类，点 **创建 C# 派生蓝图…** 并输入 `UFriendState`。在内容浏览器打开 `/Game/UnrealNet/BP_FriendState`。把子蓝图和 `Generated/CS_FriendState.uasset`、自动生成的 `Generated/CS_FriendState.json` 一起提交。`World.NewObject<UFriendState>()` 创建注册的 C# 类，只有显式选择子蓝图时才使用它的覆盖。保存蓝图会保存类和默认值，游戏中的对象实例仍由 UE 管理生命周期。
 
-动态注册也支持 [UObject 继承链](#让多种对象共享基类) 和[强类型引用](#让蓝图直接引用具体的-uobject-类型)。组件选择器和 `VisibleInstanceOnly`、`ClampMin` 等原生元数据需要重新运行 `prepare`。发布前运行 `build`。
+动态注册也支持 [UObject 继承链](#让多种对象共享基类) 和[强类型引用](#让蓝图直接引用具体的-uobject-类型)。可以直接修改属性分类、范围、提示、编辑条件和 `VisibleInstanceOnly`。组件选择器仍需运行 `prepare`。发布前运行 `build`。
 
 [Test-DynamicObjects.ps1](Tools/Tests/Test-DynamicObjects.ps1) 验证两次编译、实例属性迁移、强制 GC、跨 DLL 读取、蓝图事件与委托、子蓝图保存和冷启动恢复，并核对原生 DLL 和生成头文件保持不变。
 
@@ -1473,6 +1474,21 @@ public sealed partial class ARoom : AActor
 - `[ActorClassProperty]` 生成 `TSubclassOf<AActor>`。绑定和热更时会读取蓝图或实例上的选择。未选择、无法生成或不满足指定父类约束时得到 `null`。
 - `ClampMin` 和 `ClampMax` 控制详情面板中数值的编辑范围。`VisibleInstanceOnly` 让 C# 写入运行状态，蓝图和实例详情面板只读。使用 `[EditorPreview("Room", LightScaleProperty = nameof(LightScale))]` 可按关卡实例调整预览灯光倍率。
 
+### 调整详情面板里的 C# 属性
+
+在 Actor、组件或 UObject 上声明属性，停止 PIE 后点「编译 C#」。下面的速度只有勾选 `UseBoost` 时才允许在详情面板编辑。
+
+```csharp
+[UProperty(false, BlueprintReadWrite = true, Category = "Movement")]
+public partial bool UseBoost { get; set; }
+
+[UProperty(600f, BlueprintReadWrite = true, Category = "Movement|Boost",
+    ToolTip = "冲刺时的目标速度", EditCondition = nameof(UseBoost), ClampMin = 0, ClampMax = 1200)]
+public partial float BoostSpeed { get; set; }
+```
+
+`EditCondition` 接受本类或父类的另一个反射布尔属性，也可用 `"!" + nameof(UseBoost)` 取反。数值范围只控制编辑器输入。实例只读属性用 `VisibleInstanceOnly = true`，不能与编辑条件或范围同时使用。以上配置用于类属性，结构体内部成员暂不支持。
+
 这些声明会改变原生类，修改后运行 `prepare` 或 `build`。已有蓝图迁移时要保留属性结构、根组件名和事件签名，并根据项目设置 Core Redirects。PowerShift 的全部原生反射类型都已移出游戏模块，因而采用[整个脚本包的重定向](Samples/PowerShiftManaged/Config/DefaultEngine.ini)。混合项目应只重定向迁移的类型，避免改变其他原生类的解析位置。
 
 ### 跨 Actor 调用、音效和自动回放
@@ -1547,7 +1563,7 @@ public sealed partial class UChargeCell : UActorComponent
 2. 要把电池保存到 Actor 蓝图或关卡里，选择 **创建 C# 派生蓝图…**，输入 `UChargeCell`。在「添加组件」里搜索 `BP_ChargeCell`，挂到 Actor 上，再保存 Actor 蓝图或关卡。临时类和生成的父蓝图不会出现在菜单中。把 `Content/UnrealNet/` 下的 `BP_ChargeCell.uasset`、`Generated/CS_ChargeCell.uasset` 和 `Generated/CS_ChargeCell.json` 一起提交。描述文件由插件自动维护。
 3. 再加一个反射属性，停止 PIE 后重新编译。原有同名同类型的属性保留实例值，新属性使用声明的默认值。保存有改动的蓝图和关卡。已经发布的函数和委托需要保留原有签名，改引脚时先用新名字迁移调用方。
 
-该流程也支持两种组件的 [C# 继承链](#在编辑器里添加子类)和[强类型引用](#直接引用自定义组件)。也可将具体组件声明为 `[DefaultComponent]`。使用 `VisibleInstanceOnly` 或数值范围元数据、使用组件选择器时，需要重新运行 `prepare`。在方法里调用 `GetComponent<T>()` 或 `AddComponent<T>()` 不会引入这种反射依赖。发布前重新 `build`，确保引用的子蓝图纳入烘焙。
+该流程也支持两种组件的 [C# 继承链](#在编辑器里添加子类)和[强类型引用](#直接引用自定义组件)。也可将具体组件声明为 `[DefaultComponent]`。[调整属性元数据](#调整详情面板里的-c-属性)后直接编译即可，组件选择器仍需 `prepare`。在方法里调用 `GetComponent<T>()` 或 `AddComponent<T>()` 不会引入这种反射依赖。发布前重新 `build`，确保引用的子蓝图纳入烘焙。
 
 [Test-DynamicComponents.ps1](Tools/Tests/Test-DynamicComponents.ps1) 从没有自定义组件的项目开始，验证两类组件注册、属性迁移、场景挂接、蓝图调用、委托、PIE 换版和冷启动后的「添加组件」菜单，并检查原生模块和生成头的哈希。
 

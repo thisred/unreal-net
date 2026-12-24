@@ -18,8 +18,9 @@ function Install-UnrealNetRuntime {
     Copy-Item -LiteralPath "$install/LICENSE.txt","$install/ThirdPartyNotices.txt" -Destination "$bin/DotNet" -Force
 }
 
-function Assert-UnrealNetSlots([string] $Kind, $Saved, $Expected) {
-    if ($Saved -isnot [array] -or $Expected -isnot [array] -or $Saved.Count -ne $Expected.Count) {
+function Assert-UnrealNetSlots([string] $Kind, $Saved, $Expected, [switch] $Prefix) {
+    if ($Saved -isnot [array] -or $Expected -isnot [array] -or $Saved.Count -lt $Expected.Count -or
+        (!$Prefix -and $Saved.Count -ne $Expected.Count)) {
         throw "$Kind slot count or format has changed."
     }
     # Compare the exporter's keys, preserving property, function and parameter order.
@@ -32,6 +33,11 @@ function Assert-UnrealNetSlots([string] $Kind, $Saved, $Expected) {
         }
         foreach ($member in $expectedSlot.PSObject.Properties) {
             $key = $member.Name
+            # JSON keys are case-sensitive even though PowerShell member access is not.
+            $property = $actual.PSObject.Properties[$key]
+            if (!$property -or $property.Name -cne $key) {
+                throw "$Kind slot $i differs in $key."
+            }
             if ($key -ceq 'fields') {
                 Assert-UnrealNetSlots "$Kind slot $i member" $actual.$key $member.Value
             } elseif ($key -ceq 'entries') {
@@ -181,6 +187,9 @@ function Assert-UnrealNetBlueprints {
                     throw "Missing or incompatible managed parent $parent."
                 }
                 $ancestor = $byManagedName[$parent]
+                # Only the declaring Blueprint creates the FProperty. A derived layout cannot
+                # change its flags or metadata even if the two copies of the child JSON agree.
+                Assert-UnrealNetSlots "Inherited property from $parent" $matching[0].Layout.fields $ancestor.Layout.fields -Prefix
                 $path = "$folder/CS_$($ancestor.Name)"
                 if (![IO.File]::Exists("$path.uasset") -or ![IO.File]::Exists("$path.json")) {
                     throw "Missing generated Blueprint or saved layout for parent $parent."

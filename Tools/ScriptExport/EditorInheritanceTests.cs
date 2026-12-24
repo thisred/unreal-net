@@ -60,6 +60,7 @@ internal static partial class SurfaceTests
         Type[] withDefault = [typeof(ASimpleParent), typeof(ASimpleChild), typeof(ADefaultSibling),
             typeof(UEditorEmpty), typeof(UEditorChild), typeof(UEditorSibling)];
         VerifyDynamicReferences(withDefault);
+        VerifyDynamicReferences(typeof(UEditorNotebook), typeof(UChildNotebook), typeof(UClampedNotebook));
         VerifyUnusedStruct(typeof(FEditorHostTarget), typeof(AZEditorHost), typeof(AMiddleEditorHost), typeof(ALeafEditorHost));
         // Block both trees when a single sibling needs native code, including incoming dependencies.
         VerifyNativeReferences(
@@ -69,7 +70,6 @@ internal static partial class SurfaceTests
             [.. withDefault, typeof(AMetadataSibling)],
             [.. withDefault, typeof(UNativeComponentSibling)],
             [.. related, typeof(AMetadataSibling)],
-            [typeof(UEditorNotebook), typeof(UChildNotebook), typeof(UClampedNotebook)],
             [typeof(ADeclaringClassCollision)], [typeof(UDeclaringObjectCollision)],
             [typeof(UDeclaringComponentCollision)], [typeof(UDeclaringSceneCollision)]);
         Console.WriteLine("PASS  dynamic editor inheritance, complete slots, abstract roots, stable hashes and native family fallback.");

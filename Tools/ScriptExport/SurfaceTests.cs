@@ -58,6 +58,7 @@ internal static partial class SurfaceTests
         VerifyFunctionFrames();
         VerifyEditorFunctions();
         VerifyEditorComponents();
+        VerifyPropertyMetadata();
         VerifyStructProperties();
         VerifyDefaultComponents();
         VerifyManagedComponents();
@@ -110,14 +111,15 @@ internal static partial class SurfaceTests
         string mixed = Program.Generate(scripts, editor, report: false);
         string[] lookups = mixed.Split("inline UClass* OrbitFindManagedObjectClass(");
         using var manifest = JsonDocument.Parse(editor.Serialize(scripts));
-        string nativeHeader = Program.Generate([typeof(UInventoryProbe)], report: false);
+        string nativeHeader = Program.Generate([], report: false);
         if (lookups.Length != 2 || lookups[0].Contains("return UInventoryProbe::StaticClass();") ||
             !lookups[0].Contains("return AEditorFields::StaticClass();") || lookups[1].Contains("AEditorFields") ||
             !lookups[1].Contains("return UEmptyProbe::StaticClass();") || !lookups[1].Contains("return UInventoryProbe::StaticClass();") ||
             manifest.RootElement.GetProperty("actors").GetArrayLength() != 1 ||
-            manifest.RootElement.GetProperty("objects").EnumerateArray().Single().GetProperty("nativeName").GetString() != nameof(UEmptyProbe) ||
+            !manifest.RootElement.GetProperty("objects").EnumerateArray().Select(o => o.GetProperty("nativeName").GetString())
+                .SequenceEqual([nameof(UEmptyProbe), nameof(UInventoryProbe)]) ||
             manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(nativeHeader))))
-            throw new InvalidDataException("Objects with native property metadata must stay static while plain objects use the editor layout.");
+            throw new InvalidDataException("UObject instance-only fields must preserve the dynamic class layout.");
 
         Reject("Missing [UClass]", Program.SelectScripts([typeof(UUnmarkedProbe)]));
         Reject("U-prefixed", typeof(BadObjectName));
@@ -235,8 +237,7 @@ internal static partial class SurfaceTests
     {
         Type[] scripts = [typeof(ALinkFunction), typeof(ALinkArray), typeof(ALinkBundleOwner), typeof(ULinkDirectory),
             typeof(UFirstLink), typeof(USecondLink)];
-        var editor = new EditorSchema();
-        string header = Program.Generate(scripts, editor, report: false);
+        string header = Program.Generate(scripts, report: false);
         const string shape = "orbit-actor-v2/Orbit.ScriptExport.ALinkFunction|Callable:frame:void:Connect(value:UFirstLink*|object:Orbit.ScriptExport.UFirstLink:Link;)";
         if (new ScriptSurface(typeof(ALinkFunction)).Schema !=
             System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape))) ||
@@ -256,10 +257,8 @@ internal static partial class SurfaceTests
             !header.Contains("TransferContainer(FOrbitScriptBuffer::FindDeclaredProperty(StaticClass(), TEXT(\"Links\"))"))
             throw new InvalidDataException("Managed object names, containers or frame directions were lost during export.");
 
-        using var manifest = JsonDocument.Parse(editor.Serialize(scripts));
-        if (manifest.RootElement.GetProperty("actors").GetArrayLength() != 0 ||
-            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))))
-            throw new InvalidDataException("The native-only property on ULinkDirectory must keep the linked classes in the native header.");
+        VerifyDynamicReferences(scripts);
+        VerifyNativeReferences([.. scripts, typeof(LinkScript)]);
 
         foreach (var owner in new[] { typeof(ALinkFunction), typeof(ALinkArray), typeof(FLinkBundle), typeof(ALinkBundleOwner) })
             Reject("not included in this export", owner);

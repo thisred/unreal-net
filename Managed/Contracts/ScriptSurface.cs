@@ -12,6 +12,7 @@ internal sealed record ScriptProperty(PropertyInfo Property, string Name, string
 {
     internal bool Live { get; init; }
     internal bool Buffered { get; init; }
+    internal ScriptPropertyMetadata? Metadata { get; init; }
     internal Type? ManagedObjectType { get; init; }
     internal ScriptEnum? Enumeration { get; init; }
     internal ScriptStruct? Structure { get; init; }
@@ -182,6 +183,7 @@ internal sealed partial class ScriptSurface
             InheritedFunctionCount = Functions.Count;
             InheritedComponentCount = Components.Count;
         }
+        List<(int Slot, UPropertyAttribute Options)>? metadata = null;
         var members = type.GetMembers(IsUClass ? flags | BindingFlags.DeclaredOnly : flags);
         foreach (var member in members.OrderBy(m => m.Name, StringComparer.Ordinal))
         {
@@ -238,6 +240,7 @@ internal sealed partial class ScriptSurface
                     LiveSlots.Add(p.Name, Properties.Count);
                 }
                 CheckName(names, field.Name);
+                if (attr.HasMetadata) (metadata ??= []).Add((Properties.Count, attr));
                 Properties.Add(field);
             }
             if (member is MethodInfo method && method.IsDefined(typeof(UFunctionAttribute)))
@@ -277,6 +280,9 @@ internal sealed partial class ScriptSurface
             throw new InvalidDataException($"Expected a public {kind} with a default constructor: {type}.");
         }
 
+        // Resolve conditions after collecting every property so declaration order is immaterial.
+        if (metadata != null) ApplyMetadata(metadata);
+
         // The native class and the candidate DLL must agree on both slot order and signatures.
         string prefix = IsObject ? "orbit-object-v1/" : IsActor ? "orbit-actor-v2/" :
             IsSceneComponent ? "orbit-scene-component-v1/" : IsComponent ? "orbit-component-v1/" : "orbit-script-v2/";
@@ -295,6 +301,7 @@ internal sealed partial class ScriptSurface
         foreach (var field in Properties.Skip(InheritedPropertyCount))
         {
             shape.Append(field.Live ? "|live:" : "|read:").Append(field.NativeType).Append(':').Append(field.Name).Append('=').Append(field.Default);
+            field.Metadata?.AppendTo(shape);
             AppendObjectReference(shape, field.ManagedObjectType);
             if (field.Enumeration is { } enumeration)
             {

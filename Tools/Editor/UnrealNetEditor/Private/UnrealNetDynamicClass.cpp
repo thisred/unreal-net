@@ -42,17 +42,34 @@ bool IsScalar(const FString& Kind)
     return Kind == TEXT("int32") || Kind == TEXT("float") || Kind == TEXT("bool");
 }
 
+EPropertyFlags VariableFlags(const FUnrealNetFieldSpec& Field)
+{
+    EPropertyFlags Flags = CPF_Edit | CPF_BlueprintVisible;
+    if (!Field.bLive || Field.bVisibleInstanceOnly)
+        Flags |= CPF_BlueprintReadOnly;
+    if (Field.bVisibleInstanceOnly)
+        Flags |= CPF_EditConst | CPF_DisableEditOnTemplate;
+    return Flags;
+}
+
 FBPVariableDescription DescribeVariable(const FUnrealNetFieldSpec& Field, const FBPVariableDescription* Previous)
 {
     FBPVariableDescription Variable;
     Variable.VarName = Field.Name;
     Variable.FriendlyName = FName::NameToDisplayString(Field.Name.ToString(), Field.Kind == TEXT("bool"));
-    Variable.Category = FText::FromString(TEXT("C#"));
-    Variable.PropertyFlags = CPF_Edit | CPF_BlueprintVisible;
-    if (!Field.bLive)
+    Variable.Category = FText::FromString(Field.Category);
+    Variable.PropertyFlags = VariableFlags(Field);
+    // Kismet recreates FProperties on compile. Store metadata on the Blueprint variable
+    // itself and rebuild it from the declaration so removed keys cannot outlive an edit.
+    const auto Set = [&Variable](FName Key, const FString& Value)
     {
-        Variable.PropertyFlags |= CPF_BlueprintReadOnly;
-    }
+        if (!Value.IsEmpty())
+            Variable.SetMetaData(Key, Value);
+    };
+    Set(TEXT("EditCondition"), Field.EditCondition);
+    Set(TEXT("ToolTip"), Field.ToolTip);
+    Set(TEXT("ClampMin"), Field.ClampMin);
+    Set(TEXT("ClampMax"), Field.ClampMax);
     UnrealNetFrames::PinType(Field.Kind, false, Variable.VarType);
     Variable.VarGuid = Previous && Previous->VarType == Variable.VarType ? Previous->VarGuid : FGuid::NewGuid();
     if (IsScalar(Field.Kind))
@@ -528,10 +545,47 @@ bool ApplyLayout(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, const T
         return false;
 
     Blueprint->NewVariables = MoveTemp(Variables);
-    return CompileLayout(Blueprint, Spec, Error) &&
-           ConfigureInstances(Blueprint->GeneratedClass.Get(), Spec, State, Error);
+    if (!CompileLayout(Blueprint, Spec, Error))
+        return false;
+    if (!Spec.MatchesPropertyMetadata(*Blueprint))
+    {
+        Error = TEXT("Compiled Blueprint did not preserve C# property metadata for ") + Spec.ManagedName;
+        return false;
+    }
+    return ConfigureInstances(Blueprint->GeneratedClass.Get(), Spec, State, Error);
 }
 } // namespace
+
+bool FUnrealNetClassSpec::MatchesPropertyMetadata(const UBlueprint& Asset) const
+{
+    const UClass* Class = Asset.GeneratedClass.Get();
+    const EPropertyFlags Mask = CPF_Edit | CPF_BlueprintVisible | CPF_BlueprintReadOnly | CPF_EditConst |
+                                CPF_DisableEditOnTemplate | CPF_DisableEditOnInstance;
+    for (const auto& Field : MakeArrayView(Fields).RightChop(InheritedFieldCount))
+    {
+        const auto* Variable = Asset.NewVariables.FindByPredicate(
+            [&Field](const FBPVariableDescription& Item) { return Item.VarName == Field.Name; });
+        const FProperty* Property = Class->FindPropertyByName(Field.Name);
+        if (!Variable || !Property || Property->GetOwnerClass() != Class ||
+            (Variable->PropertyFlags & Mask) != VariableFlags(Field) ||
+            (Property->GetPropertyFlags() & Mask) != VariableFlags(Field) ||
+            !Variable->Category.ToString().Equals(Field.Category, ESearchCase::CaseSensitive) ||
+            !Property->GetMetaData(TEXT("Category")).Equals(Field.Category, ESearchCase::CaseSensitive))
+            return false;
+        const auto Matches = [Variable, Property](FName Key, const FString& Expected)
+        {
+            if (Expected.IsEmpty())
+                return !Variable->HasMetaData(Key) && !Property->HasMetaData(Key);
+            return Variable->HasMetaData(Key) &&
+                   Variable->GetMetaData(Key).Equals(Expected, ESearchCase::CaseSensitive) &&
+                   Property->GetMetaData(Key).Equals(Expected, ESearchCase::CaseSensitive);
+        };
+        if (!Matches(TEXT("EditCondition"), Field.EditCondition) || !Matches(TEXT("ToolTip"), Field.ToolTip) ||
+            !Matches(TEXT("ClampMin"), Field.ClampMin) || !Matches(TEXT("ClampMax"), Field.ClampMax))
+            return false;
+    }
+    return true;
+}
 
 struct FUnrealNetDynamicUpdate
 {

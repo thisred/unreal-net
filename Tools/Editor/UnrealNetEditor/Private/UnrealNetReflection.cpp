@@ -21,6 +21,7 @@
 #include "UnrealNetEnums.h"
 #include "UnrealNetStructs.h"
 #include "UObject/UObjectHash.h"
+#include <charconv>
 
 FString FUnrealNetClassSpec::ReferenceName(const FString& Type, bool bFunction)
 {
@@ -220,6 +221,60 @@ bool IsPropertyType(const FUnrealNetFieldSpec& Field, const FUnrealNetClassSpec&
     return Field.bLive && (Type == TEXT("FString") || Type == TEXT("FVector") || IsManagedType(Type, Spec, false));
 }
 
+bool ReadPropertyMetadata(const FJsonObject& Data, FUnrealNetFieldSpec& Field)
+{
+    const auto Text = [&Data](FStringView Key, FString& Value)
+    {
+        if (!Data.HasField(Key))
+            return true;
+        if (!Data.HasTypedField<EJson::String>(Key) || !Data.TryGetStringField(Key, Value) ||
+            Value.IsEmpty() || Value.Len() > NAME_SIZE || Value.TrimStartAndEnd().Len() != Value.Len())
+            return false;
+        for (TCHAR Ch : Value)
+            if (Ch < 32 || Ch == '"' || Ch == '\\' || (Ch >= 127 && Ch < 160) || Ch == 0x2028 || Ch == 0x2029)
+                return false;
+        return true;
+    };
+    if (!Text(TEXT("category"), Field.Category) || !Text(TEXT("editCondition"), Field.EditCondition) ||
+        !Text(TEXT("toolTip"), Field.ToolTip) || !Text(TEXT("clampMin"), Field.ClampMin) ||
+        !Text(TEXT("clampMax"), Field.ClampMax) || Field.Category.Len() >= 960 || Field.ToolTip.Len() >= 960)
+        return false;
+    if (Field.Category.Contains(TEXT("|")))
+    {
+        TArray<FString> Segments;
+        Field.Category.ParseIntoArray(Segments, TEXT("|"), false);
+        for (const auto& Segment : Segments)
+            if (Segment.IsEmpty() || Segment.TrimStartAndEnd().Len() != Segment.Len())
+                return false;
+    }
+    if (Data.HasField(TEXT("visibleInstanceOnly")))
+    {
+        if (!Data.HasTypedField<EJson::Boolean>(TEXT("visibleInstanceOnly")) ||
+            !Data.TryGetBoolField(TEXT("visibleInstanceOnly"), Field.bVisibleInstanceOnly) ||
+            !Field.bVisibleInstanceOnly || !Field.bLive || !Field.EditCondition.IsEmpty() ||
+            !Field.ClampMin.IsEmpty() || !Field.ClampMax.IsEmpty())
+            return false;
+    }
+    if (Field.ClampMin.IsEmpty() && Field.ClampMax.IsEmpty())
+        return true;
+    const auto Limit = [&Field](const FString& Value, double& Number)
+    {
+        if (Value.IsEmpty())
+            return true;
+        const auto Chars = StringCast<ANSICHAR>(*Value);
+        const auto* End = Chars.Get() + Chars.Length();
+        const auto Result = std::from_chars(Chars.Get(), End, Number);
+        if (Result.ec != std::errc{} || Result.ptr != End || !FMath::IsFinite(static_cast<float>(Number)))
+            return false;
+        return Field.Kind == TEXT("float") ||
+               (Field.Kind == TEXT("int32") && Number >= MIN_int32 && Number <= MAX_int32 &&
+                Number == static_cast<int32>(Number));
+    };
+    double Min = 0, Max = 0;
+    return Limit(Field.ClampMin, Min) && Limit(Field.ClampMax, Max) &&
+           (Field.ClampMin.IsEmpty() || Field.ClampMax.IsEmpty() || Min <= Max);
+}
+
 bool IsFrameType(const FString& Type, const FUnrealNetClassSpec& Spec)
 {
     return Type == TEXT("int32") || Type == TEXT("float") || Type == TEXT("bool") || Type == TEXT("FString") ||
@@ -405,6 +460,11 @@ bool ReadClassGroup(const FJsonObject& Data, const FString& Group, TSet<FName>& 
                 return false;
             }
             Member.Name = FName(*Name);
+            if (!ReadPropertyMetadata(*Field, Member))
+            {
+                Error = TEXT("Invalid C# property metadata: ") + Spec.ManagedName + TEXT(".") + Name;
+                return false;
+            }
             if (Member.Name.IsNone() || FieldNames.Contains(Member.Name) ||
                 Spec.NativeRoot()->FindPropertyByName(Member.Name) ||
                 Spec.NativeRoot()->FindFunctionByName(Member.Name))
@@ -414,6 +474,32 @@ bool ReadClassGroup(const FJsonObject& Data, const FString& Group, TSet<FName>& 
             }
             FieldNames.Add(Member.Name);
             Spec.Fields.Add(MoveTemp(Member));
+        }
+        // Conditions name a reflected bool in the flattened layout, which may be declared later.
+        TMap<FName, FName> Conditions;
+        for (const auto& Member : Spec.Fields)
+        {
+            if (Member.EditCondition.IsEmpty())
+                continue;
+            const FString Target = Member.EditCondition.StartsWith(TEXT("!")) ? Member.EditCondition.Mid(1)
+                                                                               : Member.EditCondition;
+            const auto* Control = Spec.Fields.FindByPredicate([&Target](const FUnrealNetFieldSpec& Other) {
+                return Other.Kind == TEXT("bool") && Other.Name.ToString().Equals(Target, ESearchCase::CaseSensitive);
+            });
+            if (!Control)
+            {
+                Error = TEXT("Invalid EditCondition on ") + Spec.ManagedName + TEXT(".") + Member.Name.ToString();
+                return false;
+            }
+            Conditions.Add(Member.Name, Control->Name);
+            for (FName Check = Control->Name; !Check.IsNone(); Check = Conditions.FindRef(Check))
+            {
+                if (Check == Member.Name)
+                {
+                    Error = TEXT("EditCondition cycle on ") + Spec.ManagedName + TEXT(".") + Member.Name.ToString();
+                    return false;
+                }
+            }
         }
         if (!ReadFunctions(*Item, Spec, FieldNames, Error))
             return false;

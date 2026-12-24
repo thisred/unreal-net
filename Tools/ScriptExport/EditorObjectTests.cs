@@ -60,7 +60,8 @@ internal static partial class SurfaceTests
         VerifyDynamicReferences(typeof(AObjectPinOwner), typeof(UEmptyProbe));
         VerifyDynamicReferences(typeof(UObjectNestedLink), typeof(UEmptyProbe));
         VerifyUnusedStruct(typeof(FObjectLinkGroup), typeof(UEmptyProbe));
-        VerifyNativeReferences([typeof(UInventoryProbe)], [typeof(UObjectLimits)], [typeof(UObjectFieldConflict)],
+        VerifyDynamicReferences(typeof(UInventoryProbe), typeof(UObjectLimits));
+        VerifyNativeReferences([typeof(UObjectFieldConflict)],
             [typeof(UObjectCallConflict)], [typeof(UObjectGraphConflict)], [typeof(UObjectScalarPin)], [typeof(UObjectFramePin)]);
         Reject("Duplicate generated UE class", typeof(UOrbitBlueprintObject));
         Console.WriteLine("PASS  dynamic UObject layouts, K2 naming, typed dependencies, nested structs and native fallback.");

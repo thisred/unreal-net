@@ -42,10 +42,18 @@ public class UPropertyAttribute : Attribute
     public bool BlueprintReadWrite { get; set; }
     /// <summary>Keep runtime state writable from C# and read-only on Blueprint instances.</summary>
     public bool VisibleInstanceOnly { get; set; }
+    /// <summary>Details panel category. Separate nested categories with |.</summary>
+    public string? Category { get; set; }
+    /// <summary>Single-line help text shown in the editor.</summary>
+    public string? ToolTip { get; set; }
+    /// <summary>The C# name of a reflected bool on this class or a base class, optionally prefixed with !.</summary>
+    public string? EditCondition { get; set; }
     /// <summary>Optional numeric limits for editing this field in the UE Details panel.</summary>
     public double ClampMin { get; set; } = double.NaN;
     public double ClampMax { get; set; } = double.NaN;
     internal object? DefaultValue { get; }
+    internal bool HasMetadata => VisibleInstanceOnly || Category != null || ToolTip != null || EditCondition != null ||
+        !double.IsNaN(ClampMin) || !double.IsNaN(ClampMax);
 
     public UPropertyAttribute()
     {

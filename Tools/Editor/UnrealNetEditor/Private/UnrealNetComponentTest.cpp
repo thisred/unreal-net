@@ -48,11 +48,46 @@ bool HasInt(const UObject* Object, FName Name, int32 Value)
     return Field && Field->GetPropertyValue_InContainer(Object) == Value;
 }
 
+bool CheckMetadata(UClass* Type, bool bScene, bool bUpdated)
+{
+    if (!IsValid(Type)) return false;
+    const auto Access = [](const FProperty* Property, bool bVisibleInstanceOnly)
+    {
+        const uint64 ReadOnly = CPF_BlueprintReadOnly | CPF_EditConst | CPF_DisableEditOnTemplate;
+        return Property && Property->HasAllPropertyFlags(CPF_Edit | CPF_BlueprintVisible) &&
+               !Property->HasAnyPropertyFlags(CPF_DisableEditOnInstance) &&
+               (bVisibleInstanceOnly ? Property->HasAllPropertyFlags(ReadOnly) : !Property->HasAnyPropertyFlags(ReadOnly));
+    };
+    if (bScene)
+        return Access(FindFProperty<FIntProperty>(Type, TEXT("OffsetUnits")), !bUpdated);
+
+    const auto* Charge = FindFProperty<FIntProperty>(Type, TEXT("Charge"));
+    const auto* Receipt = FindFProperty<FIntProperty>(Type, TEXT("LastReceipt"));
+    const auto* CanTune = FindFProperty<FBoolProperty>(Type, TEXT("bCanTune"));
+    if (!Access(Charge, false) || !Access(Receipt, bUpdated) || !Access(CanTune, false) ||
+        !CanTune->GetPropertyValue_InContainer(Type->GetDefaultObject()))
+        return false;
+    const auto Options = [bUpdated](const FProperty* Property)
+    {
+        return Property->GetMetaData(TEXT("Category")) == (bUpdated ? TEXT("Power|Storage") : TEXT("Power|Input")) &&
+               Property->GetMetaData(TEXT("ToolTip")) == (bUpdated ? TEXT("Stored charge") : TEXT("Initial charge")) &&
+               Property->GetMetaData(TEXT("ClampMin")) == (bUpdated ? TEXT("-4") : TEXT("0")) &&
+               Property->GetMetaData(TEXT("ClampMax")) == (bUpdated ? TEXT("120") : TEXT("100")) &&
+               Property->GetMetaData(TEXT("EditCondition")) == (bUpdated ? TEXT("!bCanTune") : TEXT("bCanTune"));
+    };
+    if (!Options(Charge)) return false;
+    if (!bUpdated) return Options(Receipt);
+    return Receipt->GetMetaData(TEXT("Category")) == TEXT("C#") &&
+           !Receipt->HasMetaData(TEXT("ToolTip")) && !Receipt->HasMetaData(TEXT("EditCondition")) &&
+           !Receipt->HasMetaData(TEXT("ClampMin")) && !Receipt->HasMetaData(TEXT("ClampMax"));
+}
+
 template <typename THost>
 bool CheckDefaults(UClass* Type, FUnrealNetClassSpec& Spec)
 {
     const auto* Defaults = Cast<THost>(Type->GetDefaultObject());
     if (!Defaults || Defaults->GetManagedName() != Spec.ManagedName || !Defaults->GetManagedSchema() ||
+        !CheckMetadata(Type, Spec.Kind == EUnrealNetClassKind::SceneComponent, true) ||
         (Spec.Schema && Defaults->GetManagedSchema() != Spec.Schema))
         return false;
     Spec.Schema = Defaults->GetManagedSchema();

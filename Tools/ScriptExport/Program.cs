@@ -585,7 +585,8 @@ internal static class Program
         {
             string init = field.Default.Length == 0 ? "" : " = " + field.Default;
             code.AppendLine();
-            code.AppendLine($"    UPROPERTY({PropertyOptions.Generate(field)}, Category = \"Orbit|{type.Name}\")");
+            string category = field.Metadata?.Category ?? $"Orbit|{type.Name}";
+            code.AppendLine($"    UPROPERTY({PropertyOptions.Generate(field)}, Category = \"{category}\")");
             code.AppendLine($"    {field.NativeType} {field.Name}{init};");
         }
         for (int i = surface.InheritedFunctionCount; i < surface.Functions.Count; i++)
@@ -739,7 +740,7 @@ internal static class Program
                 code.AppendLine($"        case {index}:");
                 bool elements = typed || type.IsArray || type == typeof(Dictionary<int, int>) || type == typeof(HashSet<int>);
                 bool nested = field.Structure != null;
-                if ((elements || nested) && field.Property.GetCustomAttribute<UPropertyAttribute>()!.VisibleInstanceOnly)
+                if ((elements || nested) && field.Metadata?.VisibleInstanceOnly == true)
                 {
                     string condition = elements && nested ? $"{kind} == 15 || {kind} == 16" : $"{kind} == {(elements ? 15 : 16)}";
                     code.AppendLine($"            if ({condition}) return FOrbitScriptBuffer::TransferInstanceElement({reflected}, {kind}, {buffer});");

@@ -8,7 +8,8 @@ param(
     [Parameter(Mandatory)] [string] $Source,
     [Parameter(Mandatory)] [string] $Probe,
     [string] $Baseline,
-    [string] $ShippingProbe
+    [string] $ShippingProbe,
+    [string] $RevisedSource
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -40,7 +41,8 @@ $Source = $Source.Replace('__GAME__', $name)
 [IO.File]::WriteAllText($file, $Source)
 $added = '[UProperty(30, BlueprintReadWrite = true)] public partial int Capacity { get; set; }'
 if ($Kind -eq 'Hierarchy') { $added += "`n    [UFunction] public int Available() => Capacity - Points;" }
-$nextSource = $Source.Replace('// NEW_FIELD', $added)
+$nextSource = if ($RevisedSource) { $RevisedSource.Replace('__GAME__', $name) } else { $Source }
+$nextSource = $nextSource.Replace('// NEW_FIELD', $added)
 if ($Kind -eq 'Hierarchy') { $nextSource = $nextSource.Replace('// NEXT: ', '') }
 if ($Kind -eq 'References') {
     $nextSource = $nextSource.Replace('// NEW_STRUCT_FIELD', '[UProperty] public int Bonus { get; set; }')
@@ -172,11 +174,19 @@ if ($Kind -eq 'References') {
 $outputs = @("$managed/EditorTypes.json", "$managed/Orbit.Game.dll", "$managed/Patch/Orbit.Game.dll")
 $active = (Get-FileHash -LiteralPath $outputs).Hash
 $original = [IO.File]::ReadAllText($file)
+$selector = @'
+
+[UClass]
+public sealed class ANativeClassPicker : AActor
+{
+    [ActorClassProperty] public ActorClass? Selection { get; private set; }
+}
+'@
 try {
-    [IO.File]::WriteAllText($file, $original.Replace('UProperty(17,', 'UProperty(17, ClampMin = 0,'))
+    [IO.File]::WriteAllText($file, $original + $selector)
     try {
         & $cli compile $game -Engine $Engine -Candidate ([guid]::NewGuid().ToString('N'))
-        throw 'Dynamic compilation accepted a native-only metadata change.'
+        throw 'Dynamic compilation accepted a native-only Actor class selector.'
     } catch {
         if ($_.Exception.Message -notlike 'Static UE declarations changed*') { throw }
     }

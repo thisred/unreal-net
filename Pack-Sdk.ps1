@@ -62,7 +62,7 @@ $files = [ordered]@{
         'WorldInput.cs','WorldQueries.cs','WorldOverlaps.cs','EnhancedInput.cs','PlayerActors.cs','PlayerControl.cs'
     )
     'Managed/Contracts' = @(
-        'ScriptSurface.Containers.cs','ScriptSurface.Components.cs',
+        'ScriptSurface.Containers.cs','ScriptSurface.Components.cs','ScriptSurface.Metadata.cs',
         'Orbit.Contracts.csproj','ActorScript.cs','IGameEntry.cs','ScriptAttributes.cs','ScriptSurface.cs','ScriptSurface.Functions.cs','ScriptSurface.Structs.cs'
     )
     'Managed/Host' = @(

@@ -87,7 +87,11 @@ Test-Candidate compile '' $candidate
 # Simulate publication in the editor. PIE must compare with this active dynamic layout.
 Copy-Item -LiteralPath "$managed/Stage/$candidate/EditorTypes.json" -Destination "$managed/EditorTypes.json" -Force
 Test-Candidate patch
-$extra = '[UProperty(0, BlueprintReadWrite = true, ClampMin = 0)] public partial int ExtraValue { get; set; }'
+# Metadata alone must stop PIE but can be staged without a native rebuild.
+[IO.File]::WriteAllText($source, $original.Replace('UProperty(0,', 'UProperty(20, ClampMin = 0,'))
+Test-Candidate patch '[UnrealNet:StopPIE] ACandidateLabBeacon.DistanceMoved'
+Test-Candidate compile
+$extra = '[ActorClassProperty] public ActorClass? ExtraValue { get; private set; }'
 [IO.File]::WriteAllText($source, $original.Replace('public override void BeginPlay()', "$extra`n    public override void BeginPlay()"))
 Test-Candidate patch '[UnrealNet:Prepare] ACandidateLabBeacon.ExtraValue'
 Test-Candidate compile '[UnrealNet:Prepare] ACandidateLabBeacon.ExtraValue'

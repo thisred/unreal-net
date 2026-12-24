@@ -9,8 +9,26 @@ struct FUnrealNetFieldSpec
     FString Kind;
     FString DefaultValue;
     bool bLive = false;
+    FString Category = TEXT("C#");
+    FString EditCondition = {};
+    FString ToolTip = {};
+    FString ClampMin = {};
+    FString ClampMax = {};
+    bool bVisibleInstanceOnly = false;
 
-    bool operator==(const FUnrealNetFieldSpec&) const = default;
+    // A child's inherited prefix must mirror its declaring class, including text casing.
+    bool operator==(const FUnrealNetFieldSpec& Other) const
+    {
+        return Name.IsEqual(Other.Name, ENameCase::CaseSensitive) && bLive == Other.bLive &&
+               bVisibleInstanceOnly == Other.bVisibleInstanceOnly &&
+               Kind.Equals(Other.Kind, ESearchCase::CaseSensitive) &&
+               DefaultValue.Equals(Other.DefaultValue, ESearchCase::CaseSensitive) &&
+               Category.Equals(Other.Category, ESearchCase::CaseSensitive) &&
+               EditCondition.Equals(Other.EditCondition, ESearchCase::CaseSensitive) &&
+               ToolTip.Equals(Other.ToolTip, ESearchCase::CaseSensitive) &&
+               ClampMin.Equals(Other.ClampMin, ESearchCase::CaseSensitive) &&
+               ClampMax.Equals(Other.ClampMax, ESearchCase::CaseSensitive);
+    }
 };
 
 struct FUnrealNetParameterSpec
@@ -106,6 +124,7 @@ struct FUnrealNetClassSpec
     bool IsReference(const FString& Type, bool bFunction) const;
     UClass* NativeRoot() const;
     UClass* ParentClass() const;
+    bool MatchesPropertyMetadata(const UBlueprint& Asset) const;
     FUnrealNetClassSpec Declared() const;
     bool IsObject() const { return Kind == EUnrealNetClassKind::Object; }
     bool IsComponent() const

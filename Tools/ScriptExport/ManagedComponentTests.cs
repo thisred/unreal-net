@@ -67,9 +67,11 @@ internal static partial class SurfaceTests
         Type[] mixed = [.. scripts, typeof(AEditorFields)];
         Program.Generate(mixed, editor, report: false);
         using var manifest = JsonDocument.Parse(editor.Serialize(mixed));
-        if (manifest.RootElement.GetProperty("actors").GetArrayLength() != 1 ||
-            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))))
-            throw new InvalidDataException("VisibleInstanceOnly on UChargeCounter must keep both component families and their owners native.");
+        VerifyDynamicReferences([.. scripts.Where(t => t != typeof(EmptyScript))]);
+        if (manifest.RootElement.GetProperty("actors").GetArrayLength() != 3 ||
+            manifest.RootElement.GetProperty("components").GetArrayLength() != 5 ||
+            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(legacy))))
+            throw new InvalidDataException("Only the legacy script should require native registration for this hierarchy.");
 
         Reject("Missing [UClass]", Program.SelectScripts([typeof(UUnmarkedComponent)]));
         Reject("Missing [UClass]", typeof(UIndirectComponent));

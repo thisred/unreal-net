@@ -95,8 +95,11 @@ struct FOrbitBlueprintBinding
             return -2;
         const auto* Defaults = FindDefaults(Instance);
         const FProperty* Field = FindProperty(Defaults, Slot);
-        if (!Field || (bWrite && Field->HasAnyPropertyFlags(CPF_BlueprintReadOnly)))
+        if (!Field || (bWrite && !CanWrite(Field)))
             return -2;
+        if ((Kind == 15 || Kind == 16) && IsVisibleInstanceOnly(Field))
+            return FOrbitScriptBuffer::TransferInstanceElement(Field, Field->ContainerPtrToValuePtr<void>(Instance),
+                                                               Kind, Data, Count, bWrite);
         return TransferProperty(Instance, Field, Layout(Defaults).ManagedPropertyEnums, Kind, Data, Count, bWrite);
     }
 
@@ -220,6 +223,20 @@ struct FOrbitBlueprintBinding
         }
 #endif
         return FindManagedField(Defaults, Data.ManagedPropertySlots[Slot]);
+    }
+
+    static bool IsVisibleInstanceOnly(const FProperty* Field)
+    {
+        return Field->HasAllPropertyFlags(CPF_Edit | CPF_EditConst | CPF_DisableEditOnTemplate |
+                                          CPF_BlueprintVisible | CPF_BlueprintReadOnly) &&
+               !Field->HasAnyPropertyFlags(CPF_DisableEditOnInstance);
+    }
+
+    static bool CanWrite(const FProperty* Field)
+    {
+        // VisibleInstanceOnly has a live managed setter. Ordinary BlueprintReadOnly
+        // settings are initialization snapshots and must remain immutable in C#.
+        return !Field->HasAnyPropertyFlags(CPF_BlueprintReadOnly) || IsVisibleInstanceOnly(Field);
     }
 
     static int32 ReadProperty(const UObject* Instance, const FProperty* Property, uint64& Out);

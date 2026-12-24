@@ -15,8 +15,9 @@ namespace __GAME__;
 [UClass]
 public sealed partial class UDcBattery : UActorComponent
 {
-    [UProperty(17, BlueprintReadWrite = true)] public partial int Charge { get; set; }
-    [UProperty(0, BlueprintReadWrite = true)] public partial int LastReceipt { get; set; }
+    [UProperty(true, BlueprintReadWrite = true)] public partial bool CanTune { get; set; }
+    [UProperty(17, BlueprintReadWrite = true, __CHARGE__)] public partial int Charge { get; set; }
+    [UProperty(0, __RECEIPT__)] public partial int LastReceipt { get; set; }
     // NEW_FIELD
 
     internal int Arrived;
@@ -37,7 +38,7 @@ public sealed partial class UDcBattery : UActorComponent
 [UClass]
 public sealed partial class UDcMount : USceneComponent
 {
-    [UProperty(9, BlueprintReadWrite = true)] public partial int OffsetUnits { get; set; }
+    [UProperty(9, __OFFSET__)] public partial int OffsetUnits { get; set; }
 
     [UFunction(BlueprintNativeEvent = true)]
     public partial string DescribeMount(string prefix, ref int amount);
@@ -49,6 +50,16 @@ public sealed partial class UDcMount : USceneComponent
     }
 }
 '@
+
+# The second compile changes every Charge option, removes the receipt's
+# metadata and switches visibility in both directions. Only the Battery
+# acquires a new field, so Mount also exercises a pure metadata update.
+$first = 'Category = "Power|Input", ToolTip = "Initial charge", ClampMin = 0, ClampMax = 100, EditCondition = nameof(CanTune)'
+$second = 'Category = "Power|Storage", ToolTip = "Stored charge", ClampMin = -4, ClampMax = 120, EditCondition = "!" + nameof(CanTune)'
+$next = $source.Replace('__CHARGE__', $second).Replace('__RECEIPT__', 'VisibleInstanceOnly = true').
+    Replace('__OFFSET__', 'BlueprintReadWrite = true')
+$source = $source.Replace('__CHARGE__', $first).Replace('__RECEIPT__', "BlueprintReadWrite = true, $first").
+    Replace('__OFFSET__', 'VisibleInstanceOnly = true')
 
 $probe = @'
 var battery = DistanceMoved == 0 ? AddComponent<UDcBattery>() : GetComponent<UDcBattery>();
@@ -66,4 +77,4 @@ var battery = DistanceMoved == 0 ? AddComponent<UDcBattery>() : GetComponent<UDc
             var before = GetActorLocation();
 '@
 
-& "$PSScriptRoot/Run-DynamicTests.ps1" @PSBoundParameters -Kind Components -Source $source -Probe $probe
+& "$PSScriptRoot/Run-DynamicTests.ps1" @PSBoundParameters -Kind Components -Source $source -RevisedSource $next -Probe $probe

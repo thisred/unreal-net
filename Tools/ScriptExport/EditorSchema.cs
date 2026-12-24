@@ -55,7 +55,7 @@ internal sealed class EditorSchema
             surface.Enumerations.Values.Any(e => e.Entries.Any(item => e.Type.Name.Length + item.Name.Length >= nameSize - 128)) ||
             surface.Structures.Values.Any(s => s.Type.Name.Length >= nameSize - 128 || s.Fields.Any(f => f.Name.Length >= nameSize - 128)))
             return false;
-        return surface.Properties.All(p => !Reserved(p.Name) && !PropertyOptions.HasMetadata(p) &&
+        return surface.Properties.All(p => !Reserved(p.Name) &&
                 (p.Buffered || p.NativeType is "int32" or "float" or "bool")) &&
             !surface.Functions.Any(f => Reserved(f.Name) ||
                 f.Name.Equals("ExecuteUbergraph", StringComparison.OrdinalIgnoreCase) ||
@@ -158,7 +158,13 @@ internal sealed class EditorSchema
                 name = property.Name,
                 kind = property.NativeType,
                 defaultValue = property.NativeType == "float" ? property.Default.TrimEnd('f', 'F') : property.Default,
-                live = property.Live
+                live = property.Live,
+                category = property.Metadata?.Category,
+                toolTip = property.Metadata?.ToolTip,
+                editCondition = property.Metadata?.EditCondition,
+                clampMin = property.Metadata?.ClampMin,
+                clampMax = property.Metadata?.ClampMax,
+                visibleInstanceOnly = property.Metadata?.VisibleInstanceOnly == true ? true : (bool?)null
             }),
             // Component slots follow ALL properties on the concrete class, including inherited ones.
             defaultComponents = pair.Value.Components.Count == 0 ? null : pair.Value.Components.Select(component => new

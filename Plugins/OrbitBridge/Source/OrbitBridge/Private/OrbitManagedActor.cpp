@@ -400,7 +400,7 @@ int32 FOrbitBlueprintBinding::ReadProperty(const UObject* Instance, const FPrope
 
 int32 FOrbitBlueprintBinding::WriteProperty(UObject* Instance, const FProperty* Property, uint32 Bits)
 {
-    if (!Property || Property->HasAnyPropertyFlags(CPF_BlueprintReadOnly))
+    if (!Property || !CanWrite(Property))
         return -2;
     if (const auto* Int = CastField<FIntProperty>(Property))
         Int->SetPropertyValue_InContainer(Instance, static_cast<int32>(Bits));

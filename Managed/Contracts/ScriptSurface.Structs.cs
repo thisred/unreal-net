@@ -114,7 +114,7 @@ internal sealed partial class ScriptSurface
         {
             var member = members[i];
             var backing = type.GetField($"<{member.Name}>k__BackingField", flags);
-            if (member.GetCustomAttributes<UPropertyAttribute>().ToArray() is not [{ DefaultValue: null }] ||
+            if (member.GetCustomAttributes<UPropertyAttribute>().ToArray() is not [{ DefaultValue: null } options] ||
                 member.GetMethod is not { IsPublic: true } || member.SetMethod is not { IsPublic: true } ||
                 member.SetMethod.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit)) ||
                 member.GetIndexParameters().Length != 0 || backing?.FieldType != member.PropertyType ||
@@ -124,6 +124,8 @@ internal sealed partial class ScriptSurface
             {
                 throw new InvalidDataException($"Expected a public [UProperty] auto-property with get and set on {type.Name}.{member.Name}.");
             }
+            if (options.HasMetadata)
+                throw new InvalidDataException($"Editor metadata requires a class property, not a [UStruct] member: {type.Name}.{member.Name}.");
             CheckName(names, member.Name);
             var value = member.PropertyType;
             bool reference = IsReference(value);

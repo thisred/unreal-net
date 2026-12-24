@@ -32,6 +32,7 @@ FString CheckDynamicPlayers(UWorld* World, int32 Revision, int32 Visit);
 FString CheckPlayerLayouts(bool bUpdated, bool bSaved);
 FString CheckDynamicReferences(UObject* Hub, int32 Revision, int32 Visit);
 namespace UnrealNetReferenceFixture { bool CheckPreviewStruct(UObject* Hub, bool bAfter); }
+namespace UnrealNetSavedComponents { bool CheckMetadata(UClass* Type, bool bScene, bool bUpdated); }
 
 namespace
 {
@@ -742,6 +743,13 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
                 UClass* Class = DynamicFixtureClass(bReferences ? TEXT("UDrHub") : bHierarchy ? TEXT("UHiWallet") :
                     bObject ? TEXT("UOdWallet") : TEXT("UDcBattery"));
                 if (!Class) return Fail(TEXT("The editor did not register the dynamic class."));
+                if (!bObject)
+                {
+                    const bool bUpdated = Phase == EPhase::Recompile;
+                    if (!UnrealNetSavedComponents::CheckMetadata(Class, false, bUpdated) ||
+                        !UnrealNetSavedComponents::CheckMetadata(DynamicFixtureClass(TEXT("UDcMount")), true, bUpdated))
+                        return Fail(TEXT("Unexpected reflected component metadata or edit flags."));
+                }
                 const auto* Value = FindFProperty<FIntProperty>(Class, bHierarchy ? TEXT("Points") :
                     bObject ? TEXT("Coins") : TEXT("Charge"));
                 if (Phase == EPhase::Compile)
@@ -881,7 +889,7 @@ class FUnrealNetMethodCommand final : public IAutomationLatentCommand
 {
     enum class EPhase
     {
-        Setup, Compile, Original, First, Second, NoOp, ReflectedField, NativeMetadata, Cancel, Patch, Restore, Stop, Finish
+        Setup, Compile, Original, First, Second, NoOp, ReflectedField, NativeSelector, Cancel, Patch, Restore, Stop, Finish
     };
     using EResult = EUnrealNetCompileResult;
     FAutomationTestBase& Test;
@@ -1017,11 +1025,11 @@ class FUnrealNetMethodCommand final : public IAutomationLatentCommand
         // Each rejected edit also changes Value. The cached delegate must still return 33.
         if (Phase == EPhase::NoOp)
             return Edit(EPhase::ReflectedField, EResult::StopPIE, TEXT("55"),
-                        TEXT("    [Orbit.Contracts.UProperty(17, BlueprintReadWrite = true)] public partial int ExtraValue { get; set; }\n"));
-        if (Phase == EPhase::ReflectedField)
-            return Edit(EPhase::NativeMetadata, EResult::Prepare, TEXT("66"),
                         TEXT("    [Orbit.Contracts.UProperty(17, BlueprintReadWrite = true, ClampMin = 0)] public partial int ExtraValue { get; set; }\n"));
-        if (Phase == EPhase::NativeMetadata)
+        if (Phase == EPhase::ReflectedField)
+            return Edit(EPhase::NativeSelector, EResult::Prepare, TEXT("66"),
+                        TEXT("    [Orbit.Bindings.ActorClassProperty] public Orbit.Bindings.ActorClass? ExtraValue { get; private set; }\n"));
+        if (Phase == EPhase::NativeSelector)
         {
             FUnrealNetActions::SetNextReplacementDecision(false);
             return Edit(EPhase::Cancel, EResult::Cancelled, TEXT("((System.Func<int>)(() => 44))()"));
