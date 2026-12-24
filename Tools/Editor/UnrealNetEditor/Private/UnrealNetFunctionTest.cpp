@@ -9,6 +9,7 @@
 #include "K2Node_CallFunction.h"
 #include "K2Node_CallParentFunction.h"
 #include "K2Node_Event.h"
+#include "K2Node_FunctionEntry.h"
 #include "K2Node_FunctionResult.h"
 #include "Kismet/KismetMathLibrary.h"
 #include "Kismet2/BlueprintEditorUtils.h"
@@ -136,6 +137,50 @@ bool AddOverrides(UClass* Parent, UBlueprint* Child, FString& Error)
         !Connect(Event, TEXT("Amount"), Handler, TEXT("Amount")))
     {
         Error = TEXT("Could not wire OnReward(Amount) to RecordReward(Amount).");
+        return false;
+    }
+    FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Child);
+    return true;
+}
+
+bool AddRulePicker(UClass* Parent, UBlueprint* Child, FString& Error)
+{
+    const FName ChooseName(TEXT("ChooseRule"));
+    UFunction* Choose = Parent->FindFunctionByName(ChooseName);
+    UFunction* Pick = Parent->FindFunctionByName(TEXT("PickRule"));
+    if (!Choose || !Pick || !K2::CanKismetOverrideFunction(Choose))
+    {
+        Error = TEXT("Expected ChooseRule and PickRule on UFriendRules.");
+        return false;
+    }
+    UEdGraph* Graph =
+        FBlueprintEditorUtils::CreateNewGraph(Child, ChooseName, UEdGraph::StaticClass(), K2::StaticClass());
+    FBlueprintEditorUtils::AddFunctionGraph(Child, Graph, false, Parent);
+    TArray<UK2Node_FunctionEntry*> Entries;
+    TArray<UK2Node_FunctionResult*> Results;
+    Graph->GetNodesOfClass(Entries);
+    Graph->GetNodesOfClass(Results);
+    if (Entries.Num() != 1 || Results.Num() != 1)
+    {
+        Error = TEXT("Expected a ChooseRule function graph with one entry and return.");
+        return false;
+    }
+    const UEdGraphPin* Input = Entries[0]->FindPin(TEXT("Choices"), EGPD_Output);
+    const UEdGraphPin* Output = Results[0]->FindPin(K2::PN_ReturnValue, EGPD_Input);
+    if (!Input || !Output || !Input->PinType.IsArray() || Input->PinType.PinCategory != K2::PC_Object ||
+        Input->PinType.PinSubCategoryObject.Get() != Parent || Output->PinType.PinSubCategoryObject.Get() != Parent)
+    {
+        Error = TEXT("ChooseRule must use FriendRules array and object pins.");
+        return false;
+    }
+    Results[0]->NodePosX = 768;
+    UK2Node_CallFunction* Handler = Call(Graph, Pick, 384, 0);
+    if (!Connect(Entries[0], K2::PN_Then, Handler, K2::PN_Execute) ||
+        !Connect(Handler, K2::PN_Then, Results[0], K2::PN_Execute) ||
+        !Connect(Entries[0], TEXT("Choices"), Handler, TEXT("Choices")) ||
+        !Connect(Handler, K2::PN_ReturnValue, Results[0], K2::PN_ReturnValue))
+    {
+        Error = TEXT("Could not wire the FriendRules array through PickRule to the return pin.");
         return false;
     }
     FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Child);

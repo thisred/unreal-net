@@ -318,6 +318,23 @@ public sealed partial class UFriendRules : UObject
     [UProperty(0, BlueprintReadWrite = true)]
     public partial int LastReward { get; set; }
 
+    // The child Blueprint passes this array to PickRule. Both the generated parent and
+    // its Blueprint subclass must round-trip through pins of the same concrete type.
+    [UFunction]
+    public UFriendRules? RequestRule(UFriendRules? alternative) => ChooseRule([null, this, alternative]);
+
+    [UFunction(BlueprintImplementableEvent = true)]
+    public partial UFriendRules? ChooseRule(UFriendRules?[] choices);
+
+    [UFunction]
+    public UFriendRules? PickRule(UFriendRules?[] choices)
+    {
+        if (choices.Length != 3 || choices[0] != null || choices[1] != this ||
+            choices[2] == null || choices[2] == this)
+            throw new InvalidOperationException("Blueprint changed the typed rule array or proxy identity.");
+        return choices[GameEntry.Revision];
+    }
+
     [UFunction]
     public void Acknowledge() => LastReward = 0;
 
@@ -469,7 +486,7 @@ if ($run.Count -ne 1 -or $run[0].state -ne 'Success' -or $run[0].errors -or $run
     throw "PIE failed. Inspect $trace and $log."
 }
 $calls = @($run[0].entries | ForEach-Object {
-    if ($_.event.message -match '^UObject ProcessEvent, Blueprint overrides and multicast V(\d+) visit (\d+)$') {
+    if ($_.event.message -match '^UObject ProcessEvent, typed Blueprint arrays and multicast V(\d+) visit (\d+)$') {
         "$($Matches[1])/$($Matches[2])"
     }
 })
@@ -478,4 +495,4 @@ $rows = @(Get-Content -LiteralPath $trace | ConvertFrom-Csv -Header PID,Phase,Ve
 if ($rows.Count -ne 4 -or ($rows.Distance -join ',') -cne '10,35,45,10' -or ($rows.Version -join ',') -cne '1,2,1,1') {
     throw "Incomplete PIE reload and restart. Inspect $trace."
 }
-Write-Host "PASS PIE UObject calls, Blueprint overrides and multicast V1 -> V2 -> V1 and a fresh world. Report at $report/index.json"
+Write-Host "PASS PIE UObject calls, typed Blueprint arrays and multicast V1 -> V2 -> V1 and a fresh world. Report at $report/index.json"

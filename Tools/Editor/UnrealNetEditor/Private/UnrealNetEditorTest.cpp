@@ -165,7 +165,8 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
         }
         RulesBlueprint->SetFlags(RF_Transient);
         RulesBlueprint->ClearFlags(RF_Standalone);
-        if (!UnrealNetFunctionTest::AddOverrides(Parent, RulesBlueprint.Get(), Error))
+        if (!UnrealNetFunctionTest::AddOverrides(Parent, RulesBlueprint.Get(), Error) ||
+            !UnrealNetFunctionTest::AddRulePicker(Parent, RulesBlueprint.Get(), Error))
             return false;
         FKismetEditorUtilities::CompileBlueprint(RulesBlueprint.Get(), EBlueprintCompileOptions::SkipSave);
         if (!RulesBlueprint->GeneratedClass || RulesBlueprint->Status == BS_Error)
@@ -192,8 +193,27 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
             Base->SetObjectPropertyValue_InContainer(Owner, NewObject<UObject>(Owner, Base->PropertyClass, NAME_None, RF_Transient));
             Child->SetObjectPropertyValue_InContainer(Owner, NewObject<UObject>(Owner, RulesBlueprint->GeneratedClass, NAME_None, RF_Transient));
         }
-        return UnrealNetFunctionTest::Verify(Base->GetObjectPropertyValue_InContainer(Owner),
-                                             Child->GetObjectPropertyValue_InContainer(Owner), Revision, Error);
+        UObject* Original = Base->GetObjectPropertyValue_InContainer(Owner);
+        UObject* Derived = Child->GetObjectPropertyValue_InContainer(Owner);
+        if (!UnrealNetFunctionTest::Verify(Original, Derived, Revision, Error))
+            return false;
+        UFunction* Request = Derived->FindFunction(TEXT("RequestRule"));
+        const auto* Input = Request ? FindFProperty<FObjectProperty>(Request, TEXT("Alternative")) : nullptr;
+        const auto* Output = Request ? CastField<FObjectProperty>(Request->GetReturnProperty()) : nullptr;
+        if (!Input || Input->PropertyClass != Base->PropertyClass || !Output || Output->PropertyClass != Base->PropertyClass)
+        {
+            Error = TEXT("Expected concrete FriendRules input and result on RequestRule.");
+            return false;
+        }
+        FStructOnScope Arguments(Request);
+        Input->SetObjectPropertyValue_InContainer(Arguments.GetStructMemory(), Original);
+        Derived->ProcessEvent(Request, Arguments.GetStructMemory());
+        if (Output->GetObjectPropertyValue_InContainer(Arguments.GetStructMemory()) != (Revision == 1 ? Derived : Original))
+        {
+            Error = TEXT("The typed Blueprint array did not return the expected rule for the active DLL.");
+            return false;
+        }
+        return true;
     }
 
     bool Advance(EPhase Next)
@@ -297,7 +317,7 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
             FString Error = CheckFriendCalls(Current, Revision, Visit);
             if (!Error.IsEmpty() || !CheckObjectOverrides(Current, Revision, Visit, Error))
                 return Fail(Error);
-            Test.AddInfo(FString::Printf(TEXT("UObject ProcessEvent, Blueprint overrides and multicast V%d visit %d"), Revision, Visit));
+            Test.AddInfo(FString::Printf(TEXT("UObject ProcessEvent, typed Blueprint arrays and multicast V%d visit %d"), Revision, Visit));
         }
 
         if (ProbeClass && Phase != EPhase::Restart)
