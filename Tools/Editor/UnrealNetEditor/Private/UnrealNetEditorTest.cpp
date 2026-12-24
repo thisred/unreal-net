@@ -104,6 +104,47 @@ FString CheckBatteryEvent(UActorComponent* Battery, int32 Revision, int32 Visit)
     return {};
 }
 
+FString CheckComponentPicker(UActorComponent* Child, UActorComponent* Display)
+{
+    UFunction* Request = Child->FindFunction(TEXT("RequestPart"));
+    const auto* Candidate = Request ? FindFProperty<FObjectProperty>(Request, TEXT("Candidate")) : nullptr;
+    const auto* Result = Request ? CastField<FObjectProperty>(Request->GetReturnProperty()) : nullptr;
+    if (!Candidate || !Result || Candidate->PropertyClass != Display->GetClass()->GetSuperClass() ||
+        Result->PropertyClass != Candidate->PropertyClass)
+        return TEXT("Expected the abstract BeaconPart type for both RequestPart pins.");
+    FStructOnScope Args(Request);
+    Candidate->SetObjectPropertyValue_InContainer(Args.GetStructMemory(), Display);
+    Child->ProcessEvent(Request, Args.GetStructMemory());
+    if (Result->GetObjectPropertyValue_InContainer(Args.GetStructMemory()) != Display)
+        return TEXT("Typed component identity was lost in the C# -> Blueprint array -> C# call.");
+    return {};
+}
+
+FString CheckComponentDelegate(UActorComponent* Battery, UActorComponent* Display, int32 Revision, int32 Visit)
+{
+    const auto* Event = FindFProperty<FMulticastDelegateProperty>(Battery->GetClass(), TEXT("PowerRouted"));
+    const auto* Receipt = FindFProperty<FIntProperty>(Battery->GetClass(), TEXT("LastRoute"));
+    UFunction* Handler = Battery->FindFunction(TEXT("ReceiveRoute"));
+    if (!Event || !Event->HasAnyPropertyFlags(CPF_BlueprintAssignable) || !Event->SignatureFunction ||
+        !Handler || !Handler->IsSignatureCompatibleWith(Event->SignatureFunction) || !Receipt)
+        return TEXT("Missing PowerRouted delegate or compatible listener.");
+    const auto* Supply = FindFProperty<FObjectProperty>(Event->SignatureFunction, TEXT("Supply"));
+    const auto* Part = FindFProperty<FObjectProperty>(Event->SignatureFunction, TEXT("Part"));
+    if (!Supply || Supply->PropertyClass != Battery->GetClass()->GetSuperClass() ||
+        !Part || Part->PropertyClass != Display->GetClass()->GetSuperClass())
+        return TEXT("PowerRouted lost an abstract component pin.");
+    FScriptDelegate Listener;
+    Listener.BindUFunction(Battery, Handler->GetFName());
+    if (Visit == 1) Event->AddDelegate(Listener, Battery);
+    Receipt->SetPropertyValue_InContainer(Battery, 0);
+    const FString Error = CheckBatteryEvent(Battery, Revision, Visit);
+    if (Visit == 3) Event->RemoveDelegate(Listener, Battery);
+    if (!Error.IsEmpty()) return Error;
+    if (Receipt->GetPropertyValue_InContainer(Battery) != Revision)
+        return TEXT("The retained component delegate did not reach the current DLL with both scripts.");
+    return {};
+}
+
 FString CheckManagedComponents(AActor* Owner, int32 Revision, int32 Visit)
 {
     auto FindDefault = [Owner](const TCHAR* Name)
@@ -129,6 +170,9 @@ FString CheckManagedComponents(AActor* Owner, int32 Revision, int32 Visit)
             if (!Child.IsValid()) return TEXT("Could not create a Blueprint derived from a managed component.");
             Child->SetFlags(RF_Transient);
             Child->ClearFlags(RF_Standalone);
+            FString Error;
+            if (Component == Battery && !UnrealNetFunctionTest::AddComponentPicker(Class, Child.Get(), Error))
+                return Error;
             FKismetEditorUtilities::CompileBlueprint(Child.Get(), EBlueprintCompileOptions::SkipSave);
             if (Child->Status == BS_Error || !Child->GeneratedClass || Child->GeneratedClass->GetSuperClass() != Class)
                 return TEXT("Could not compile the managed component Blueprint.");
@@ -140,16 +184,18 @@ FString CheckManagedComponents(AActor* Owner, int32 Revision, int32 Visit)
                 Scene->SetupAttachment(Owner->GetRootComponent());
             Instance->RegisterComponent();
             const auto* Binding = FOrbitComponentBinding::From(Instance);
-            FString Error;
             if (!Instance->HasBegunPlay() || !Binding || !Binding->IsScriptBound())
                 Error = TEXT("The Blueprint component did not start its inherited C# script.");
             else if (Component == Battery)
+            {
                 Error = CheckBatteryEvent(Instance, Revision, 0);
+                if (Error.IsEmpty()) Error = CheckComponentPicker(Instance, Display);
+            }
             Instance->DestroyComponent();
             if (!Error.IsEmpty()) return Error;
         }
     }
-    return CheckBatteryEvent(Battery, Revision, Visit);
+    return CheckComponentDelegate(Battery, Display, Revision, Visit);
 }
 
 FString CheckFriendCalls(AActor* Owner, int32 Revision, int32 Visit)
@@ -439,7 +485,7 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
         {
             const FString Error = CheckManagedComponents(Current, Revision, Visit);
             if (!Error.IsEmpty()) return Fail(Error);
-            Test.AddInfo(FString::Printf(TEXT("Managed component ProcessEvent V%d visit %d"), Revision, Visit));
+            Test.AddInfo(FString::Printf(TEXT("Managed component ProcessEvent, typed Blueprint array and multicast V%d visit %d"), Revision, Visit));
         }
         if (FParse::Param(FCommandLine::Get(), TEXT("UnrealNetObjectCalls")))
         {

@@ -24,6 +24,39 @@ using Orbit.Contracts;
 
 namespace __GAME__;
 
+[UStruct]
+public struct FBeaconCircuit
+{
+    [UProperty] public UPowerSource? Supply { get; set; }
+    [UProperty] public UBeaconPart?[] Nodes { get; set; }
+}
+
+[UClass]
+public sealed partial class UBeaconPanel : UObject
+{
+    [UProperty(BlueprintReadWrite = true)] public partial UBeaconDisplay? Screen { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial FBeaconCircuit Circuit { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial Dictionary<int, UBeaconDisplay?> Screens { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial HashSet<UPowerSource?> Sources { get; set; }
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial UPowerSource? ExchangeSupply(UPowerSource? next, ref UBeaconPart? selected,
+        out UBeaconDisplay? output, FBeaconCircuit incoming, Dictionary<int, UBeaconDisplay?> choices,
+        HashSet<UPowerSource?> available, out UBeaconPart?[] snapshot);
+
+    private UPowerSource? ExchangeSupply_Implementation(UPowerSource? next, ref UBeaconPart? selected,
+        out UBeaconDisplay? output, FBeaconCircuit circuit, Dictionary<int, UBeaconDisplay?> screens,
+        HashSet<UPowerSource?> sources, out UBeaconPart?[] snapshot)
+    {
+        if (circuit.Supply != next || screens[1] != Screen || screens[0] != null || !sources.SetEquals(Sources))
+            throw new InvalidDataException("Lost typed component arguments.");
+        snapshot = [selected, ..circuit.Nodes];
+        selected = Screen;
+        output = next == null ? null : screens[1];
+        return next;
+    }
+}
+
 // Each new DLL gets fresh counters. The values seen by OnReload must come from the UE properties.
 internal sealed class ComponentVisit
 {
@@ -43,6 +76,7 @@ internal sealed class ComponentVisit
 public abstract partial class UPowerSource : UActorComponent
 {
     [UProperty(17, BlueprintReadWrite = true)] public partial int Charge { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial UBeaconPart? PoweredPart { get; set; }
     [UDelegate] public partial void ChargeChanged(int amount);
     [UFunction(BlueprintNativeEvent = true)] public partial string ReadPowerLabel(string prefix, ref int amount);
 
@@ -63,6 +97,19 @@ public abstract partial class UPowerSource : UActorComponent
 public sealed partial class UBeaconBattery : UPowerSource
 {
     [UProperty(3, BlueprintReadWrite = true)] public partial int Gain { get; set; }
+    [UProperty(0, BlueprintReadWrite = true)] public partial int LastRoute { get; set; }
+    [UDelegate] public partial void PowerRouted(UPowerSource? supply, UBeaconPart? part);
+
+    [UFunction]
+    public void ReceiveRoute(UPowerSource? supply, UBeaconPart? part) =>
+        LastRoute = supply == this && part is UBeaconSignal && part == PoweredPart ? GameEntry.Revision : -1;
+
+    // A Blueprint override passes the typed array to PickPart and returns a typed scalar.
+    [UFunction] public UBeaconPart? RequestPart(UBeaconPart? candidate) => ChoosePart([null, candidate]);
+    [UFunction(BlueprintImplementableEvent = true)] public partial UBeaconPart? ChoosePart(UBeaconPart?[] choices);
+    [UFunction] public UBeaconPart? PickPart(UBeaconPart?[] choices) =>
+        choices is [null, UBeaconDisplay display] ? display : null;
+
     [UFunction(BlueprintNativeEvent = true)] public partial int AmplifyReading(int input);
 
     private int AmplifyReading_Implementation(int input) => input + Gain + 100 * GameEntry.Revision;
@@ -71,6 +118,7 @@ public sealed partial class UBeaconBattery : UPowerSource
     {
         var label = base.ReadPowerLabel_Implementation(prefix, ref amount);
         amount = AmplifyReading(amount);
+        PowerRouted(this, PoweredPart);
         return label + "/battery";
     }
 }
@@ -79,6 +127,7 @@ public sealed partial class UBeaconBattery : UPowerSource
 public abstract partial class UBeaconPart : USceneComponent
 {
     [UProperty(0, BlueprintReadWrite = true)] public partial int VisitStamp { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial UPowerSource? Supply { get; set; }
 
     internal readonly ComponentVisit Visit = new();
     public override void BeginPlay() => Visit.Starts++;
@@ -117,6 +166,53 @@ $probe = @'
     [DefaultComponent(Parent = nameof(Pivot))] public UBeaconArm Arm { get; private set; } = null!;
     [DefaultComponent(Parent = nameof(Arm))] public UBeaconDisplay Display { get; private set; } = null!;
     [DefaultComponent(Parent = nameof(Display))] public USceneComponent Tip { get; private set; } = null!;
+    [UProperty(BlueprintReadWrite = true)] public partial UPowerSource? RemoteSupply { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial UBeaconPart?[] ConnectedParts { get; set; }
+    [UProperty(VisibleInstanceOnly = true)] public partial UBeaconPanel? Panel { get; set; }
+
+    private void BindCircuit(UBeaconSignal signal)
+    {
+        if (RemoteSupply != null || Panel != null || ConnectedParts.Length != 0 || Battery.PoweredPart != null)
+            throw new InvalidDataException("Non-empty component defaults.");
+        var other = World.SpawnTargetPoint(new FVector(50, 0, 0));
+        var remote = other.AddComponent<UBeaconBattery>();
+        RemoteSupply = remote;
+        Battery.PoweredPart = signal;
+        signal.Supply = remote;
+        ConnectedParts = [Arm, null];
+        ConnectedPartsLive.Add(signal);
+        Panel = World.NewObject<UBeaconPanel>();
+        Panel.Screen = signal;
+        Panel.Circuit = new FBeaconCircuit { Supply = Battery, Nodes = [Display, null] };
+        Panel.CircuitLive.Nodes.Add(Arm);
+        Panel.Screens = new() { [0] = null };
+        Panel.ScreensLive.Set(1, signal);
+        Panel.Sources = [null, remote];
+        if (!Panel.SourcesLive.Add(Battery) || Panel.SourcesLive.Add(Battery))
+            throw new InvalidDataException("Duplicate component in a live set.");
+
+        // A bridge caller bypassing C# type checks must not replace the last valid value.
+        try { WriteComponentReference(nameof(RemoteSupply), Arm); throw new InvalidDataException("Accepted a scene component as a battery."); }
+        catch (ArgumentException) { }
+        try
+        {
+            WriteContainer<UPowerSource?[], ScriptContainers.References<UPowerSource?, ScriptContainers.ComponentReference<UPowerSource>>>(
+                nameof(ConnectedParts), [null, Battery]);
+            throw new InvalidDataException("Accepted a battery as a scene component.");
+        }
+        catch (ArgumentException) { }
+    }
+
+    private void CheckCircuit(UBeaconSignal signal)
+    {
+        if (RemoteSupply is not UBeaconBattery remote || remote.Owner.Id == Id || remote == Battery ||
+            remote.Owner.GetComponent<UBeaconBattery>() != remote || remote != signal.Supply || Battery.PoweredPart != signal ||
+            ConnectedParts is not [UBeaconArm arm, null, UBeaconSignal linked] || arm != Arm || linked != signal ||
+            ConnectedPartsLive[2] != signal || Panel is not { } panel || panel.Screen != signal ||
+            panel.Circuit.Supply != Battery || panel.CircuitLive.Nodes[2] != Arm ||
+            panel.ScreensLive[1] != signal || !panel.SourcesLive.Contains(remote) || !panel.SourcesLive.Contains(Battery))
+            throw new InvalidDataException("A typed component reference did not resolve to the current script.");
+    }
 
     // Called inside BeginPlay or OnReload, before AdvanceAsync yields. No component callback
     // order is assumed. Public GetScript lookups are tested after recovery has committed.
@@ -132,6 +228,7 @@ $probe = @'
         if (phase == "OnReload" && (FindComponent<UBeaconSignal>(State.Signal) == null ||
             !ReferenceEquals(GetComponentByClass(State.Power), Battery)))
             throw new InvalidOperationException("The dynamic scene component was unavailable during recovery.");
+        if (phase == "OnReload") CheckCircuit(FindComponent<UBeaconSignal>(State.Signal)!);
     }
 
     private async Task VerifyComponentsAsync()
@@ -150,6 +247,7 @@ $probe = @'
             if (signal.Visit.Starts != 1 || !signal.AttachTo(Display) || !signal.AddComponentTag("Beacon.Signal"))
                 throw new InvalidOperationException("The new scene component did not register and attach.");
             signal.SetRelativeLocation(offset);
+            BindCircuit(signal);
         }
         else
         {
@@ -176,6 +274,13 @@ $probe = @'
             !ReferenceEquals(FindComponent<USceneComponent>(State.Signal)?.GetScript<UBeaconPart>(), signal))
             throw new InvalidOperationException("Component queries did not resolve the current derived scripts.");
 
+        CheckCircuit(signal);
+        UBeaconPart? selected = Arm;
+        var panel = Panel!;
+        if (panel.ExchangeSupply(Battery, ref selected, out var output, panel.Circuit, panel.Screens, panel.Sources,
+                out var snapshot) != Battery || selected != signal || output != signal ||
+            snapshot.Length != 4 || snapshot[0] != Arm || snapshot[1] != Display || snapshot[2] != null || snapshot[3] != Arm)
+            throw new InvalidDataException("Typed component ref, out, return or container mismatch.");
         Arm.Advance(previous, 1);
         Display.Advance(previous, 2);
         signal.Advance(previous, 3);
@@ -196,7 +301,17 @@ $probe = @'
             !ReferenceEquals(spareProxy?.GetScript<UPowerSource>(), spare) || GetComponents<UPowerSource>().Length != 2 ||
             GetComponentsByClass(State.Power).Length != 2)
             throw new InvalidOperationException("Dynamic battery registration touched the default instance.");
+        var remote = RemoteSupply;
+        RemoteSupply = null;
+        if (RemoteSupply != null) throw new InvalidDataException("Failed to clear the component reference.");
+        RemoteSupply = spare;
+        if (RemoteSupply != spare) throw new InvalidDataException("Failed to assign the spare battery.");
         spare.DestroyComponent();
+        if (RemoteSupply != null) throw new InvalidDataException("A destroyed component still resolved.");
+        RemoteSupply = remote;
+        try { RemoteSupply = spare; throw new InvalidDataException("Accepted a retired component script."); }
+        catch (ObjectDisposedException) { }
+        CheckCircuit(signal);
         if (spare.Visit.Ends != 1 || !spare.LifetimeToken.IsCancellationRequested || spare.IsValid() ||
             spareProxy?.GetScript<UBeaconBattery>() != null || FindComponent<UPowerSource>(spare.Id) != null ||
             !ReferenceEquals(GetComponent<UPowerSource>(), Battery) || Battery.Charge != 18 + previous)
@@ -238,6 +353,9 @@ internal const int Revision = 2;
                 catch (InvalidOperationException) { }
             }
             CheckLifetime();
+            CheckCircuit(script);
+            try { RemoteSupply = null; throw new InvalidDataException("Changed a component reference during recovery."); }
+            catch (InvalidOperationException) { }
             try { Battery.Charge = 0; throw new InvalidDataException("Changed a live property during recovery."); }
             catch (InvalidOperationException) { }
             GameEntry.AfterRestore = () =>
@@ -263,8 +381,10 @@ DistanceMoved += step;
                     signal.LifetimeToken.IsCancellationRequested || !ReferenceEquals(Battery, GetComponent<UPowerSource>()) ||
                     Battery.Charge != 18 || Battery.AmplifyReading(9) != 113)
                     throw new InvalidDataException("Rollback lost the V1 script, component state or event dispatch.");
+                CheckCircuit(signal);
                 signal.DestroyComponent();
-                if (signal.Visit.Ends != 1 || FindComponent<UBeaconSignal>(State.Signal) != null)
+                if (signal.Visit.Ends != 1 || FindComponent<UBeaconSignal>(State.Signal) != null ||
+                    Battery.PoweredPart != null || Panel!.Screen != null || Panel.ScreensLive[1] != null || ConnectedPartsLive[2] != null)
                     throw new InvalidDataException("Could not retire the V1 signal after rollback.");
                 File.Move(marker + ".resume", marker + ".passed");
                 return;
@@ -326,7 +446,7 @@ if ($run.Count -ne 1 -or $run[0].state -ne 'Success' -or $run[0].errors -or $run
     throw "PIE failed. Inspect $trace and $log."
 }
 $calls = @($run[0].entries | ForEach-Object {
-    if ($_.event.message -match '^Managed component ProcessEvent V(\d+) visit (\d+)$') {
+    if ($_.event.message -match '^Managed component ProcessEvent, typed Blueprint array and multicast V(\d+) visit (\d+)$') {
         "$($Matches[1])/$($Matches[2])"
     }
 })
@@ -336,4 +456,4 @@ if ($rows.Count -ne 4 -or ($rows.Distance -join ',') -cne '10,35,45,10' -or ($ro
     ($rows.Phase -join ',') -cne 'BeginPlay,OnReload,OnReload,BeginPlay') {
     throw "Incomplete PIE reload and restart. Inspect $trace."
 }
-Write-Host "PASS PIE managed components, scene attachments, events and dynamic lifetime V1 -> V2 -> V1 and a fresh world. Report at $report/index.json"
+Write-Host "PASS PIE managed components, typed Blueprint array, multicast and dynamic lifetime V1 -> V2 -> V1 and a fresh world. Report at $report/index.json"

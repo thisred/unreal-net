@@ -194,6 +194,12 @@ bool AddRulePicker(UClass* Parent, UBlueprint* Child, FString& Error)
            AddPicker(Parent, Child, TEXT("ChooseBeacon"), TEXT("PickBeacon"), Beacon, Error);
 }
 
+bool AddComponentPicker(UClass* Parent, UBlueprint* Child, FString& Error)
+{
+    UClass* Part = FindObject<UClass>(nullptr, TEXT("/Script/OrbitBridge.BeaconPart"));
+    return AddPicker(Parent, Child, TEXT("ChoosePart"), TEXT("PickPart"), Part, Error);
+}
+
 bool Verify(UObject* Base, UObject* Child, int32 Revision, FString& Error)
 {
     if (!IsValid(Base) || !IsValid(Child) || Child->GetClass()->GetSuperClass() != Base->GetClass())
