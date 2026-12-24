@@ -3,7 +3,10 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Engine/Blueprint.h"
 #include "HAL/FileManager.h"
+#include "Kismet2/CompilerResultsLog.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "Kismet2/StructureEditorUtils.h"
+#include "KismetCompilerModule.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -15,6 +18,7 @@
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 #include "UnrealNetClassSpec.h"
+#include "UserDefinedStructure/UserDefinedStructEditorData.h"
 
 namespace UnrealNetAssets
 {
@@ -199,6 +203,65 @@ bool FUnrealNetAssetWrites::PrepareStruct(UUserDefinedStruct* Struct, FString& E
         CleanPackages.Add(Package);
     }
     Structures.Add(Struct);
+    return true;
+}
+
+bool FUnrealNetAssetWrites::RebuildStruct(UUserDefinedStruct* Struct, FString& Error)
+{
+    // UE 5.9 sorts dependencies on SubCategoryObject, missing struct types
+    // in a map's value pin. An outer map may compile before its value type.
+    const bool bNestedMap = Structures.ContainsByPredicate([&](const auto& Item)
+    {
+        if (!Item.IsValid())
+            return false;
+        for (const auto& Var : FStructureEditorUtils::GetVarDesc(Item.Get()))
+        {
+            if (Var.ContainerType != EPinContainerType::Map)
+                continue;
+            const auto* Value = Cast<UUserDefinedStruct>(Var.PinValueType.TerminalSubCategoryObject.Get());
+            if (Value != Struct && CanMigrate(Value))
+                return true;
+        }
+        return false;
+    });
+    if (!bNestedMap)
+    {
+        FStructureEditorUtils::OnStructureChanged(Struct);
+        if (Struct->Status == UDSS_UpToDate)
+            return true;
+        Error = TEXT("Cannot recompile C# struct: ") + Struct->GetPathName() + TEXT(" ") + Struct->ErrorMessage;
+        return false;
+    }
+
+    // Buffer diagnostics for intermediate passes. Retry incomplete owners
+    // in dependency order before any class defaults or instances are restored.
+    auto& Compiler = FModuleManager::LoadModuleChecked<IKismetCompilerInterface>(KISMET_COMPILER_MODULENAME);
+    TGuardValue<FStructureEditorUtils::EStructureEditorChangeInfo> Change(
+        FStructureEditorUtils::FStructEditorManager::ActiveChange, FStructureEditorUtils::Unknown);
+    auto Compile = [&](UUserDefinedStruct* Type)
+    {
+        FCompilerResultsLog Results;
+        Results.bSilentMode = true;
+        Type->Status = UDSS_Dirty;
+        Compiler.CompileStructure(Type, Results);
+        Type->MarkPackageDirty();
+        Type->OnChanged();
+        const bool bRetryOwner = Results.NumErrors && Structures.ContainsByPredicate(
+            [Type](const auto& Item) { return Item.IsValid() && Item.Get() != Type && Item->Status == UDSS_Error; });
+        if (Type->Status != UDSS_UpToDate || (Results.NumErrors && !bRetryOwner))
+        {
+            Error = TEXT("Cannot recompile C# struct: ") + Type->GetPathName();
+            for (const auto& Message : Results.Messages)
+                Error += TEXT("\n") + Message->ToText().ToString();
+            return false;
+        }
+        return true;
+    };
+    if (!Compile(Struct))
+        return false;
+    for (const auto& Item : Structures)
+        if (Item.IsValid() && Item->Status != UDSS_UpToDate && !Compile(Item.Get()))
+            return false;
     return true;
 }
 

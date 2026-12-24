@@ -168,7 +168,8 @@ inline bool ExtendSource(FString& Source)
         var indexed = page.Indexed;
         var first = entries.At(0).Ids;
         var selected = indexed.At(-7).Ids;
-        if (first[0] != 200 + n || selected[0] != 300 + n || CatalogByIdLive.At(-7).Ids[0] != 400 + n ||
+        if (first[0] != 200 + n || selected[0] != 300 + n || page.Stocks.At(-7).Current.Ids[0] != 600 + n ||
+            CatalogByIdLive.At(-7).Ids[0] != 400 + n ||
             CatalogByTierLive.At(ELootTier.Rare).Ids[0] != 500 + n || BackpackLive.At(0).Ids[0] != n)
         {
             return false;
@@ -376,6 +377,7 @@ public struct FLootPage
 
     [UProperty] public FItemStack[] Entries { get; set; } = [];
     [UProperty] public Dictionary<int, FItemStack> Indexed { get; set; } = [];
+    [UProperty] public Dictionary<int, FInventoryState> Stocks { get; set; } = [];
 }
 
 [UClass])CS");
@@ -412,10 +414,18 @@ public struct FLootPage
             index.TryGetValue(42, out var b) && MatchesStack(b, -n);
     }
 
+    private static FInventoryState MakeStock(int n) =>
+        new() { Current = MakeStack(n), Counts = CountsFor(n), Flags = FlagsFor(n) };
+
+    private static bool MatchesStock(FInventoryState stock, int n) =>
+        MatchesStack(stock.Current, n) && MatchesCounts(stock.Counts, n) && stock.Flags.SetEquals(FlagsFor(n));
+
     private static bool MatchesPage(FLootPage page, Dictionary<int, FItemStack> index,
         Dictionary<string, int> scores, Dictionary<ELootTier, FItemStack> tiers, int n)
     {
         return page.Entries is [var a, var b] && MatchesStack(a, 200 + n) && MatchesStack(b, -n) &&
+            page.Stocks.Count == 2 && page.Stocks.TryGetValue(-7, out var first) && MatchesStock(first, 600 + n) &&
+            page.Stocks.TryGetValue(42, out var second) && MatchesStock(second, -600 - n) &&
             MatchesIndex(page.Indexed, 300 + n) && MatchesIndex(index, 400 + n) &&
             scores.Count == 2 && scores.TryGetValue("金币✓", out int x) && x == n &&
             scores.TryGetValue("宝箱📦", out int y) && y == -n && tiers.Count == 2 &&
@@ -451,7 +461,8 @@ public struct FLootPage
         updated = new FLootPage
         {
             Entries = [MakeStack(200 + n), MakeStack(-n)],
-            Indexed = new() { [-7] = MakeStack(300 + n), [42] = MakeStack(-300 - n) }
+            Indexed = new() { [-7] = MakeStack(300 + n), [42] = MakeStack(-300 - n) },
+            Stocks = new() { [-7] = MakeStock(600 + n), [42] = MakeStock(-600 - n) }
         };
         index = new() { [-7] = MakeStack(400 + n), [42] = MakeStack(-400 - n) };
         scores = new() { ["金币✓"] = n, ["宝箱📦"] = -n };

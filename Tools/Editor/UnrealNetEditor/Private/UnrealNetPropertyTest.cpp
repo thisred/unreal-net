@@ -291,6 +291,7 @@ struct FProperties
     const FStructProperty* Page;
     const FArrayProperty* Entries;
     const FMapProperty* Indexed;
+    const FMapProperty* Stocks;
     const FMapProperty* ById;
     const FMapProperty* Scores;
     const FMapProperty* ByTier;
@@ -337,6 +338,13 @@ struct FProperties
             return false;
         Entries = Member<FArrayProperty>(Page->Struct, TEXT("Entries"));
         Indexed = Member<FMapProperty>(Page->Struct, TEXT("Indexed"));
+        Stocks = Member<FMapProperty>(Page->Struct, TEXT("Stocks"));
+        // FInventoryState changes size when its nested FItemStack grows, even though
+        // neither FInventoryState nor the map itself has a new member declaration.
+        const auto* Stock = Stocks ? CastField<FStructProperty>(Stocks->ValueProp) : nullptr;
+        if (!Editable(Stocks) || !Stocks->KeyProp->IsA<FIntProperty>() || !Stock ||
+            Stock->Struct != Inventory->Struct || Stock->GetSize() != Inventory->Struct->GetStructureSize())
+            return false;
         ById = FindFProperty<FMapProperty>(Parent, TEXT("CatalogById"));
         Scores = FindFProperty<FMapProperty>(Parent, TEXT("CatalogScores"));
         ByTier = FindFProperty<FMapProperty>(Parent, TEXT("CatalogByTier"));
@@ -483,6 +491,15 @@ struct FProperties
             SetStack(static_cast<uint8*>(Values.FindOrAdd(&B)), Second);
         };
         SetIndex(Indexed, Indexed->ContainerPtrToValuePtr<void>(Data), -7, 42, 300 + Seed, -300 - Seed);
+        FScriptMapHelper StockValues(Stocks, Stocks->ContainerPtrToValuePtr<void>(Data));
+        StockValues.EmptyValues();
+        for (int32 Key : {-7, 42})
+        {
+            uint8* Stock = static_cast<uint8*>(StockValues.FindOrAdd(&Key));
+            const int32 Value = Key == -7 ? 600 + Seed : -600 - Seed;
+            SetStack(Current->ContainerPtrToValuePtr<uint8>(Stock), Value);
+            Nested.Set(Stock, Value);
+        }
         SetIndex(ById, ById->ContainerPtrToValuePtr<void>(Actor), -7, 42, 400 + Seed, -400 - Seed);
         SetIndex(ByTier, ByTier->ContainerPtrToValuePtr<void>(Actor), uint8(1), uint8(2), 500 + Seed, -Seed);
         FScriptMapHelper Values(Scores, Scores->ContainerPtrToValuePtr<void>(Actor));
@@ -504,6 +521,15 @@ struct FProperties
             const uint8* Y = Values.FindValueFromHash(&B);
             return Values.Num() == 2 && X && Y && MatchesStack(X, First) && MatchesStack(Y, Second);
         };
+        FScriptMapHelper StockValues(Stocks, Stocks->ContainerPtrToValuePtr<void>(Data));
+        for (int32 Key : {-7, 42})
+        {
+            const uint8* Stock = StockValues.FindValueFromHash(&Key);
+            const int32 Expected = Key == -7 ? 600 + N : -600 - N;
+            if (StockValues.Num() != 2 || !Stock || !MatchesStack(Current->ContainerPtrToValuePtr<uint8>(Stock), Expected) ||
+                !Nested.Matches(Stock, Expected))
+                return false;
+        }
         FScriptMapHelper Values(Scores, Scores->ContainerPtrToValuePtr<void>(Actor));
         const FString Gold(TEXT("金币✓")), Chest(TEXT("宝箱📦"));
         const auto* A = Values.FindValueFromHash(&Gold);

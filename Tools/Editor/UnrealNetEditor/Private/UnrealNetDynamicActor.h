@@ -26,6 +26,7 @@ class FUnrealNetAssetWrites
     bool Prepare(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, FString& Error);
     bool PrepareStruct(UUserDefinedStruct* Struct, FString& Error);
     bool CanMigrate(const UUserDefinedStruct* Struct) const;
+    bool RebuildStruct(UUserDefinedStruct* Struct, FString& Error);
     bool HasMigrations() const { return !Structures.IsEmpty(); }
     void OnRestoreStruct(TFunction<void()> Restore) { RestoreStructures.Add(MoveTemp(Restore)); }
     void RollbackStructs();

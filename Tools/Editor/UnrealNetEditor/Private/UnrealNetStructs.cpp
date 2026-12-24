@@ -271,19 +271,20 @@ bool Migrate(UUserDefinedStruct* Struct, const FUnrealNetStructSpec& Spec, const
         Error = TEXT("Cannot resolve new C# struct fields: ") + Spec.Name;
         return false;
     }
-    Writes.OnRestoreStruct([Struct, Name = Spec.Name, Old = Struct->GetMetaData(SignatureKey),
+    Writes.OnRestoreStruct([Struct, &Writes, Name = Spec.Name, Old = Struct->GetMetaData(SignatureKey),
                             Variables = MoveTemp(Data->VariablesDescriptions)]() mutable
     {
         CastChecked<UUserDefinedStructEditorData>(Struct->EditorData)->VariablesDescriptions = MoveTemp(Variables);
         Stamp(Struct, Name, Old);
-        FStructureEditorUtils::OnStructureChanged(Struct);
+        FString Reason;
+        if (!Writes.RebuildStruct(Struct, Reason))
+            UE_LOG(LogTemp, Error, TEXT("C# struct recovery failed: %s"), *Reason);
     });
     Data->VariablesDescriptions = MoveTemp(Members);
     Stamp(Struct, Spec.Name, Signature);
     // UE duplicates the old fields, relinks enclosing structs and reconstructs
     // Blueprint nodes. Keep the original struct GUID for unloaded assets.
-    FStructureEditorUtils::OnStructureChanged(Struct);
-    return true;
+    return Writes.RebuildStruct(Struct, Error);
 }
 
 UUserDefinedStruct* CreateStruct(UPackage* Outer, const FString& AssetName, const FUnrealNetStructSpec& Spec,
@@ -481,7 +482,7 @@ bool MatchesProperty(const FProperty* Property, const FString& Type)
     if (!Property || Property->ArrayDim != 1)
         return false;
     if (const auto* Struct = CastField<FStructProperty>(Property))
-        return Struct->Struct &&
+        return Struct->Struct && Struct->GetSize() == Struct->Struct->GetStructureSize() &&
                Struct->Struct == (Type == TEXT("FVector") ? TBaseStructure<FVector>::Get() : Find(Type));
     if (const auto* Byte = CastField<FByteProperty>(Property))
         return Byte->Enum && Byte->Enum == UnrealNetEnums::Find(Type);
