@@ -12,6 +12,7 @@
 #include "OrbitBlueprintObject.h"
 #include "OrbitBridge.h"
 #include "OrbitManagedActor.h"
+#include "OrbitScenePreview.h"
 #include "Serialization/JsonSerializer.h"
 #include "UnrealNetClassSpec.h"
 #include "UnrealNetContainers.h"
@@ -22,6 +23,7 @@
 #include "UnrealNetEnums.h"
 #include "UnrealNetStructs.h"
 #include "UObject/UObjectHash.h"
+#include "UObject/UnrealType.h"
 #include <charconv>
 
 FString FUnrealNetClassSpec::ReferenceName(const FString& Type, bool bFunction)
@@ -96,6 +98,92 @@ FClassMap DynamicClasses;
 // During compilation the candidate route table is used, including for forward
 // references. Always dereference the Blueprint again after Kismet reinstancing.
 TMap<FString, FString> ReferenceRoutes;
+bool bApplyingLayouts = false;
+
+bool ReadEditorPreview(const FJsonObject& Item, FUnrealNetClassSpec& Spec)
+{
+    const TSharedPtr<FJsonObject>* Data;
+    FString Scale;
+    FString& Name = Spec.EditorPreview;
+    if (Spec.Kind != EUnrealNetClassKind::Actor || !Item.TryGetObjectField(TEXT("editorPreview"), Data) ||
+        !(*Data)->HasTypedField<EJson::String>(TEXT("name")) || !(*Data)->TryGetStringField(TEXT("name"), Name) ||
+        !(*Data)->HasTypedField<EJson::String>(TEXT("lightScaleProperty")) ||
+        !(*Data)->TryGetStringField(TEXT("lightScaleProperty"), Scale) || Name.IsEmpty() || Name.Len() > 128 ||
+        Name == TEXT("CON") || Name == TEXT("PRN") || Name == TEXT("AUX") || Name == TEXT("NUL") ||
+        (Name.Len() == 4 && FChar::IsDigit(Name[3]) && (Name.StartsWith(TEXT("COM")) || Name.StartsWith(TEXT("LPT")))))
+        return false;
+    for (const TCHAR Ch : Name)
+        if (Ch > 127 || (!FChar::IsAlnum(Ch) && Ch != TEXT('_') && Ch != TEXT('-')))
+            return false;
+    if (!Scale.IsEmpty())
+    {
+        const auto* Field = Spec.Fields.FindByPredicate([&](const auto& Member)
+        {
+            return Member.Kind == TEXT("float") && Member.Name.ToString().Equals(Scale, ESearchCase::CaseSensitive);
+        });
+        if (!Field)
+            return false;
+        Spec.PreviewLightScale = Field->Name;
+    }
+    return true;
+}
+
+void BuildEditorPreview(AActor* Actor, const FUnrealNetClassSpec& Spec)
+{
+    if (!IsValid(Actor) || Actor->IsTemplate() || !Actor->GetWorld() || Actor->GetWorld()->IsGameWorld() ||
+        IsRunningCommandlet() || !Actor->GetRootComponent())
+        return;
+    if (Spec.EditorPreview.IsEmpty())
+    {
+        UOrbitScenePreview::ClearScenePreview(Actor);
+        return;
+    }
+    float Scale = 1.f;
+    if (!Spec.PreviewLightScale.IsNone())
+    {
+        const auto* Property = FindFProperty<FFloatProperty>(Actor->GetClass(), Spec.PreviewLightScale);
+        if (!Property)
+            return;
+        Scale = Property->GetPropertyValue_InContainer(Actor);
+    }
+    UOrbitScenePreview::BuildScenePreview(Actor, Spec.EditorPreview, Scale);
+}
+
+void ConstructEditorPreview(AActor* Actor, const FString& ManagedName)
+{
+    // Kismet may reconstruct actors before their fields have been migrated. Only use
+    // committed definitions and the corresponding, already activated preview files.
+    if (!bApplyingLayouts)
+        if (const auto* Spec = ActiveLayouts.Find(ManagedName); Spec && !Spec->EditorPreview.IsEmpty())
+            BuildEditorPreview(Actor, *Spec);
+}
+
+void RefreshEditorPreviews(const TSet<FString>& Removed)
+{
+    if (IsRunningCommandlet() || !GEditor || GEditor->IsPlaySessionInProgress())
+        return;
+    // A change to a factory body need not change the class schema. Refresh the live
+    // instances without rerunning construction scripts or touching designer components.
+    for (const auto& Pair : ActiveLayouts)
+    {
+        const auto& Spec = Pair.Value;
+        if (Spec.EditorPreview.IsEmpty() && !Removed.Contains(Pair.Key))
+            continue;
+        const auto* Parent = ActiveLayouts.Find(Spec.ManagedParent);
+        if (Parent && (!Parent->EditorPreview.IsEmpty() ||
+                       (Spec.EditorPreview.IsEmpty() && Removed.Contains(Spec.ManagedParent))))
+            continue; // The parent enumerates its whole inherited preview hierarchy.
+        UClass* Class = FUnrealNetReflection::Find(Pair.Key);
+        if (!Class && NativeLayouts.Contains(Pair.Key))
+            Class = FindObject<UClass>(nullptr, *(TEXT("/Script/OrbitBridge.") + Spec.NativeName.RightChop(1)));
+        if (!Class || !Class->IsChildOf<AActor>())
+            continue;
+        TArray<UObject*> Instances;
+        GetObjectsOfClass(Class, Instances, true, RF_ClassDefaultObject | RF_ArchetypeObject);
+        for (UObject* Instance : Instances)
+            BuildEditorPreview(CastChecked<AActor>(Instance), Spec);
+    }
+}
 
 // The generated game mode supplies native defaults. Only replace defaults owned by
 // the editor layout, so a class that still requires UHT keeps its native selection.
@@ -537,6 +625,11 @@ bool ReadClassGroup(const FJsonObject& Data, const FString& Group, TSet<FName>& 
                 }
             }
         }
+        if (Item->HasField(TEXT("editorPreview")) && !ReadEditorPreview(*Item, Spec))
+        {
+            Error = TEXT("Invalid C# editor preview or light scale property on ") + Spec.ManagedName;
+            return false;
+        }
         if (Item->HasField(TEXT("actorClasses")))
         {
             const TArray<TSharedPtr<FJsonValue>>* Choices = nullptr;
@@ -595,6 +688,9 @@ bool LinkLayout(FUnrealNetClassSpec& Spec, const FLayoutMap& Parents, FString& E
     if (!Parent || Parent->Kind != Spec.Kind || Parent->ActorBase != Spec.ActorBase ||
         !HasPrefix(Spec.Fields, Parent->Fields) ||
         !HasPrefix(Spec.ActorClasses, Parent->ActorClasses) ||
+        (!Parent->EditorPreview.IsEmpty() &&
+         (!Spec.EditorPreview.Equals(Parent->EditorPreview, ESearchCase::CaseSensitive) ||
+          Spec.PreviewLightScale != Parent->PreviewLightScale)) ||
         !HasPrefix(Spec.Functions, Parent->Functions) || !HasPrefix(Spec.Components, Parent->Components) ||
         Spec.HasExplicitRoot() != Parent->HasExplicitRoot() || !UnrealNetDefaults::Inherits(Spec, *Parent))
     {
@@ -630,6 +726,7 @@ bool OrderLayouts(FLayoutMap& Layouts, FString& Error)
     TArray<FString> Queue;
     TMap<FString, TArray<FString>> Children;
     TMap<FName, FString> EnumSignatures;
+    TSet<FString> PreviewNames;
     bool bPawn = false, bController = false;
     for (const auto& Pair : Layouts)
     {
@@ -667,6 +764,17 @@ bool OrderLayouts(FLayoutMap& Layouts, FString& Error)
         auto& Spec = Layouts.FindChecked(Key);
         if (!LinkLayout(Spec, Ordered, Error))
             return false;
+        if (!Spec.EditorPreview.IsEmpty() &&
+            (Spec.ManagedParent.IsEmpty() || Ordered.FindChecked(Spec.ManagedParent).EditorPreview.IsEmpty()))
+        {
+            bool bDuplicate;
+            PreviewNames.Add(Spec.EditorPreview, &bDuplicate);
+            if (bDuplicate)
+            {
+                Error = TEXT("Duplicate C# editor preview name: ") + Spec.EditorPreview;
+                return false;
+            }
+        }
         Ordered.Add(Key, MoveTemp(Spec));
         if (auto* Derived = Children.Find(Key))
             Queue.Append(*Derived);
@@ -906,6 +1014,7 @@ struct FClassLinks
 bool ApplyLayouts(FLayoutMap& Proposed, FClassMap& Replaced, FUnrealNetAssetWrites& Writes, FString& Error,
                   const FString& SaveTarget = {})
 {
+    TGuardValue<bool> Applying(bApplyingLayouts, true);
     const FClassLinks Links(Proposed);
     TSet<FString> Dynamic, Saved, Persistent;
     for (const auto& Pair : Proposed)
@@ -1072,7 +1181,13 @@ void CommitLayouts(FLayoutMap&& Proposed)
 {
     for (auto& Pair : DynamicClasses)
         Pair.Value->Commit();
+    TSet<FString> Removed;
+    for (const auto& Pair : ActiveLayouts)
+        if (!Pair.Value.EditorPreview.IsEmpty())
+            if (const auto* Next = Proposed.Find(Pair.Key); Next && Next->EditorPreview.IsEmpty())
+                Removed.Add(Pair.Key);
     ActiveLayouts = MoveTemp(Proposed);
+    RefreshEditorPreviews(Removed);
 }
 
 void RestoreLayouts(FClassMap& Replaced, FUnrealNetAssetWrites& Writes)
@@ -1103,6 +1218,7 @@ void RestoreLayouts(FClassMap& Replaced, FUnrealNetAssetWrites& Writes)
 void FUnrealNetReflection::Initialize()
 {
     FOrbitBridge::EditorActorResolver().BindStatic(&FUnrealNetReflection::Find);
+    FOrbitBridge::EditorActorPreview().BindStatic(&ConstructEditorPreview);
     FOrbitBridge::EditorPlayerDefaults().BindStatic(&SelectPlayers);
     FOrbitBridge::EditorComponentResolver().BindStatic(&FUnrealNetReflection::Find);
     FOrbitBridge::EditorObjectResolver().BindStatic(&FUnrealNetReflection::Find);
@@ -1134,6 +1250,7 @@ void FUnrealNetReflection::Initialize()
 void FUnrealNetReflection::Shutdown()
 {
     FOrbitBridge::EditorActorResolver().Unbind();
+    FOrbitBridge::EditorActorPreview().Unbind();
     FOrbitBridge::EditorPlayerDefaults().Unbind();
     FOrbitBridge::EditorComponentResolver().Unbind();
     FOrbitBridge::EditorObjectResolver().Unbind();
@@ -1160,6 +1277,61 @@ UClass* FUnrealNetReflection::ResolveReference(const FString& Type)
         return AActor::StaticClass();
     const FString* Managed = ReferenceRoutes.Find(Name);
     return Managed ? Find(*Managed) : nullptr;
+}
+
+namespace
+{
+// A compile may finish after PIE starts or after an asset migration is rejected.
+// Keep preview files beside the candidate until the layout is ready to commit.
+struct FPreviewPublication
+{
+    FString Source;
+    FString Backup;
+    FString Destination = FPaths::ProjectIntermediateDir() / TEXT("UnrealNet");
+    TArray<FString> Replaced;
+    IFileManager& Files = IFileManager::Get();
+
+    explicit FPreviewPublication(const FString& Stage)
+        : Source(Stage / TEXT("Previews")), Backup(Stage / TEXT("PreviousPreviews")) {}
+
+    bool Install(const FLayoutMap& Layouts)
+    {
+        TArray<FString> Names;
+        Files.FindFiles(Names, *(Source / TEXT("*.preview")), true, false);
+        for (const auto& Pair : Layouts)
+            if (!Pair.Value.EditorPreview.IsEmpty() && !Names.Contains(Pair.Value.EditorPreview + TEXT(".preview")))
+                return false;
+        if (Names.IsEmpty())
+            return true;
+        if (!Files.MakeDirectory(*Backup, true))
+            return false;
+        for (const FString& File : Names)
+        {
+            const FString Target = Destination / File;
+            if (Files.FileExists(*Target) && Files.Copy(*(Backup / File), *Target) != COPY_OK)
+                return false;
+            Replaced.Add(File);
+            if (!Files.Move(*Target, *(Source / File), true))
+                return false;
+        }
+        return true;
+    }
+
+    void Restore(FString& Error)
+    {
+        bool bRestored = true;
+        for (const FString& File : Replaced)
+        {
+            const FString Original = Backup / File;
+            const FString Target = Destination / File;
+            bRestored &= Files.FileExists(*Original) ? Files.Move(*Target, *Original, true) : Files.Delete(*Target);
+        }
+        if (bRestored)
+            Files.DeleteDirectory(*Backup, false, true);
+        else
+            Error += TEXT(" Could not restore preview data. Check ") + Backup;
+    }
+};
 }
 
 bool FUnrealNetReflection::Publish(const FString& Candidate, FString& Error)
@@ -1192,17 +1364,25 @@ bool FUnrealNetReflection::Publish(const FString& Candidate, FString& Error)
         RestoreLayouts(Replaced, Writes);
         return false;
     }
+    FPreviewPublication Previews(Stage);
+    const bool bInstalled = Previews.Install(Proposed);
     // Each catalog references a complete, immutable build. Publish its pointer alongside the lobby.
-    if ((bFeatures && !Files.Move(*(Root / Catalog), *(Stage / Catalog), true)) ||
+    if (!bInstalled || (bFeatures && !Files.Move(*(Root / Catalog), *(Stage / Catalog), true)) ||
         !Files.Move(*(Root / Types), *(Stage / Types), true) ||
         !Files.Move(*(Root / DLL), *(Stage / DLL), true))
     {
-        if (bFeatures) Files.Move(*(Root / Catalog), *(Stage / TEXT("PreviousFeatures.json")), true);
-        Files.Move(*(Root / Types), *(Stage / TEXT("Previous.json")), true);
+        if (bInstalled)
+        {
+            if (bFeatures) Files.Move(*(Root / Catalog), *(Stage / TEXT("PreviousFeatures.json")), true);
+            Files.Move(*(Root / Types), *(Stage / TEXT("Previous.json")), true);
+        }
+        Error = bInstalled ? TEXT("Could not activate the C# module. Check write access.")
+                           : TEXT("Could not install the C# previews. Check the staged files and write access.");
+        Previews.Restore(Error);
         RestoreLayouts(Replaced, Writes);
-        Error = TEXT("Could not activate the C# module. Check write access.");
         return false;
     }
+    Files.DeleteDirectory(*Previews.Backup, false, true);
     Writes.Commit();
     CommitLayouts(MoveTemp(Proposed));
     // Navigation data never changes the reflection schema. Install it only

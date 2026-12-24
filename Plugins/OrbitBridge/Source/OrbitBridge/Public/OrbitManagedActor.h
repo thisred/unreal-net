@@ -194,6 +194,10 @@ class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
   protected:
     explicit AOrbitBlueprintActor(FName RootName);
     virtual void PostInitializeComponents() override;
+#if WITH_EDITOR
+    virtual void OnConstruction(const FTransform& Transform) override;
+    virtual void BeginPlay() override;
+#endif
     virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite) override;
     virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override;
     virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) override;
@@ -296,6 +300,10 @@ class ORBITBRIDGE_API AOrbitBlueprintPawn : public AOrbitManagedPawn
 
   protected:
     virtual void PostInitializeComponents() override;
+#if WITH_EDITOR
+    virtual void OnConstruction(const FTransform& Transform) override;
+    virtual void BeginPlay() override;
+#endif
     virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite) override;
     virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override;
     virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) override;
@@ -331,6 +339,10 @@ class ORBITBRIDGE_API AOrbitBlueprintCharacter : public AOrbitManagedCharacter
 
   protected:
     virtual void PostInitializeComponents() override;
+#if WITH_EDITOR
+    virtual void OnConstruction(const FTransform& Transform) override;
+    virtual void BeginPlay() override;
+#endif
     virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite) override;
     virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override;
     virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) override;
@@ -366,6 +378,10 @@ class ORBITBRIDGE_API AOrbitBlueprintPlayerController : public AOrbitManagedPlay
 
   protected:
     virtual void PostInitializeComponents() override;
+#if WITH_EDITOR
+    virtual void OnConstruction(const FTransform& Transform) override;
+    virtual void BeginPlay() override;
+#endif
     virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite) override;
     virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override;
     virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) override;

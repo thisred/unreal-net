@@ -1,6 +1,9 @@
 #if !ORBIT_STANDALONE
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Orbit.Bindings;
 using Orbit.Contracts;
 
@@ -130,8 +133,39 @@ internal static partial class SurfaceTests
             !scaled.Contains("VisibleInstanceOnly, BlueprintReadOnly"))
             throw new InvalidDataException("Missing instance-specific preview lighting or field metadata.");
         RejectExport(() => Program.Generate([typeof(AMissingPreviewScale)], report: false));
+        RejectExport(() => Program.Generate([typeof(AInvalidPreviewScale)], report: false));
+        RejectExport(() => Program.Generate([typeof(AReservedPreviewFile)], report: false));
         RejectExport(() => Program.Generate([typeof(AReversedLimits)], report: false));
         RejectExport(() => Program.Generate([typeof(AConflictingVisibility)], report: false));
+
+        Type[] classes = [typeof(APreviewProbe), typeof(AScaledPreview), typeof(APreviewBase),
+            typeof(APreviewGallery), typeof(APreviewGalleryChild)];
+        VerifyDynamicReferences(classes);
+        using var document = JsonDocument.Parse(Manifest(classes));
+        var layouts = document.RootElement.GetProperty("actors").EnumerateArray()
+            .ToDictionary(actor => actor.GetProperty("nativeName").GetString()!);
+        var parent = layouts[nameof(APreviewBase)];
+        var gallery = layouts[nameof(APreviewGallery)];
+        var inherited = layouts[nameof(APreviewGalleryChild)];
+        if (parent.TryGetProperty("editorPreview", out _) ||
+            layouts[nameof(APreviewProbe)].GetProperty("editorPreview").GetRawText() !=
+                """{"name":"Beacon","lightScaleProperty":""}""" ||
+            layouts[nameof(AScaledPreview)].GetProperty("editorPreview").GetRawText() !=
+                """{"name":"Lights","lightScaleProperty":"Intensity"}""" ||
+            gallery.GetProperty("editorPreview").GetRawText() != """{"name":"Studio","lightScaleProperty":"LightScale"}""" ||
+            gallery.GetProperty("actorDefaults").GetProperty("rootName").GetString() != "Studio" ||
+            inherited.GetProperty("editorPreview").GetRawText() != gallery.GetProperty("editorPreview").GetRawText() ||
+            inherited.GetProperty("actorClasses")[0].GetProperty("name").GetString() != "RulesClass" ||
+            inherited.GetProperty("fields")[0].GetProperty("kind").GetString() != "float")
+            throw new InvalidDataException("A preview must follow its actor hierarchy and retain the declaring float property.");
+
+        string shape = $"orbit-actor-v2/{typeof(APreviewGallery).FullName}|base:{typeof(APreviewBase).FullName}:" +
+            parent.GetProperty("schema").GetString() + "|actor-defaults:Studio:Inherit|editor-preview:Studio:LightScale";
+        string generated = Program.Generate(classes, report: false);
+        if (new ScriptSurface(typeof(APreviewGallery)).Schema !=
+                BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape))) ||
+            generated.Split("BuildScenePreview(this, TEXT(\"Studio\"), this->LightScale)").Length != 2)
+            throw new InvalidDataException("The preview name and scale must enter the schema while the constructor hook is emitted once.");
 
         var temp = Directory.CreateTempSubdirectory("OrbitPreview-");
         try
@@ -151,7 +185,7 @@ internal static partial class SurfaceTests
                 throw new InvalidDataException("The exported file did not match the non-Actor preview factory.");
         }
         finally { temp.Delete(recursive: true); }
-        Console.WriteLine("PASS  editor preview Actor hooks, standalone factories, signatures and unique filenames.");
+        Console.WriteLine("PASS  dynamic inherited previews, light scale, native Actor hooks, standalone factories and unique filenames.");
     }
 }
 
@@ -173,6 +207,35 @@ public sealed class AScaledPreview : AActor
 public sealed class AMissingPreviewScale : AActor
 {
     [EditorPreview("Lights", LightScaleProperty = "Missing")] public static ScenePreview Make() => new();
+}
+
+[UClass, ActorDefaults(RootName = "Studio")]
+public abstract class APreviewBase : AActor<int>
+{
+    [GeneratedBinding, UProperty(1f, BlueprintReadWrite = true)] public float LightScale { get; set; }
+    [ActorClassProperty] public ActorClass? RulesClass { get; private set; }
+}
+
+[UClass]
+public class APreviewGallery : APreviewBase
+{
+    [EditorPreview("Studio", LightScaleProperty = nameof(LightScale))]
+    private static ScenePreview Build() => throw new InvalidOperationException("Schema discovery must never invoke preview code.");
+}
+
+[UClass] public sealed class APreviewGalleryChild : APreviewGallery { }
+
+[UClass]
+public sealed class AInvalidPreviewScale : AActor
+{
+    [UProperty(1)] public int LightScale { get; set; }
+    [EditorPreview("WrongScale", LightScaleProperty = nameof(LightScale))] public static ScenePreview Make() => new();
+}
+
+[UClass]
+public sealed class AReservedPreviewFile : AActor
+{
+    [EditorPreview("Com1")] public static ScenePreview Make() => new();
 }
 
 [UClass]

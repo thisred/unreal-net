@@ -19,9 +19,10 @@ function Export-UnrealNetScripts([int] $Version, [string] $Destination) {
     if ($LASTEXITCODE) { throw "Could not export the project's C# types." }
 }
 
-function Export-UnrealNetPreviews {
+function Export-UnrealNetPreviews([string] $Directory = $work) {
     $other = @(Get-UnrealNetFeatureAssemblies)
-    & dotnet $exporter --previews "${gameBuild}1/bin/$name/release/Orbit.Game.dll" $work @other
+    [IO.Directory]::CreateDirectory($Directory) | Out-Null
+    & dotnet $exporter --previews "${gameBuild}1/bin/$name/release/Orbit.Game.dll" $Directory @other
     if ($LASTEXITCODE) { throw 'Could not generate editor previews.' }
 }
 

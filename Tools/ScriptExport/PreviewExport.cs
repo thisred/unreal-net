@@ -10,37 +10,17 @@ internal static class PreviewExport
         BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
 
     // Scan metadata only. Schema checks, including hot reload, must never run a scene factory.
-    internal static Dictionary<Type, (string Name, MethodInfo Method)> Collect(IEnumerable<Type> types)
+    internal static Dictionary<Type, ScriptEditorPreview> Collect(IEnumerable<Type> types)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var factories = new Dictionary<Type, (string, MethodInfo)>();
+        var factories = new Dictionary<Type, ScriptEditorPreview>();
         foreach (var type in types)
         {
             foreach (var method in type.GetMethods(Declared))
             {
-                if (method.GetCustomAttribute<EditorPreviewAttribute>(false) is not { } preview) continue;
-                if (type.IsAssignableTo(typeof(UObject)))
-                    throw new InvalidDataException($"[EditorPreview] is not supported on a UObject: {type.FullName}.{method.Name}.");
-                if (type.IsAssignableTo(typeof(UActorComponent)))
-                    throw new InvalidDataException($"[EditorPreview] is not supported on a component: {type.FullName}.{method.Name}.");
-                string name = preview.Name;
-                if (string.IsNullOrEmpty(name) || name.Length > 128 ||
-                    name.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_' && c != '-') ||
-                    name.ToUpperInvariant() is "CON" or "PRN" or "AUX" or "NUL" ||
-                    (name.Length == 4 && char.IsAsciiDigit(name[3]) && name[..3].ToUpperInvariant() is "COM" or "LPT"))
-                    throw new InvalidDataException($"Invalid editor preview name on {type.FullName}.{method.Name}.");
-                if (!method.IsStatic || method.ContainsGenericParameters || method.GetParameters().Length != 0 ||
-                    method.ReturnType != typeof(ScenePreview))
-                    throw new InvalidDataException($"{type.FullName}.{method.Name} must be a static parameterless ScenePreview factory.");
-                if (preview.LightScaleProperty is { } property)
-                {
-                    if (!type.IsDefined(typeof(UClassAttribute), false) || !type.IsAssignableTo(typeof(AActor)) ||
-                        !type.GetProperties(Declared & ~BindingFlags.DeclaredOnly).Any(p => p.Name == property && p.PropertyType == typeof(float) &&
-                            p.IsDefined(typeof(UPropertyAttribute)) && p.GetMethod is { IsStatic: false }))
-                        throw new InvalidDataException($"LightScaleProperty must name a float UProperty on {type.FullName}.");
-                }
-                if (!names.Add(name)) throw new InvalidDataException($"Duplicate editor preview name '{name}'.");
-                if (!factories.TryAdd(type, (name, method)))
+                if (ScriptEditorPreview.Read(method) is not { } preview) continue;
+                if (!names.Add(preview.Name)) throw new InvalidDataException($"Duplicate editor preview name '{preview.Name}'.");
+                if (!factories.TryAdd(type, preview))
                     throw new InvalidDataException($"Only one editor preview factory is allowed on {type.FullName}.");
             }
         }
@@ -52,16 +32,16 @@ internal static class PreviewExport
         return factories;
     }
 
-    internal static string? Arguments((string Name, MethodInfo Method) factory)
+    internal static string? Arguments(ScriptEditorPreview? factory)
     {
-        if (factory.Method == null) return null;
-        var scale = factory.Method.GetCustomAttribute<EditorPreviewAttribute>()!.LightScaleProperty;
-        return $"TEXT(\"{factory.Name}\")" + (scale == null ? "" : $", this->{scale}");
+        if (factory == null) return null;
+        var scale = factory.LightScaleProperty;
+        return $"TEXT(\"{factory.Name}\")" + (scale.Length == 0 ? "" : $", this->{scale}");
     }
 
     internal static void Write(IEnumerable<Type> types, string directory)
     {
-        foreach (var (name, method) in Collect(types).Values)
+        foreach (var (name, _, method) in Collect(types).Values)
         {
             try
             {

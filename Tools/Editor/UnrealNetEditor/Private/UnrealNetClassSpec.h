@@ -157,6 +157,8 @@ struct FUnrealNetClassSpec
     TArray<FName> ActorTags = {};
     ETickingGroup TickGroup = TG_MAX; // Inherit the independent actor and bridge defaults.
     TOptional<UnrealNetDefaults::FCharacterSettings> CharacterDefaults = {};
+    FString EditorPreview = {};
+    FName PreviewLightScale = NAME_None;
 
     bool HasExplicitRoot() const { return !Components.IsEmpty() && Components[0].bRoot; }
     bool HasNamedRoot() const { return !RootName.IsNone() && RootName != TEXT("OrbitRoot"); }

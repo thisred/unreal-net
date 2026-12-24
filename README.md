@@ -1569,7 +1569,7 @@ public partial float BoostSpeed { get; set; }
 
 `EditCondition` 接受本类或父类的另一个反射布尔属性，也可用 `"!" + nameof(UseBoost)` 取反。数值范围只控制编辑器输入。实例只读属性用 `VisibleInstanceOnly = true`，不能与编辑条件或范围同时使用。以上配置用于类属性，结构体内部成员暂不支持。
 
-上例包含仍需原生注册的声明，修改后运行 `prepare` 或 `build`。已有蓝图迁移时要保留属性结构、根组件名和事件签名，并根据项目设置 Core Redirects。PowerShift 的全部原生反射类型都已移出游戏模块，因而采用[整个脚本包的重定向](Samples/PowerShiftManaged/Config/DefaultEngine.ini)。混合项目应只重定向迁移的类型，避免改变其他原生类的解析位置。
+对于没有存活原生实例的动态类，上例的声明可以在停止 PIE 后编译。已有蓝图迁移时要保留属性结构、根组件名和事件签名，并根据项目设置 Core Redirects。PowerShift 的全部原生反射类型都已移出游戏模块，因而采用[整个脚本包的重定向](Samples/PowerShiftManaged/Config/DefaultEngine.ini)。混合项目应只重定向迁移的类型，避免改变其他原生类的解析位置。
 
 ### 跨 Actor 调用、音效和自动回放
 
@@ -1830,7 +1830,7 @@ public sealed partial class AExampleController : APlayerController
 
 ### 用 C# 给关卡中的 Actor 添加编辑器预览
 
-在 `[UClass]` Actor 上标记一个无参数的静态工厂方法，插件会生成构造和清理预览的代码。运行 `prepare` 后将这个 Actor 拖入关卡即可看到文字。
+在 `[UClass]` Actor 上标记一个无参数的静态工厂方法。停止 PIE，点「编译 C#」，将这个 Actor 的派生蓝图拖入关卡即可看到文字。
 
 ```csharp
 using Orbit.Bindings;
@@ -1849,7 +1849,7 @@ public sealed partial class ASignExample : AActor
 }
 ```
 
-`generate`、`prepare`、`build` 和编辑器的「编译 C#」会在独立的 .NET 进程中执行标记的方法，将数据写到项目的 `Intermediate/UnrealNet/Example.preview`。工厂只构造数据，不能读取正在运行的世界。每个类型限一个工厂，预览名在项目内唯一。首次添加、改名和移除 Actor 的预览标记时需要关闭编辑器并重新 `prepare`。只改预览内容时重新编译 C#，再让关卡中的 Actor 重新执行构造即可。V2 热更不会运行工厂。
+`generate`、`prepare`、`build` 和编辑器的「编译 C#」会在独立的 .NET 进程中执行标记的方法。工厂只构造数据，不能读取正在运行的世界。同一条继承链仅允许一个工厂，子类继承父类预览，预览名在项目内唯一。新增、改名或移除预览标记时停止 PIE，点「编译 C#」。编辑器先暂存预览，随编译结果发布到 `Intermediate/UnrealNet/Example.preview`。仅修改工厂内容也会刷新关卡实例，旧的预览组件会清理。PIE 补丁不会运行工厂。
 
 预览组件在进入游戏时清理。运行时可用同一份布局数据创建真实组件。网格和材质使用完整的对象路径，例如 `/Engine/BasicShapes/Cube.Cube`。已有蓝图或原生宿主的项目，也可以在独立的 C# 类型上标记工厂，在宿主的构造脚本中调用 `Build Scene Preview`，进入游戏时调用 `Clear Scene Preview`。示例见 [PowerShift 编辑器预览](Samples/PowerShiftManaged/Managed/FacilityPreview.cs) 和 [运行时场景](Samples/PowerShiftManaged/Managed/APowerRules.Facility.cs)。
 

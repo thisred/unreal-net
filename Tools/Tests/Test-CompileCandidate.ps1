@@ -140,6 +140,14 @@ $extra = '[UProperty] public USceneComponent? ExtraValue { get; private set; }'
 Test-Candidate patch '[UnrealNet:Prepare] ACandidateLabBeacon.ExtraValue'
 Test-Candidate compile '[UnrealNet:Prepare] ACandidateLabBeacon.ExtraValue'
 
+$preview = '[EditorPreview("BeaconScene")] private static ScenePreview Preview() => new("Beacon");'
+[IO.File]::WriteAllText($source, $active.Replace('public override void BeginPlay()', "$preview`n    public override void BeginPlay()"))
+Test-Candidate patch '[UnrealNet:StopPIE] ACandidateLabBeacon.EditorPreview'
+$id = [guid]::NewGuid().ToString('N')
+Test-Candidate compile '' $id
+if (![IO.File]::Exists("$managed/Stage/$id/Previews/BeaconScene.preview") -or
+    [IO.File]::Exists("$work/BeaconScene.preview")) { throw 'Candidate failed to isolate preview data.' }
+
 # A change inside an array of structs in a map leaves the owner's property
 # declaration unchanged. Stage each edit, then simulate editor publication.
 $bags = '[UProperty(BlueprintReadWrite = true)] public partial Dictionary<int, FBag> Bags { get; set; }'

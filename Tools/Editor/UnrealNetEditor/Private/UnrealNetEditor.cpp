@@ -439,7 +439,8 @@ bool StartBuild(const FString& Command, const FString& ActorName, bool bAutomati
             if (Code == 0)
                 UnrealNetBrowser::Report(FString());
             // Preserve the backup for manual recovery if restoring the old patch failed.
-            if (!IFileManager::Get().FileExists(*(Stage / TEXT("Previous.dll"))))
+            if (!IFileManager::Get().FileExists(*(Stage / TEXT("Previous.dll"))) &&
+                !IFileManager::Get().DirectoryExists(*(Stage / TEXT("PreviousPreviews"))))
                 IFileManager::Get().DeleteDirectory(*Stage, false, true);
 #if WITH_DEV_AUTOMATION_TESTS
             NextReplacementDecision.Reset();

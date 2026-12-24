@@ -3,7 +3,9 @@
 #include "Components/SceneComponent.h"
 #include "OrbitActors.h"
 #include "OrbitBlueprintBinding.h"
+#include "OrbitBridge.h"
 #include "OrbitCallFrame.h"
+#include "OrbitScenePreview.h"
 #include "OrbitScriptBuffer.h"
 #include "OrbitScriptComponent.h"
 #include "UObject/UnrealType.h"
@@ -285,6 +287,27 @@ ORBIT_IMPLEMENT_BLUEPRINT_ACTOR(AOrbitBlueprintPawn)
 ORBIT_IMPLEMENT_BLUEPRINT_ACTOR(AOrbitBlueprintCharacter)
 ORBIT_IMPLEMENT_BLUEPRINT_ACTOR(AOrbitBlueprintPlayerController)
 #undef ORBIT_IMPLEMENT_BLUEPRINT_ACTOR
+
+#if WITH_EDITOR
+// Resolve from the active editor layout, so no preview metadata or callbacks are cooked.
+#define ORBIT_IMPLEMENT_BLUEPRINT_PREVIEW(Host)                                     \
+    void Host::OnConstruction(const FTransform& Transform)                          \
+    {                                                                              \
+        Super::OnConstruction(Transform);                                            \
+        FOrbitBridge::EditorActorPreview().ExecuteIfBound(this, GetManagedName());   \
+    }                                                                              \
+    void Host::BeginPlay()                                                          \
+    {                                                                              \
+        UOrbitScenePreview::ClearScenePreview(this);                                \
+        Super::BeginPlay();                                                        \
+    }
+
+ORBIT_IMPLEMENT_BLUEPRINT_PREVIEW(AOrbitBlueprintActor)
+ORBIT_IMPLEMENT_BLUEPRINT_PREVIEW(AOrbitBlueprintPawn)
+ORBIT_IMPLEMENT_BLUEPRINT_PREVIEW(AOrbitBlueprintCharacter)
+ORBIT_IMPLEMENT_BLUEPRINT_PREVIEW(AOrbitBlueprintPlayerController)
+#undef ORBIT_IMPLEMENT_BLUEPRINT_PREVIEW
+#endif
 
 int32 FOrbitBlueprintBinding::InvokeBlueprintEvent(UObject* Instance, const FOrbitBlueprintFunction& Entry,
                                                    int32 Argument, int32& Out)

@@ -516,7 +516,7 @@ internal static partial class SurfaceTests
             surface.Enumerations[typeof(EProbeTier)] = new(typeof(EProbeTier),
                 Enumerable.Range(0, count).Select(i => ($"Entry{i}", (byte)i)).ToArray());
             var editor = new EditorSchema();
-            editor.Include(owners[0], surface, hasPreview: false);
+            editor.Include(owners[0], surface);
             using var result = JsonDocument.Parse(editor.Serialize([owners[0]]));
             if (result.RootElement.GetProperty("actors").GetArrayLength() != (count == 254 ? 1 : 0))
                 throw new InvalidDataException($"Incorrect UUserDefinedEnum classification for {count} entries.");

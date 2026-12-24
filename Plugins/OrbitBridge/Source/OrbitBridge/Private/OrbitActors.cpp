@@ -43,6 +43,12 @@ FOrbitBridge::FEditorActorResolver& FOrbitBridge::EditorActorResolver()
     return Resolver;
 }
 
+FOrbitBridge::FEditorActorPreview& FOrbitBridge::EditorActorPreview()
+{
+    static FEditorActorPreview Preview;
+    return Preview;
+}
+
 FOrbitBridge::FEditorPlayerDefaults& FOrbitBridge::EditorPlayerDefaults()
 {
     static FEditorPlayerDefaults Resolver;

@@ -277,7 +277,7 @@ internal static class Program
                 }
                 actors.Add(type);
             }
-            editor?.Include(type, surface, previews.ContainsKey(type));
+            editor?.Include(type, surface);
             foreach (var enumeration in surface.Enumerations.Values)
             {
                 enums.TryAdd(enumeration.Type, enumeration);

@@ -190,6 +190,7 @@ internal sealed partial class ScriptSurface
         if (parent != null)
         {
             inherited = InheritMembers(parent, names);
+            EditorPreview = parent.EditorPreview;
             InheritedPropertyCount = Properties.Count;
             InheritedFunctionCount = Functions.Count;
             InheritedComponentCount = Components.Count;
@@ -200,6 +201,12 @@ internal sealed partial class ScriptSurface
         {
             if ((IsObject || IsComponent) && (member.IsDefined(typeof(CameraDefaultsAttribute)) || member.IsDefined(typeof(EditorPreviewAttribute))))
                 throw new InvalidDataException($"Actor settings are not supported on a {(IsObject ? "UObject" : "component")}: {type.Name}.{member.Name}.");
+            if (IsActor && member is MethodInfo factory && ScriptEditorPreview.Read(factory) is { } preview)
+            {
+                if (EditorPreview != null)
+                    throw new InvalidDataException($"Only one editor preview factory is allowed in the hierarchy of {type.FullName}.");
+                EditorPreview = preview;
+            }
             if (member is PropertyInfo camera && camera.IsDefined(typeof(CameraDefaultsAttribute)) &&
                 (camera.PropertyType.Name != "UCameraComponent" || !ComponentTypes.CreationHeaders.ContainsKey(camera.PropertyType) ||
                  !camera.IsDefined(typeof(DefaultComponentAttribute))))
@@ -342,6 +349,8 @@ internal sealed partial class ScriptSurface
         if (DefaultPlayerController) shape.Append("|default:PlayerController");
         ActorDefaults?.AppendTo(shape);
         CharacterDefaults?.AppendTo(shape, "character-defaults");
+        if (EditorPreview is { } scene)
+            shape.Append("|editor-preview:").Append(scene.Name).Append(':').Append(scene.LightScaleProperty);
         if (OverridesDamage) shape.Append("|override:TakeDamage");
         foreach (var field in Properties.Skip(InheritedPropertyCount))
         {

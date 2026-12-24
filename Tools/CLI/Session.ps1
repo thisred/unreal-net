@@ -131,6 +131,9 @@ function Get-UnrealNetChangedDeclaration($Before, $After, [switch] $Native) {
                 if ($type.PSObject.Properties['characterDefaults']) {
                     $items["$($type.nativeName).CharacterDefaults"] = ConvertTo-Json $type.characterDefaults -Compress
                 }
+                if ($type.PSObject.Properties['editorPreview']) {
+                    $items["$($type.nativeName).EditorPreview"] = ConvertTo-Json $type.editorPreview -Compress
+                }
                 foreach ($kind in 'fields','functions','defaultComponents','actorClasses') {
                     if (!$type.PSObject.Properties[$kind]) { continue }
                     foreach ($slot in $type.$kind) {
@@ -229,7 +232,8 @@ function Publish-UnrealNetModule([int] $Version, [string] $Destination) {
             Copy-Item -LiteralPath $types,$index -Destination $Destination
         }
         if ($Version -eq 1) {
-            Export-UnrealNetPreviews
+            if ($Candidate) { Export-UnrealNetPreviews "$Destination/Previews" }
+            else { Export-UnrealNetPreviews }
             Publish-UnrealNetFeatures -IndexRoot $Destination -Refresh
         }
     } elseif ((Get-FileHash -LiteralPath "$work/Check/$header").Hash -ne (Get-FileHash -LiteralPath "$root/$header").Hash) {

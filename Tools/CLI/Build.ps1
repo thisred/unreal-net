@@ -249,7 +249,7 @@ function Assert-UnrealNetBlueprints {
                 }
                 Assert-UnrealNetSlots ActorClassProperty $layout.actorClasses $expected.actorClasses
             }
-            foreach ($key in 'actorDefaults','characterDefaults') {
+            foreach ($key in 'actorDefaults','characterDefaults','editorPreview') {
                 $savedProperty = $layout.PSObject.Properties[$key]
                 $expectedProperty = $expected.PSObject.Properties[$key]
                 if (!$savedProperty -and !$expectedProperty) { continue }

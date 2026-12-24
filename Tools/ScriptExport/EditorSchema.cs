@@ -26,7 +26,7 @@ internal sealed class EditorSchema
         "None", "ReturnValue", "Self", "Then", "Execute", "OutputDelegate"
     };
 
-    internal void Include(Type type, ScriptSurface surface, bool hasPreview)
+    internal void Include(Type type, ScriptSurface surface)
     {
         if (!surface.IsUClass)
         {
@@ -35,7 +35,7 @@ internal sealed class EditorSchema
             return;
         }
         _classes.Add(type, surface);
-        if (hasPreview || surface.OverridesDamage || surface.DeclaresNetworking || !CanDescribe(type, surface))
+        if (surface.OverridesDamage || surface.DeclaresNetworking || !CanDescribe(type, surface))
             _nativeClasses.Add(type);
     }
 
@@ -163,6 +163,11 @@ internal sealed class EditorSchema
                 tickGroup = defaults.TickGroup.ToString()
             } : null,
             characterDefaults = DescribeDefaults(pair.Value.CharacterDefaults),
+            editorPreview = pair.Value.EditorPreview is { } preview ? new
+            {
+                name = preview.Name,
+                lightScaleProperty = preview.LightScaleProperty
+            } : null,
             parent = pair.Value.ManagedBase?.FullName,
             @abstract = pair.Key.IsAbstract ? true : (bool?)null,
             references = pair.Value.ObjectReferences.Count == 0 ? null :

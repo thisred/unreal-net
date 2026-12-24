@@ -113,6 +113,9 @@ bool ReadPreview(FPreviewReader& Ar, AActor* Owner, float Scale, TArray<USceneCo
         if (Ar.IsError() || Parent < -1 || Parent >= I || !Local.IsValid()) return false;
         auto Make = [&]<typename T>() {
             auto* Part = NewObject<T>(Owner, NAME_None, RF_Transient);
+            // Tear down temporary children before Kismet replaces the SCS root.
+            // Otherwise UE can promote the preview pivot to root during an edit.
+            Part->CreationMethod = EComponentCreationMethod::UserConstructionScript;
             Part->ComponentTags.Add(PreviewTag);
             if (!Group.IsNone()) Part->ComponentTags.AddUnique(Group);
             if (!Tag.IsNone()) Part->ComponentTags.AddUnique(Tag);

@@ -7,6 +7,37 @@ using Character = Orbit.Bindings.CharacterDefaultsAttribute;
 
 namespace Orbit.Contracts;
 
+// Read only metadata here. Binding a script or comparing a candidate must never invoke a preview factory.
+internal sealed record ScriptEditorPreview(string Name, string LightScaleProperty, MethodInfo Method)
+{
+    internal static ScriptEditorPreview? Read(MethodInfo method)
+    {
+        var type = method.DeclaringType!;
+        if (method.GetCustomAttribute<EditorPreviewAttribute>(false) is not { } preview) return null;
+        if (type.IsAssignableTo(typeof(UObject)))
+            throw new InvalidDataException($"[EditorPreview] is not supported on a UObject: {type.FullName}.{method.Name}.");
+        if (type.IsAssignableTo(typeof(UActorComponent)))
+            throw new InvalidDataException($"[EditorPreview] is not supported on a component: {type.FullName}.{method.Name}.");
+        string name = preview.Name;
+        if (string.IsNullOrEmpty(name) || name.Length > 128 ||
+            name.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_' && c != '-') ||
+            name.ToUpperInvariant() is "CON" or "PRN" or "AUX" or "NUL" ||
+            (name.Length == 4 && char.IsAsciiDigit(name[3]) && name[..3].ToUpperInvariant() is "COM" or "LPT"))
+            throw new InvalidDataException($"Invalid editor preview name on {type.FullName}.{method.Name}.");
+        if (!method.IsStatic || method.ContainsGenericParameters || method.GetParameters().Length != 0 ||
+            method.ReturnType != typeof(ScenePreview))
+            throw new InvalidDataException($"{type.FullName}.{method.Name} must be a static parameterless ScenePreview factory.");
+        if (preview.LightScaleProperty is { } property)
+        {
+            if (!type.IsDefined(typeof(UClassAttribute), false) || !type.IsAssignableTo(typeof(AActor)) ||
+                !type.GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance).Any(p => p.Name == property && p.PropertyType == typeof(float) &&
+                    p.IsDefined(typeof(UPropertyAttribute)) && p.GetMethod is { IsPublic: true }))
+                throw new InvalidDataException($"LightScaleProperty must name a float UProperty on {type.FullName}.");
+        }
+        return new(name, preview.LightScaleProperty ?? "", method);
+    }
+}
+
 internal sealed record ScriptActorDefaults(string? RootName, string[] Tags, ScriptTickGroup TickGroup)
 {
     internal void AppendTo(StringBuilder shape)
@@ -70,6 +101,7 @@ internal sealed class ScriptOverrides
 internal sealed partial class ScriptSurface
 {
     internal ScriptActorDefaults? ActorDefaults { get; }
+    internal ScriptEditorPreview? EditorPreview { get; }
     internal bool RootNameConflict { get; }
 
     private ScriptActorDefaults? ResolveActorDefaults(Type type, ScriptActorDefaults? inherited)
