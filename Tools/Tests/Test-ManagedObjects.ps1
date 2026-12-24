@@ -170,17 +170,19 @@ public partial class UFriendState : URelationship
     public partial void ShowFriend(int score);
 
     [UDelegate]
-    public partial void FriendScored(int score, UFriendState? source);
+    public partial void FriendScored(int score, UFriendState? source, ABeaconBase? witness);
 
     [UFunction]
-    public void ReceiveScore(int score, UFriendState? source) => LastSignal = ReferenceEquals(source, this) ? score : -1;
+    public void ReceiveScore(int score, UFriendState? source, ABeaconBase? witness) =>
+        LastSignal = ReferenceEquals(source, this) && witness is ABeaconUnit && ReferenceEquals(witness, TypedRequester)
+            ? score : -1;
 
     [UFunction]
     public virtual string DescribeFriend(string prefix, ref int total, out UFriendState? peer)
     {
         string summary = ResolveFriend(prefix, ref total, out peer);
         ShowFriend(total);
-        FriendScored(total, peer);
+        FriendScored(total, peer, TypedRequester);
         return summary;
     }
 
@@ -507,7 +509,7 @@ $probe = @'
         ExpectBlocked(() => state.Reputation = 0);
         ExpectBlocked(() => state.FriendLabel = "rejected");
         ExpectBlocked(() => state.AdjustBonus(5));
-        ExpectBlocked(() => state.FriendScored(5, state));
+        ExpectBlocked(() => state.FriendScored(5, state, this));
         ExpectBlocked(() => state.ProfilesLive.Add(null));
         ExpectBlocked(() => state.Contacts = []);
         ExpectBlocked(() => state.GroupsLive.At(0).Members.Add(null));
@@ -619,6 +621,21 @@ public sealed partial class UFriendRules : URewardPolicy
     }
 
     [UFunction]
+    public ABeaconBase? RequestBeacon(ABeaconBase? candidate) => ChooseBeacon([null, candidate]);
+
+    [UFunction(BlueprintImplementableEvent = true)]
+    public partial ABeaconBase? ChooseBeacon(ABeaconBase?[] choices);
+
+    [UFunction]
+    public ABeaconBase? PickBeacon(ABeaconBase?[] choices)
+    {
+        if (choices is not [null, ABeaconUnit unit] || !ReferenceEquals(unit.Partner, unit) ||
+            unit.ReadBeacon(7) != unit.VisitStamp + 7 + 100 * GameEntry.Revision)
+            throw new InvalidOperationException("Blueprint lost the derived Actor or resolved the wrong DLL.");
+        return unit;
+    }
+
+    [UFunction]
     public void Acknowledge() => LastReward = 0;
 
     protected override int AdjustReward_Implementation(int points) => points * GameEntry.Revision;
@@ -705,6 +722,23 @@ DistanceMoved += step;
                 original.RecordVisit(this, 2);
                 original.VerifyVisit(this, 2);
                 original.VerifyCalls(2);
+                var temporary = World.SpawnActor<ABeaconUnit>(new FVector(0, 0, 500));
+                var retired = temporary.GetScript<ABeaconUnit>() ??
+                    throw new InvalidOperationException("A new actor did not bind after rollback.");
+                original.TypedRequester = retired;
+                if (!ReferenceEquals(original.TypedRequester, retired))
+                    throw new InvalidOperationException("The restored registry resolved the wrong actor.");
+                temporary.Destroy();
+                if (original.TypedRequester != null)
+                    throw new InvalidOperationException("A destroyed actor still resolved through its typed property.");
+                original.TypedRequester = this;
+                try
+                {
+                    original.TypedRequester = retired;
+                    throw new InvalidOperationException("A retired Actor script was accepted.");
+                }
+                catch (ObjectDisposedException) { }
+                original.VerifyVisit(this, 2);
                 File.Move(marker + ".resume", marker + ".passed");
                 return;
             }
@@ -744,7 +778,7 @@ if (!$Editor) {
     } finally {
         foreach ($suffix in '', '.ready', '.resume', '.passed') { [IO.File]::Delete("$marker$suffix") }
     }
-    Write-Host 'PASS rejected V2 restored the V1 Beacon and writable UFriendState proxy.'
+    Write-Host 'PASS rejected V2 restored V1 and its typed Actor references, destruction cleared the reference and retired writes were rejected.'
     return
 }
 
@@ -764,7 +798,7 @@ if ($run.Count -ne 1 -or $run[0].state -ne 'Success' -or $run[0].errors -or $run
     throw "PIE failed. Inspect $trace and $log."
 }
 $calls = @($run[0].entries | ForEach-Object {
-    if ($_.event.message -match '^UObject ProcessEvent, typed Blueprint arrays and multicast V(\d+) visit (\d+)$') {
+    if ($_.event.message -match '^UObject ProcessEvent, typed Actor and UObject Blueprint arrays and multicast V(\d+) visit (\d+)$') {
         "$($Matches[1])/$($Matches[2])"
     }
 })
@@ -773,4 +807,4 @@ $rows = @(Get-Content -LiteralPath $trace | ConvertFrom-Csv -Header PID,Phase,Ve
 if ($rows.Count -ne 4 -or ($rows.Distance -join ',') -cne '10,35,45,10' -or ($rows.Version -join ',') -cne '1,2,1,1') {
     throw "Incomplete PIE reload and restart. Inspect $trace."
 }
-Write-Host "PASS PIE Actor and UObject inheritance, typed Blueprint arrays and multicast V1 -> V2 -> V1 and a fresh world. Report at $report/index.json"
+Write-Host "PASS PIE Actor and UObject inheritance, typed Actor and UObject Blueprint arrays and multicast V1 -> V2 -> V1 and a fresh world. Report at $report/index.json"

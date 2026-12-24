@@ -125,6 +125,10 @@ FString CheckFriendCalls(AActor* Owner, int32 Revision, int32 Visit)
         !Handler || !Handler->IsSignatureCompatibleWith(Signal->SignatureFunction) || !Receipt)
         return TEXT("Missing the assignable FriendScored delegate or compatible ReceiveScore listener.");
     const auto* Source = FindFProperty<FObjectProperty>(Signal->SignatureFunction, TEXT("Source"));
+    const auto* Witness = FindFProperty<FObjectProperty>(Signal->SignatureFunction, TEXT("Witness"));
+    if (!Witness || !Witness->PropertyClass || Witness->PropertyClass->GetName() != TEXT("BeaconBase") ||
+        !Owner->IsA(Witness->PropertyClass))
+        return TEXT("Missing the abstract BeaconBase pin on the multicast delegate.");
     if (!Source || Source->PropertyClass != State->PropertyClass || State->PropertyClass == UObject::StaticClass())
         return TEXT("Expected a concrete FriendState pin on the event, listener and delegate.");
 
@@ -242,6 +246,24 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
             Error = TEXT("The typed Blueprint array did not return the expected rule for the active DLL.");
             return false;
         }
+        UFunction* RequestBeacon = Derived->FindFunction(TEXT("RequestBeacon"));
+        const auto* Candidate = RequestBeacon ? FindFProperty<FObjectProperty>(RequestBeacon, TEXT("Candidate")) : nullptr;
+        const auto* Result = RequestBeacon ? CastField<FObjectProperty>(RequestBeacon->GetReturnProperty()) : nullptr;
+        UClass* BeaconBase = FindObject<UClass>(nullptr, TEXT("/Script/OrbitBridge.BeaconBase"));
+        if (!Candidate || !Result || !BeaconBase || Candidate->PropertyClass != BeaconBase ||
+            Result->PropertyClass != BeaconBase || !Owner->IsA(BeaconBase))
+        {
+            Error = TEXT("Expected BeaconBase input and result on RequestBeacon.");
+            return false;
+        }
+        FStructOnScope BeaconArgs(RequestBeacon);
+        Candidate->SetObjectPropertyValue_InContainer(BeaconArgs.GetStructMemory(), Owner);
+        Derived->ProcessEvent(RequestBeacon, BeaconArgs.GetStructMemory());
+        if (Result->GetObjectPropertyValue_InContainer(BeaconArgs.GetStructMemory()) != Owner)
+        {
+            Error = TEXT("The Blueprint Actor array did not return the original derived Beacon.");
+            return false;
+        }
         return true;
     }
 
@@ -348,7 +370,7 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
             Error = CheckFriendCalls(Current, Revision, Visit);
             if (!Error.IsEmpty() || !CheckObjectOverrides(Current, Revision, Visit, Error))
                 return Fail(Error);
-            Test.AddInfo(FString::Printf(TEXT("UObject ProcessEvent, typed Blueprint arrays and multicast V%d visit %d"), Revision, Visit));
+            Test.AddInfo(FString::Printf(TEXT("UObject ProcessEvent, typed Actor and UObject Blueprint arrays and multicast V%d visit %d"), Revision, Visit));
         }
 
         if (ProbeClass && Phase != EPhase::Restart)

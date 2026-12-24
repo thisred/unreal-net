@@ -143,14 +143,13 @@ bool AddOverrides(UClass* Parent, UBlueprint* Child, FString& Error)
     return true;
 }
 
-bool AddRulePicker(UClass* Parent, UBlueprint* Child, FString& Error)
+static bool AddPicker(UClass* Parent, UBlueprint* Child, FName ChooseName, FName PickName, UClass* ItemClass, FString& Error)
 {
-    const FName ChooseName(TEXT("ChooseRule"));
     UFunction* Choose = Parent->FindFunctionByName(ChooseName);
-    UFunction* Pick = Parent->FindFunctionByName(TEXT("PickRule"));
-    if (!Choose || !Pick || !K2::CanKismetOverrideFunction(Choose))
+    UFunction* Pick = Parent->FindFunctionByName(PickName);
+    if (!ItemClass || !Choose || !Pick || !K2::CanKismetOverrideFunction(Choose))
     {
-        Error = TEXT("Expected ChooseRule and PickRule on UFriendRules.");
+        Error = FString::Printf(TEXT("Missing the item class or functions for %s."), *ChooseName.ToString());
         return false;
     }
     UEdGraph* Graph =
@@ -162,15 +161,16 @@ bool AddRulePicker(UClass* Parent, UBlueprint* Child, FString& Error)
     Graph->GetNodesOfClass(Results);
     if (Entries.Num() != 1 || Results.Num() != 1)
     {
-        Error = TEXT("Expected a ChooseRule function graph with one entry and return.");
+        Error = FString::Printf(TEXT("Expected one entry and return in %s."), *ChooseName.ToString());
         return false;
     }
     const UEdGraphPin* Input = Entries[0]->FindPin(TEXT("Choices"), EGPD_Output);
     const UEdGraphPin* Output = Results[0]->FindPin(K2::PN_ReturnValue, EGPD_Input);
     if (!Input || !Output || !Input->PinType.IsArray() || Input->PinType.PinCategory != K2::PC_Object ||
-        Input->PinType.PinSubCategoryObject.Get() != Parent || Output->PinType.PinSubCategoryObject.Get() != Parent)
+        Output->PinType.PinCategory != K2::PC_Object || Output->PinType.IsContainer() ||
+        Input->PinType.PinSubCategoryObject.Get() != ItemClass || Output->PinType.PinSubCategoryObject.Get() != ItemClass)
     {
-        Error = TEXT("ChooseRule must use FriendRules array and object pins.");
+        Error = FString::Printf(TEXT("%s lost the %s pin type."), *ChooseName.ToString(), *ItemClass->GetName());
         return false;
     }
     Results[0]->NodePosX = 768;
@@ -180,11 +180,18 @@ bool AddRulePicker(UClass* Parent, UBlueprint* Child, FString& Error)
         !Connect(Entries[0], TEXT("Choices"), Handler, TEXT("Choices")) ||
         !Connect(Handler, K2::PN_ReturnValue, Results[0], K2::PN_ReturnValue))
     {
-        Error = TEXT("Could not wire the FriendRules array through PickRule to the return pin.");
+        Error = FString::Printf(TEXT("Could not wire the typed array through %s to the return pin."), *PickName.ToString());
         return false;
     }
     FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Child);
     return true;
+}
+
+bool AddRulePicker(UClass* Parent, UBlueprint* Child, FString& Error)
+{
+    UClass* Beacon = FindObject<UClass>(nullptr, TEXT("/Script/OrbitBridge.BeaconBase"));
+    return AddPicker(Parent, Child, TEXT("ChooseRule"), TEXT("PickRule"), Parent, Error) &&
+           AddPicker(Parent, Child, TEXT("ChooseBeacon"), TEXT("PickBeacon"), Beacon, Error);
 }
 
 bool Verify(UObject* Base, UObject* Child, int32 Revision, FString& Error)
