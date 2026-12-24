@@ -97,8 +97,7 @@ internal static class FunctionEmitter
         code.AppendLine("    {");
         if (repNotify)
         {
-            // Initial network state can arrive before BeginPlay binds the C# instance.
-            code.AppendLine($"        NotifyScriptReplication({slot});");
+            EmitRepNotify(code, slot, parameters);
         }
         else if (ScriptSurface.UsesFrame(method))
         {
@@ -111,6 +110,34 @@ internal static class FunctionEmitter
             code.AppendLine($"        {prefix}CallScriptFunction({slot}, {value});");
         }
         code.AppendLine("    }");
+    }
+
+    private static void EmitRepNotify(StringBuilder code, int slot, ParameterInfo[] parameters)
+    {
+        if (parameters.Length == 0)
+        {
+            code.AppendLine($"        NotifyScriptReplication({slot});");
+            return;
+        }
+
+        // The initial bunch can arrive before the managed instance is bound. Copy
+        // values out of UE's call stack and revalidate object pointers on dispatch.
+        var previous = parameters[0];
+        string value = ScriptSurface.ParameterName(previous);
+        string type = ScriptSurface.NativeType(previous.ParameterType);
+        bool pointer = type.EndsWith('*');
+        string capture = pointer ? $"TWeakObjectPtr<{type[..^1]}>({value})" : value;
+        code.AppendLine($"        this->NotifyScriptReplication({slot}, [this, orbitPrevious = {capture}]()");
+        code.AppendLine("        {");
+        if (previous.ParameterType == typeof(int))
+            code.AppendLine($"            this->CallScriptFunction({slot}, orbitPrevious);");
+        else
+        {
+            code.AppendLine("            FOrbitCallFrame orbitFrame;");
+            code.AppendLine($"            if (orbitFrame.Put(0, orbitPrevious{(pointer ? ".Get()" : "")}))");
+            code.AppendLine($"                this->CallScriptFrame({slot}, orbitFrame);");
+        }
+        code.AppendLine("        });");
     }
 
     private static string DefaultValue(string type)

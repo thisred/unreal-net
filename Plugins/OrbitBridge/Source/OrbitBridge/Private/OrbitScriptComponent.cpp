@@ -98,10 +98,9 @@ bool FOrbitComponentBinding::BindRegisteredActor(bool bBeforeOwner)
     TGuardValue<bool> Guard(ScriptDispatch.bDispatching, true);
     // UE does not guarantee a component order. The Actor's script constructor
     // needs its typed default components bound before its BeginPlay callback.
-    TArray<int32> InitialRepNotifies;
-    if (IOrbitManagedOwner* ManagedOwner = GetManagedOwner())
+    auto InitialRepNotifies = MoveTemp(PendingScriptRepNotifies);
+    if (GetManagedOwner())
     {
-        InitialRepNotifies = MoveTemp(ManagedOwner->PendingScriptRepNotifies);
         for (UActorComponent* Part : TInlineComponentArray<UActorComponent*>(Owner))
         {
             if (!IsValid(Part) || !Part->IsRegistered() || Part->IsBeingDestroyed())
@@ -130,11 +129,11 @@ bool FOrbitComponentBinding::BindRegisteredActor(bool bBeforeOwner)
         // synchronously destroy the actor or retire this binding.
         const uint64 BoundKey = ActorKey;
         TGuardValue<bool> AllowNotifications(ScriptDispatch.bDispatching, false);
-        for (int32 Slot : InitialRepNotifies)
+        for (auto& Pending : InitialRepNotifies)
         {
             if (ActorKey != BoundKey || !IsValid(Component) || Component->IsBeingDestroyed())
                 break;
-            CallScriptFunction(Slot, 0);
+            Pending.Invoke();
         }
     }
     return ActorKey != 0;
@@ -229,6 +228,30 @@ int32 FOrbitScriptDispatch::CallBlueprint(TFunctionRef<int32()> Invoke, FOrbitCa
     TGuardValue<FOrbitCallFrame*> Scope(ActiveFrame, Frame ? Frame : ActiveFrame);
     const int32 Result = Invoke();
     return Frame ? Frame->PreserveFailure(Result) : Result;
+}
+
+void FOrbitComponentBinding::NotifyScriptReplication(int32 Index)
+{
+    NotifyScriptReplication(Index, [this, Index]() { CallScriptFunction(Index, 0); });
+}
+
+void FOrbitComponentBinding::NotifyScriptReplication(int32 Index, TFunction<void()> Callback)
+{
+    if (!IsInGameThread() || Index < 0 || !Callback)
+        return;
+    auto* Component = OrbitComponent();
+    if (!IsValid(Component) || Component->IsBeingDestroyed() || Component->IsTemplate())
+        return;
+    if (IsScriptBound())
+    {
+        Callback();
+        return;
+    }
+    // Before BeginPlay retain the first old value for each slot. The current
+    // property is read from UE when the managed instance is ready.
+    if (!AttemptedMount && !PendingScriptRepNotifies.ContainsByPredicate(
+        [Index](const FPendingNotify& Item) { return Item.Slot == Index; }))
+        PendingScriptRepNotifies.Add(FPendingNotify{Index, MoveTemp(Callback)});
 }
 
 int32 FOrbitComponentBinding::CallScriptFunction(int32 Index, int32 Value)
@@ -415,8 +438,7 @@ int32 CDECL OrbitNative::InvokeScriptFrame(uint64 OwnerKey, uint32 ScriptId, int
 void FOrbitComponentBinding::EndScript(EEndPlayReason::Type EndPlayReason)
 {
     // Destroy can be called from inside a script callback, including BeginPlay.
-    if (IOrbitManagedOwner* ManagedOwner = GetManagedOwner())
-        ManagedOwner->PendingScriptRepNotifies.Reset();
+    PendingScriptRepNotifies.Reset();
     const uint64 RetiredKey = ActorKey;
     ActorKey = 0;
     AttemptedMount = 0;
@@ -432,6 +454,11 @@ void FOrbitComponentBinding::EndScript(EEndPlayReason::Type EndPlayReason)
 void UOrbitScriptComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
     EndScript(EndPlayReason);
+    if (AActor* Actor = GetOwner(); IsValid(Actor))
+        for (UObject* Object : NetworkObjects)
+            if (IsValid(Object) && Actor->IsReplicatedSubObjectRegistered(Object))
+                Actor->RemoveReplicatedSubObject(Object);
+    NetworkObjects.Reset();
     Super::EndPlay(EndPlayReason);
 }
 

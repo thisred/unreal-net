@@ -66,6 +66,50 @@ internal sealed class ManagedObjectScope(Func<string, Type> resolve, Func<Type, 
     }
 }
 
+public unsafe partial class AActor
+{
+    /// <summary>Register on the authority. Assign the result to a replicated property so clients can find it.</summary>
+    public T CreateReplicatedSubobject<T>() where T : UObject
+    {
+        if (_world.IsReloading || _world.ObjectScope is not { Writable: true } scope ||
+            (NativeActor != null && Access is not { Enabled: true }))
+            throw new InvalidOperationException("Network registration requires an active gameplay version.");
+        string name = scope.CheckCreation(typeof(T));
+        var update = (delegate* unmanaged[Cdecl]<ulong, char*, int, ulong*, int>)_world.Function(ActorWorld.NetworkSubobjectSlot);
+        ulong key = 0;
+        fixed (char* text = name)
+            CheckRegistration(update(Id.Key, text, name.Length, &key));
+        try
+        {
+            return _world.GetObjectProxy<T>(key) ?? throw new InvalidOperationException($"UE could not create {name}.");
+        }
+        catch
+        {
+            update(Id.Key, null, 0, &key);
+            throw;
+        }
+    }
+
+    /// <summary>Stop sending updates. Clear any replicated references separately.</summary>
+    public void RemoveReplicatedSubobject(UObject record)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        if (_world.IsReloading || _world.ObjectScope is not { Writable: true } ||
+            (NativeActor != null && Access is not { Enabled: true }))
+            throw new InvalidOperationException("Network registration requires an active gameplay version.");
+        var update = (delegate* unmanaged[Cdecl]<ulong, char*, int, ulong*, int>)_world.Function(ActorWorld.NetworkSubobjectSlot);
+        ulong key = record.GetNativeKey(_world);
+        CheckRegistration(update(Id.Key, null, 0, &key));
+    }
+
+    private static void CheckRegistration(int status)
+    {
+        if (status == -3) throw new InvalidOperationException("Use an authoritative managed Actor with a registered subobject list.");
+        if (status == -4) throw new InvalidOperationException("Expected a replicated managed UObject owned by this Actor.");
+        Check(status);
+    }
+}
+
 public sealed unsafe partial class ActorWorld
 {
     internal ManagedObjectScope? ObjectScope

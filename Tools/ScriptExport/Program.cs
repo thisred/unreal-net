@@ -634,7 +634,10 @@ internal static class Program
         if (surface.PlayerState is { } playerState)
             code.AppendLine($"        PlayerStateClass = {playerState.Name}::StaticClass();");
         if (surface.DeclaresNetworking)
-            code.AppendLine("        bReplicates = true;");
+        {
+            code.AppendLine(surface.IsComponent ? "        SetIsReplicatedByDefault(true);" : "        bReplicates = true;");
+            code.AppendLine("        bReplicateUsingRegisteredSubObjectList = true;");
+        }
         foreach (var component in surface.Components.Where(c => c.Property.DeclaringType == type))
         {
             code.AppendLine($"        this->{component.Name} = CreateDefaultSubobject<{component.NativeType}>(TEXT(\"{component.Name}\"));");
@@ -701,11 +704,15 @@ internal static class Program
         if (replicated.Length != 0)
         {
             code.AppendLine();
+            if (surface.IsObject)
+                code.AppendLine("    virtual bool IsSupportedForNetworking() const override { return true; }");
             code.AppendLine("    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override");
             code.AppendLine("    {");
             code.AppendLine("        Super::GetLifetimeReplicatedProps(OutLifetimeProps);");
             foreach (var field in replicated)
-                code.AppendLine($"        DOREPLIFETIME({name}, {field.Name});");
+                code.AppendLine(field.Condition == LifetimeCondition.None
+                    ? $"        DOREPLIFETIME({name}, {field.Name});"
+                    : $"        DOREPLIFETIME_CONDITION({name}, {field.Name}, COND_{field.Condition});");
             code.AppendLine("    }");
         }
         for (int i = surface.InheritedFunctionCount; i < surface.Functions.Count; i++)

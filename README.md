@@ -687,9 +687,10 @@ public sealed partial class ALobbyController : APlayerController
 
 在项目中使用 `/Script/OrbitBridge.OrbitPlayerGameMode` 或配置能创建此控制器的游戏模式。自定义网络 Actor 应由服务器生成，并正确设置所有权与网络相关性。控制器通常只对所属玩家可见，需要全员共享的状态应放在对所有目标玩家都相关的复制 Actor 上。
 
-- `Replicated` 与 `ReplicatedUsing` 二选一。生成器启用 Actor 复制并调用 `DOREPLIFETIME`。通知方法须在同一个类中声明为无参、返回 `void` 的普通 `[UFunction]`。初始复制早于 C# 绑定时，同一个通知会合并，在 C# 的 `BeginPlay` 完成后读取最新值。
+- `Replicated` 与 `ReplicatedUsing` 二选一。通知为同类中返回 `void` 的普通 `[UFunction]`，可无参，也可以接收一个与属性同型的旧值。初始复制早于绑定时，同一通知合并，保留首个旧值，绑定完成后可读取最新属性。`Condition = LifetimeCondition.OwnerOnly` 等条件由 UE 的生命周期复制机制执行。
 - `Server`、`Client`、`NetMulticast` 三选一，默认不可靠。RPC 声明为 `public partial void`，接收逻辑写在对应的 `_Implementation` 方法中。客户端通过自己拥有的 Actor 向服务器请求，服务器可以回复所属客户端或向相关客户端多播。服务端应校验传入的对象、范围、权限和频率。
-- 当前范围为自定义 Actor 及其派生类。支持 `int`、`float`、`bool`、`string`、`FVector`、字节枚举、Actor 引用和 `int[]`。RPC 不接受 `ref/out`、默认参数或返回值。未提供组件复制、自定义结构体及 Map、Set 的网络编码。不要依赖一次 RPC 与一次属性更新之间的先后顺序。
+- Actor、ActorComponent 和 SceneComponent 可以声明复制字段与 RPC。网络值支持 `int`、`float`、`bool`、`string`、`FVector`、字节枚举、Actor 引用和 `int[]`。RPC 不接受 `ref/out`、默认参数或返回值。不支持自定义结构体及 Map、Set 的网络编码。不要依赖一次 RPC 与一次属性更新之间的先后顺序。
+- 条件复制、带旧值的通知、组件网络声明和复制子对象需要先 `prepare`。由权威 Actor 调用 `CreateReplicatedSubobject<UWallet>()`，把结果写入同型的复制属性。自定义 UObject 子对象至少要有一个复制字段，支持通知，不提供子对象 RPC 或嵌套子对象。停止更新时调用 `RemoveReplicatedSubobject(wallet)` 并清空复制引用。Actor 通过注册列表和强引用保留子对象，退出时释放。
 
 运行 [Test-Network.ps1](Tools/Tests/Test-Network.ps1) 可在本机回环地址启动独立的服务器与客户端，检查首次通知、二次更新、三个方向的 RPC 及客户端确认。
 

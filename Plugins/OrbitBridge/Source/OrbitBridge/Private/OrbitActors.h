@@ -93,6 +93,7 @@ int32 TrackSceneComponent(USceneComponent* Component, uint64* Out);
 UObject* ResolveTrackedObject(uint64 Key);
 int32 TrackObject(UObject* Object, uint64* Out);
 int32 CDECL ObjectKind(uint64 Key, uint8* Out);
+int32 CDECL NetworkSubobject(uint64 OwnerKey, const TCHAR* Type, int32 Length, uint64* Key);
 int32 CDECL NewManagedObject(uint32 Mount, const TCHAR* ManagedType, int32 Length, uint64* Out);
 int32 CDECL ManagedWidget(uint64 Key, int32 Op, const TCHAR* Text, int32 Count, TCHAR* Buffer, int32 Capacity,
                           uint64* Out);

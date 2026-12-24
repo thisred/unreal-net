@@ -31,7 +31,7 @@ function Invoke-PowerShiftProbe([string] $Mode) {
     $flags = @($uproject, '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoSplash', '-NoAutoSave', '-NoLiveCoding',
         "-ExecCmds=Automation RunTests $test", '-TestExit=Automation Test Queue Empty', "-ReportExportPath=$report",
         '-stdout', '-FullStdOutLogOutput', "-UnrealNet$Suite=$Mode")
-    if ($Suite -in 'ShiftWorlds','ShiftNet') { $flags += '-MULTIHOME=127.0.0.1' }
+    if ($Suite -in 'ShiftWorlds','ShiftNet','ShiftReplication') { $flags += '-MULTIHOME=127.0.0.1' }
     & $editor @flags *> "$report.log"
     if ($LASTEXITCODE -or ![IO.File]::Exists("$report/index.json")) { throw "Editor did not complete. Inspect $report.log." }
     $results = Get-Content -LiteralPath "$report/index.json" -Raw | ConvertFrom-Json

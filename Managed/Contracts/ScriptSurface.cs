@@ -14,6 +14,7 @@ internal sealed record ScriptProperty(PropertyInfo Property, string Name, string
     internal bool BlueprintReadWrite { get; init; }
     internal bool Replicated { get; init; }
     internal string? ReplicatedUsing { get; init; }
+    internal LifetimeCondition Condition { get; init; }
     internal bool Buffered { get; init; }
     internal ScriptPropertyMetadata? Metadata { get; init; }
     internal string? FormerName { get; init; }
@@ -94,7 +95,9 @@ internal sealed partial class ScriptSurface
             "WriteScriptValue", "TransferScriptValue", "InvokeScriptEvent", "DispatchManagedDamage", "CallParentDamage",
             "CallScriptFrame", "InvokeScriptFrame", "DispatchBlueprintFrame", "ReadDefaultComponent",
             "GetOrbitScriptBridge", "InvokeOrbitParentDamage", "SetScriptTickGroup", "FName", "FText", "FGameplayTag",
-            "TSubclassOf", "TSoftObjectPtr", "TSoftClassPtr", "TWeakObjectPtr", "TScriptInterface"
+            "TSubclassOf", "TSoftObjectPtr", "TSoftClassPtr", "TWeakObjectPtr", "TScriptInterface",
+            "NotifyScriptReplication", "GetLifetimeReplicatedProps", "ValidateGeneratedRepEnums",
+            "OutLifetimeProps", "IsSupportedForNetworking", "bReplicateUsingRegisteredSubObjectList"
         };
         IsInterface = type.IsDefined(typeof(UInterfaceAttribute), false);
         if (IsInterface)
@@ -134,7 +137,11 @@ internal sealed partial class ScriptSurface
                 type.IsDefined(typeof(ActorDefaultsAttribute), false) || type.IsDefined(typeof(CharacterDefaultsAttribute), false))
                 throw new InvalidDataException($"Actor settings are not supported on a {root.Name}: {type}.");
             names.UnionWith(root.GetMembers(flags).Select(member => member.Name));
-            if (IsComponent) ReserveComponentMembers(names);
+            if (IsComponent)
+            {
+                ReserveComponentMembers(names);
+                names.UnionWith(["bReplicates", "SetIsReplicatedByDefault", "SetIsReplicated", "OnRep_IsReplicated"]);
+            }
             IsWidget = type.IsSubclassOf(typeof(UUserWidget));
             if (IsWidget) ReserveWidgetMembers(names);
             if (type.IsAssignableTo(typeof(USubsystem)))
@@ -216,8 +223,7 @@ internal sealed partial class ScriptSurface
                 throw new InvalidDataException($"DefaultPlayerController requires APlayerController: {type}.");
             }
             names.UnionWith(typeof(AActor).GetMembers(flags).Select(member => member.Name));
-            names.UnionWith(["NotifyScriptReplication", "GetLifetimeReplicatedProps", "ValidateGeneratedRepEnums",
-                "OutLifetimeProps", "bReplicates", "OnRep_Owner", "OnRep_Instigator", "OnRep_AttachmentReplication",
+            names.UnionWith(["bReplicates", "OnRep_Owner", "OnRep_Instigator", "OnRep_AttachmentReplication",
                 "OnRep_ReplicateMovement", "OnRep_ReplicatedMovement"]);
             if (NativeActorRoot != null)
             {
@@ -320,7 +326,7 @@ internal sealed partial class ScriptSurface
                 {
                     throw new InvalidDataException($"Expected readable and writable instance property {type.Name}.{p.Name}.");
                 }
-                if (attr.IsReplicated) ValidateReplication(p, attr);
+                if (attr.IsReplicated || attr.Condition != LifetimeCondition.None) ValidateReplication(p, attr);
                 if (IsObject) ValidateObjectProperty(p, attr);
                 var field = Describe(p, attr);
                 if (attr.BlueprintReadWrite && attr.VisibleInstanceOnly)
@@ -335,7 +341,7 @@ internal sealed partial class ScriptSurface
                         throw new InvalidDataException($"Use a supported generated public partial property for {type.Name}.{p.Name}.");
                     }
                     field = field with { Live = true, BlueprintReadWrite = attr.BlueprintReadWrite,
-                        Replicated = attr.IsReplicated, ReplicatedUsing = attr.ReplicatedUsing };
+                        Replicated = attr.IsReplicated, ReplicatedUsing = attr.ReplicatedUsing, Condition = attr.Condition };
                     LiveSlots.Add(p.Name, Properties.Count);
                 }
                 CheckName(names, field.Name);
@@ -439,6 +445,7 @@ internal sealed partial class ScriptSurface
             if (field.NativeFormerName is { } former) shape.Append("|formerName:").Append(former);
             if (field.Replicated)
                 shape.Append(field.BlueprintReadWrite ? "|replicated:rw:" : "|replicated:ro:").Append(field.ReplicatedUsing);
+            if (field.Condition != LifetimeCondition.None) shape.Append("|condition:").Append(field.Condition);
             field.Metadata?.AppendTo(shape);
             AppendObjectReference(shape, field.ManagedObjectType);
             if (field.InterfaceType is { } contract) AppendInterface(shape, "interface-value", contract);
@@ -453,6 +460,11 @@ internal sealed partial class ScriptSurface
             }
         }
         OrderDefaultComponents(shape, InheritedComponentCount);
+        if (Components.Skip(InheritedComponentCount).Any(c => c.IsManaged && HasComponentNetworking(c.Property.PropertyType)))
+        {
+            DeclaresNetworking = RequiresNativeNetworking = true;
+            shape.Append("|replicated-component");
+        }
         foreach (var selection in ActorClasses.Skip(parent?.ActorClasses.Count ?? 0))
             shape.Append("|actor-class:").Append(selection.Property.Name).Append(':').Append(selection.BaseType);
         var nullability = new NullabilityInfoContext();
@@ -590,7 +602,7 @@ internal sealed partial class ScriptSurface
     private static void ValidateObjectProperty(PropertyInfo property, UPropertyAttribute options)
     {
         string member = $"{property.DeclaringType!.Name}.{property.Name}";
-        if (!options.BlueprintReadWrite && !options.VisibleInstanceOnly)
+        if (!options.IsLive)
             throw new InvalidDataException($"UObject properties require BlueprintReadWrite or VisibleInstanceOnly on {member}.");
         if (property.SetMethod!.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit)))
             throw new InvalidDataException($"Expected a public setter on {member}.");

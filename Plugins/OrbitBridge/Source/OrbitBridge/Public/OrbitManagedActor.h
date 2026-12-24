@@ -27,12 +27,14 @@ class ORBITBRIDGE_API IOrbitManagedOwner
 
   public:
     int32 CallParentDamage(uint32 ScriptId, float Amount, float& Out);
+    bool SetNetworkObject(UObject* Object, bool bRegister);
 
   protected:
     static UOrbitScriptComponent* CreateOrbitScriptBridge(AActor& Owner, FName RootName = TEXT("OrbitRoot"));
     void SetScriptType(const TCHAR* ManagedType);
     void SetScriptTickGroup(ETickingGroup Group);
     void NotifyScriptReplication(int32 Index);
+    void NotifyScriptReplication(int32 Index, TFunction<void()> Callback);
     int32 CallScriptFunction(int32 Index, int32 Value);
     int32 CallScriptFrame(int32 Index, FOrbitCallFrame& Frame);
     void PreserveScriptFailure(int32 Error);
@@ -55,7 +57,6 @@ class ORBITBRIDGE_API IOrbitManagedOwner
 
     struct FDamageCall;
     FDamageCall* ActiveDamage = nullptr;
-    TArray<int32> PendingScriptRepNotifies;
 };
 
 UCLASS(Abstract, Blueprintable, BlueprintType)

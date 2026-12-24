@@ -32,10 +32,10 @@ public sealed partial class BehaviorGenerator
         {
             int modes = attribute.NamedArguments.Count(pair =>
                 pair.Key is "Server" or "Client" or "NetMulticast" && pair.Value.Value is true);
-            if (modes != 1 || native || blueprint || multicast || !IsActorRoot(ManagedRoot(method.ContainingType)) ||
+            if (modes != 1 || native || blueprint || multicast || ManagedRoot(method.ContainingType) is null or "UObject" ||
                 !method.IsPartialDefinition || !method.ReturnsVoid || method.Parameters.Any(p => p.RefKind != RefKind.None))
             {
-                Error(context, method, "Declare a public partial void RPC on a [UClass] Actor. Use exactly one of Server, Client or NetMulticast, with value parameters and no Blueprint events or delegates.");
+                Error(context, method, "Declare a public partial void RPC on a [UClass] Actor or component. Use exactly one of Server, Client or NetMulticast, with value parameters and no Blueprint events or delegates.");
                 return false;
             }
             native = true;

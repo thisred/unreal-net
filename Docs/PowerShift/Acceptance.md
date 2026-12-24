@@ -231,3 +231,13 @@
 ```
 
 在已准备且未含该探针的副本中，首次加入带两个复制字段、通知函数和四个 RPC 的 C# Actor。用监听服和客户端验证初始状态、后续更新、客户端请求、服务端回复、多播和回执。检查生成的网络声明，保存蓝图后在新编辑器进程中用派生蓝图再跑一次。两轮均检查 UHT 头和原生 DLL 不变。可用 `-ReopenOnly` 重跑冷启动。
+
+## 条件复制、组件与子对象
+
+```powershell
+./Tools/Tests/Test-ShiftReplication.ps1 -Project $game -SeedOnly
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftReplication.ps1 -Project $game -Engine $engine -Prepared
+```
+
+在双世界中检查权威 Actor、默认组件和动态创建的 UObject 子对象。首次通知的旧值分别为 3、4、5，第二批为 13、14、15。检查 `OwnerOnly`、`SkipOwner`、`InitialOnly` 的客户端结果，确认子对象持续更新、从注册列表移除且客户端引用清空。

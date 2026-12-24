@@ -8,6 +8,9 @@ internal sealed partial class ScriptSurface
     // A parent registers its own lifetime properties and enables replication in
     // its constructor. Only declarations introduced by this class need emitting.
     internal bool DeclaresNetworking { get; private set; }
+    // The Blueprint route currently supports unconditional Actor replication,
+    // no-argument notifications and Actor RPCs. Keep richer contracts in UHT.
+    internal bool RequiresNativeNetworking { get; private set; }
 
     internal static bool IsRpc(FunctionKind kind) =>
         kind is FunctionKind.Server or FunctionKind.Client or FunctionKind.NetMulticast;
@@ -32,11 +35,29 @@ internal sealed partial class ScriptSurface
         type == typeof(int) || type == typeof(float) || type == typeof(bool) || type == typeof(string) ||
         type == typeof(FVector) || type == typeof(int[]) || type.IsEnum || type.IsAssignableTo(typeof(AActor));
 
+    private static bool IsSubobjectClass(Type type)
+    {
+        // UObject-derived engine roots (widgets, save games, subsystems, etc.)
+        // have their own lifetime and cannot be registered as managed subobjects.
+        if (!type.IsSubclassOf(typeof(UObject))) return false;
+        for (; type != typeof(UObject); type = type.BaseType!)
+            if (!type.IsDefined(typeof(UClassAttribute), false)) return false;
+        return true;
+    }
+
+    private static bool HasReplicatedProperty(Type type) =>
+        type.GetProperties(BindingFlags.Instance | BindingFlags.Public)
+            .Any(p => p.GetCustomAttributes<UPropertyAttribute>().Any(a => a.IsReplicated));
+
+    private static bool HasComponentNetworking(Type type) =>
+        HasReplicatedProperty(type) || type.GetMethods(BindingFlags.Instance | BindingFlags.Public)
+            .Any(m => m.GetCustomAttributes<UFunctionAttribute>().Any(a => a.Server || a.Client || a.NetMulticast));
+
     private void ValidateRpc(MethodInfo method)
     {
         string member = $"{method.DeclaringType!.Name}.{method.Name}";
-        if (!IsActor)
-            throw new InvalidDataException($"RPC requires a [UClass] Actor: {member}.");
+        if (!IsActor && !IsComponent)
+            throw new InvalidDataException($"RPC requires a [UClass] Actor or component: {member}.");
         if (!method.IsPublic || method.IsStatic || method.ReturnType != typeof(void) ||
             !method.IsDefined(typeof(GeneratedBindingAttribute)))
             throw new InvalidDataException($"Expected a public partial void RPC: {member}.");
@@ -45,18 +66,23 @@ internal sealed partial class ScriptSurface
                 parameter.IsDefined(typeof(ParamArrayAttribute)))
                 throw new InvalidDataException($"Unsupported RPC parameter {member}.{parameter.Name}. Use value parameters without ref/out or defaults.");
         DeclaresNetworking = true;
+        RequiresNativeNetworking |= IsComponent;
     }
 
     private void ValidateReplication(PropertyInfo property, UPropertyAttribute attribute)
     {
         string member = $"{property.DeclaringType!.Name}.{property.Name}";
-        if (!IsActor)
-            throw new InvalidDataException($"Replication requires a [UClass] Actor property: {member}.");
+        if (!IsActor && !IsComponent && !(IsObject && IsSubobjectClass(property.DeclaringType!)))
+            throw new InvalidDataException($"Replication requires a [UClass] Actor property, component or UObject subobject: {member}.");
+        if (!attribute.IsReplicated || !Enum.IsDefined(attribute.Condition))
+            throw new InvalidDataException($"Expected a valid LifetimeCondition with Replicated or ReplicatedUsing on {member}.");
         if (attribute.Replicated && attribute.ReplicatedUsing != null)
             throw new InvalidDataException($"Choose Replicated or ReplicatedUsing on {member}.");
-        if (!IsNetworkValue(property.PropertyType))
+        bool subobject = !IsObject && IsSubobjectClass(property.PropertyType) && HasReplicatedProperty(property.PropertyType);
+        if (!IsNetworkValue(property.PropertyType) && !subobject)
             throw new InvalidDataException($"Unsupported replicated property type {property.PropertyType} on {member}.");
         DeclaresNetworking = true;
+        RequiresNativeNetworking |= !IsActor || subobject || attribute.Condition != LifetimeCondition.None;
     }
 
     private void ValidateRepNotifies(Type type)
@@ -67,9 +93,22 @@ internal sealed partial class ScriptSurface
             // The generator emits a special pre-binding callback on the declaring
             // class. Match a validated UE function name before writing it to UHT.
             var method = Functions.Find(m => m.DeclaringType == type && m.Name == notify);
-            if (method == null || KindOf(method) != FunctionKind.Callable ||
-                method.ReturnType != typeof(void) || method.GetParameters().Length != 0)
-                throw new InvalidDataException($"ReplicatedUsing requires a parameterless [UFunction] returning void on the same class: {type.Name}.{field.Property.Name}.");
+            if (method == null || KindOf(method) != FunctionKind.Callable || method.ReturnType != typeof(void) ||
+                !MatchesRepNotify(method, field.Property))
+                throw new InvalidDataException($"ReplicatedUsing requires a void [UFunction] on the same class with no arguments or one previous value of the exact property type: {type.Name}.{field.Property.Name}.");
+            RequiresNativeNetworking |= method.GetParameters().Length != 0;
         }
+    }
+
+    private static bool MatchesRepNotify(MethodInfo method, PropertyInfo property)
+    {
+        var parameters = method.GetParameters();
+        if (parameters.Length == 0) return true;
+        if (parameters is not [var previous] || previous.ParameterType != property.PropertyType ||
+            previous.IsIn || previous.IsOut || previous.IsOptional || previous.IsDefined(typeof(ParamArrayAttribute)))
+            return false;
+        if (!property.PropertyType.IsClass) return true;
+        var nullability = new NullabilityInfoContext();
+        return nullability.Create(previous).ReadState == nullability.Create(property).ReadState;
     }
 }

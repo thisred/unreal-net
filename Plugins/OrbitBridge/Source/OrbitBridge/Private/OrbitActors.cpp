@@ -1103,6 +1103,35 @@ static int32 ReadFrameworkObject(UWorld& World, const FString& Request, uint64* 
     return 0;
 }
 
+int32 CDECL NetworkSubobject(uint64 OwnerKey, const TCHAR* Type, int32 Length, uint64* Key)
+{
+    if (!IsInGameThread() || !Key)
+        return -2;
+    AActor* Owner = ResolveActor(OwnerKey);
+    auto* Binding = Cast<IOrbitManagedOwner>(Owner);
+    if (!Binding || !Owner->HasAuthority() || Owner->GetNetMode() == NM_Client ||
+        !Owner->IsUsingRegisteredSubObjectList())
+        return -3;
+    if (!Type && Length == 0)
+        return Binding->SetNetworkObject(ResolveTrackedObject(*Key), false) ? 0 : -4;
+    int32 NullIndex;
+    if (!Type || Length <= 0 || Length >= NAME_SIZE || FStringView(Type, Length).FindChar(0, NullIndex))
+        return -2;
+    *Key = 0;
+    UClass* Class = ResolveManagedFactory(EManagedFactory::Object, FString(Length, Type));
+    if (!IsValid(Class) || !Class->IsChildOf<UOrbitManagedObject>() ||
+        Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists) ||
+        !Class->GetDefaultObject()->IsSupportedForNetworking() || Owner != ResolveActor(OwnerKey))
+        return -4;
+    UObject* Object = NewObject<UObject>(Owner, Class, NAME_None, RF_Transient);
+    if (!IsValid(Object) || Owner != ResolveActor(OwnerKey) || !Binding->SetNetworkObject(Object, true))
+        return -4;
+    const int32 Result = TrackObject(Object, Key);
+    if (Result != 0)
+        Binding->SetNetworkObject(Object, false);
+    return Result;
+}
+
 int32 CDECL NewManagedObject(uint32 Mount, const TCHAR* ManagedType, int32 Length, uint64* Out)
 {
     constexpr int32 MaxPrefix = UE_ARRAY_COUNT(TEXT("subsystem:world:")) - 1;

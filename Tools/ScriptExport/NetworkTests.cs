@@ -61,10 +61,10 @@ internal static partial class SurfaceTests
         Reject("Choose Replicated", typeof(ANetDuplicate));
         Reject("generated public partial", typeof(ANetSnapshot));
         Reject("Unsupported replicated property", typeof(ANetMap));
-        Reject("Actor property", typeof(UNetObject));
+        Reject("Actor property", typeof(UNetSave));
         Reject("Actor property", typeof(FNetData));
-        Reject("parameterless [UFunction]", typeof(ANetUnknownNotify));
-        Reject("parameterless [UFunction]", typeof(ANetBadNotify));
+        Reject("ReplicatedUsing requires", typeof(ANetUnknownNotify));
+        Reject("exact property type", typeof(ANetBadNotify));
         Reject("exactly one of Server", typeof(ANetMixed));
         Reject("exactly one of Server", typeof(ANetReliableOnly));
         Reject("exactly one of Server", typeof(ANetEvent));
@@ -73,6 +73,53 @@ internal static partial class SurfaceTests
         Reject("Missing or invalid", typeof(ANetMissing));
         Reject("RPC requires a [UClass] Actor", typeof(UNetRpc));
         Console.WriteLine("PASS  dynamic and native replication, RepNotify, RPC kinds, reliability, slots and native fallback.");
+        VerifySubobjectReplication();
+    }
+
+    private static void VerifySubobjectReplication()
+    {
+        Type[] native = [typeof(ANetConditional), typeof(ANetPrevious), typeof(ANetPartOwner), typeof(UNetPart),
+            typeof(UNetPartChild), typeof(UNetScene), typeof(UNetObject), typeof(UNetObjectChild), typeof(ANetObjectOwner)];
+        VerifyReferenceGroups([.. native, typeof(ANetScore)], native);
+        string header = Program.Generate(native, report: false);
+        string[] expected =
+        [
+            "DOREPLIFETIME_CONDITION(ANetConditional, Points, COND_OwnerOnly);",
+            "DOREPLIFETIME_CONDITION(UNetPart, bReady, COND_InitialOnly);",
+            "DOREPLIFETIME_CONDITION(UNetObject, Score, COND_SkipOwner);",
+            "ScriptType = TEXT(\"Orbit.ScriptExport.UNetPart\");\n        SetIsReplicatedByDefault(true);",
+            "ScriptType = TEXT(\"Orbit.ScriptExport.UNetScene\");\n        SetIsReplicatedByDefault(true);",
+            "SetScriptType(TEXT(\"Orbit.ScriptExport.ANetPartOwner\"));\n        bReplicates = true;\n        bReplicateUsingRegisteredSubObjectList = true;",
+            "CreateDefaultSubobject<UNetPartChild>",
+            "virtual void Request_Implementation(int32 Amount)",
+            "virtual bool IsSupportedForNetworking() const override { return true; }",
+            "TObjectPtr<UNetObjectChild> Wallet = nullptr;",
+            "DOREPLIFETIME(ANetObjectOwner, Wallet);",
+            "void OnRep_Score(int32 Prior)",
+            "this->NotifyScriptReplication(0, [this, orbitPrevious = Prior]()",
+            "this->CallScriptFunction(0, orbitPrevious);",
+            "void OnRep_Samples(const TArray<int32>& Previous)",
+            "if (orbitFrame.Put(0, orbitPrevious))",
+            "this->CallScriptFrame(",
+            "orbitPrevious = TWeakObjectPtr<UNetObjectChild>(OldWallet)",
+            "orbitPrevious = TWeakObjectPtr<AActor>(OldOwner)",
+            "if (orbitFrame.Put(0, orbitPrevious.Get()))"
+        ];
+        foreach (string text in expected)
+            if (!header.Contains(text)) throw new InvalidDataException($"Missing replicated subobject export: {text}");
+        if (header.Contains("DOREPLIFETIME_CONDITION(UNetObjectChild, Score") ||
+            header.Contains("DOREPLIFETIME_CONDITION(UNetPartChild, bReady"))
+            throw new InvalidDataException("Inherited replication must remain on the declaring class.");
+        const string shape = "orbit-actor-v2/Orbit.ScriptExport.ANetConditional|live:int32:Points=0|replicated:ro:|condition:OwnerOnly";
+        if (new ScriptSurface(typeof(ANetConditional)).Schema != BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape))))
+            throw new InvalidDataException("A lifetime condition must be part of the schema.");
+        Reject("valid LifetimeCondition", typeof(ANetBadCondition));
+        Reject("valid LifetimeCondition", typeof(ANetMissingReplication));
+        Reject("exact property type", typeof(ANetRefNotify));
+        Reject("exact property type", typeof(ANetManyNotify));
+        Reject("Unsupported replicated property", typeof(UNetNested));
+        Reject("Unsupported replicated property", typeof(ANetUnregistered));
+        Console.WriteLine("PASS  conditional lifetime, typed previous RepNotify values, replicated component RPCs and UObject subobjects.");
     }
 
     private static void VerifyEditorNetworking(Type[] scripts)
@@ -191,7 +238,7 @@ public sealed class ANetController : APlayerController
 {
     [GeneratedBinding, UProperty(Replicated = true)] public Dictionary<int, int> Scores { get; set; } = [];
 }
-[UClass] public sealed class UNetObject : UObject
+[UClass] public sealed class UNetSave : USaveGame
 {
     [GeneratedBinding, UProperty(Replicated = true)] public int Score { get; set; }
 }
@@ -206,7 +253,7 @@ public sealed class ANetController : APlayerController
 [UClass] public sealed class ANetBadNotify : AActor
 {
     [GeneratedBinding, UProperty(ReplicatedUsing = nameof(Ping))] public int Score { get; set; }
-    [UFunction] public void Ping(int delta) { }
+    [UFunction] public void Ping(float delta) { }
 }
 [UClass] public sealed class ANetMixed : AActor
 {
@@ -232,8 +279,74 @@ public sealed class ANetController : APlayerController
 {
     [GeneratedBinding, UFunction(Client = true)] public void Ping() { }
 }
-[UClass] public sealed class UNetRpc : UActorComponent
+[UClass] public sealed class UNetRpc : UObject
 {
     [GeneratedBinding, UFunction(NetMulticast = true)] public void Ping() { }
+}
+[UClass] public sealed class ANetConditional : AActor
+{
+    [GeneratedBinding, UProperty(Replicated = true, Condition = LifetimeCondition.OwnerOnly)]
+    public int Points { get; set; }
+}
+[UClass] public sealed class ANetPrevious : AActor
+{
+    [GeneratedBinding, UProperty(ReplicatedUsing = nameof(OnRep_Samples))] public int[] Samples { get; set; } = [];
+    [GeneratedBinding, UProperty(ReplicatedUsing = nameof(OnRep_Target))] public AActor? Target { get; set; }
+    [UFunction] public void OnRep_Samples(int[] previous) { }
+    [UFunction] public void OnRep_Target(AActor? oldOwner) { }
+}
+[UClass] public class UNetObject : UObject
+{
+    [GeneratedBinding, UProperty(ReplicatedUsing = nameof(OnRep_Score), Condition = LifetimeCondition.SkipOwner)]
+    public int Score { get; set; }
+    [UFunction] public void OnRep_Score(int prior) { }
+}
+[UClass] public sealed class UNetObjectChild : UNetObject { }
+[UClass] public sealed class ANetObjectOwner : AActor
+{
+    [GeneratedBinding, UProperty(ReplicatedUsing = nameof(OnRep_Wallet))] public UNetObjectChild? Wallet { get; set; }
+    [UFunction] public void OnRep_Wallet(UNetObjectChild? oldWallet) { }
+}
+[UClass] public class UNetPart : UActorComponent
+{
+    [GeneratedBinding, UProperty(Replicated = true, Condition = LifetimeCondition.InitialOnly)]
+    public bool Ready { get; set; }
+}
+[UClass] public sealed class UNetPartChild : UNetPart { }
+[UClass] public sealed class UNetScene : USceneComponent
+{
+    [GeneratedBinding, UFunction(Server = true, Reliable = true)] public void Request(int amount) { }
+    private void Request_Implementation(int amount) { }
+}
+[UClass] public sealed class ANetPartOwner : AActor
+{
+    [DefaultComponent] public UNetPartChild Counter { get; private set; } = null!;
+}
+[UClass] public sealed class ANetBadCondition : AActor
+{
+    [GeneratedBinding, UProperty(Replicated = true, Condition = (LifetimeCondition)16)] public int Score { get; set; }
+}
+[UClass] public sealed class ANetMissingReplication : AActor
+{
+    [GeneratedBinding, UProperty(0, BlueprintReadWrite = true, Condition = LifetimeCondition.OwnerOnly)]
+    public int Score { get; set; }
+}
+[UClass] public sealed class ANetRefNotify : AActor
+{
+    [GeneratedBinding, UProperty(ReplicatedUsing = nameof(Ping))] public int Score { get; set; }
+    [UFunction] public void Ping(ref int previous) { }
+}
+[UClass] public sealed class ANetManyNotify : AActor
+{
+    [GeneratedBinding, UProperty(ReplicatedUsing = nameof(Ping))] public int Score { get; set; }
+    [UFunction] public void Ping(int previous, int extra) { }
+}
+[UClass] public sealed class UNetNested : UObject
+{
+    [GeneratedBinding, UProperty(Replicated = true)] public UNetObject? Nested { get; set; }
+}
+[UClass] public sealed class ANetUnregistered : AActor
+{
+    [GeneratedBinding, UProperty(Replicated = true)] public UNetSave? Transient { get; set; }
 }
 #endif

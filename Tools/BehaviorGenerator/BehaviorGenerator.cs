@@ -188,8 +188,6 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
     private static bool IsReplicated(AttributeData attribute) => Flag(attribute, "Replicated") ||
         attribute.NamedArguments.Any(pair => pair.Key == "ReplicatedUsing" && pair.Value.Value is string);
 
-    private static bool IsActorRoot(string? root) => root != null && root != "UObject" && !IsComponentRoot(root);
-
     private static bool NativeObjectRoot(INamedTypeSymbol type) =>
         type.ContainingAssembly.Name == "Orbit.Bindings" &&
         type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Bindings.NativeObjectBaseAttribute");
@@ -204,8 +202,11 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             or "UActorComponent" or "USceneComponent" || NativeObjectRoot(type) || NativeActorRoot(type));
 
     // Every project class in the chain, including an abstract base, must declare [UClass].
-    private static string? ManagedRoot(INamedTypeSymbol type)
+    private static string? ManagedRoot(INamedTypeSymbol type) => ManagedRoot(type, out _);
+
+    private static string? ManagedRoot(INamedTypeSymbol type, out bool nativeObject)
     {
+        nativeObject = false;
         for (var current = type;
              current is { TypeKind: TypeKind.Class, IsGenericType: false, ContainingType: null,
                  DeclaredAccessibility: Accessibility.Public };
@@ -213,7 +214,10 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         {
             if (!HasClassAttribute(current)) return null;
             if (current.BaseType is { } root && IsBindingRoot(root))
-                return NativeObjectRoot(root) ? "UObject" : root.MetadataName;
+            {
+                nativeObject = NativeObjectRoot(root);
+                return nativeObject ? "UObject" : root.MetadataName;
+            }
         }
         return null;
     }
@@ -222,7 +226,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
     // declarations here, including members that never request generated C# accessors.
     private static void ValidateInheritance(SourceProductionContext context, INamedTypeSymbol type)
     {
-        var root = ManagedRoot(type);
+        var root = ManagedRoot(type, out bool nativeObject);
         if (IsComponentRoot(root))
             ValidateComponentClass(context, type);
         if (type.IsAbstract && type.GetAttributes().Any(a =>
@@ -231,10 +235,17 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             Error(context, type, "Select a concrete [UClass] as the default pawn or player controller.");
         foreach (var property in type.GetMembers().OfType<IPropertySymbol>())
         {
-            if (property.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() is
-                    "Orbit.Contracts.UPropertyAttribute" or "Orbit.Contracts.OrbitPropertyAttribute" && IsReplicated(a)) &&
-                (!property.IsPartialDefinition || !IsActorRoot(root)))
-                Error(context, property, "Replicated properties require a public partial property on a [UClass] Actor.");
+            foreach (var attribute in property.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() is
+                "Orbit.Contracts.UPropertyAttribute" or "Orbit.Contracts.OrbitPropertyAttribute"))
+            {
+                if (IsReplicated(attribute))
+                {
+                    if (!property.IsPartialDefinition || root == null || nativeObject)
+                        Error(context, property, "Replicated properties require a public partial property on a [UClass] Actor, component or managed UObject subobject.");
+                }
+                else if (attribute.NamedArguments.Any(p => p.Key == "Condition" && p.Value.Value is int value && value != 0))
+                    Error(context, property, "Condition requires Replicated or ReplicatedUsing.");
+            }
             if ((property.IsVirtual || property.IsAbstract || property.IsOverride) && IsReflectedMember(property))
                 Error(context, property, "Declare the reflected property once on its owning class, without virtual or override.");
             ValidateComponentProperty(context, property, root);

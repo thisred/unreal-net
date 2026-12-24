@@ -59,22 +59,41 @@ void IOrbitManagedOwner::SetScriptTickGroup(ETickingGroup Group)
         ScriptBridge->PrimaryComponentTick.TickGroup = Group;
 }
 
+bool IOrbitManagedOwner::SetNetworkObject(UObject* Object, bool bRegister)
+{
+    auto* Bridge = GetOrbitScriptBridge();
+    auto* Actor = IsValid(Bridge) ? Bridge->GetOwner() : nullptr;
+    if (!IsValid(Actor) || !IsValid(Object) || Object->GetOuter() != Actor ||
+        !Actor->HasAuthority() || !Actor->IsUsingRegisteredSubObjectList())
+        return false;
+    if (!bRegister)
+    {
+        if (!Bridge->NetworkObjects.Contains(Object))
+            return false;
+        if (Actor->IsReplicatedSubObjectRegistered(Object))
+            Actor->RemoveReplicatedSubObject(Object);
+        Bridge->NetworkObjects.RemoveSingleSwap(Object);
+        return true;
+    }
+    if (Bridge->IsBeingDestroyed() || Actor->IsActorBeingDestroyed() || !Actor->GetIsReplicated() ||
+        !Object->IsSupportedForNetworking() || Actor->IsReplicatedSubObjectRegistered(Object))
+        return false;
+    Actor->AddReplicatedSubObject(Object);
+    if (!Actor->IsReplicatedSubObjectRegistered(Object))
+        return false;
+    Bridge->NetworkObjects.Add(Object);
+    return true;
+}
+
 void IOrbitManagedOwner::NotifyScriptReplication(int32 Index)
 {
-    if (!IsInGameThread() || Index < 0)
-        return;
-    auto* ScriptBridge = GetOrbitScriptBridge();
-    if (!IsValid(ScriptBridge) || ScriptBridge->IsBeingDestroyed() || ScriptBridge->IsTemplate())
-        return;
-    if (ScriptBridge->IsScriptBound())
-    {
-        ScriptBridge->CallScriptFunction(Index, 0);
-        return;
-    }
-    // UE can deliver the initial bunch before PostNetInit/BeginPlay. Keep only
-    // the slot: the eventual callback reads the latest replicated property.
-    if (!ScriptBridge->AttemptedMount)
-        PendingScriptRepNotifies.AddUnique(Index);
+    NotifyScriptReplication(Index, [this, Index]() { CallScriptFunction(Index, 0); });
+}
+
+void IOrbitManagedOwner::NotifyScriptReplication(int32 Index, TFunction<void()> Callback)
+{
+    if (auto* Bridge = GetOrbitScriptBridge(); IsValid(Bridge))
+        Bridge->NotifyScriptReplication(Index, MoveTemp(Callback));
 }
 
 int32 IOrbitManagedOwner::CallScriptFunction(int32 Index, int32 Value)

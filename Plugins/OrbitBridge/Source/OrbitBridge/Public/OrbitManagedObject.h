@@ -29,6 +29,13 @@ class ORBITBRIDGE_API IOrbitObjectBinding
     virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) { return -2; }
     virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) { return -2; }
     int32 CallScriptFunction(int32 Index, int32 Value);
+    // UObject bindings are materialized on the first call and do not need BeginPlay.
+    void NotifyScriptReplication(int32 Index) { CallScriptFunction(Index, 0); }
+    void NotifyScriptReplication(int32 Index, TFunction<void()> Callback)
+    {
+        if (IsInGameThread() && Index >= 0 && Callback)
+            Callback();
+    }
     int32 CallScriptFrame(int32 Index, FOrbitCallFrame& Frame);
     void PreserveScriptFailure(int32 Error)
     {

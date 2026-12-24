@@ -68,14 +68,35 @@ public sealed class DefaultComponentAttribute : Attribute
     public bool Root { get; set; }
 }
 
+/// <summary>UE lifetime conditions for a replicated field. Runtime overrides and net groups are not field options.</summary>
+public enum LifetimeCondition
+{
+    None = 0,
+    InitialOnly = 1,
+    OwnerOnly = 2,
+    SkipOwner = 3,
+    SimulatedOnly = 4,
+    AutonomousOnly = 5,
+    SimulatedOrPhysics = 6,
+    InitialOrOwner = 7,
+    ReplayOrOwner = 9,
+    ReplayOnly = 10,
+    SimulatedOnlyNoReplay = 11,
+    SimulatedOrPhysicsNoReplay = 12,
+    SkipReplay = 13,
+    Never = 15
+}
+
 [AttributeUsage(AttributeTargets.Property)]
 public class UPropertyAttribute : Attribute
 {
     public bool BlueprintReadWrite { get; set; }
-    /// <summary>Replicate a live Actor property from the server. The getter and setter must be partial.</summary>
+    /// <summary>Replicate a live Actor, component or registered UObject subobject property from the server.</summary>
     public bool Replicated { get; set; }
-    /// <summary>Replicate and notify this Actor's parameterless [UFunction] on receipt. Use nameof(OnRep_Score).</summary>
+    /// <summary>Notify a void [UFunction] with no arguments or the previous value. Use nameof(OnRep_Score).</summary>
     public string? ReplicatedUsing { get; set; }
+    /// <summary>Restrict replication of this field. Requires Replicated or ReplicatedUsing.</summary>
+    public LifetimeCondition Condition { get; set; }
     internal bool IsReplicated => Replicated || ReplicatedUsing != null;
     internal bool IsLive => BlueprintReadWrite || VisibleInstanceOnly || IsReplicated;
     /// <summary>Keep runtime state writable from C# and read-only on Blueprint instances.</summary>

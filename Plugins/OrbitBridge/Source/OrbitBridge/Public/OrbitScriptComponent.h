@@ -30,6 +30,8 @@ class ORBITBRIDGE_API FOrbitComponentBinding
     virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) { return -2; }
     virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) { return -2; }
     int32 CallScriptFunction(int32 Index, int32 Value);
+    void NotifyScriptReplication(int32 Index);
+    void NotifyScriptReplication(int32 Index, TFunction<void()> Callback);
     int32 CallScriptFrame(int32 Index, FOrbitCallFrame& Frame);
     void PreserveScriptFailure(int32 Error);
     int32 ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const;
@@ -46,6 +48,12 @@ class ORBITBRIDGE_API FOrbitComponentBinding
 
     uint64 ActorKey = 0;
     uint32 AttemptedMount = 0;
+    struct FPendingNotify
+    {
+        int32 Slot;
+        TFunction<void()> Invoke;
+    };
+    TArray<FPendingNotify> PendingScriptRepNotifies;
     FOrbitScriptDispatch ScriptDispatch;
     bool bTickFailed = false;
 };
@@ -82,6 +90,11 @@ class ORBITBRIDGE_API UOrbitScriptComponent : public UActorComponent, public FOr
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
   private:
+    friend class IOrbitManagedOwner;
+    // The UE registered subobject list stores raw pointers.
+    UPROPERTY(Transient, DuplicateTransient)
+    TArray<TObjectPtr<UObject>> NetworkObjects;
+
     virtual UActorComponent* OrbitComponent() override { return this; }
     virtual const FString& ScriptName() const override { return ScriptType; }
     virtual IOrbitManagedOwner* GetManagedOwner() const override;
