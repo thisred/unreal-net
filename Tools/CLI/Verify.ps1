@@ -5,7 +5,17 @@ function Read-BeaconTrace([int] $Count) {
     while ($timer.Elapsed.TotalSeconds -lt 20) {
         if ($game.HasExited) { throw "Game exited with code $($game.ExitCode)." }
         if ([IO.File]::Exists($trace)) {
-            $lines = @([IO.File]::ReadAllLines($trace) | Select-Object -Skip $priorLines)
+            # Beacon appends a complete row on the game thread. Wait for its handle to close
+            # within the existing deadline instead of accepting a partially written row.
+            try {
+                $rows = [IO.File]::ReadAllLines($trace)
+            } catch [IO.IOException] {
+                # Win32 sharing and lock violations only. Report other I/O errors immediately.
+                if ($_.Exception.GetBaseException().HResult -notin 0x80070020, 0x80070021) { throw }
+                Start-Sleep -Milliseconds 100
+                continue
+            }
+            $lines = @($rows | Select-Object -Skip $priorLines)
             if ($lines -match '^Error,') { throw ($lines -join [Environment]::NewLine) }
             if ($lines.Count -gt $Count) { throw 'Unexpected duplicate Beacon callbacks.' }
             if ($lines.Count -eq $Count) { return $lines | ConvertFrom-Csv -Header $columns }
