@@ -66,6 +66,7 @@ public partial int StackCount { get; set; }
 | 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
 | 新增 [C# UObject](#用-c-创建有原生属性的-uobject)，修改它的反射声明，或让 Actor 的反射字段、函数和委托引用它 | 关闭编辑器，运行 `prepare -Open`。嵌在容器和结构体里的自定义对象也适用。发布时重新 `build` |
 | 新增或更改 [C# Actor 的继承关系](#让多个-actor-共用业务基类)，修改继承链上的反射声明 | 父类和子类一起生成原生类。关闭编辑器后运行 `prepare -Open`，发布时重新 `build` |
+| 新增 [C# ActorComponent 或 SceneComponent](#用-c-定义-actorcomponent-和-scenecomponent)，修改组件的反射声明、继承或默认挂接关系 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
 | 首次在属性、函数、事件、委托或结构体里使用 [自定义 Actor 引用](#直接引用自定义-actor) | 声明方和目标类都需要原生类型。关闭编辑器后运行 `prepare -Open`，发布时重新 `build` |
 | 新增或改动 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 的原生声明、默认玩家标记 | 关闭编辑器，运行 `prepare -Open`。只改方法体仍可热更 |
 | 重写原生伤害、组件、Actor 类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
@@ -1375,6 +1376,75 @@ public override void EndPlay(int reason) => _sensor?.Dispose();
 - 通知在世界帧末、`NextFrameAsync()` 恢复前按顺序派发。同一帧内进出会收到两次通知，回调中新产生的重叠留到下一次派发。对端被销毁时，`OtherActor` 或 `OtherComponent` 可能为 `null`。
 - 在游戏线程调用 `Dispose()` 可提前取消，排队中尚未派发的通知也会跳过。源组件销毁、脚本结束和旧 DLL 退役后停止通知。热更时在 `OnReload()` 重新订阅，换版失败会保留原有监听器。
 
+### 用 C# 定义 ActorComponent 和 SceneComponent
+
+只处理逻辑的组件继承 `UActorComponent`。需要挂接和空间变换的组件继承 `USceneComponent`。在项目的 `Managed` 目录写带 `[UClass]` 的公开类，类名以 U 开头。插件会生成 UE 类，无需手写业务 C++ 或配置 `Api.json`。
+
+下面的扫描机器人自带电池和支架。进入游戏后再创建一个探头，换版时用原来的 ID 找回它。
+
+```csharp
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+namespace MyGame;
+
+[UClass]
+public sealed partial class UChargeCell : UActorComponent
+{
+    [UProperty(100, BlueprintReadWrite = true)]
+    public partial int Energy { get; set; }
+
+    [UFunction]
+    public int SpendCharge(int cost)
+    {
+        if (cost > 0 && cost <= Energy) Energy -= cost;
+        return Energy;
+    }
+}
+
+[UClass]
+public class UScannerMount : USceneComponent { }
+
+[UClass]
+public sealed class UScannerProbe : UScannerMount { }
+
+[UClass]
+public sealed class AScannerBot : AActor<ComponentId>
+{
+    [DefaultComponent]
+    public UChargeCell Battery { get; private set; } = null!;
+
+    [DefaultComponent]
+    public USceneComponent Pivot { get; private set; } = null!;
+
+    [DefaultComponent(Parent = nameof(Pivot))]
+    public UScannerMount Mount { get; private set; } = null!;
+
+    public override void BeginPlay()
+    {
+        var probe = AddComponent<UScannerProbe>();
+        if (!probe.AttachTo(Mount))
+        {
+            probe.DestroyComponent();
+            return;
+        }
+        probe.SetRelativeLocation(new FVector(0, 0, 25));
+        State = probe.Id;
+        Battery.SpendCharge(5);
+    }
+
+    public UScannerProbe? CurrentProbe => FindComponent<UScannerProbe>(State);
+}
+```
+
+1. 关闭项目编辑器，运行 `prepare -Open`。首次升级到含此功能的 SDK 也需要这一步，原生调用表增加了创建组件的入口。蓝图可以从具体组件类派生，也可以在「添加组件」中搜索 `Charge Cell`。组件支持抽象基类、继承的 `[UProperty]`、`[UFunction]`、蓝图事件和 `[UDelegate]`。抽象类只用作基类或查询条件。
+2. Actor 的 `BeginPlay` 开始时已绑定默认组件。组件可以通过 `Owner` 和 `World` 访问所属 Actor 和世界，重写 `BeginPlay()`、`Tick(float)`、`OnReload()`、`EndPlay(int)`。组件可能比 Actor 的 C# 脚本先启动，避免在组件的 `BeginPlay` 中依赖 `Owner.GetScript<AScannerBot>()`。
+3. `GetComponents<UScannerMount>()` 可以找到支架和派生的探头。按标签查找可用 `FindComponentByTag<UScannerProbe>("Scanner")`，先给探头添加对应标签。拿到 UE 组件代理时，用 `proxy.GetScript<UScannerMount>()` 取当前脚本，类型不符、未激活或已销毁时返回 `null`。目前在 Actor 上声明自定义组件引用使用 `[DefaultComponent]`，普通 `[UProperty]` 暂不支持此类引用。
+4. 替换 DLL 时会先按原有 UE 实例重建组件脚本，再绑定 Actor 的默认组件。用实时 UE 属性保存组件数值，用 `ComponentId` 保存实例身份。上例换版后电量仍为 95，`CurrentProbe` 返回新 DLL 中对应原探头的脚本。`TSubclassOf<UActorComponent>` 也能保存在共享值类型状态里，类标识仅在当前进程有效。不要把旧脚本实例带入新 DLL。
+5. 脚本的 `OnReload` 阶段只读取恢复的属性。等换版成功后再创建自定义组件或销毁组件，例如先 `await World.NextFrameAsync()`。这两项操作在 `OnWorldReload` 返回前也会被拒绝。其他直接修改 UE 世界的操作没有通用回滚保证。
+
+运行 [Test-ManagedComponents.ps1](Tools/Tests/Test-ManagedComponents.ps1) 验证 Win64 Shipping 换版和拒绝新版后的恢复。加 `-Editor` 验证蓝图派生、反射调用、PIE 换版和重新进入游戏。
+
 ### 按类型或标签查找组件
 
 在 [ScanScreen.cs](Managed/Game/ScanScreen.cs) 中，`target` 是已登记的 `AActor`。蓝图上有多个同类型组件时，可以按名称或组件标签区分。示例只在创建目标或引用失效时重新查找网格。
@@ -1394,7 +1464,7 @@ var meshes = target.GetComponentsByClass(type);
 
 - 两个扫描蓝图各预置根节点、网格和 `ManagedScript`。脚本在 `BeginPlay` 添加盒体和相机。运行时共有五个组件，除脚本外的四个都属于场景组件。查询脚本拿到的是 UE 组件代理，C# 行为实例由宿主在换版时重建。
 - 单项查询返回 UE 找到的第一个匹配项，未命中返回 `null`。批量查询返回数组快照，未命中返回空数组。标签来自组件的 **Component Tags**，与对象名称、Actor 标签分开设置。上例的 `Signal` 需要自行设置。空白标签和默认的类参数会抛出 `ArgumentException`。
-- 泛型和显式传类的四组查询共用四个原生入口。当前 [`TSubclassOf<T>`](Managed/Bindings/ComponentQuery.cs) 限于已登记的组件类。Orbit 工程的 UHT 导出了 12 个类型，包括静态网格、相机、盒体碰撞、物理手柄、子 Actor 组件和脚本组件。派生类按最接近的已登记类型创建代理，不能直接按任意蓝图路径或接口类型过滤。
+- 查找引擎组件时，泛型和显式传类的四组查询共用四个原生入口。派生类按最接近的已登记类型创建代理。查找 C# 自定义组件时，两种写法都按所属 Actor 和注册顺序匹配当前脚本，支持基类和标签。[`TSubclassOf<T>`](Managed/Bindings/ComponentQuery.cs) 可以指定已登记的引擎类型或 C# 组件类，不能直接按任意蓝图路径或接口类型过滤。
 - [UHT 扩展](Tools/UhtExport/OrbitExport.cs) 从选定的引擎组件和生成的脚本组件向上读取父类。[生成器](Tools/Generator/ComponentCatalog.cs) 将类型表纳入接口指纹。新增组件类型需要重新生成绑定并构建原生包，已有类型的查询逻辑可以随业务 DLL 更新。
 
 ### 在运行时创建和销毁组件
@@ -1431,7 +1501,7 @@ finally
 | 相机视野角 | 75° | 95° | 75° |
 | 每个目标的盒体和相机 | 各 1 个 | 各 1 个 | 各 1 个 |
 
-- [AddComponent](Managed/Bindings/ComponentLifetime.cs) 和 `[DefaultComponent]` 共用[可创建组件清单](Tools/Generator/ComponentCatalog.cs)。也可传入 `TSubclassOf<UActorComponent>.Of<UBoxComponent>()`。创建时自动注册，场景组件会挂到根节点，物理手柄无需根节点。`AttachTo` 默认保持相对变换，需要保持世界变换时传入 `EAttachmentRule.KeepWorld`。
+- [AddComponent](Managed/Bindings/ComponentLifetime.cs) 和 `[DefaultComponent]` 支持具体的 C# 组件类和[可创建组件清单](Tools/Generator/ComponentCatalog.cs)中的引擎类型。也可传入 `TSubclassOf<UActorComponent>.Of<UBoxComponent>()`。创建时自动注册，场景组件会挂到根节点，物理手柄无需根节点。`AttachTo` 默认保持相对变换，需要保持世界变换时传入 `EAttachmentRule.KeepWorld`。
 - 新的图元默认禁用碰撞和重叠事件，相机默认不自动激活。示例只演示组件参数和层级，未切换玩家视角。创建静态网格组件或子 Actor 组件本身不会指定网格资产或子 Actor 类。
 - `ComponentId` 仅在当前世界会话中有效。组件已销毁、所属 Actor 不符或类型不匹配时，按 ID 查找返回 `null`。禁止直接销毁预置件。销毁父节点前先移走或销毁它的子节点。卸载时，UE 创建的 Actor 会保留原组件，由桥创建的动态组件会清理。
 - 新版插件改变了原生函数表。首次使用要重新生成绑定并构建游戏，之后改已有组件的创建逻辑和参数只需替换业务 DLL。已有目标换版时执行 `OnReload`，不会重新执行 `BeginPlay`。

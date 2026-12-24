@@ -19,6 +19,7 @@
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "OrbitManagedActor.h"
+#include "OrbitScriptComponent.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "ToolMenus.h"
 #include "UObject/StrongObjectPtr.h"
@@ -81,6 +82,28 @@ FString CheckBeaconInheritance(AActor* Owner, int32 Revision, int32 Visit)
     return {};
 }
 
+FString CheckBatteryEvent(UActorComponent* Battery, int32 Revision, int32 Visit)
+{
+    UFunction* Read = Battery->FindFunction(TEXT("ReadPowerLabel"));
+    if (!Read || Read->GetOuter()->GetFName() != TEXT("PowerSource") || !Read->HasAnyFunctionFlags(FUNC_BlueprintEvent))
+        return TEXT("Missing inherited BlueprintNativeEvent on the battery.");
+    const auto* Prefix = FindFProperty<FStrProperty>(Read, TEXT("Prefix"));
+    const auto* Amount = FindFProperty<FIntProperty>(Read, TEXT("Amount"));
+    const auto* Label = CastField<FStrProperty>(Read->GetReturnProperty());
+    if (!Prefix || !Amount || !Amount->HasAllPropertyFlags(CPF_OutParm | CPF_ReferenceParm) || !Label)
+        return TEXT("Incorrect ReadPowerLabel signature.");
+    FStructOnScope Args(Read);
+    Prefix->SetPropertyValue_InContainer(Args.GetStructMemory(), TEXT("test"));
+    Amount->SetPropertyValue_InContainer(Args.GetStructMemory(), 9);
+    Battery->ProcessEvent(Read, Args.GetStructMemory());
+    const int32 Charge = 17 + Visit;
+    const int32 Gain = 3 + Visit;
+    if (Label->GetPropertyValue_InContainer(Args.GetStructMemory()) != FString::Printf(TEXT("test/%d/battery"), Charge) ||
+        Amount->GetPropertyValue_InContainer(Args.GetStructMemory()) != 9 + Charge + Gain + 100 * Revision)
+        return TEXT("The component event did not dispatch to the active C# override.");
+    return {};
+}
+
 FString CheckManagedComponents(AActor* Owner, int32 Revision, int32 Visit)
 {
     auto FindDefault = [Owner](const TCHAR* Name)
@@ -109,26 +132,24 @@ FString CheckManagedComponents(AActor* Owner, int32 Revision, int32 Visit)
             FKismetEditorUtilities::CompileBlueprint(Child.Get(), EBlueprintCompileOptions::SkipSave);
             if (Child->Status == BS_Error || !Child->GeneratedClass || Child->GeneratedClass->GetSuperClass() != Class)
                 return TEXT("Could not compile the managed component Blueprint.");
+
+            // Enter through UE registration, independently of the managed AddComponent path.
+            auto* Instance = NewObject<UActorComponent>(Owner, Child->GeneratedClass, NAME_None, RF_Transient);
+            Owner->AddInstanceComponent(Instance);
+            if (auto* Scene = Cast<USceneComponent>(Instance))
+                Scene->SetupAttachment(Owner->GetRootComponent());
+            Instance->RegisterComponent();
+            const auto* Binding = FOrbitComponentBinding::From(Instance);
+            FString Error;
+            if (!Instance->HasBegunPlay() || !Binding || !Binding->IsScriptBound())
+                Error = TEXT("The Blueprint component did not start its inherited C# script.");
+            else if (Component == Battery)
+                Error = CheckBatteryEvent(Instance, Revision, 0);
+            Instance->DestroyComponent();
+            if (!Error.IsEmpty()) return Error;
         }
     }
-    UFunction* Read = Battery->FindFunction(TEXT("ReadPowerLabel"));
-    if (!Read || Read->GetOuter() != Battery->GetClass()->GetSuperClass() || !Read->HasAnyFunctionFlags(FUNC_BlueprintEvent))
-        return TEXT("Missing inherited BlueprintNativeEvent on the battery.");
-    const auto* Prefix = FindFProperty<FStrProperty>(Read, TEXT("Prefix"));
-    const auto* Amount = FindFProperty<FIntProperty>(Read, TEXT("Amount"));
-    const auto* Label = CastField<FStrProperty>(Read->GetReturnProperty());
-    if (!Prefix || !Amount || !Amount->HasAllPropertyFlags(CPF_OutParm | CPF_ReferenceParm) || !Label)
-        return TEXT("Incorrect ReadPowerLabel signature.");
-    FStructOnScope Args(Read);
-    Prefix->SetPropertyValue_InContainer(Args.GetStructMemory(), TEXT("test"));
-    Amount->SetPropertyValue_InContainer(Args.GetStructMemory(), 9);
-    Battery->ProcessEvent(Read, Args.GetStructMemory());
-    const int32 Charge = 17 + Visit;
-    const int32 Gain = 3 + Visit;
-    if (Label->GetPropertyValue_InContainer(Args.GetStructMemory()) != FString::Printf(TEXT("test/%d/battery"), Charge) ||
-        Amount->GetPropertyValue_InContainer(Args.GetStructMemory()) != 9 + Charge + Gain + 100 * Revision)
-        return TEXT("The component event did not dispatch to the active C# override.");
-    return {};
+    return CheckBatteryEvent(Battery, Revision, Visit);
 }
 
 FString CheckFriendCalls(AActor* Owner, int32 Revision, int32 Visit)
