@@ -21,6 +21,7 @@ $file = "$game/Managed/AShiftController.ServerProbe.cs"
 $source = @'
 using System;
 using System.IO;
+using System.Net;
 using Orbit.Bindings;
 using Orbit.Contracts;
 
@@ -49,10 +50,30 @@ public sealed partial class AShiftController
     {
         if (!World.HasLaunchFlag("ShiftServerProbe")) return;
         _server = HasAuthority();
-        if (_server == IsLocalController()) return;
-        _trace = Environment.GetEnvironmentVariable("UNREALNET_SHIFT_TRACE");
-        if (_trace == null || !int.TryParse(Environment.GetEnvironmentVariable("UNREALNET_SHIFT_ROUND"), out _round))
+        var trace = Environment.GetEnvironmentVariable("UNREALNET_SHIFT_TRACE");
+        if (trace == null || !int.TryParse(Environment.GetEnvironmentVariable("UNREALNET_SHIFT_ROUND"), out _round))
             return;
+        if (_server && IsLocalController() && _round > 0)
+        {
+            // Shipping ignores a positional map/server URL. Join from the default local world instead.
+            if (File.Exists(trace) || !int.TryParse(Environment.GetEnvironmentVariable("UNREALNET_SHIFT_PORT"), out int port))
+            {
+                File.AppendAllText(trace, $"{Environment.ProcessId},{_round},Reject,11\n");
+                return;
+            }
+            try
+            {
+                ConnectToServer(new IPEndPoint(IPAddress.Loopback, 0));
+                File.AppendAllText(trace, $"{Environment.ProcessId},{_round},Reject,12\n");
+                return;
+            }
+            catch (ArgumentException) { }
+            ConnectToServer(new IPEndPoint(IPAddress.Loopback, port));
+            File.AppendAllText(trace, $"{Environment.ProcessId},{_round},Join,{port}\n");
+            return;
+        }
+        if (_server == IsLocalController()) return;
+        _trace = trace;
         if ((_round == 0) != _server || (_server && World.GetPlayerController() != null) ||
             World.FindActorByTag("PowerShift.Lab")?.GetClassPath() != "/Game/PowerShift/Blueprints/BP_Calibration.BP_Calibration_C")
         {
@@ -201,10 +222,11 @@ function Start-ShiftPeer([int] $Round, [string] $Executable, [string[]] $Options
     $start.WindowStyle = 'Hidden'
     $start.Environment['UNREALNET_SHIFT_TRACE'] = "$trace/$name.csv"
     $start.Environment['UNREALNET_SHIFT_ROUND'] = "$Round"
+    $start.Environment['UNREALNET_SHIFT_PORT'] = "$port"
     if (!$Executable) { $start.ArgumentList.Add($uproject) }
     foreach ($argument in $Options + @('-ShiftServerProbe', '-MULTIHOME=127.0.0.1', '-NoSteam', '-NoEOS',
         '-DisablePlugins=UdpMessaging,TcpMessaging', '-NoSound', '-NullRHI', '-NoAutoSave', '-NoLiveCoding',
-        '-NoSplash', '-unattended', '-nop4', '-FORCELOGFLUSH', "-abslog=$trace/$name.log")) {
+        '-NoSplash', '-unattended', '-nop4', '-FORCELOGFLUSH', "-UserDir=$trace/$name/", "-abslog=$trace/$name.log")) {
         $start.ArgumentList.Add($argument)
     }
     [Diagnostics.Process]::Start($start)
@@ -242,13 +264,13 @@ try {
     $s = $server.Id
     $expectedServer = @()
     foreach ($round in 1,2) {
-        $client = Start-ShiftPeer $round $ClientExe @("127.0.0.1:$port", '-game')
+        $client = Start-ShiftPeer $round $ClientExe @('-game')
         $c = $client.Id
         $ticket = $s + 100 * $round
         $receipt = $ticket + $c
         $expectedServer += @("$s,$round,Begin,$ticket", "$s,$round,Submit,$c", "$s,$round,Broadcast,$($receipt + 19)",
             "$s,$round,Confirmed,$receipt", "$s,$round,End,$receipt")
-        $expectedClient = @("$c,$round,Begin,0", "$c,$round,Ticket,$ticket", "$c,$round,Receipt,$receipt",
+        $expectedClient = @("$c,$round,Join,$port", "$c,$round,Begin,0", "$c,$round,Ticket,$ticket", "$c,$round,Receipt,$receipt",
             "$c,$round,Reply,$($receipt + 11)", "$c,$round,Broadcast,$($receipt + 19)",
             "$c,$round,Finished,$receipt", "$c,$round,End,$receipt")
         $timer.Restart()

@@ -4,7 +4,7 @@
 param(
     [Parameter(Mandatory)] [string] $Engine,
     [string] $Project,
-    [ValidateSet('All','Editor','Shipping','Dedicated','Inputs')] [string] $Phase = 'All'
+    [ValidateSet('All','Editor','Shipping','ShippingClient','Dedicated','Inputs')] [string] $Phase = 'All'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -12,6 +12,7 @@ $repo = (Resolve-Path -LiteralPath "$PSScriptRoot/../..").ProviderPath
 $Engine = (Resolve-Path -LiteralPath $Engine).ProviderPath
 $sample = 'Samples/PowerShiftManaged'
 $owned = !$Project
+$network = $Phase -in 'Dedicated','ShippingClient'
 if ($Phase -eq 'Dedicated') {
     . "$repo/Tools/CLI/Build.ps1"
     Assert-UnrealNetServerEngine $Engine
@@ -58,21 +59,34 @@ function Assert-SampleInputs {
         }
     }
     foreach ($source in Get-ChildItem -LiteralPath "$Project/Managed" -Filter '*.cs' -File) {
-        if ($Phase -eq 'Dedicated' -and $source.Name -ceq 'AShiftController.ServerProbe.cs') { continue }
+        if ($network -and $source.Name -ceq 'AShiftController.ServerProbe.cs') { continue }
         if ("$sample/Managed/$($source.Name)" -notin $files) { throw "Remove the outstanding probe before the full run: $source" }
     }
 }
 Write-Host "PowerShift acceptance in $Project"
 Assert-SampleInputs
-if ($Phase -eq 'Dedicated') {
+if ($network) {
+    $probe = "$Project/Managed/AShiftController.ServerProbe.cs"
+    $addedProbe = !(Test-Path -LiteralPath $probe)
     & "$PSScriptRoot/Test-ShiftServer.ps1" -Project $Project -SeedOnly
-    & "$repo/unreal-net.ps1" server $Project -Engine $Engine
-    & "$repo/unreal-net.ps1" build $Project -Engine $Engine
+    $probeHash = (Get-FileHash -LiteralPath $probe).Hash
     $package = "$Project/out/Package"
-    $server = "$package/WindowsServer/PowerShiftManaged/Binaries/Win64/PowerShiftManagedServer-Win64-Shipping.exe"
+    $server = $null
+    if ($Phase -eq 'Dedicated') {
+        & "$repo/unreal-net.ps1" server $Project -Engine $Engine
+        $server = "$package/WindowsServer/PowerShiftManaged/Binaries/Win64/PowerShiftManagedServer-Win64-Shipping.exe"
+    } else {
+        Write-Host 'Testing a Shipping client against UnrealEditor -server. No Shipping server is built.'
+        & "$repo/unreal-net.ps1" prepare $Project -Engine $Engine
+    }
+    & "$repo/unreal-net.ps1" build $Project -Engine $Engine
     $client = "$package/Windows/PowerShiftManaged/Binaries/Win64/PowerShiftManaged-Win64-Shipping.exe"
-    & "$PSScriptRoot/Test-ShiftServer.ps1" -Project $Project -Prepared -ServerExe $server -ClientExe $client
+    & "$PSScriptRoot/Test-ShiftServer.ps1" -Project $Project -Engine $Engine -Prepared -ServerExe $server -ClientExe $client
     Assert-SampleInputs
+    if ($addedProbe -and !$owned) {
+        if ((Get-FileHash -LiteralPath $probe).Hash -cne $probeHash) { throw "Probe changed during the run: $probe" }
+        Remove-Item -LiteralPath $probe
+    }
 }
 if ($Phase -in 'All','Editor') {
     & "$repo/unreal-net.ps1" prepare $Project -Engine $Engine

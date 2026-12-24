@@ -59,6 +59,26 @@ public unsafe partial class APlayerController
 {
     public APawn? GetPawn() => (APawn?)World.PossessionPeer(Id);
     public bool IsLocalController() => World.ReadValue<byte>(ActorWorld.ReadPawnControlSlot, Id.Key) != 0;
+
+    /// <summary>Queue absolute travel to a game server from a local standalone or client player.
+    /// Returning from this call does not imply that the server accepted the connection.</summary>
+    public void ConnectToServer(System.Net.IPEndPoint endpoint)
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+        var port = endpoint.Port;
+        var address = endpoint.Address;
+        if (port == 0 || address.Equals(System.Net.IPAddress.Any) || address.Equals(System.Net.IPAddress.IPv6Any) ||
+            (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 && address.ScopeId != 0))
+            throw new ArgumentException("Expected an unscoped, non-wildcard IP address and a nonzero port.", nameof(endpoint));
+        byte* bytes = stackalloc byte[16];
+        if (!address.TryWriteBytes(new Span<byte>(bytes, 16), out int size))
+            throw new ArgumentException("Expected an IPv4 or IPv6 address.", nameof(endpoint));
+        var connect = (delegate* unmanaged[Cdecl]<ulong, byte*, int, int, int>)World.Function(ActorWorld.ConnectToServerSlot);
+        var result = connect(Id.Key, bytes, size, port);
+        if (result == -3) throw new InvalidOperationException("Only a local standalone or client player can connect to a server.");
+        Check(result);
+    }
+
     public void AddYawInput(float value) => World.AddActorLook(Id, value, 0);
     public void AddPitchInput(float value) => World.AddActorLook(Id, 0, value);
     public FRotator GetControlRotation() => World.ReadValue<FRotator>(ActorWorld.ReadControlRotationSlot, Id.Key);

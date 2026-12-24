@@ -2,6 +2,7 @@
 
 #include "Engine/World.h"
 #include "GameFramework/GameModeBase.h"
+#include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CoreDelegates.h"
 #include "Misc/PackageName.h"
@@ -11,6 +12,36 @@
 
 namespace OrbitNative
 {
+int32 CDECL ConnectToServer(uint64 Key, const uint8* Address, int32 Size, int32 Port)
+{
+    APlayerController* Player = Cast<APlayerController>(ResolveActor(Key));
+    if (!Player || !Player->GetWorld()) return -1;
+    if (!Address || (Size != 4 && Size != 16) || Port <= 0 || Port > 65535) return -2;
+    const ENetMode Mode = Player->GetNetMode();
+    if ((Mode != NM_Standalone && Mode != NM_Client) || !Player->IsLocalController() || !Player->GetLocalPlayer())
+        return -3;
+
+    // Only accept binary addresses. No map paths, travel options or console commands.
+    FString Url;
+    if (Size == 4)
+    {
+        Url = FString::Printf(TEXT("%d.%d.%d.%d"), int32(Address[0]), int32(Address[1]), int32(Address[2]), int32(Address[3]));
+    }
+    else
+    {
+        Url = TEXT("[");
+        for (int32 Index = 0; Index < 16; Index += 2)
+        {
+            if (Index) Url += TEXT(":");
+            Url.Appendf(TEXT("%x"), (uint32(Address[Index]) << 8) | Address[Index + 1]);
+        }
+        Url += TEXT("]");
+    }
+    Url.Appendf(TEXT(":%d"), Port);
+    Player->ClientTravel(Url, TRAVEL_Absolute);
+    return 0;
+}
+
 int32 CDECL ReadMapPackageName(uint32 Mount, TCHAR* Out, int32 Capacity)
 {
     UWorld* World = ResolveWorld(Mount);

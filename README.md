@@ -698,6 +698,15 @@ public sealed partial class ALobbyController : APlayerController
 
 ### Win64 独立服务器
 
+UE 5.9 默认的 Shipping 客户端会忽略命令行中指定的启动地图或服务器地址。在本地玩家控制器已经就绪后，可以直接从 C# 连接。例如，在玩家点击加入时执行以下代码。
+
+```csharp
+var endpoint = new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 7777);
+World.GetPlayerController()?.ConnectToServer(endpoint);
+```
+
+`ConnectToServer` 调用 UE 的 `ClientTravel`，使用绝对地址。它只接受 IP 和非零端口，不接受地图路径、URL 参数或带作用域的 IPv6 地址。仅限单机或客户端世界中的本地玩家调用。返回时 UE 已接收切换请求，成功入服还需等待新世界中的玩家就绪及服务端确认。升级到含此接口的 SDK 后需重新构建原生插件和托管程序集。
+
 用 `./unreal-net.ps1 server <游戏目录> -Engine <UE_5.9>` 构建 Shipping 专服。使用包含 Win64 Shipping Server 目标的源码版或自建 Installed Build。命令检查安装能力，首次创建 `Source/<项目名>Server.Target.cs`，已有目标会保留。输出在 `out/Package/WindowsServer`，与 Windows 客户端分开。服务器自带完整玩法文件，无需客户端下载目录。部署时客户端和服务器需要使用兼容的网络声明与地图。
 
 缺少预编译 Server 目标时，命令会说明原因。可先使用 UE 编辑器的 `-server` 和独立客户端进程检查网络行为。该方式无法验证 Shipping 专服目标的编译、烹饪和部署。

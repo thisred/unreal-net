@@ -269,7 +269,15 @@
 ./Tools/Tests/Test-ShiftServer.ps1 -Project $game -Engine $engine -Prepared
 ```
 
-默认用 `UnrealEditor-Cmd` 运行独立 `-server` 进程，分别启动两个 `-game` 客户端。每轮检查连接票号、RepNotify、双向 RPC、多播及双方退出记录。服务端确认第一次 EndPlay 后才启动第二个客户端。仅绑定回环地址。
+默认用 `UnrealEditor-Cmd` 运行独立 `-server` 进程，分别启动两个 `-game` 客户端。每个客户端都从原地图进入，先验证零端口被拒绝，再通过本地控制器的 `ConnectToServer` 加入。每轮检查 Join、连接票号、RepNotify、双向 RPC、多播及双方退出记录。服务端确认第一次 EndPlay 后才启动第二个客户端。各进程有独立的用户目录，仅绑定回环地址。
+
+使用仅包含 Editor 和 Game 目标的引擎时，可以单独验证 Win64 Shipping 客户端连接同一个 `UnrealEditor-Cmd -server` 进程。这个阶段会准备编辑器、打包客户端并启动两个真实游戏进程。默认在通过后清理临时工程。指定 `-Project` 复用副本时，只移除本次新增且内容未变的测试控制器源码。该阶段不验证 Shipping Server 的构建或部署。
+
+```powershell
+./Tools/Tests/Run-PowerShiftAcceptance.ps1 -Engine $engine -Phase ShippingClient
+```
+
+本轮实测使用 UE 5.9 Win64。两个编辑器客户端和两个打包客户端分别通过上述两种流程，每组共用一个服务端进程。打包客户端两轮分别收到票据 22144、22244，服务端和客户端记录的最终回执分别为 33496、75096，四份 EndPlay 记录一致。这里验收的是关闭客户端后重新启动并加入同一个服务端，未验证同一进程的自动断线恢复。当前安装版引擎缺少 Win64 Shipping Server 目标，独立专服实包仍待验证。
 
 要验收独立二进制，使用支持 Win64 Server 的引擎，对同一个带探针的副本运行 `server` 和 `build`，在最后一条命令增加 `-ServerExe` 和 `-ClientExe`，传入各自 Binaries/Win64 下的实际进程路径。
 
