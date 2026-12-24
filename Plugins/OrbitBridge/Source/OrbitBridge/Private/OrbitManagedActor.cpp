@@ -403,6 +403,9 @@ int32 FOrbitBlueprintBinding::TransferProperty(UObject* Instance, const FPropert
         return FOrbitScriptBuffer::TransferStruct(Struct->Struct, Field->ContainerPtrToValuePtr<void>(Instance), Kind, Data,
                                                   Count, bWrite);
     }
+    if (Field->IsA<FWeakObjectProperty>())
+        return FOrbitScriptBuffer::TransferWeak(Field, Field->ContainerPtrToValuePtr<void>(Instance), Kind, Data, Count,
+                                                 bWrite);
     if (const auto* Object = CastField<FObjectProperty>(Field))
     {
         UObject* Current = Object->GetObjectPropertyValue_InContainer(Instance);

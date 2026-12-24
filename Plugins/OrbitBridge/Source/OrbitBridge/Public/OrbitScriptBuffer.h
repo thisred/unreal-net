@@ -77,6 +77,9 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
     static int32 Transfer(TObjectPtr<UObject>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 TransferTypedObject(const FProperty* Property, void* Address, int32 Kind, void* Data, int32 Count,
                                      bool bWrite);
+    static constexpr uint8 WeakKind = 27; // ScriptValueKind.Weak
+    static int32 TransferWeak(const FProperty* Property, void* Address, int32 Kind, void* Data, int32 Count,
+                              bool bWrite);
     static int32 TransferStruct(UScriptStruct* Type, void* Address, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 TransferStructArray(UScriptStruct* Type, void* Address, int32 Kind, void* Data, int32 Count,
                                      bool bWrite);

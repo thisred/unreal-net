@@ -1261,6 +1261,7 @@ public partial void LootChanged(int total);
 | `FGameplayTag` | `FGameplayTag` | `FGameplayTag.Empty` 表示空标签。非空标签必须已在 UE 注册，可作字典键和集合元素 |
 | `TSubclassOf<T>` | `TSubclassOf<T>` | 类选择器。支持属性和函数，`default` 表示未选择，读 `IsNull` 判断 |
 | `TSoftObjectPtr<T>`、`TSoftClassPtr<T>` | 同名 UE 软引用 | 属性和函数按路径传递，支持尚未挂载的资源包。读写引用不会加载资源 |
+| `TWeakObjectPtr<T>` | `TWeakObjectPtr<T>` | 弱引用属性。可作蓝图成员，函数改用普通对象参数 |
 | `FVector` | `FVector` | 三个有限的双精度数 |
 | `FRotator` | `FRotator` | 角度顺序为 Pitch、Yaw、Roll，单位为度 |
 | `FTransform` | `FTransform` | 平移、单位四元数和缩放。默认使用 `FTransform.Identity`，不能用全零四元数 |
@@ -1317,6 +1318,18 @@ public void SelectGate()
 
 public ValueTask<UStaticMesh> LoadGateMesh() => World.LoadAsync(GateMesh);
 ```
+
+### 跟踪可能先销毁的对象
+
+```csharp
+[UProperty(BlueprintReadWrite = true)]
+public partial TWeakObjectPtr<APowerGate> LastGate { get; set; }
+
+public void Remember(APowerGate gate) => LastGate = new(gate);
+public APowerGate? CurrentGate() => LastGate.Get();
+```
+
+弱引用只记录所属世界和对象标识。可以指向同一世界的 `AActor`、`UObject`、`UActorComponent`、`USceneComponent` 以及它们的 C# 自定义类。在游戏线程调用 `Get()` 获取当前有效的代理或脚本，对象销毁或世界断开后返回 `null`。`IsNull` 用来判断句柄是否为空，判断对象是否仍有效用 `IsValid()`。写入 `default` 可显式清除属性。弱引用不会阻止 UE 垃圾回收。
 
 ### 用一个函数传入多个值、返回数组和更新数量
 

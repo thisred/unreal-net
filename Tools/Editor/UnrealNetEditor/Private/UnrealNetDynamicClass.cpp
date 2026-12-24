@@ -44,6 +44,11 @@ namespace
 {
 bool MatchesVariable(const FProperty* Property, const FString& Kind)
 {
+    if (!FUnrealNetClassSpec::WeakTarget(Kind).IsEmpty())
+    {
+        const auto* Weak = CastField<FWeakObjectProperty>(Property);
+        return Weak && Weak->PropertyClass && Weak->PropertyClass == FUnrealNetReflection::ResolveWeakTarget(Kind);
+    }
     if (FUnrealNetClassSpec::ClassConstraint(Kind).IsEmpty())
         return UnrealNetStructs::MatchesProperty(Property, Kind);
     return FUnrealNetReflection::MatchesClassConstraint(Property, Kind);
@@ -94,7 +99,17 @@ FBPVariableDescription DescribeVariable(const FUnrealNetFieldSpec& Field, const 
     Set(TEXT("ToolTip"), Field.ToolTip);
     Set(TEXT("ClampMin"), Field.ClampMin);
     Set(TEXT("ClampMax"), Field.ClampMax);
-    UnrealNetFrames::PinType(Field.Kind, false, Variable.VarType);
+    if (!FUnrealNetClassSpec::WeakTarget(Field.Kind).IsEmpty())
+    {
+        if (UClass* Target = FUnrealNetReflection::ResolveWeakTarget(Field.Kind))
+        {
+            Variable.VarType.PinCategory = UEdGraphSchema_K2::PC_Object;
+            Variable.VarType.PinSubCategoryObject = Target;
+            Variable.VarType.bIsWeakPointer = true;
+        }
+    }
+    else
+        UnrealNetFrames::PinType(Field.Kind, false, Variable.VarType);
     Variable.VarGuid = Previous && Previous->VarType == Variable.VarType ? Previous->VarGuid : FGuid::NewGuid();
     if (IsScalar(Field.Kind))
         Variable.DefaultValue = Field.DefaultValue;
@@ -190,7 +205,7 @@ bool CaptureChildVariables(UClass* Parent, UObject* Object, FInstanceValues& Sav
                 Property->HasAnyPropertyFlags(CPF_Transient | CPF_InstancedReference | CPF_ContainsInstancedReference) ||
                 !(Property->IsA<FNumericProperty>() || Property->IsA<FBoolProperty>() ||
                   Property->IsA<FNameProperty>() || Property->IsA<FStrProperty>() || Property->IsA<FEnumProperty>() ||
-                  Property->IsA<FStructProperty>() || Property->IsA<FObjectProperty>() ||
+                  Property->IsA<FStructProperty>() || Property->IsA<FObjectProperty>() || Property->IsA<FWeakObjectProperty>() ||
                   Property->IsA<FArrayProperty>() || Property->IsA<FSetProperty>() || Property->IsA<FMapProperty>()))
                 continue;
             if (!Saved.ChildVariables.Add(Variable.VarName).Capture(Property, Object))
@@ -615,6 +630,8 @@ bool FUnrealNetClassSpec::MatchesPropertyMetadata(const UBlueprint& Asset) const
             [&Field](const FBPVariableDescription& Item) { return Item.VarName == Field.Name; });
         const FProperty* Property = Class->FindPropertyByName(Field.Name);
         if (!Variable || !Property || Property->GetOwnerClass() != Class ||
+            (!FUnrealNetClassSpec::WeakTarget(Field.Kind).IsEmpty() &&
+             (!Variable->VarType.bIsWeakPointer || !Property->IsA<FWeakObjectProperty>())) ||
             (Field.Kind == TEXT("TSubclassOf<AActor>") && !MatchesVariable(Property, Field.Kind)) ||
             (Variable->PropertyFlags & Mask) != VariableFlags(Field) ||
             (Property->GetPropertyFlags() & Mask) != VariableFlags(Field) ||

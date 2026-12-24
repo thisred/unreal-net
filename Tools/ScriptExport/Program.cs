@@ -775,7 +775,12 @@ internal static class Program
                 string argument = $"this->{field.Name}";
                 string reflected = $"FOrbitScriptBuffer::FindDeclaredProperty(StaticClass(), TEXT(\"{field.Name}\")), &{argument}";
                 bool typed = ScriptSurface.UsesContainer(type);
-                if (typed)
+                if (ScriptSurface.WeakTarget(type) != null)
+                {
+                    method = "TransferWeak";
+                    argument = reflected;
+                }
+                else if (typed)
                 {
                     method = "TransferContainer";
                     argument = reflected;

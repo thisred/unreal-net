@@ -607,6 +607,70 @@ int32 FOrbitScriptBuffer::TransferTypedObject(const FProperty* Property, void* A
     return -2;
 }
 
+int32 FOrbitScriptBuffer::TransferWeak(const FProperty* Property, void* Address, int32 Kind, void* Data, int32 Count,
+                                       bool bWrite)
+{
+    const auto* Field = CastField<FWeakObjectProperty>(Property);
+    if (!Field || !Field->PropertyClass || !Address || Kind != WeakKind || !ValidBuffer(Data, Count) ||
+        (bWrite && Count != 1))
+        return -2;
+
+    // A weak field never acquires ownership. Its declared class selects the same world key space as the proxy.
+    UClass* Target = Field->PropertyClass.Get();
+    const bool bActor = Target->IsChildOf<AActor>();
+    const bool bComponent = Target->IsChildOf<UActorComponent>();
+    uint64 Key = 0;
+    if (!bWrite)
+    {
+        UObject* Object = Field->GetPropertyValue(Address).Get();
+        if (Object && !Object->IsA(Target))
+            return -4;
+        if (Object && bActor)
+        {
+            auto* Actor = CastChecked<AActor>(Object);
+            if (!Actor->IsActorBeingDestroyed())
+            {
+                Key = OrbitNative::FindActorKey(Actor);
+                if (!Key)
+                    return -3;
+            }
+        }
+        else if (Object && bComponent)
+        {
+            auto* Component = CastChecked<UActorComponent>(Object);
+            // Native scene components have no script binding. A destroyed owner invalidates the weak read.
+            if (!IsManagedComponentClass(Target) || IsLiveComponent(Component))
+            {
+                const int32 Result = OrbitNative::TrackActorComponent(Component, &Key);
+                if (Result != 0 && Result != -1)
+                    return Result;
+            }
+        }
+        else if (Object && OrbitNative::TrackObject(Object, &Key) != 0)
+            return -3;
+        return CopyElements(&Key, 1, Data, Count);
+    }
+
+    FMemory::Memcpy(&Key, Data, sizeof(Key));
+    UObject* Next = nullptr;
+    if (Key)
+    {
+        if (bActor)
+            Next = OrbitNative::ResolveActor(Key);
+        else if (bComponent)
+            Next = IsManagedComponentClass(Target) ? ResolveScriptComponent(Key) : OrbitNative::ResolveActorComponent(Key);
+        else
+            Next = OrbitNative::ResolveTrackedObject(Key);
+        if (!Next)
+            return -1;
+        if (!Next->IsA(Target))
+            return -4;
+    }
+    // Explicitly clear stale serial numbers on a null write, even when Get() was already null.
+    Field->SetPropertyValue(Address, FWeakObjectPtr(Next));
+    return 0;
+}
+
 int32 FOrbitScriptBuffer::Transfer(TObjectPtr<AActor>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
 {
     if (Kind != 4 || !ValidBuffer(Data, Count) || (bWrite && Count != 1))

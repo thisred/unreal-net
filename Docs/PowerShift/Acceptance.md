@@ -112,3 +112,13 @@
 ```
 
 在原地图使用 `BP_Lift` 的蓝图资产路径和生成类路径、尚未加载的引擎资产、未安装的可选玩法类，验证属性和蓝图事件的往返及空值。测试用 UE 的 `ResolveObject` 检查软引用读取前后资源仍未加载。
+
+## 弱引用与垃圾回收
+
+```powershell
+./Tools/Tests/Test-ShiftWeak.ps1 -Project $game -Engine $engine
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftWeak.ps1 -Project $game -Engine $engine -Prepared
+```
+
+在 PIE 内用两个临时 Actor 测试 `FWeakObjectProperty`。销毁目标 Actor 并运行 UE GC 后，Actor、脚本、根组件及只通过弱引用持有的 UObject 都应失效。检查 C# 缓存、属性重新读取和写回 `default` 后的原生空值。

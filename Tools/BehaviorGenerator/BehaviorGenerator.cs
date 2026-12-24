@@ -82,7 +82,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         string suffix;
         if (member is IPropertySymbol property)
         {
-            string? accessor = Accessor(property.Type);
+            string? accessor = WeakAccessor(property.Type) ?? Accessor(property.Type);
             if ((!Flag(attribute, "BlueprintReadWrite") && !Flag(attribute, "VisibleInstanceOnly") && !IsReplicated(attribute)) ||
                 accessor == null ||
                 property.GetMethod?.DeclaredAccessibility != Accessibility.Public ||
@@ -291,6 +291,17 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
                 "UStaticMesh" or "UTexture" or "UTexture2D" or "UMaterialInterface" or "UMaterial" or "USoundBase";
         if (!asset && !IsBindingRoot(target) && ManagedRoot(target) == null) return null;
         return $"{accessor}<{TypeName(target)}>";
+    }
+
+    // UHT allows a weak member, but a Blueprint parameter must use a regular object pin.
+    private static string? WeakAccessor(ITypeSymbol type)
+    {
+        if (type is not INamedTypeSymbol { MetadataName: "TWeakObjectPtr`1", TypeArguments: [INamedTypeSymbol target] } selector ||
+            selector.ContainingNamespace.ToDisplayString() != "Orbit.Bindings" || target.IsGenericType ||
+            target.NullableAnnotation == NullableAnnotation.Annotated) return null;
+        if (IsBindingRoot(target) ? target.Name is not ("AActor" or "UObject" or "UActorComponent" or "USceneComponent")
+            : ManagedRoot(target) == null) return null;
+        return $"Weak<{TypeName(target)}>";
     }
 
     private static string? Accessor(ITypeSymbol type)

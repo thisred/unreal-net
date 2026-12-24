@@ -71,6 +71,7 @@ internal static partial class SurfaceTests
         VerifyNativeText();
         VerifyClassReferences();
         VerifySoftReferences();
+        VerifyWeakReferences();
         VerifyDefaultComponents();
         VerifyManagedComponents();
         VerifyPlayerClasses();

@@ -87,7 +87,7 @@ internal sealed partial class ScriptSurface
             "WriteScriptValue", "TransferScriptValue", "InvokeScriptEvent", "DispatchManagedDamage", "CallParentDamage",
             "CallScriptFrame", "InvokeScriptFrame", "DispatchBlueprintFrame", "ReadDefaultComponent",
             "GetOrbitScriptBridge", "InvokeOrbitParentDamage", "SetScriptTickGroup", "FName", "FText", "FGameplayTag",
-            "TSubclassOf", "TSoftObjectPtr", "TSoftClassPtr"
+            "TSubclassOf", "TSoftObjectPtr", "TSoftClassPtr", "TWeakObjectPtr"
         };
         bool script = type.IsDefined(typeof(OrbitScriptAttribute), false);
         var declaration = type.GetCustomAttribute<UClassAttribute>(inherit: false);
@@ -396,6 +396,15 @@ internal sealed partial class ScriptSurface
         (type.IsSubclassOf(typeof(UObject)) || type.IsSubclassOf(typeof(AActor)) || type.IsSubclassOf(typeof(UActorComponent))) &&
         type.IsDefined(typeof(UClassAttribute), false);
 
+    internal static Type? WeakTarget(Type type)
+    {
+        if (!type.IsGenericType || type.GetGenericTypeDefinition() != typeof(TWeakObjectPtr<>)) return null;
+        var target = type.GetGenericArguments()[0];
+        if (target == typeof(AActor) || target == typeof(UObject) || target == typeof(UActorComponent) ||
+            target == typeof(USceneComponent) || IsManagedObjectType(target)) return target;
+        throw new InvalidDataException($"Unsupported weak reference target {target}. Use AActor, UObject, UActorComponent, USceneComponent or a [UClass] script.");
+    }
+
     internal static string? AssetHeader(Type target)
     {
         if (target == typeof(UDataAsset) || target == typeof(UPrimaryDataAsset)) return "Engine/DataAsset.h";
@@ -648,6 +657,14 @@ internal sealed partial class ScriptSurface
                 {
                     Buffered = true,
                     ManagedObjectType = IsManagedObjectType(target) ? target : null
+                };
+            }
+            if (WeakTarget(type) is { } weak)
+            {
+                return new(p, p.Name, $"TWeakObjectPtr<{weak.Name}>", "")
+                {
+                    Buffered = true,
+                    ManagedObjectType = IsManagedObjectType(weak) ? weak : null
                 };
             }
             if (type == typeof(int[]))

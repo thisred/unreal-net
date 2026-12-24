@@ -38,6 +38,13 @@ FString FUnrealNetClassSpec::ReferenceName(const FString& Type, bool bFunction)
     return Type.Mid(11, Type.Len() - 12);
 }
 
+FString FUnrealNetClassSpec::WeakTarget(const FString& Type)
+{
+    if (!Type.StartsWith(TEXT("TWeakObjectPtr<"), ESearchCase::CaseSensitive) || !Type.EndsWith(TEXT(">")))
+        return {};
+    return Type.Mid(15, Type.Len() - 16);
+}
+
 FString FUnrealNetClassSpec::ClassConstraint(const FString& Type)
 {
     if (!Type.EndsWith(TEXT(">")))
@@ -380,9 +387,22 @@ bool IsManagedType(const FString& Type, const FUnrealNetClassSpec& Spec, bool bF
                                           { return Enum.Name.Equals(Type, ESearchCase::CaseSensitive); });
 }
 
+UClass* WeakEngineTarget(const FString& Name)
+{
+    if (Name == TEXT("UActorComponent"))
+        return UActorComponent::StaticClass();
+    if (Name == TEXT("USceneComponent"))
+        return USceneComponent::StaticClass();
+    return nullptr;
+}
+
 bool IsPropertyType(const FUnrealNetFieldSpec& Field, const FUnrealNetClassSpec& Spec)
 {
     const FString& Type = Field.Kind;
+    // Weak references are Blueprint member variables only. Do not admit them into struct or function signatures.
+    if (const FString Target = FUnrealNetClassSpec::WeakTarget(Type); !Target.IsEmpty())
+        return Field.bLive && Field.DefaultValue.IsEmpty() &&
+               (WeakEngineTarget(Target) || Spec.IsReference(Target + TEXT("*"), true));
     if (Type == TEXT("int32") || Type == TEXT("bool") || Type == TEXT("float"))
         return true;
     return Field.bLive && (Type == TEXT("FString") || Type == TEXT("FVector") || IsManagedType(Type, Spec, false));
@@ -1054,6 +1074,16 @@ bool LoadParents(const FLayoutMap& Proposed, FString& Error)
         const UClass* Class = Pair.Value->GetClass();
         for (const auto& Field : Spec.Fields)
         {
+            if (!FUnrealNetClassSpec::WeakTarget(Field.Kind).IsEmpty())
+            {
+                const auto* Weak = FindFProperty<FWeakObjectProperty>(Class, Field.Name);
+                if (!Weak || !Weak->PropertyClass || Weak->PropertyClass != FUnrealNetReflection::ResolveWeakTarget(Field.Kind))
+                {
+                    Error = TEXT("Saved C# weak reference has a different target: ") + Pair.Key + TEXT(".") + Field.Name.ToString();
+                    return false;
+                }
+                continue;
+            }
             if (FUnrealNetClassSpec::ClassConstraint(Field.Kind).IsEmpty())
                 continue;
             if (!FUnrealNetReflection::MatchesClassConstraint(Class->FindPropertyByName(Field.Name), Field.Kind))
@@ -1400,6 +1430,16 @@ bool FUnrealNetReflection::MatchesClassConstraint(const FProperty* Property, con
         return Type.StartsWith(TEXT("TSoftObjectPtr<")) && SoftObject->PropertyClass == Base;
     const auto* Picker = CastField<FClassProperty>(Property);
     return Picker && Type.StartsWith(TEXT("TSubclassOf<")) && Picker->MetaClass == Base;
+}
+
+UClass* FUnrealNetReflection::ResolveWeakTarget(const FString& Type)
+{
+    const FString Name = FUnrealNetClassSpec::WeakTarget(Type);
+    if (Name.IsEmpty())
+        return nullptr;
+    if (UClass* Engine = WeakEngineTarget(Name))
+        return Engine;
+    return ResolveReference(Name + TEXT("*"));
 }
 
 UClass* FUnrealNetReflection::ResolveReference(const FString& Type)
