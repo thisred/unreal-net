@@ -2132,7 +2132,11 @@ public sealed class CounterScript : ActorScript<int>
 
 ### 直接用 C# 调用引擎组件
 
-独立项目从 UE 5.9 Win64 Shipping 目标的 UHT 清单自动发现运行时组件，包括项目模块和已启用的插件。首次运行 `prepare` 后，编辑器和 IDE 就能看到已生成的类型、方法和属性。后续在方法体里换用其他已生成的成员可以直接热更，无需维护 API 清单。
+独立项目从 UE 5.9 Win64 Shipping 目标的 UHT 清单自动发现运行时组件、Actor 和 UObject 的可绑定成员，包括项目模块和已启用的插件。首次运行 `prepare` 后，编辑器和 IDE 就能看到已生成的类型、方法和属性。后续在方法体里换用其他已生成的成员可以直接热更，无需维护 API 清单。
+
+没有 `Managed/Api.json` 时，生成器还会按模块生成 `Orbit.Bindings.Native.<模块名>` 下的强类型代理。已有 Actor 引用 `actor` 可以用 `new Orbit.Bindings.Native.Engine.AActorProxy(actor).K2_GetActorLocation()` 读取位置。类路径必须对应已加载的原生类型。代理通过反射检查对象、签名和属性写入权限，适合接入已有项目和插件。高频调用优先用已有直接绑定。
+
+`out/Bindings/coverage.json` 的 `modules` 按模块统计类、方法和属性。仅导出支持的运行时实例成员，跳过编辑器专用、已弃用、可选类和不支持的签名。原生模块新增声明后重新运行 `prepare`。显式维护清单的项目保留原生成范围。
 
 ```csharp
 using Orbit.Bindings;

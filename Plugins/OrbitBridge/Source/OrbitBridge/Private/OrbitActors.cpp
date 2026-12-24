@@ -603,7 +603,10 @@ UClass* ResolveClassValue(const FString& Path)
         Object.Len() >= NAME_SIZE || Object.Contains(TEXT(".")) || Object.Contains(TEXT(":")) ||
         (!bScript && !Object.EndsWith(TEXT("_C"), ESearchCase::CaseSensitive)) || !FPackageName::IsValidObjectPath(Path))
         return nullptr;
-    UPackage* Outer = FindPackage(nullptr, *Package);
+    // A project may still redirect its legacy script package to the bridge for old maps.
+    // Generated proxies address the exact, loaded module that UHT exported.
+    UPackage* Outer = bScript ? FindObjectFast<UPackage>(nullptr, FName(*Package, FNAME_Find))
+                             : FindPackage(nullptr, *Package);
     if (!Outer)
         return nullptr;
     const FName Name(*Object, FNAME_Find);

@@ -197,7 +197,7 @@ internal static class Program
     }
 
     private static readonly HashSet<string> BoundObjectNames = typeof(UObject).Assembly.GetExportedTypes()
-        .Where(type => type.IsClass && type.Name.StartsWith('U'))
+        .Where(type => type.IsClass && type.Name.StartsWith('U') && !type.IsSubclassOf(typeof(BlueprintProxy)))
         .Select(type => type.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     internal static string Generate(IEnumerable<Type> types, EditorSchema? editor = null, bool report = true)

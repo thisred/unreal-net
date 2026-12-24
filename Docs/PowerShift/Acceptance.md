@@ -202,3 +202,14 @@
 ```
 
 在原地图 PIE 中临时创建 `UPrimaryDataAsset` 子类资产和 `UDataTable`。核对按路径读取的实例、字段变化、行名、中文、大小写、缺失行，以及两个同布局行类型之间的错误读取保护。退出后验证测试资产可回收。
+
+## 引擎、项目和运行时插件
+
+```powershell
+./Tools/Tests/Test-ShiftModules.ps1 -Project $game -SeedOnly
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftModules.ps1 -Project $game -Engine $engine -Prepared
+./Tools/Tests/Test-ShiftModules.ps1 -Project $game -Clean
+```
+
+在没有 `Managed/Api.json` 的验收副本中，临时加入两个游戏模块类和一个插件类，模拟已有的原生依赖。核对 UHT 模块统计、只读及被过滤的成员，在原图 PIE 通过生成的代理读位置、写属性并调用三个不同的同名函数。保留地图原有的脚本包重定向，验证按精确包名查找当前模块。`-Clean` 只删除内容未变的测试输入，下次测试前重新运行 `prepare`。

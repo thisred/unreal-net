@@ -4,9 +4,11 @@ namespace Orbit.Generator;
 
 internal static class ManagedEmitter
 {
-    internal static string Generate(Surface model, WorldBinding[] world, string schema)
+    internal static string Generate(Surface model, WorldBinding[] world, string schema, List<CoverageRow> proxies)
     {
-        var code = new StringBuilder("#nullable enable\nnamespace Orbit.Bindings;\n\npublic sealed class OrbitPanel\n{\n");
+        var code = new StringBuilder("#nullable enable\nnamespace Orbit.Bindings");
+        code.Append(model.NativeClasses is { Length: > 0 } ? "\n{\n" : ";\n");
+        code.Append("\npublic sealed class OrbitPanel\n{\n");
         code.AppendLine($"    public const ulong Schema = 0x{schema}UL;");
         code.AppendLine($"    internal const int FunctionCount = {model.Methods.Length};");
         code.AppendLine("    public ActorWorld? World { get; }");
@@ -71,7 +73,146 @@ internal static class ManagedEmitter
         }
         EmitComponents(code, model.Components);
         ActorEmitter.EmitManaged(code, world);
+        if (model.NativeClasses is { Length: > 0 } classes)
+        {
+            code.AppendLine("}");
+            EmitNativeClasses(code, classes, proxies);
+        }
         return code.ToString();
+    }
+
+    // Orbit.Bindings builds before the game's source generators. Emit direct calls to the same
+    // validated reflection bridge used by hand-written [BlueprintProxy] declarations.
+    private const string Bindings = "global::Orbit.Bindings.";
+    private sealed record Codec(string Type, string Accessor, int Kind);
+    private static Codec NativeCodec(string type) => type switch
+    {
+        "void" => new("void", "", 0),
+        "FString" => new("string", "String", 1),
+        "FVector" => new(Bindings + type, "LiveVector", 2),
+        "TArray<int32>" => new("int[]", "IntArray", 3),
+        "AActor*" => new(Bindings + "AActor?", "ActorReference", 4),
+        "int32" => new("int", "Int32", 6),
+        "float" => new("float", "Single", 7),
+        "bool" => new("bool", "Boolean", 8),
+        "UObject*" => new(Bindings + "UObject?", "ObjectReference", 9),
+        "TMap<int32,int32>" => new("global::System.Collections.Generic.Dictionary<int, int>", "IntMap", 12),
+        "TSet<int32>" => new("global::System.Collections.Generic.HashSet<int>", "IntSet", 13),
+        "FRotator" or "FTransform" or "FLinearColor" => new(Bindings + type,
+            $"Struct<{Bindings}{type}, {Bindings}ScriptMath.{type[1..]}>", type == "FRotator" ? 18 : type == "FTransform" ? 19 : 20),
+        "FName" or "FText" => new(Bindings + type,
+            $"Literal<{Bindings}{type}, {Bindings}ScriptText.{type[1..]}>", type == "FName" ? 21 : 22),
+        "FGameplayTag" => new(Bindings + type, $"Struct<{Bindings}{type}, {Bindings}ScriptText.GameplayTag>", 23),
+        _ => throw new InvalidDataException($"Unsupported native proxy type '{type}'. Run Export-Uht.ps1.")
+    };
+
+    private static string Identifier(string name)
+    {
+        if (string.IsNullOrEmpty(name) || name.Length >= 1024 || !char.IsAsciiLetter(name[0]) && name[0] != '_' ||
+            !name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+            throw new InvalidDataException($"Invalid native proxy identifier '{name}'. Run Export-Uht.ps1.");
+        return char.IsAsciiLetterUpper(name[0]) ? name : "@" + name;
+    }
+
+    private static void EmitNativeClasses(StringBuilder code, NativeClass[] classes, List<CoverageRow> rows)
+    {
+        var paths = new Dictionary<string, NativeClass>(StringComparer.Ordinal);
+        foreach (var type in classes)
+        {
+            Identifier(type.Module);
+            Identifier(type.Name);
+            if (type.Name.Length < 2 || type.Name[0] != (type.Actor ? 'A' : 'U') ||
+                type.Path != $"/Script/{type.Module}.{type.Name[1..]}" || !paths.TryAdd(type.Path, type))
+                throw new InvalidDataException($"Invalid or duplicate native proxy path '{type.Path}'. Run Export-Uht.ps1.");
+        }
+
+        static string Namespace(NativeClass type) => "Orbit.Bindings.Native." + Identifier(type.Module);
+        static string Proxy(NativeClass type) => $"{Namespace(type)}.{type.Name}Proxy";
+        foreach (var module in classes.GroupBy(Namespace))
+        {
+            code.AppendLine($"\nnamespace {module.Key}\n{{");
+            foreach (var type in module)
+            {
+                var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    "GetType", "ReferenceEquals", "Equals", "ToString", "GetHashCode", "Finalize", "MemberwiseClone",
+                    "Dispatch", "OpenMember", "MemberCall", type.Name + "Proxy"
+                };
+                var visited = new HashSet<string>(StringComparer.Ordinal) { type.Path };
+                for (var parent = type.Parent; parent != null;)
+                {
+                    if (!visited.Add(parent) || !paths.TryGetValue(parent, out var ancestor) || ancestor.Actor != type.Actor)
+                        throw new InvalidDataException($"Invalid parent '{parent}' of native proxy {type.Path}.");
+                    foreach (var field in ancestor.Members) names.Add(field.Name);
+                    parent = ancestor.Parent;
+                }
+                string name = type.Name + "Proxy";
+                string target = Bindings + (type.Actor ? "AActor" : "UObject");
+                string parentType = type.Parent == null ? Bindings + "BlueprintProxy" : "global::" + Proxy(paths[type.Parent]);
+                code.AppendLine($"public class {name} : {parentType}\n{{");
+                code.AppendLine($"    public {name}({target} target) : this(target, \"{type.Path}\") {{ }}");
+                code.AppendLine($"    private protected {name}({target} target, string path) : base(target, path) {{ }}");
+                foreach (var member in type.Members)
+                {
+                    string field = Identifier(member.Name);
+                    if (!names.Add(member.Name)) continue;
+                    var codec = NativeCodec(member.Type);
+                    string declaration = $"{codec.Type} {field}";
+                    string signature = $"{member.Type} {member.Name}";
+                    if (member.Parameters is { } args)
+                    {
+                        if (member.Writable != null || args.Length > 16 || args.Any(a => a.Type == "void" ||
+                            a.Direction is not (null or "ref" or "out") || a.Name.StartsWith("__orbit", StringComparison.Ordinal)) ||
+                            args.Select(a => a.Name).Distinct(StringComparer.Ordinal).Count() != args.Length)
+                            throw new InvalidDataException($"Invalid native method {type.Path}.{field}.");
+                        string Parameter(NativeParameter arg, bool managed) =>
+                            (arg.Direction == null ? "" : arg.Direction + " ") +
+                            (managed ? $"{NativeCodec(arg.Type).Type} {Identifier(arg.Name)}" : $"{arg.Type} {arg.Name}");
+                        declaration += $"({string.Join(", ", args.Select(a => Parameter(a, true)))})";
+                        signature += $"({string.Join(", ", args.Select(a => Parameter(a, false)))})";
+                        EmitNativeCall(code, member.Name, declaration, codec, args);
+                    }
+                    else
+                    {
+                        if (member.Writable == null || codec.Kind == 0)
+                            throw new InvalidDataException($"Invalid native property {type.Path}.{field}.");
+                        code.AppendLine($"    public {declaration}\n    {{");
+                        code.AppendLine($"        get {{ using var __orbitFrame = base.OpenMember(1, \"{member.Name}\", [{codec.Kind}]); __orbitFrame.Invoke(); return __orbitFrame[0].Read{codec.Accessor}(); }}");
+                        if (member.Writable.Value)
+                            code.AppendLine($"        set {{ using var __orbitFrame = base.OpenMember(2, \"{member.Name}\", [{codec.Kind}]); __orbitFrame[0].Write{codec.Accessor}(value); __orbitFrame.Invoke(); }}");
+                        code.AppendLine("    }");
+                        declaration += member.Writable.Value ? " { get; set; }" : " { get; }";
+                    }
+                    rows.Add(new(type.Name, member.Name, signature, "automatic", "UE 反射", Proxy(type), declaration)
+                        { Module = type.Module });
+                }
+                code.AppendLine("}");
+            }
+            code.AppendLine("}");
+        }
+    }
+
+    private static void EmitNativeCall(StringBuilder code, string name, string declaration, Codec result, NativeParameter[] args)
+    {
+        var codecs = args.Select(a => NativeCodec(a.Type)).ToArray();
+        var kinds = args.Select((arg, i) => codecs[i].Kind |
+            (arg.Direction == "ref" ? 0x40 : arg.Direction == "out" ? 0x80 : 0)).Append(result.Kind);
+        code.AppendLine($"    public {declaration}\n    {{");
+        code.AppendLine($"        using var __orbitFrame = base.OpenMember(3, \"{name}\", [{string.Join(", ", kinds)}]);");
+        for (int i = 0; i < args.Length; i++)
+            if (args[i].Direction != "out")
+                code.AppendLine($"        __orbitFrame[{i}].Write{codecs[i].Accessor}({Identifier(args[i].Name)});");
+        code.AppendLine("        __orbitFrame.Invoke();");
+        if (result.Kind != 0)
+            code.AppendLine($"        var __orbitResult = __orbitFrame[16].Read{result.Accessor}();");
+        for (int i = 0; i < args.Length; i++)
+            if (args[i].Direction != null)
+                code.AppendLine($"        var __orbitOut{i} = __orbitFrame[{i}].Read{codecs[i].Accessor}();");
+        for (int i = 0; i < args.Length; i++)
+            if (args[i].Direction != null)
+                code.AppendLine($"        {Identifier(args[i].Name)} = __orbitOut{i};");
+        if (result.Kind != 0) code.AppendLine("        return __orbitResult;");
+        code.AppendLine("    }");
     }
 
     private static void EmitComponents(StringBuilder code, ComponentDefinition[] components)

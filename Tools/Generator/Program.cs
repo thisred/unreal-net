@@ -20,8 +20,12 @@ internal sealed record Method(string Owner, string Name, string Result, string[]
 }
 internal sealed record Signal(string Owner, string Name);
 internal sealed record Widget(string Name, string Type);
+internal sealed record NativeParameter(string Name, string Type, string? Direction);
+internal sealed record NativeMember(string Name, string Type, bool? Writable, NativeParameter[]? Parameters);
+internal sealed record NativeClass(string Module, string Name, string Path, bool Actor, string? Parent, NativeMember[] Members);
 internal sealed record Surface(Method[] Methods, Signal[] Events, Widget[] Widgets, EnumDefinition[] Enums,
-    ComponentDefinition[] Components, ComponentProperty[]? Properties = null, bool AutomaticComponents = false);
+    ComponentDefinition[] Components, ComponentProperty[]? Properties = null, bool AutomaticComponents = false,
+    NativeClass[]? NativeClasses = null);
 
 internal static class Program
 {
@@ -104,6 +108,7 @@ internal static class Program
         var model = all with
         {
             Methods = selected.Where(m => WorldPlanner.IsPanel(m.Owner)).ToArray(),
+            NativeClasses = all.AutomaticComponents ? all.NativeClasses?.OrderBy(c => c.Path, StringComparer.Ordinal).ToArray() : null,
             Enums = enums.UsedBy(world),
             Components = componentTypes
         };
@@ -143,18 +148,20 @@ internal static class Program
             ActorEmitter.Adapters,
             ActorEmitter.TrailingAdapters
         });
+        if (model.NativeClasses is { Length: > 0 }) specification += "\n" + JsonSerializer.Serialize(model.NativeClasses);
         string protocol = standalone ? "orbit-v8/world/" : "orbit-v8/";
         byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(protocol + specification));
         string schema = Convert.ToHexString(digest.AsSpan(0, 8));
         string native = NativeEmitter.Generate(model, world, schema);
-        string managed = ManagedEmitter.Generate(model, world, schema);
+        var proxies = new List<CoverageRow>();
+        string managed = ManagedEmitter.Generate(model, world, schema, proxies);
         Save(root, "Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitGenerated.inl", native);
         Save(root, standalone ? "Intermediate/Bindings/OrbitBindings.g.cs" : "Managed/Bindings/OrbitBindings.g.cs", managed);
         if (!standalone)
         {
             Save(root, "iOS/Probe/OrbitTable.inc", NativeEmitter.GenerateProbeTable(model, schema));
         }
-        CoverageReport.Write(root, schema, plan.Coverage);
+        CoverageReport.Write(root, schema, plan.Coverage, proxies);
         Console.WriteLine($"Orbit {schema} | {model.Methods.Length} UMG calls | {actors} actor calls | " +
             $"{components} component calls | " + (propertyCount == 0 ? "" : $"{propertyCount} component properties | ") +
             (libraryCalls == 0 ? "" : $"{libraryCalls} library calls | ") +
