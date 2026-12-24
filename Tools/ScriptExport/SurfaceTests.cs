@@ -62,6 +62,7 @@ internal static partial class SurfaceTests
         VerifyActorDefaults();
         VerifyScenePreview();
         VerifyManagedObjects();
+        VerifyTypedObjectProperties();
         VerifyModuleExport();
         Console.WriteLine("PASS  deterministic Actor and component export, invalid properties, signatures, duplicates and missing markers.");
     }
@@ -125,6 +126,45 @@ internal static partial class SurfaceTests
         Reject("Duplicate generated UE class", typeof(AProbeActor), typeof(UProbeActor));
         Reject("Duplicate generated UE struct", typeof(FItemStack), typeof(UItemStack));
         Console.WriteLine("PASS  managed UObject discovery, static schema, typed native slots, class lookup and declaration diagnostics.");
+    }
+
+    private static void VerifyTypedObjectProperties()
+    {
+        Type[] scripts = [typeof(USecondLink), typeof(ALinkOwner), typeof(LinkScript), typeof(UFirstLink)];
+        var editor = new EditorSchema();
+        string header = Program.Generate(scripts, editor, report: false);
+        var surface = new ScriptSurface(typeof(ALinkOwner));
+        const string shape = "orbit-actor-v2/Orbit.ScriptExport.ALinkOwner|live:TObjectPtr<UFirstLink>:Head=nullptr|object:Orbit.ScriptExport.UFirstLink";
+        if (surface.Schema != System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape))) ||
+            surface.Properties.Single().ManagedObjectType != typeof(UFirstLink) ||
+            header != Program.Generate(scripts.Reverse(), report: false) ||
+            !header.Contains("class UFirstLink;\nclass USecondLink;\n\nUCLASS(") ||
+            !header.Contains("TObjectPtr<UFirstLink> Head = nullptr;") ||
+            !header.Contains("TObjectPtr<USecondLink> Next = nullptr;") ||
+            !header.Contains("TObjectPtr<UFirstLink> Previous = nullptr;") ||
+            !header.Contains("TObjectPtr<UFirstLink> Self = nullptr;") ||
+            !header.Contains("TObjectPtr<USecondLink> Tail = nullptr;"))
+            throw new InvalidDataException("Incorrect forward declarations, typed UObject references or schema.");
+        foreach (string field in new[] { "Head", "Next", "Previous", "Self", "Tail" })
+        {
+            if (!header.Contains($"FOrbitScriptBuffer::TransferTypedObject(FOrbitScriptBuffer::FindDeclaredProperty(StaticClass(), TEXT(\"{field}\")), &this->{field}, Kind, Data, Count, bWrite)"))
+                throw new InvalidDataException($"Missing reflected UObject transfer for {field}.");
+        }
+        using var manifest = JsonDocument.Parse(editor.Serialize(scripts));
+        if (manifest.RootElement.GetProperty("actors").GetArrayLength() != 0 ||
+            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))))
+            throw new InvalidDataException("Actors referencing managed object classes must stay in the native header.");
+
+        Reject("not included in this export", typeof(ALinkOwner));
+        Reject("not included in this export", typeof(UFirstLink));
+        Reject("Expected UFirstLink?", typeof(ANonNullLink));
+        Reject("generated public partial", typeof(APrivateLink));
+        Reject("generated public partial", typeof(AAutomaticLink));
+        Reject("Unsupported type", typeof(AAssetLink));
+        Reject("Unsupported type", typeof(AUnmarkedLink));
+        Reject("Unsupported type", typeof(ALinkArray));
+        Reject("Unsupported Blueprint argument", typeof(ALinkFunction));
+        Console.WriteLine("PASS  typed UObject references on Actors, script components and objects, cycles, schema and invalid targets.");
     }
 
     private static void VerifyModuleExport()
@@ -807,4 +847,71 @@ public sealed class UNonNullableActorProbe : UObject
 public sealed class UReservedProbe : UObject
 {
     [GeneratedBinding, UProperty(1, BlueprintReadWrite = true)] public int OrbitManagedType { get; set; }
+}
+
+[UClass]
+public sealed class ALinkOwner : AActor
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public UFirstLink? Head { get; set; }
+}
+
+[OrbitScript]
+public sealed class LinkScript : ActorScript<int>
+{
+    [GeneratedBinding, UProperty(VisibleInstanceOnly = true)] public USecondLink? Tail { get; set; }
+}
+
+[UClass]
+public sealed class UFirstLink : UObject
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public USecondLink? Next { get; set; }
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public UFirstLink? Self { get; set; }
+}
+
+[UClass]
+public sealed class USecondLink : UObject
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public UFirstLink? Previous { get; set; }
+}
+
+[UClass]
+public sealed class ANonNullLink : AActor
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public UFirstLink Head { get; set; } = null!;
+}
+
+[UClass]
+public sealed class APrivateLink : AActor
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public UFirstLink? Head { get; private set; }
+}
+
+[UClass]
+public sealed class AAutomaticLink : AActor
+{
+    [UProperty(BlueprintReadWrite = true)] public UFirstLink? Head { get; set; }
+}
+
+[UClass]
+public sealed class AAssetLink : AActor
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public UTexture? Asset { get; set; }
+}
+
+[UClass]
+public sealed class AUnmarkedLink : AActor
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public UUnmarkedProbe? Head { get; set; }
+}
+
+[UClass]
+public sealed class ALinkArray : AActor
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public UFirstLink?[] Links { get; set; } = [];
+}
+
+[UClass]
+public sealed class ALinkFunction : AActor
+{
+    [UFunction] public void Connect(UFirstLink? link) { }
 }

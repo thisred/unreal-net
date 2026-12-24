@@ -711,7 +711,7 @@ public sealed partial class UFriendState : UObject
 public sealed partial class AFriendOwner : AActor
 {
     [UProperty(VisibleInstanceOnly = true)]
-    public partial UObject? Friend { get; set; }
+    public partial UFriendState? Friend { get; set; }
 
     public override void BeginPlay()
     {
@@ -723,7 +723,7 @@ public sealed partial class AFriendOwner : AActor
 
     public override void OnReload()
     {
-        if (Friend is UFriendState state)
+        if (Friend is { } state)
             Console.WriteLine($"{state.Nickname} {state.Reputation}");
     }
 }
@@ -733,7 +733,9 @@ public sealed partial class AFriendOwner : AActor
 
 声明使用带 `[UClass]` 的公开、密封、直接继承 `UObject` 的类，类名以 U 开头，提供公开无参构造。实时属性使用 `public partial` 和 `BlueprintReadWrite` 或 `VisibleInstanceOnly`，支持 `int`、`float`、`bool`、`string`、`int[]`、`FVector`、`AActor?`、`UObject?`。标量要显式给出默认值。当前 UObject 可以写普通 C# 方法，尚不支持导出函数、委托和 Actor 专属设置。
 
-同一 DLL 中重复读取同一个对象会得到同一份代理。热更后普通 C# 字段会重置，旧代理的 `IsValid()` 返回 `false`。在 Actor 的 `OnReload` 恢复阶段只能读取 UObject，写属性和创建对象请等到恢复完成。用 [Test-ManagedObjects.ps1](Tools/Tests/Test-ManagedObjects.ps1) 验证独立 Shipping 项目，加 `-Editor` 验证 PIE 换版和重启。
+Actor、脚本组件和 UObject 的实时属性都可以直接写成 `UFriendState?`。蓝图会看到具体类型，C# 可以直接读写它的字段。两个类可以互相引用，也可以用 `null` 断开引用。含这类字段的 Actor 需要生成原生类，调整声明后关闭编辑器再运行 `prepare`。函数签名、容器元素和引擎资产仍使用 `UObject?`。
+
+同一 DLL 中重复读取同一个对象会得到同一份代理。热更后普通 C# 字段会重置，旧代理的 `IsValid()` 返回 `false`。在 Actor 的 `OnReload` 恢复阶段只能读取 UObject，写属性和创建对象请等到恢复完成。用 [Test-ManagedObjects.ps1](Tools/Tests/Test-ManagedObjects.ps1) 验证 Shipping 换版和失败回滚，加 `-Editor` 验证 PIE 换版、强制 GC 和重启。
 
 ## 用 C# 定义 Actor 和蓝图父类
 
@@ -814,6 +816,7 @@ public partial void LootChanged(int total);
 | `int[]` | `TArray<int32>` | getter 返回副本，修改后要赋回属性 |
 | `AActor?` | `TObjectPtr<AActor>` | 通过当前世界的登记句柄转换，空引用或已销毁的对象读为 `null`，未登记的有效对象会报错 |
 | `UObject?` | `TObjectPtr<UObject>` | 可读写通过当前世界校验的对象代理和空引用。C# 代理不持有 UE 强引用 |
+| [自定义 UObject](#用-c-创建有原生属性的-uobject)，例如 `UFriendState?` | `TObjectPtr<UFriendState>` | 用于实时属性，UE 会验证写入的对象类型 |
 | 标记 `[UEnum]` 的枚举 | `UENUM(BlueprintType)` | 公开、E 开头、底层为 `byte`，必须含零值，拒绝别名和 255 |
 | 标记 `[UStruct]` 的结构体 | `USTRUCT(BlueprintType)` 或蓝图结构体 | 按值读写，修改副本后赋回属性 |
 | 自定义结构体数组，如 `FItemStack[]` | `TArray<FItemStack>` | 支持空数组。每个元素独立复制，整个数组通过校验后写回 |

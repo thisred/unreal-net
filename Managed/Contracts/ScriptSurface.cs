@@ -12,6 +12,7 @@ internal sealed record ScriptProperty(PropertyInfo Property, string Name, string
 {
     internal bool Live { get; init; }
     internal bool Buffered { get; init; }
+    internal Type? ManagedObjectType { get; init; }
     internal ScriptEnum? Enumeration { get; init; }
     internal ScriptStruct? Structure { get; init; }
 }
@@ -167,6 +168,7 @@ internal sealed partial class ScriptSurface
                 if (attr.BlueprintReadWrite || attr.VisibleInstanceOnly)
                 {
                     if (!p.IsDefined(typeof(GeneratedBindingAttribute)) || !p.SetMethod.IsPublic ||
+                        (field.ManagedObjectType != null && p.SetMethod.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit))) ||
                         field.NativeType == "FOrbitComponentReference")
                     {
                         throw new InvalidDataException($"Use a supported generated public partial property for {type.Name}.{p.Name}.");
@@ -225,6 +227,8 @@ internal sealed partial class ScriptSurface
         foreach (var field in Properties)
         {
             shape.Append(field.Live ? "|live:" : "|read:").Append(field.NativeType).Append(':').Append(field.Name).Append('=').Append(field.Default);
+            // The native name omits the namespace. A different managed route must invalidate stale bindings too.
+            if (field.ManagedObjectType is { } target) shape.Append("|object:").Append(target.FullName);
             if (field.Enumeration is { } enumeration)
             {
                 Enumerations.TryAdd(enumeration.Type, enumeration);
@@ -246,6 +250,10 @@ internal sealed partial class ScriptSurface
         Schema = BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape.ToString())));
     }
 
+    // Keep typed references local to live properties. Function frames and containers use IsReference instead.
+    private static bool IsManagedObjectType(Type type) =>
+        type.BaseType == typeof(UObject) && type.IsDefined(typeof(UClassAttribute), false);
+
     private static void ValidateObjectProperty(PropertyInfo property, UPropertyAttribute options)
     {
         string member = $"{property.DeclaringType!.Name}.{property.Name}";
@@ -256,7 +264,7 @@ internal sealed partial class ScriptSurface
         var type = property.PropertyType;
         if (property.Name.Length + (type == typeof(bool) ? 1 : 0) > 1023)
             throw new InvalidDataException($"UObject property name is too long on {member}.");
-        bool reference = IsReference(type);
+        bool reference = IsReference(type) || IsManagedObjectType(type);
         if (!reference && type != typeof(int) && type != typeof(float) && type != typeof(bool) &&
             type != typeof(string) && type != typeof(FVector) && type != typeof(int[]))
             throw new InvalidDataException($"Unsupported UObject property type on {member}.");
@@ -417,14 +425,18 @@ internal sealed partial class ScriptSurface
             {
                 return new(p, p.Name, "TObjectPtr<AActor>", "nullptr") { Buffered = true };
             }
-            if (type == typeof(UObject))
+            if (type == typeof(UObject) || IsManagedObjectType(type))
             {
                 var nullability = new NullabilityInfoContext().Create(p);
                 if (nullability.ReadState != NullabilityState.Nullable || nullability.WriteState != NullabilityState.Nullable)
                 {
-                    throw new InvalidDataException($"Expected UObject? on {p.DeclaringType?.Name}.{p.Name}.");
+                    throw new InvalidDataException($"Expected {type.Name}? on {p.DeclaringType?.Name}.{p.Name}.");
                 }
-                return new(p, p.Name, "TObjectPtr<UObject>", "nullptr") { Buffered = true };
+                return new(p, p.Name, $"TObjectPtr<{type.Name}>", "nullptr")
+                {
+                    Buffered = true,
+                    ManagedObjectType = type == typeof(UObject) ? null : type
+                };
             }
             if (StructElement(type) is { } element)
             {

@@ -279,7 +279,9 @@ internal static class Program
             code.AppendLine("#include \"GameFramework/GameModeBase.h\"");
             code.AppendLine("#include \"OrbitHUD.h\"");
         }
-        if (entries.Any(entry => entry.Surface.Functions.Any(FunctionEmitter.UsesContainers) ||
+        var references = entries.SelectMany(entry => entry.Surface.Properties)
+            .Select(field => field.ManagedObjectType).OfType<Type>().ToHashSet();
+        if (references.Count != 0 || entries.Any(entry => entry.Surface.Functions.Any(FunctionEmitter.UsesContainers) ||
             entry.Surface.Properties.Any(p => p.Structure != null || ScriptSurface.UsesContainer(p.Property.PropertyType))))
         {
             code.AppendLine("#include \"UObject/UnrealType.h\"");
@@ -292,6 +294,18 @@ internal static class Program
         if (entries.Count != 0 || enums.Count != 0 || structs.Count != 0)
         {
             code.AppendLine("#include \"OrbitScriptTypes.generated.h\"");
+        }
+        if (references.Count != 0)
+        {
+            // Require the exact gameplay type, not an unrelated class with the same short name.
+            var exported = objects.ToHashSet();
+            code.AppendLine();
+            foreach (var target in references.OrderBy(type => type.Name, StringComparer.Ordinal))
+            {
+                if (!exported.Contains(target))
+                    throw new InvalidDataException($"Referenced managed UObject {target.FullName} is not included in this export.");
+                code.AppendLine($"class {target.Name};");
+            }
         }
         var ordered = ScriptSurface.OrderedStructures(structs.Values);
         foreach (var field in ordered.SelectMany(s => s.Fields))
@@ -635,7 +649,12 @@ internal static class Program
                 string argument = $"this->{field.Name}";
                 string reflected = $"FOrbitScriptBuffer::FindDeclaredProperty(StaticClass(), TEXT(\"{field.Name}\")), &{argument}";
                 bool typed = ScriptSurface.UsesContainer(type);
-                if (typed)
+                if (field.ManagedObjectType != null)
+                {
+                    method = "TransferTypedObject";
+                    argument = reflected;
+                }
+                else if (typed)
                 {
                     method = "TransferContainer";
                     argument = reflected;

@@ -14,10 +14,9 @@ internal sealed class EditorSchema
 
     internal void IncludeActor(Type type, ScriptSurface surface)
     {
-        // The dynamic Blueprint path derives from AOrbitBlueprintActor. Player classes and native subobjects
-        // stay in the static header so a parent or constructor change requires regeneration.
+        // Dynamic actors cannot describe a concrete managed UObject class on a reflected property.
         if (surface.ActorBase == ScriptActorBase.Actor && !surface.OverridesDamage && surface.Components.Count == 0 &&
-            surface.Properties.All(p => p.Buffered || p.NativeType is "int32" or "float" or "bool"))
+            surface.Properties.All(p => p.ManagedObjectType == null && (p.Buffered || p.NativeType is "int32" or "float" or "bool")))
         {
             _actors.Add(type, surface);
         }

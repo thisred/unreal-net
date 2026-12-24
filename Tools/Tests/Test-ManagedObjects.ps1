@@ -27,6 +27,21 @@ using Orbit.Contracts;
 namespace __GAME__;
 
 [UClass]
+public sealed partial class UFriendProfile : UObject
+{
+    [UProperty(BlueprintReadWrite = true)]
+    public partial UFriendState? Contact { get; set; }
+
+    // Simulate a mismatched caller bypassing the public C# setter.
+    internal void CheckWrongType()
+    {
+        try { WriteObjectReference(nameof(Contact), this); }
+        catch (ArgumentException) { return; }
+        throw new InvalidOperationException("UE accepted the wrong object class.");
+    }
+}
+
+[UClass]
 public sealed partial class UFriendState : UObject
 {
     [UProperty(17, BlueprintReadWrite = true)]
@@ -53,14 +68,24 @@ public sealed partial class UFriendState : UObject
     [UProperty(VisibleInstanceOnly = true)]
     public partial UObject? RelatedState { get; set; }
 
+    [UProperty(VisibleInstanceOnly = true)]
+    public partial UFriendProfile? Profile { get; set; }
+
     // Deliberately managed only. The new proxy must start clean after each reload.
     internal int ProxyVisit { get; set; }
 
     internal void VerifyDefaults()
     {
         if (Reputation != 17 || Affinity != 0.25f || !Online || FriendLabel != string.Empty ||
-            FriendIds.Length != 0 || MeetingPoint != default || Requester != null || RelatedState != null)
+            FriendIds.Length != 0 || MeetingPoint != default || Requester != null || RelatedState != null || Profile != null)
             throw new InvalidOperationException("Unexpected UFriendState defaults.");
+        var profile = World.NewObject<UFriendProfile>();
+        profile.Contact = this;
+        profile.Contact = null;
+        if (profile.Contact != null) throw new InvalidOperationException("Typed reference did not clear.");
+        profile.Contact = this;
+        profile.CheckWrongType();
+        Profile = profile;
     }
 
     internal void RecordVisit(AActor actor, int visit)
@@ -81,7 +106,7 @@ public sealed partial class UFriendState : UObject
         if (Reputation != 100 + visit || Affinity != -0.5f * visit || Online != (visit % 2 == 0) ||
             FriendLabel != $"好友 {visit} {GetPathName()}" || !FriendIds.SequenceEqual(new[] { visit, -17, 42 }) ||
             MeetingPoint != new FVector(visit, -2.5, 3.75) || Requester?.Id != actor.Id ||
-            !ReferenceEquals(RelatedState, this))
+            !ReferenceEquals(RelatedState, this) || !ReferenceEquals(Profile?.Contact, this))
             throw new InvalidOperationException($"UFriendState lost native state from visit {visit}.");
     }
 }
@@ -97,11 +122,11 @@ foreach ($anchor in $property, $hook) {
 }
 $probe = @'
     [UProperty(VisibleInstanceOnly = true)]
-    public partial UObject? RetainedState { get; set; }
+    public partial UFriendState? RetainedState { get; set; }
 
     private void CheckRecovery()
     {
-        var state = RetainedState as UFriendState ?? throw new InvalidOperationException("Missing recovery proxy.");
+        var state = RetainedState ?? throw new InvalidOperationException("Missing recovery proxy.");
         state.VerifyVisit(this, DistanceMoved == 10 ? 1 : 2);
         ExpectBlocked(() => state.Reputation = 0);
         ExpectBlocked(() => state.FriendLabel = "rejected");
@@ -132,7 +157,7 @@ $probe = @'
         }
         else
         {
-            state = RetainedState as UFriendState ??
+            state = RetainedState ??
                 throw new InvalidOperationException("Missing UFriendState proxy from the current DLL.");
             state.VerifyVisit(this, visit - 1);
         }
@@ -155,7 +180,7 @@ if ($Editor) {
     private async Task CheckCollectionAsync()
     {
         if (DistanceMoved != 0) return;
-        var retained = (UFriendState)RetainedState!;
+        var retained = RetainedState!;
         var temporary = CreateTemporary();
         for (int i = 0; i < 120; i++)
         {
@@ -201,7 +226,7 @@ DistanceMoved += step;
             string marker = Path.Combine(Path.GetDirectoryName(typeof(ActorWorld).Assembly.Location)!, "Rollback");
             if (File.Exists(marker))
             {
-                var original = (UFriendState)RetainedState!;
+                var original = RetainedState!;
                 File.Move(marker, marker + ".ready");
                 while (!File.Exists(marker + ".resume")) await World.NextFrameAsync();
                 if (!original.IsValid() || !ReferenceEquals(original, RetainedState) || original.ProxyVisit != 1 || DistanceMoved != 10)

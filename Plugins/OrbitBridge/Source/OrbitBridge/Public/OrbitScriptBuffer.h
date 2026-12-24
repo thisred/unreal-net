@@ -18,6 +18,8 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
     static int32 Transfer(TSet<int32>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(TObjectPtr<AActor>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(TObjectPtr<UObject>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
+    static int32 TransferTypedObject(const FProperty* Property, void* Address, int32 Kind, void* Data, int32 Count,
+                                     bool bWrite);
     static int32 TransferStruct(UScriptStruct* Type, void* Address, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 TransferStructArray(UScriptStruct* Type, void* Address, int32 Kind, void* Data, int32 Count,
                                      bool bWrite);

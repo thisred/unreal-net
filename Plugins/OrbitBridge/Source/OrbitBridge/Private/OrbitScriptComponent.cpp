@@ -9,6 +9,7 @@
 #include "OrbitScriptBuffer.h"
 #include "Templates/AlignmentTemplates.h"
 #include "UObject/Class.h"
+#include "UObject/UnrealType.h"
 
 UOrbitScriptComponent::UOrbitScriptComponent()
 {
@@ -387,6 +388,24 @@ int32 FOrbitScriptBuffer::Transfer(TObjectPtr<UObject>& Value, int32 Kind, void*
     if (Key && !Object)
         return -1;
     Value = Object;
+    return 0;
+}
+
+int32 FOrbitScriptBuffer::TransferTypedObject(const FProperty* Property, void* Address, int32 Kind, void* Data,
+                                             int32 Count, bool bWrite)
+{
+    // The generated field may point to a forward-declared class, including a mutual reference.
+    const auto* Field = CastField<FObjectProperty>(Property);
+    if (!Address || !Field || !Field->PropertyClass ||
+        !Field->PropertyClass->IsChildOf(UOrbitManagedObject::StaticClass()))
+        return -2;
+    TObjectPtr<UObject> Value = bWrite ? nullptr : Field->GetObjectPropertyValue(Address);
+    const int32 Result = Transfer(Value, Kind, Data, Count, bWrite);
+    if (Result || !bWrite)
+        return Result;
+    if (Value && !Value->IsA(Field->PropertyClass))
+        return -4;
+    Field->SetObjectPropertyValue(Address, Value.Get());
     return 0;
 }
 

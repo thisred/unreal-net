@@ -62,12 +62,17 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         string suffix;
         if (member is IPropertySymbol property)
         {
-            string? accessor = Accessor(property.Type);
+            // Only live properties can name a generated gameplay class. Frames and containers
+            // still use their existing UObject reference codecs.
+            bool typedObject = property.Type.NullableAnnotation == NullableAnnotation.Annotated &&
+                property.Type.BaseType?.ToDisplayString() == "Orbit.Bindings.UObject" &&
+                property.Type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UClassAttribute");
+            string? accessor = typedObject ? "ObjectReference" : Accessor(property.Type);
             bool isObject = type.BaseType?.ToDisplayString() == "Orbit.Bindings.UObject";
             if (isObject && accessor is not ("Int32" or "Single" or "Boolean" or "String" or "IntArray" or
                 "LiveVector" or "ActorReference" or "ObjectReference"))
             {
-                Error(context, member, "UObject properties support int, float, bool, string, int[], FVector, AActor? or UObject?.");
+                Error(context, member, "UObject properties support int, float, bool, string, int[], FVector, AActor?, UObject? or a nullable generated UObject.");
                 return;
             }
             if ((!Flag(attribute, "BlueprintReadWrite") && !Flag(attribute, "VisibleInstanceOnly")) || accessor == null ||
@@ -79,7 +84,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             }
             suffix = "Property";
             string declaration = TypeName(property.Type);
-            string cast = accessor == "EnumByte" ? $"({declaration})" : "";
+            string cast = accessor == "EnumByte" || typedObject ? $"({declaration})" : "";
             string assigned = accessor == "EnumByte" ? "(byte)value" : "value";
             source = $$"""
                 public partial {{declaration}} {{name}}
