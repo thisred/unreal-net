@@ -56,7 +56,8 @@ public sealed partial class AShiftController
         if (_server && IsLocalController() && _round > 0)
         {
             // Shipping ignores a positional map/server URL. Join from the default local world instead.
-            if (File.Exists(trace) || !int.TryParse(Environment.GetEnvironmentVariable("UNREALNET_SHIFT_PORT"), out int port))
+            if ((File.Exists(trace) && File.ReadAllText(trace).Contains($"{Environment.ProcessId},{_round},Join,")) ||
+                !int.TryParse(Environment.GetEnvironmentVariable("UNREALNET_SHIFT_PORT"), out int port))
             {
                 File.AppendAllText(trace, $"{Environment.ProcessId},{_round},Reject,11\n");
                 return;
@@ -83,7 +84,7 @@ public sealed partial class AShiftController
         if (_server)
         {
             _round = ++_accepted;
-            if (_round > 2 || _active != 0) { RecordPeer("Reject", 2); return; }
+            if (_round > 3 || _active != 0) { RecordPeer("Reject", 2); return; }
             _active = _round;
             _ticket = Environment.ProcessId + _round * 100;
             ServerTicket = _ticket;
@@ -174,6 +175,14 @@ public sealed partial class AShiftController
         if (_server || !_proven || _confirmed || value != _receipt) { RecordPeer("Reject", 9); return; }
         _confirmed = true;
         RecordPeer("Finished", value);
+        if (_round == 1)
+        {
+            // Only the child process owns this environment. Keep the round across destruction
+            // of the old controller, world and managed game instance.
+            Environment.SetEnvironmentVariable("UNREALNET_SHIFT_ROUND", "2");
+            World.OpenLevel("/Game/PowerShift/Calibration");
+            return;
+        }
         if (!World.RequestGameExit()) RecordPeer("Reject", 10);
     }
 
@@ -236,7 +245,7 @@ function Stop-ShiftPeer([Diagnostics.Process] $Peer) {
     if (!$Peer) { return }
     try {
         if (!$Peer.HasExited) {
-            # Keep the server alive across both connections. Only stop a process owned by this invocation.
+            # Keep the server alive across all connections. Only stop a process owned by this invocation.
             $Peer.Kill()
             if (!$Peer.WaitForExit(10000)) { throw "Test process $($Peer.Id) did not exit." }
         }
@@ -263,40 +272,48 @@ try {
     }
     $s = $server.Id
     $expectedServer = @()
-    foreach ($round in 1,2) {
-        $client = Start-ShiftPeer $round $ClientExe @('-game')
+    foreach ($first in 1,3) {
+        $last = if ($first -eq 1) { 2 } else { 3 }
+        $client = Start-ShiftPeer $first $ClientExe @('-game')
         $c = $client.Id
-        $ticket = $s + 100 * $round
-        $receipt = $ticket + $c
-        $expectedServer += @("$s,$round,Begin,$ticket", "$s,$round,Submit,$c", "$s,$round,Broadcast,$($receipt + 19)",
-            "$s,$round,Confirmed,$receipt", "$s,$round,End,$receipt")
-        $expectedClient = @("$c,$round,Join,$port", "$c,$round,Begin,0", "$c,$round,Ticket,$ticket", "$c,$round,Receipt,$receipt",
-            "$c,$round,Reply,$($receipt + 11)", "$c,$round,Broadcast,$($receipt + 19)",
-            "$c,$round,Finished,$receipt", "$c,$round,End,$receipt")
+        $expectedClient = @()
+        foreach ($round in $first..$last) {
+            $ticket = $s + 100 * $round
+            $receipt = $ticket + $c
+            $expectedServer += @("$s,$round,Begin,$ticket", "$s,$round,Submit,$c", "$s,$round,Broadcast,$($receipt + 19)",
+                "$s,$round,Confirmed,$receipt", "$s,$round,End,$receipt")
+            $expectedClient += @("$c,$round,Join,$port", "$c,$round,Begin,0", "$c,$round,Ticket,$ticket", "$c,$round,Receipt,$receipt",
+                "$c,$round,Reply,$($receipt + 11)", "$c,$round,Broadcast,$($receipt + 19)",
+                "$c,$round,Finished,$receipt", "$c,$round,End,$receipt")
+        }
         $timer.Restart()
         while ($true) {
-            if ($server.HasExited) { throw "Server stopped during connection $round. Inspect $trace." }
-            if ($client.HasExited -and $client.ExitCode) { throw "Client $round exited ($($client.ExitCode)). Inspect $trace." }
+            if ($server.HasExited) { throw "Server stopped during connections $first..$last. Inspect $trace." }
+            if ($client.HasExited -and $client.ExitCode) { throw "Client $c exited ($($client.ExitCode)). Inspect $trace." }
             if ($timer.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
-                throw "Timed out during connect, replication or disconnect for round $round. Inspect $trace."
+                throw "Timed out during connect, replication or disconnect for rounds $first..$last. Inspect $trace."
             }
             Start-Sleep -Milliseconds 200
             try {
                 $serverRows = if ([IO.File]::Exists("$trace/Server.csv")) { [IO.File]::ReadAllLines("$trace/Server.csv") }
-                $clientRows = if ([IO.File]::Exists("$trace/Client$round.csv")) { [IO.File]::ReadAllLines("$trace/Client$round.csv") }
+                $clientRows = if ([IO.File]::Exists("$trace/Client$first.csv")) { [IO.File]::ReadAllLines("$trace/Client$first.csv") }
             } catch [IO.IOException] { continue }
             if ($serverRows -match ',Reject,' -or $clientRows -match ',Reject,') {
                 throw "A peer rejected the session or its messages. Inspect $trace."
             }
-            if ($client.HasExited -and $serverRows -ccontains "$s,$round,End,$receipt") { break }
+            if ($client.HasExited -and $serverRows -ccontains "$s,$last,End,$receipt") { break }
         }
         if (!$clientRows -or (Compare-Object $expectedServer $serverRows -CaseSensitive) -or
             (Compare-Object $expectedClient $clientRows -CaseSensitive)) {
-            throw "Wrong RPC recipient, process, replicated value or session lifecycle in round $round. Inspect $trace."
+            throw "Wrong RPC recipient, process, replicated value or lifecycle in rounds $first..$last. Inspect $trace."
+        }
+        if ($first -eq 1 -and
+            [array]::IndexOf($clientRows, "$c,1,End,$($s + 100 + $c)") -ge [array]::IndexOf($clientRows, "$c,2,Join,$port")) {
+            throw "The old controller survived into the second connection. Inspect $trace."
         }
         Stop-ShiftPeer $client
         $client = $null
-        Write-Host "Verified dedicated server $s and client $c on connection $round."
+        Write-Host "Verified dedicated server $s and client $c on connections $first..$last."
     }
 } finally {
     try { Stop-ShiftPeer $client } finally { Stop-ShiftPeer $server }

@@ -269,7 +269,11 @@
 ./Tools/Tests/Test-ShiftServer.ps1 -Project $game -Engine $engine -Prepared
 ```
 
-默认用 `UnrealEditor-Cmd` 运行独立 `-server` 进程，分别启动两个 `-game` 客户端。每个客户端都从原地图进入，先验证零端口被拒绝，再通过本地控制器的 `ConnectToServer` 加入。每轮检查 Join、连接票号、RepNotify、双向 RPC、多播及双方退出记录。服务端确认第一次 EndPlay 后才启动第二个客户端。各进程有独立的用户目录，仅绑定回环地址。
+默认用 `UnrealEditor-Cmd` 运行独立 `-server` 进程，分别启动两个 `-game` 客户端。各进程有独立的用户目录，仅绑定回环地址。每次进入本地地图先验证零端口被拒绝，再通过控制器的 `ConnectToServer` 加入。每轮核对 Join、连接票号、RepNotify、双向 RPC、多播及双方退出记录。
+
+1. 第一个客户端从原地图入服，双方完成回执后由客户端调用 `OpenLevel` 返回本地 Calibration。
+2. 同一客户端进程再次加入。旧控制器必须先结束，新控制器必须收到新票据。服务端同一时刻只允许一个活跃会话。
+3. 客户端退出且服务端完成第二次 EndPlay 后，另启一个进程连接同一个服务端，检查新进程也能完成全部交互。
 
 使用仅包含 Editor 和 Game 目标的引擎时，可以单独验证 Win64 Shipping 客户端连接同一个 `UnrealEditor-Cmd -server` 进程。这个阶段会准备编辑器、打包客户端并启动两个真实游戏进程。默认在通过后清理临时工程。指定 `-Project` 复用副本时，只移除本次新增且内容未变的测试控制器源码。该阶段不验证 Shipping Server 的构建或部署。
 
@@ -277,7 +281,7 @@
 ./Tools/Tests/Run-PowerShiftAcceptance.ps1 -Engine $engine -Phase ShippingClient
 ```
 
-本轮实测使用 UE 5.9 Win64。两个编辑器客户端和两个打包客户端分别通过上述两种流程，每组共用一个服务端进程。打包客户端两轮分别收到票据 22144、22244，服务端和客户端记录的最终回执分别为 33496、75096，四份 EndPlay 记录一致。这里验收的是关闭客户端后重新启动并加入同一个服务端，未验证同一进程的自动断线恢复。当前安装版引擎缺少 Win64 Shipping Server 目标，独立专服实包仍待验证。
+本轮使用 UE 5.9 Win64，Shipping 客户端在同一个进程中先后收到票据 75620、75720。换进程后收到 75820。三轮服务端与客户端回执分别为 113000、113100、122916，双方的 EndPlay 记录均一致。测试覆盖主动退回本地地图后重新加入、重启后入服。未模拟突然断网或验证超时后的自动恢复。当前安装版引擎缺少 Win64 Shipping Server 目标，独立专服实包仍待验证。
 
 要验收独立二进制，使用支持 Win64 Server 的引擎，对同一个带探针的副本运行 `server` 和 `build`，在最后一条命令增加 `-ServerExe` 和 `-ClientExe`，传入各自 Binaries/Win64 下的实际进程路径。
 
@@ -314,12 +318,12 @@ $bin = "$game/out/Package/Windows/PowerShiftManaged/Binaries/Win64"
 
 | 验收项 | 结果 |
 | --- | --- |
-| 原版 PowerShiftManaged | 重新准备后五个业务类型全部进入编辑器清单。Calibration、BP_Calibration、BP_Rules、BP_Lift 和增量编译通过，受版本控制的输入哈希一致。 |
+| 原版 PowerShiftManaged | 重新准备后五个业务类型全部进入编辑器清单。Calibration、BP_Calibration、BP_Rules、BP_Lift、PIE 的 49 项规则检查和增量编译通过，受版本控制的输入哈希一致。 |
 | 无额外测试模块的自动代理 | 88 个模块、815 个类、2,872 个方法、1,933 个属性。该数量随项目和启用插件变化。 |
-| 单入口 Shipping | 44 步用时 37.59 秒。箱子压住开关时同一 PID 内完成 V1 → V2 → V1，最终状态 0，13 张截图、8 个音效对象。 |
+| 单入口 Shipping | 加入联机接口后重跑 44 步用时 37.83 秒。箱子压住开关时同一 PID 内完成 V1 → V2 → V1，最终状态 0，13 张截图、8 个音效对象。 |
 | 启动更新 | 9 次 Shipping 冷启动通过。实际运行版本依次为 1、2、2、2、2、2、4、4、2。 |
 | 多入口 Shipping | 后台 HTTP 交付与本地安装分别用时 35.93、35.92 秒完成 44 步回放。下载测试覆盖损坏拒绝、中断、续传、首次挂载和返回后免下载。 |
-| 网络与专服 | 双世界 PIE、动态 RPC、组件及子对象通过。独立编辑器专服与前后两个客户端完成连接和断开。安装版 UBT 拒绝编译 Server 目标，未验证独立 Shipping 专服二进制。 |
+| 网络与专服 | 双世界 PIE、动态 RPC、组件及子对象通过。独立编辑器专服与 Shipping 客户端完成同进程重连和新进程入服。安装版 UBT 拒绝编译 Server 目标，未验证独立 Shipping 专服二进制。 |
 | SDK | Windows 本地兼容性测试通过。源码 ZIP 共 333 个文件，两次打包字节一致。 |
 
 上述测试覆盖 Windows 客户端和编辑器。没有在这轮重跑 iOS，也没有验证外网 CDN、跨地域联机或商店交付。
