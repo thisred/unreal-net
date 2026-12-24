@@ -68,11 +68,11 @@ public partial int StackCount { get; set; }
 | 已由原生头生成的简单 Actor、组件或 UObject | 原生类型没有关卡实例、已加载的组件模板或仍存活的 UObject 实例时，可以用「编译 C#」更新。`SpawnActor<T>`、`AddComponent<T>` 和 `World.NewObject<T>` 在 PIE 中优先使用动态类 |
 | 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor、组件和 UObject 上可使用 0 到 16 个参数，包括对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
 | 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
-| 新增直接继承 [UObject](#不重启编辑器添加-uobject) 的简单类或修改其反射属性 | 停止 PIE，点「编译 C#」。用 `World.NewObject<T>()` 创建，使用 `UObject?` 反射属性持有 |
+| 新增直接继承 [UObject](#不重启编辑器添加-uobject) 的简单类或修改其反射属性 | 停止 PIE，点「编译 C#」。用 `World.NewObject<T>()` 创建，使用 `T?` 或 `UObject?` 反射属性持有 |
 | 新建 [C# 继承链](#在编辑器里添加子类)、扩展已有基类，或给父类增加属性、函数、事件和委托 | 支持以 `AActor`、`AActor<TState>`、`UObject`、`UActorComponent` 和 `USceneComponent` 为根的简单类。停止 PIE，点「编译 C#」 |
 | 新增直接继承 [UActorComponent 或 USceneComponent](#用-c-定义-actorcomponent-和-scenecomponent) 的简单组件，修改其反射属性 | 停止 PIE，点「编译 C#」。需要在「添加组件」里使用时，再点「创建 C# 派生蓝图…」 |
 | 新增默认挂接、原生属性元数据或组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
-| 首次在反射属性、函数、事件、委托、结构体或容器里使用 [自定义 Actor](#直接引用自定义-actor)、[组件](#直接引用自定义组件) 或 [UObject](#让蓝图直接引用具体的-uobject-类型) 强类型引用 | 声明方和目标类所在的继承树都需要原生类型。关闭编辑器后运行 `prepare -Open`，发布时重新 `build` |
+| 反射属性、函数、事件、委托或容器引用 [自定义 Actor](#直接引用自定义-actor)、[组件](#直接引用自定义组件) 或 [UObject](#让蓝图直接引用具体的-uobject-类型) | 简单类停止 PIE 后点「编译 C#」，支持自引用和双向引用。[结构体内的强类型引用](#用结构体保存好友分组)及关联原生类仍需 `prepare` |
 | 新增或改动 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 的原生声明、默认玩家标记 | 关闭编辑器，运行 `prepare -Open`。只改方法体仍可热更 |
 | 重写原生伤害，删除或改名已有类，更换父类，切换抽象与具体类，改变绑定范围 | 关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
@@ -115,7 +115,7 @@ var score = pickup.GetScript<ARewardBase>()?.Score(3);
 - 用 `SpawnActor<T>`、`World.NewObject<T>` 或 `AddComponent<T>` 创建实例时选具体类。查询脚本或组件时可以用抽象基类。
 - 修改父类后再次编译，插件按父类到子类的顺序更新蓝图。已编辑的同名同类型属性保留原值，新增属性使用声明的默认值。已发布函数要改引脚时，先增加新函数并迁移调用方。
 - 点 **创建 C# 派生蓝图…**，输入 `AScorePickup`。插件保存 `Generated/CS_RewardBase` 和 `Generated/CS_ScorePickup`，并创建可编辑的 `BP_ScorePickup`。将生成的两组 `.uasset` 和 `.json` 连同子蓝图一起提交。无需为抽象类或其他分支单独创建子蓝图。
-- 同一棵继承树中只要有一个类需要原生注册，例如声明了 [默认组件](#让多个-actor-共用业务基类) 或参与自定义类型的反射引用，整棵树都要运行 `prepare`。仅在普通 C# 方法中使用具体类型不受此限制。发布前重新 `build`。
+- 同一棵继承树中只要有一个类需要原生注册，例如声明了 [默认组件](#让多个-actor-共用业务基类)，整棵树及与它通过反射强类型引用相连的类都要运行 `prepare`。仅在普通 C# 方法中使用具体类型不受此限制。发布前重新 `build`。
 
 [Test-DynamicHierarchy.ps1](Tools/Tests/Test-DynamicHierarchy.ps1) 覆盖四类继承树、父类字段迁移、PIE 换版、蓝图保存和冷启动。加 `-WithNativeBase` 会先用 `prepare` 生成两层 Actor 父类，再在编辑器中添加第三层。加 `-WithShipping` 还会打包 Win64 Shipping，加载烘焙后的子蓝图并验证 `V1 → V2 → V1`。
 
@@ -793,13 +793,13 @@ public override void OnReload()
 
 要给蓝图作者一个可编辑的子类，点 **创建 C# 派生蓝图…** 并输入 `UFriendState`。在内容浏览器打开 `/Game/UnrealNet/BP_FriendState`。把子蓝图和 `Generated/CS_FriendState.uasset`、自动生成的 `Generated/CS_FriendState.json` 一起提交。`World.NewObject<UFriendState>()` 创建注册的 C# 类，只有显式选择子蓝图时才使用它的覆盖。保存蓝图会保存类和默认值，游戏中的对象实例仍由 UE 管理生命周期。
 
-动态注册也支持 [UObject 继承链](#让多种对象共享基类)。具体类型的反射引用、组件选择器和 `VisibleInstanceOnly`、`ClampMin` 等原生元数据需要重新运行 `prepare`。只在 C# 方法或普通计算属性中使用 `UFriendState` 不会引入这种反射依赖。发布前运行 `build`。
+动态注册也支持 [UObject 继承链](#让多种对象共享基类) 和[强类型引用](#让蓝图直接引用具体的-uobject-类型)。组件选择器和 `VisibleInstanceOnly`、`ClampMin` 等原生元数据需要重新运行 `prepare`。发布前运行 `build`。
 
 [Test-DynamicObjects.ps1](Tools/Tests/Test-DynamicObjects.ps1) 验证两次编译、实例属性迁移、强制 GC、跨 DLL 读取、蓝图事件与委托、子蓝图保存和冷启动恢复，并核对原生 DLL 和生成头文件保持不变。
 
 ### 让蓝图直接引用具体的 UObject 类型
 
-如果希望蓝图的属性和引脚直接显示 `UFriendState`，可以改用下面的 Actor。将它与上面的 `UFriendState` 放在同一个文件中，关闭项目编辑器并运行 `prepare -Open`。如果已经保存过动态父蓝图，切换为原生类前需先迁移已有引用。
+如果希望蓝图的属性和引脚直接显示好友类型，将下面的 Actor 与上面的 `UFriendState` 放在同一个文件中。停止 PIE，点 **编译 C#**。两个类可以同时新增，无需手写 C++ 或登记 JSON。
 
 ```csharp
 [UClass]
@@ -828,7 +828,13 @@ public sealed partial class AFriendOwner : AActor
 
 声明使用带 `[UClass]` 的公开、非泛型类，类名以 U 开头。可以直接继承 `UObject`，也能继承另一个 [C# 对象类](#让多种对象共享基类)。具体类提供公开无参构造。实时属性使用 `public partial` 和 `BlueprintReadWrite` 或 `VisibleInstanceOnly`，支持 `int`、`float`、`bool`、`string`、`FVector`、可空对象引用、`[UEnum]` 字节枚举、`[UStruct]` 结构体，以及[数组、字典和集合](#按-id名称或品质查道具)。数值和布尔属性要显式给出默认值。Actor 的生命周期和默认组件设置不适用于 UObject。
 
-Actor、脚本组件、UObject 和 `[UStruct]` 可以直接引用 `UFriendState?`。两个类可以互相引用，也可以用 `null` 断开引用。函数参数、返回值、事件和委托会生成具体的蓝图引脚。使用这些类型的 Actor 需要生成原生类，包括通过结构体或容器间接引用的情况。调整反射声明后关闭编辑器再运行 `prepare`。传递材质等引擎资产时仍使用 `UObject?`。
+Actor、脚本组件和 UObject 可以通过反射属性引用自身或互相引用。用 `null` 断开引用。函数参数（包括 `ref/out`）、返回值、事件和委托会生成具体的蓝图引脚，允许传入派生类实例。传递材质等引擎资产时仍使用 `UObject?`。
+
+- **编辑和保存**　点「创建 C# 派生蓝图…」，输入 `AFriendOwner`。插件保存 `Generated/CS_FriendOwner` 和它依赖的 `Generated/CS_FriendState`，只为选中的类创建可编辑的 `BP_FriendOwner`。提交生成的每一对 `.uasset` 和 `.json` 以及子蓝图。缺少引用目标或保存的类型不一致会阻止打包。
+- **已有原生实例**　如果关卡、组件模板或仍存活的对象使用了需要切换为动态类的原生类型，先移除相应实例，或关闭编辑器运行 `prepare -Open`。已保存的动态蓝图不会自动转换成原生类。
+- **发布**　执行 `build`，确保使用的蓝图及依赖都参与烘焙。Shipping 的泛型工厂创建原生类型。烘焙蓝图上的强类型引脚要求对应的 `CS_` 类或其派生类，两套实例不能直接混用。例如给烘焙蓝图的好友字段赋值时，用蓝图的 **Construct Object from Class** 创建 `CS_FriendState` 或它的子类。
+
+[Test-DynamicReferences.ps1](Tools/Tests/Test-DynamicReferences.ps1) 覆盖四类对象之间的引用、容器、事件、委托、实例迁移、PIE 换版、保存重试、冷启动和打包前检查。加 `-WithNativeTarget` 可以验证已有原生实例会阻止类型切换，移除实例后能重新编译。加 `-WithShipping` 还会在 Win64 下加载烘焙的 Actor，验证自引用和蓝图事件。
 
 同一 DLL 中重复读取同一个对象会得到同一份代理。热更后普通 C# 字段会重置，旧代理的 `IsValid()` 返回 `false`，需要从新代理重新获取容器的实时视图。在 Actor 的 `OnReload` 恢复阶段可以读回对象属性。写属性、创建对象、调用蓝图事件和广播委托请等到恢复完成。
 
@@ -849,7 +855,7 @@ public UFriendState? FindContact(int id) =>
 
 ### 用结构体保存好友分组
 
-在同一个命名空间中声明分组和好友列表。下面的 `Members` 保存具体对象引用，`Rank` 使用不连续的枚举值。
+在同一个命名空间中声明分组和好友列表。下面的 `Members` 在 `[UStruct]` 内保存具体对象引用，`Rank` 使用不连续的枚举值。结构体内的自定义类引用（包括容器元素）仍需原生注册。此例修改反射声明后关闭编辑器，运行 `prepare -Open`。
 
 ```csharp
 [UEnum]
@@ -907,9 +913,9 @@ public partial void ShowChange(string label, int newValue);
 public partial void ReputationChanged(int newValue, UFriendState? source);
 ```
 
-`World.NewObject<UFriendState>()` 创建生成的原生类，使用 C# 提供的 `AdjustGain_Implementation`。要覆盖计算逻辑或实现 `ShowChange`，以生成的 `FriendState` 为父类创建蓝图，在游戏世界中用 **Construct Object from Class** 创建该子类实例，Outer 选当前 Actor，把结果赋给可写的对象引用。其他蓝图可以在实例上绑定 `ReputationChanged`。UE 调用会派发到当前 DLL，切换版本后无需重新注册原生对象的监听器。
+`World.NewObject<UFriendState>()` 创建当前注册的 C# 类，使用 C# 提供的 `AdjustGain_Implementation`。要覆盖计算逻辑或实现 `ShowChange`，在派生蓝图中实现事件，在游戏世界中用 **Construct Object from Class** 创建该子类实例，Outer 选当前 Actor，把结果赋给可写的对象引用。其他蓝图可以在实例上绑定 `ReputationChanged`。UE 调用会派发到当前 DLL，切换版本后无需重新注册原生对象的监听器。
 
-函数和委托沿用 [Actor 的参数规则](#用一个函数传入多个值返回数组和更新数量)。支持多参数、返回值和函数的 `ref/out`，委托最多接受 8 个按值参数。更改方法体可以热更，新增或修改反射声明需要重新运行 `prepare` 或 `build`。用 [Test-ManagedObjects.ps1](Tools/Tests/Test-ManagedObjects.ps1) 验证 Shipping 换版和失败回滚，加 `-Editor` 检查 UE 反射调用、委托、强制 GC 和 PIE 重启。
+函数和委托沿用 [Actor 的参数规则](#用一个函数传入多个值返回数组和更新数量)。支持多参数、返回值和函数的 `ref/out`，委托最多接受 8 个按值参数。更改方法体可以热更。简单类新增函数、事件或委托后，停止 PIE，点「编译 C#」。已发布的函数要更换引脚时，先添加新函数并迁移调用方。用 [Test-ManagedObjects.ps1](Tools/Tests/Test-ManagedObjects.ps1) 验证 Shipping 换版和失败回滚，加 `-Editor` 检查 UE 反射调用、委托、强制 GC 和 PIE 重启。
 
 ### 让多种对象共享基类
 
@@ -952,7 +958,7 @@ public sealed partial class UFavoriteContact : URegularContact
 }
 ```
 
-在一个 Actor 的 `BeginPlay` 中创建实例。通过基类变量调用 `Reward(3)`，普通好友得到 13 分，特别关注的好友得到 31 分。要长期保留实例，可以使用 `UObject?` 实时属性。若需要 `UContact?[]` 或 `Dictionary<int, UContact?>` 强类型反射属性，关闭编辑器并运行 `prepare`。
+在一个 Actor 的 `BeginPlay` 中创建实例。通过基类变量调用 `Reward(3)`，普通好友得到 13 分，特别关注的好友得到 31 分。要长期保留实例，可以使用 `UContact?`、`UContact?[]` 或 `Dictionary<int, UContact?>` 实时属性。停止 PIE 后点「编译 C#」。
 
 ```csharp
 UContact regular = World.NewObject<URegularContact>();
@@ -1498,7 +1504,7 @@ public sealed partial class UChargeCell : UActorComponent
 2. 要把电池保存到 Actor 蓝图或关卡里，选择 **创建 C# 派生蓝图…**，输入 `UChargeCell`。在「添加组件」里搜索 `BP_ChargeCell`，挂到 Actor 上，再保存 Actor 蓝图或关卡。临时类和生成的父蓝图不会出现在菜单中。把 `Content/UnrealNet/` 下的 `BP_ChargeCell.uasset`、`Generated/CS_ChargeCell.uasset` 和 `Generated/CS_ChargeCell.json` 一起提交。描述文件由插件自动维护。
 3. 再加一个反射属性，停止 PIE 后重新编译。原有同名同类型的属性保留实例值，新属性使用声明的默认值。保存有改动的蓝图和关卡。已经发布的函数和委托需要保留原有签名，改引脚时先用新名字迁移调用方。
 
-该流程也支持两种组件的 [C# 继承链](#在编辑器里添加子类)。组件作为 `[DefaultComponent]` 目标、使用 `VisibleInstanceOnly` 或数值范围元数据、使用组件选择器，或参与[自定义类型的反射引用](#直接引用自定义组件)时，需要重新运行 `prepare`。在方法里调用 `GetComponent<T>()` 或 `AddComponent<T>()` 不会引入这种反射依赖。发布前重新 `build`，确保引用的子蓝图纳入烘焙。
+该流程也支持两种组件的 [C# 继承链](#在编辑器里添加子类)和[强类型引用](#直接引用自定义组件)。组件作为 `[DefaultComponent]` 目标、使用 `VisibleInstanceOnly` 或数值范围元数据、使用组件选择器时，需要重新运行 `prepare`。在方法里调用 `GetComponent<T>()` 或 `AddComponent<T>()` 不会引入这种反射依赖。发布前重新 `build`，确保引用的子蓝图纳入烘焙。
 
 [Test-DynamicComponents.ps1](Tools/Tests/Test-DynamicComponents.ps1) 从没有自定义组件的项目开始，验证两类组件注册、属性迁移、场景挂接、蓝图调用、委托、PIE 换版和冷启动后的「添加组件」菜单，并检查原生模块和生成头的哈希。
 
