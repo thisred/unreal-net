@@ -61,15 +61,16 @@ public partial int StackCount { get; set; }
 | 已有同步方法体 | PIE 里点「更新 C# 方法」 |
 | 异步方法、迭代器、lambda 或需要重新执行 `OnReload` | PIE 里点「替换 C# DLL」，前提是 UE 反射声明兼容 |
 | 新增简单 `[UClass]` Actor，增删或改变反射属性 | 停止 PIE，点「编译 C#」。数值、布尔支持只读配置和实时读写。字符串、向量、对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)支持实时读写 |
-| 已经由原生头生成的简单 Actor | 若当前关卡没有放置该原生类实例，可以用「编译 C#」更新，`SpawnActor<T>` 在 PIE 中优先使用动态类 |
-| 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor 上可使用 0 到 16 个参数，包括对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
+| 已由原生头生成的简单 Actor 或组件 | 当前关卡没有使用该原生类、已加载蓝图没有使用其原生组件模板时，可以用「编译 C#」更新。`SpawnActor<T>` 和 `AddComponent<T>` 在 PIE 中优先使用动态类 |
+| 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor 和组件上可使用 0 到 16 个参数，包括对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
 | 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
 | 新增 [C# UObject](#用-c-创建有原生属性的-uobject)，修改它的反射声明，或让 Actor 的反射字段、函数和委托引用它 | 关闭编辑器，运行 `prepare -Open`。嵌在容器和结构体里的自定义对象也适用。发布时重新 `build` |
 | 新增或更改 [C# Actor 的继承关系](#让多个-actor-共用业务基类)，修改继承链上的反射声明 | 父类和子类一起生成原生类。关闭编辑器后运行 `prepare -Open`，发布时重新 `build` |
-| 新增 [C# ActorComponent 或 SceneComponent](#用-c-定义-actorcomponent-和-scenecomponent)，修改组件的反射声明、继承或默认挂接关系 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
+| 新增直接继承 [UActorComponent 或 USceneComponent](#用-c-定义-actorcomponent-和-scenecomponent) 的简单组件，修改其反射属性 | 停止 PIE，点「编译 C#」。需要在「添加组件」里使用时，再点「创建 C# 派生蓝图…」 |
+| 新增组件继承链、默认挂接、原生属性元数据或组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
 | 首次在属性、函数、事件、委托或结构体里使用 [自定义 Actor 引用](#直接引用自定义-actor) 或 [自定义组件引用](#直接引用自定义组件) | 声明方和目标类都需要原生类型。关闭编辑器后运行 `prepare -Open`，发布时重新 `build` |
 | 新增或改动 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 的原生声明、默认玩家标记 | 关闭编辑器，运行 `prepare -Open`。只改方法体仍可热更 |
-| 重写原生伤害、组件、Actor 类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
+| 重写原生伤害，删除或改名 Actor、组件，更换组件基类，改变绑定范围 | 关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
 升级插件或移动 SDK 后先关闭编辑器，重新运行一次 `prepare`。之后可以直接双击 `.uproject`。运行 `prepare` 会刷新原生声明和编辑器基线。
 
@@ -1382,7 +1383,9 @@ public override void EndPlay(int reason) => _sensor?.Dispose();
 
 只处理逻辑的组件继承 `UActorComponent`。需要挂接和空间变换的组件继承 `USceneComponent`。在项目的 `Managed` 目录写带 `[UClass]` 的公开类，类名以 U 开头。插件会生成 UE 类，无需手写业务 C++ 或配置 `Api.json`。
 
-下面的扫描机器人自带电池和支架。进入游戏后再创建一个探头，把它保存在 `CurrentProbe` 中。换版后可以直接读取这个属性。
+#### 不重启编辑器添加组件
+
+升级 SDK 后先关闭项目编辑器，运行一次 `prepare -Open`。在 `Managed/UChargeCell.cs` 中加入下面的电池组件，命名空间换成自己的项目名。
 
 ```csharp
 using Orbit.Bindings;
@@ -1403,7 +1406,21 @@ public sealed partial class UChargeCell : UActorComponent
         return Energy;
     }
 }
+```
 
+1. 在 C# Actor 的 `BeginPlay` 中写 `var cell = GetComponent<UChargeCell>() ?? AddComponent<UChargeCell>();`，再调用 `cell.SpendCharge(5)`。停止 PIE，选择 **工具 → C# · Unreal .NET → 编译 C#**。进入 PIE 即可验证。动态创建的场景组件会挂到现有根节点上。
+2. 要把电池保存到 Actor 蓝图或关卡里，选择 **创建 C# 派生蓝图…**，输入 `UChargeCell`。在「添加组件」里搜索 `BP_ChargeCell`，挂到 Actor 上，再保存 Actor 蓝图或关卡。临时类和生成的父蓝图不会出现在菜单中。把 `Content/UnrealNet/` 下的 `BP_ChargeCell.uasset`、`Generated/CS_ChargeCell.uasset` 和 `Generated/CS_ChargeCell.json` 一起提交。描述文件由插件自动维护。
+3. 再加一个反射属性，停止 PIE 后重新编译。原有同名同类型的属性保留实例值，新属性使用声明的默认值。保存有改动的蓝图和关卡。已经发布的函数和委托需要保留原有签名，改引脚时先用新名字迁移调用方。
+
+该流程支持直接继承两种引擎组件基类的具体类。组件进入 C# 继承链、作为 `[DefaultComponent]` 目标、使用 `VisibleInstanceOnly` 或数值范围元数据、使用组件选择器，或参与[自定义类型的反射引用](#直接引用自定义组件)时，需要重新运行 `prepare`。在方法里调用 `GetComponent<T>()` 或 `AddComponent<T>()` 不会引入这种反射依赖。发布前重新 `build`，确保引用的子蓝图纳入烘焙。
+
+[Test-DynamicComponents.ps1](Tools/Tests/Test-DynamicComponents.ps1) 从没有自定义组件的项目开始，验证两类组件注册、属性迁移、场景挂接、蓝图调用、委托、PIE 换版和冷启动后的「添加组件」菜单，并检查原生模块和生成头的哈希。
+
+#### 让机器人自带电池和支架
+
+下面是另一种用法。机器人把电池和支架声明为默认组件，运行时创建探头并保存在 `CurrentProbe` 中。换版后可以直接读取这个属性。将下面的代码和上面的 `UChargeCell` 类放在一起即可。这个例子直接使用原生组件类，无需创建 `BP_ChargeCell`。如果之前已经保存过动态蓝图，请先迁移引用，动态父蓝图不会自动转换为原生类。
+
+```csharp
 [UClass]
 public class UScannerMount : USceneComponent { }
 
@@ -1440,7 +1457,7 @@ public sealed partial class AScannerBot : AActor
 }
 ```
 
-1. 关闭项目编辑器，运行 `prepare -Open`。首次升级到含此功能的 SDK 也需要这一步，原生调用表增加了创建组件的入口。蓝图可以从具体组件类派生，也可以在「添加组件」中搜索 `Charge Cell`。组件支持抽象基类、继承的 `[UProperty]`、`[UFunction]`、蓝图事件和 `[UDelegate]`。抽象类只用作基类或查询条件。
+1. 关闭项目编辑器，运行 `prepare -Open`。蓝图可以从具体组件类派生，也可以在「添加组件」中搜索原生类 `Charge Cell`。组件支持抽象基类、继承的 `[UProperty]`、`[UFunction]`、蓝图事件和 `[UDelegate]`。抽象类只用作基类或查询条件。
 2. Actor 的 `BeginPlay` 开始时已绑定默认组件。组件可以通过 `Owner` 和 `World` 访问所属 Actor 和世界，重写 `BeginPlay()`、`Tick(float)`、`OnReload()`、`EndPlay(int)`。组件可能比 Actor 的 C# 脚本先启动，避免在组件的 `BeginPlay` 中依赖 `Owner.GetScript<AScannerBot>()`。
 3. `GetComponents<UScannerMount>()` 可以找到支架和派生的探头。按标签查找可用 `FindComponentByTag<UScannerProbe>("Scanner")`，先给探头添加对应标签。拿到 UE 组件代理时，用 `proxy.GetScript<UScannerMount>()` 取当前脚本，类型不符、未激活或已销毁时返回 `null`。需要保存已有组件的引用时，使用下面的可空 `[UProperty]`。
 4. 替换 DLL 时会先按原有 UE 实例重建组件脚本，再绑定 Actor 的默认组件。上例换版后电量仍为 95，`CurrentProbe` 返回新 DLL 中对应原探头的脚本。使用 `AActor<TState>` 时，也可以在共享值类型状态中保存 `ComponentId`，需要时用 `FindComponent<UScannerProbe>(id)` 取回探头。`TSubclassOf<UActorComponent>` 也能保存到该状态中，类标识仅在当前进程有效。

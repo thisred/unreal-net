@@ -15,10 +15,12 @@ $sample = 'Samples/FirstGame'
 $files = [ordered]@{
     '' = @('unreal-net.ps1','Export-Uht.ps1','Test-Editor.ps1')
     'Tools/Benchmarks' = @('ActorBenchmark.cs','ContainerBenchmark.cs','ElementBenchmark.cs','NestedBenchmark.cs','OperationTiming.cs')
-    'Tools/Tests' = @('Test-WorldQueries.ps1','Test-ModuleBindings.ps1','Test-ManagedObjects.ps1','Test-ManagedComponents.ps1','WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
+    'Tools/Tests' = @('Test-WorldQueries.ps1','Test-ModuleBindings.ps1','Test-ManagedObjects.ps1','Test-ManagedComponents.ps1',
+        'Test-DynamicComponents.ps1','WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
     'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1','Features.ps1','Chunks.ps1')
     'Tools/Editor/UnrealNetEditor' = @(
         'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
+        'Private/UnrealNetComponentTest.cpp',
         'Private/UnrealNetClassSpec.h','Private/UnrealNetDynamicActor.h','Private/UnrealNetDynamicActor.cpp',
         'Private/UnrealNetDynamicClass.h','Private/UnrealNetDynamicClass.cpp','Private/UnrealNetDynamicTest.cpp',
         'Private/UnrealNetReflection.h','Private/UnrealNetReflection.cpp','Private/UnrealNetPersistenceTest.cpp',
