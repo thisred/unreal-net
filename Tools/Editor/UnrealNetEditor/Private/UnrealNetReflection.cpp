@@ -706,11 +706,7 @@ bool ApplyLayouts(FLayoutMap& Proposed, FClassMap& Replaced, FUnrealNetAssetWrit
             }
         }
         if (!Changed.Contains(Pair.Key))
-        {
-            if (!EnsureTypes(Pair.Value, false, Writes, Error))
-                return false;
             continue;
-        }
         if (Persistent.Contains(Pair.Key))
         {
             UBlueprint* Asset = DynamicClasses.FindChecked(Pair.Key)->GetBlueprint();
@@ -767,10 +763,12 @@ bool ApplyLayouts(FLayoutMap& Proposed, FClassMap& Replaced, FUnrealNetAssetWrit
     }
     for (const auto& Pair : Proposed)
     {
-        if (!Changed.Contains(Pair.Key))
+        if (!Dynamic.Contains(Pair.Key))
             continue;
-        if (!EnsureTypes(Pair.Value, Saved.Contains(Pair.Key), Writes, Error) ||
-            !DynamicClasses.FindChecked(Pair.Key)->Update(Pair.Value, Error))
+        // Cold-loaded struct properties also need the full class index above.
+        const bool bChanged = Changed.Contains(Pair.Key);
+        if (!EnsureTypes(Pair.Value, bChanged && Saved.Contains(Pair.Key), Writes, Error) ||
+            (bChanged && !DynamicClasses.FindChecked(Pair.Key)->Update(Pair.Value, Error)))
             return false;
     }
     for (const auto& Pair : Proposed)

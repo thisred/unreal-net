@@ -70,6 +70,14 @@ UBlueprint* OpenParent(const FUnrealNetClassSpec& Saved, FString& Error)
 
 } // namespace UnrealNetAssets
 
+UPackage* FUnrealNetAssetWrites::NewPackage(const FString& Name)
+{
+    check(!FindPackage(nullptr, *Name));
+    UPackage* Package = CreatePackage(*Name);
+    NewPackages.Add(Package);
+    return Package;
+}
+
 UBlueprint* FUnrealNetAssetWrites::Create(const FString& Package, UClass* Parent, FString& Error)
 {
     if (!IsValid(Parent) || !FKismetEditorUtilities::CanCreateBlueprintOfClass(Parent))
@@ -82,8 +90,7 @@ UBlueprint* FUnrealNetAssetWrites::Create(const FString& Package, UClass* Parent
         Error = TEXT("Cannot create Blueprint at ") + Package;
         return nullptr;
     }
-    UPackage* Outer = CreatePackage(*Package);
-    NewBlueprintPackages.Add(Outer);
+    UPackage* Outer = NewPackage(Package);
     const FName Name(*FPackageName::GetLongPackageAssetName(Package));
     UBlueprint* Asset = FKismetEditorUtilities::CreateBlueprint(Parent, Outer, Name, BPTYPE_Normal);
     if (!Asset || !Asset->GeneratedClass || Asset->Status == BS_Error || Asset->ParentClass != Parent ||
@@ -108,9 +115,11 @@ FUnrealNetAssetWrites::~FUnrealNetAssetWrites()
     for (const auto& Package : CleanPackages)
         if (Package.IsValid())
             Package->SetDirtyFlag(false);
-    // Failed graph saves can leave referenced Blueprints alive until the next GC.
+    for (auto& Finish : Completion)
+        Finish(false);
+    // Failed graph saves can leave referenced Blueprints and structs alive until the next GC.
     // Release only package names allocated by this transaction so a retry works immediately.
-    for (const auto& Package : NewBlueprintPackages)
+    for (const auto& Package : NewPackages)
     {
         if (!Package.IsValid())
             continue;
@@ -200,11 +209,14 @@ bool FUnrealNetAssetWrites::Save(UObject* Asset, const FUnrealNetClassSpec* Spec
 
 void FUnrealNetAssetWrites::Commit()
 {
+    for (auto& Finish : Completion)
+        Finish(true);
+    Completion.Reset();
     for (const auto& Asset : NewAssets)
         if (Asset.IsValid())
             FAssetRegistryModule::AssetCreated(Asset.Get());
     NewAssets.Reset();
-    NewBlueprintPackages.Reset();
+    NewPackages.Reset();
     NewFiles.Reset();
     Originals.Reset();
     CleanPackages.Reset();

@@ -19,6 +19,8 @@ class FUnrealNetAssetWrites
 {
   public:
     ~FUnrealNetAssetWrites();
+    UPackage* NewPackage(const FString& Name);
+    void OnFinish(TFunction<void(bool)> Callback) { Completion.Add(MoveTemp(Callback)); }
     UBlueprint* Create(const FString& Package, UClass* Parent, FString& Error);
     bool Prepare(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, FString& Error);
     bool Save(UObject* Asset, const FUnrealNetClassSpec* Spec, FString& Error);
@@ -29,6 +31,7 @@ class FUnrealNetAssetWrites
     TMap<FString, TArray<uint8>> Originals;
     TArray<FString> NewFiles;
     TArray<TWeakObjectPtr<UPackage>> CleanPackages;
-    TArray<TWeakObjectPtr<UPackage>> NewBlueprintPackages;
+    TArray<TWeakObjectPtr<UPackage>> NewPackages;
+    TArray<TFunction<void(bool)>> Completion;
     TArray<TWeakObjectPtr<UObject>> NewAssets;
 };

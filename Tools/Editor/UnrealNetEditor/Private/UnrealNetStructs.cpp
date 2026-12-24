@@ -58,10 +58,11 @@ bool Describe(const FUnrealNetStructSpec& Spec, FString& Signature)
     return true;
 }
 
-bool BuildOrder(const FUnrealNetClassSpec& Spec, TArray<int32>& Order, FString& Error)
+bool BuildOrder(const FUnrealNetClassSpec& Spec, TArray<int32>& Order, TBitArray<>& HasClassPins, FString& Error)
 {
     // Validate the entire graph before creating assets. The same struct may occur along paths of different depths.
     const int32 Count = Spec.Structs.Num();
+    HasClassPins.Init(false, Count);
     TArray<int32> Remaining;
     TArray<int32> Depth;
     TArray<TArray<int32>> Users;
@@ -80,14 +81,21 @@ bool BuildOrder(const FUnrealNetClassSpec& Spec, TArray<int32>& Order, FString& 
         for (const auto& Member : Struct.Fields)
         {
             const FString& Type = Member.Value;
+            // A reference is not a by-value struct dependency. The referenced
+            // class may itself declare a property of this struct type.
+            UnrealNetContainers::FType Container;
+            const bool bCollection = Container.Parse(Type);
+            const FString& Element = !bCollection ? Type :
+                (Container.Kind == EPinContainerType::Map ? Container.Value : Container.Element);
+            if (Spec.References.Contains(FUnrealNetClassSpec::ReferenceName(Element, false)))
+                HasClassPins[Index] = true;
             if (Type == TEXT("int32") || Type == TEXT("float") || Type == TEXT("bool") || Type == TEXT("FVector") ||
-                Type == TEXT("FString") || Type == TEXT("TObjectPtr<AActor>") || Type == TEXT("TObjectPtr<UObject>") ||
+                Type == TEXT("FString") || Spec.IsReference(Type, false) ||
                 Spec.Enums.ContainsByPredicate([&Type](const auto& Enum)
                                                { return Enum.Name.Equals(Type, ESearchCase::CaseSensitive); }))
                 continue;
             int32 Inner = INDEX_NONE;
-            UnrealNetContainers::FType Container;
-            if (Container.Parse(Type))
+            if (bCollection)
             {
                 if (!Container.IsSupported(Spec, false, &Inner))
                 {
@@ -117,6 +125,8 @@ bool BuildOrder(const FUnrealNetClassSpec& Spec, TArray<int32>& Order, FString& 
         const int32 Inner = Order[Next];
         for (int32 Outer : Users[Inner])
         {
+            if (HasClassPins[Inner])
+                HasClassPins[Outer] = true;
             Depth[Outer] = FMath::Max(Depth[Outer], Depth[Inner] + 1);
             if (Depth[Outer] > 16)
             {
@@ -198,12 +208,14 @@ bool Matches(const UUserDefinedStruct* Struct, const FUnrealNetStructSpec& Spec,
     return Struct->CompareScriptStruct(Struct->GetDefaultInstance(), Defaults.GetStructMemory(), PPF_None);
 }
 
-UUserDefinedStruct* CreateTemporary(const FString& AssetName, const FUnrealNetStructSpec& Spec,
-                                    const FString& Signature)
+UUserDefinedStruct* CreateStruct(UPackage* Outer, const FString& AssetName, const FUnrealNetStructSpec& Spec,
+                                 const FString& Signature)
 {
     // Mirror FStructureEditorUtils::CreateUserDefinedStruct, but compile all member descriptions in one pass.
-    auto* Struct =
-        NewObject<UUserDefinedStruct>(GetTransientPackage(), FName(*AssetName), RF_Transient | RF_Transactional);
+    // UE 5.9 removes non-native RF_Transient struct variables when compiling
+    // a Blueprint. Keep previews in the transient package without that flag.
+    const EObjectFlags Flags = Outer == GetTransientPackage() ? RF_NoFlags : (RF_Public | RF_Standalone);
+    auto* Struct = NewObject<UUserDefinedStruct>(Outer, FName(*AssetName), Flags | RF_Transactional);
     auto* Data = NewObject<UUserDefinedStructEditorData>(Struct, NAME_None, RF_Transactional);
     Struct->EditorData = Data;
     Struct->Guid = FGuid::NewDeterministicGuid(Signature);
@@ -220,13 +232,18 @@ UUserDefinedStruct* CreateTemporary(const FString& AssetName, const FUnrealNetSt
         Var.VarName = FName(*MemberName(Field.Key, Data->GenerateUniqueNameIdForMemberVariable(), Var.VarGuid));
         FEdGraphPinType Pin;
         if (!UnrealNetFrames::PinType(Field.Value, false, Pin) || !Var.SetPinType(Pin))
-            return nullptr;
+        {
+            // Return the incomplete object for rollback. Matches rejects it.
+            Struct->Status = UDSS_Error;
+            return Struct;
+        }
     }
     FStructureEditorUtils::CompileStructure(Struct);
     return Struct;
 }
 
-bool EnsureOne(const FUnrealNetStructSpec& Spec, bool bPersistent, FUnrealNetAssetWrites& Writes, FString& Error)
+bool EnsureOne(const FUnrealNetStructSpec& Spec, bool bPersistent, bool bHasClassPins,
+               FUnrealNetAssetWrites& Writes, FString& Error)
 {
     FString Signature;
     if (!Describe(Spec, Signature))
@@ -253,9 +270,42 @@ bool EnsureOne(const FUnrealNetStructSpec& Spec, bool bPersistent, FUnrealNetAss
         // A failed parent transaction can roll back the file while its generated struct is still loaded.
         return bOnDisk || !bPersistent || Writes.Save(Struct, nullptr, Error);
     }
+    if (bPersistent && bHasClassPins)
+    {
+        // Promotion replaces transient UClasses with distinct CS_ classes. A
+        // rename would preserve the old FObjectProperty and soft pin paths.
+        // Compile a separate saved graph, keeping the preview intact until commit.
+        Struct = CreateStruct(Writes.NewPackage(Package), AssetName, Spec, Signature);
+        if (!Matches(Struct, Spec, Signature))
+        {
+            Error = TEXT("Cannot compile the saved C# struct: ") + Path;
+            return false;
+        }
+        Writes.OnFinish([AssetName, Struct](bool bCommit)
+        {
+            if (bCommit)
+                CreatedStructs.FindOrAdd(AssetName).Reset(Struct);
+        });
+        return Writes.Save(Struct, nullptr, Error);
+    }
     UObject* Temporary = FindObjectFast<UObject>(GetTransientPackage(), FName(*AssetName));
-    Struct = Temporary ? Cast<UUserDefinedStruct>(Temporary) : CreateTemporary(AssetName, Spec, Signature);
-    if (!Matches(Struct, Spec, Signature) || !Struct->HasAnyFlags(RF_Transient) ||
+    Struct = Temporary ? Cast<UUserDefinedStruct>(Temporary) :
+                         CreateStruct(GetTransientPackage(), AssetName, Spec, Signature);
+    if (!Temporary && bHasClassPins)
+    {
+        // A rejected candidate may discard all its class shells. Do not let a
+        // retry bind to a preview whose properties still point at those classes.
+        Writes.OnFinish([AssetName, Preview = TWeakObjectPtr<UUserDefinedStruct>(Struct)](bool bCommit)
+        {
+            if (!bCommit && Preview.IsValid())
+            {
+                CreatedStructs.Remove(AssetName);
+                Preview->Rename(nullptr, GetTransientPackage(),
+                                REN_DoNotDirty | REN_DontCreateRedirectors | REN_NonTransactional);
+            }
+        });
+    }
+    if (!Matches(Struct, Spec, Signature) || Struct->GetOutermost() != GetTransientPackage() ||
         !Struct->GetName().Equals(AssetName, ESearchCase::CaseSensitive))
     {
         Error = TEXT("Conflicting or invalid preview struct: ") + AssetName;
@@ -310,7 +360,8 @@ UScriptStruct* Find(const FString& Name)
 bool Validate(const FUnrealNetClassSpec& Spec, FString& Error)
 {
     TArray<int32> Order;
-    return BuildOrder(Spec, Order, Error);
+    TBitArray<> HasClassPins;
+    return BuildOrder(Spec, Order, HasClassPins, Error);
 }
 
 bool MatchesProperty(const FProperty* Property, const FString& Type)
@@ -339,7 +390,7 @@ void RefreshPreviewReferences(const FSoftObjectPath& Previous, UObject* Asset)
     for (const auto& Pair : CreatedStructs)
     {
         UUserDefinedStruct* Struct = Pair.Value.Get();
-        if (!IsValid(Struct) || !Struct->HasAnyFlags(RF_Transient))
+        if (!IsValid(Struct) || Struct->GetOutermost() != GetTransientPackage())
             continue;
         auto* Data = CastChecked<UUserDefinedStructEditorData>(Struct->EditorData);
         for (auto& Var : Data->VariablesDescriptions)
@@ -352,10 +403,11 @@ bool Ensure(const FUnrealNetClassSpec& Spec, bool bPersistent, FUnrealNetAssetWr
 {
     check(IsInGameThread());
     TArray<int32> Order;
-    if (!BuildOrder(Spec, Order, Error))
+    TBitArray<> HasClassPins;
+    if (!BuildOrder(Spec, Order, HasClassPins, Error))
         return false;
     for (int32 Index : Order)
-        if (!EnsureOne(Spec.Structs[Index], bPersistent, Writes, Error))
+        if (!EnsureOne(Spec.Structs[Index], bPersistent, HasClassPins[Index], Writes, Error))
             return false;
     return true;
 }

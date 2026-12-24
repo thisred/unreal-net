@@ -45,13 +45,6 @@ bool FType::IsSupported(const FUnrealNetClassSpec& Spec, bool bFunction, int32* 
 {
     if (StructDependency)
         *StructDependency = INDEX_NONE;
-    const auto IsReference = [&](const FString& Type)
-    {
-        // User-defined struct assets still require the native path for custom classes.
-        if (StructDependency)
-            return Type == TEXT("TObjectPtr<AActor>") || Type == TEXT("TObjectPtr<UObject>");
-        return Spec.IsReference(Type, bFunction);
-    };
     if (Kind == EPinContainerType::Map || Kind == EPinContainerType::Set)
     {
         const bool bKey =
@@ -59,14 +52,14 @@ bool FType::IsSupported(const FUnrealNetClassSpec& Spec, bool bFunction, int32* 
             Spec.Enums.ContainsByPredicate([this](const auto& Enum)
                                            { return Enum.Name.Equals(Element, ESearchCase::CaseSensitive); });
         if (Kind == EPinContainerType::Set)
-            return bKey || IsReference(Element);
+            return bKey || Spec.IsReference(Element, bFunction);
         if (!bKey)
             return false;
     }
     else if (Kind != EPinContainerType::Array)
         return false;
     const FString& Item = Kind == EPinContainerType::Map ? Value : Element;
-    if (Item == TEXT("int32") || IsReference(Item))
+    if (Item == TEXT("int32") || Spec.IsReference(Item, bFunction))
         return true;
     const int32 Index = Spec.Structs.IndexOfByPredicate(
         [&Item](const auto& Struct) { return Struct.Name.Equals(Item, ESearchCase::CaseSensitive); });
