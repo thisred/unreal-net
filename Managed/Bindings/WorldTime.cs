@@ -7,6 +7,7 @@ public sealed partial class ActorWorld
     private readonly AsyncLocal<Invocation?> _invocation = new();
     private Schedule _schedule = new();
     private Schedule? _previousSchedule;
+    internal bool IsReloading => _previousSchedule != null;
 
     internal void BeginReload()
     {

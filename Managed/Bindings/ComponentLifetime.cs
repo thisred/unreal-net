@@ -41,7 +41,8 @@ public unsafe partial class AActor
 
     private UActorComponent AddManagedComponent(string name, Type? expected)
     {
-        if (_world.ObjectScope is not { Writable: true } scope || (NativeActor != null && Access is not { Enabled: true }))
+        if (_world.IsReloading || _world.ObjectScope is not { Writable: true } scope ||
+            (NativeActor != null && Access is not { Enabled: true }))
             throw new InvalidOperationException("Cannot add a managed component outside an active gameplay version.");
         var type = scope.ResolveComponent(name);
         if (type.IsAbstract || (expected != null && expected != type))
@@ -86,7 +87,8 @@ public unsafe partial class UActorComponent
         var world = _world;
         // A stable proxy can point to the same component as a candidate script.
         // Neither may destroy a live subobject before the version switch commits.
-        if (world.ObjectScope is { Writable: false } || (NativeActor != null && Access is not { Enabled: true }))
+        if (world.IsReloading || world.ObjectScope is { Writable: false } ||
+            (NativeActor != null && Access is not { Enabled: true }))
             throw new InvalidOperationException("Cannot destroy a component during script recovery.");
         var call = (delegate* unmanaged[Cdecl]<ulong, int>)world.Function(ActorWorld.DestroyComponentSlot);
         int result = call(_key);

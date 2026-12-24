@@ -129,7 +129,8 @@ $probe = @'
             throw new InvalidOperationException($"Default components were not bound during {phase}.");
         if (phase == "BeginPlay" && !ReferenceEquals(Battery.GetScript<UBeaconBattery>(), Battery))
             throw new InvalidOperationException("The default battery script was unavailable at BeginPlay.");
-        if (phase == "OnReload" && FindComponent<UBeaconSignal>(State) == null)
+        if (phase == "OnReload" && (FindComponent<UBeaconSignal>(State.Signal) == null ||
+            !ReferenceEquals(GetComponentByClass(State.Power), Battery)))
             throw new InvalidOperationException("The dynamic scene component was unavailable during recovery.");
     }
 
@@ -145,14 +146,14 @@ $probe = @'
         if (previous == 0)
         {
             signal = AddComponent<UBeaconSignal>();
-            State = signal.Id;
+            State = (signal.Id, TSubclassOf<UActorComponent>.Of<UPowerSource>());
             if (signal.Visit.Starts != 1 || !signal.AttachTo(Display) || !signal.AddComponentTag("Beacon.Signal"))
                 throw new InvalidOperationException("The new scene component did not register and attach.");
             signal.SetRelativeLocation(offset);
         }
         else
         {
-            signal = FindComponent<UBeaconSignal>(State) ??
+            signal = FindComponent<UBeaconSignal>(State.Signal) ??
                 throw new InvalidOperationException("The dynamic signal was lost across reload.");
         }
 
@@ -172,7 +173,7 @@ $probe = @'
             !ReferenceEquals(proxy?.GetScript<UBeaconBattery>(), Battery) || proxy?.GetScript<UBeaconPart>() != null ||
             !ReferenceEquals(GetComponent<UBeaconSignal>(), signal) ||
             !ReferenceEquals(FindComponentByTag<UBeaconDisplay>("Beacon.Signal"), signal) ||
-            !ReferenceEquals(FindComponent<USceneComponent>(State)?.GetScript<UBeaconPart>(), signal))
+            !ReferenceEquals(FindComponent<USceneComponent>(State.Signal)?.GetScript<UBeaconPart>(), signal))
             throw new InvalidOperationException("Component queries did not resolve the current derived scripts.");
 
         Arm.Advance(previous, 1);
@@ -189,10 +190,11 @@ $probe = @'
         Battery.ChargeChanged(++Battery.Charge);
 
         // Reuse the battery class to verify independent component registrations on the same actor.
-        var spare = AddComponent<UBeaconBattery>();
+        var spare = (UBeaconBattery)AddComponent(TSubclassOf<UActorComponent>.Of<UBeaconBattery>());
         var spareProxy = FindComponent<UActorComponent>(spare.Id);
         if (spare.Visit.Starts != 1 || spare.Charge != 17 || spare.Id == Battery.Id ||
-            !ReferenceEquals(spareProxy?.GetScript<UPowerSource>(), spare) || GetComponents<UPowerSource>().Length != 2)
+            !ReferenceEquals(spareProxy?.GetScript<UPowerSource>(), spare) || GetComponents<UPowerSource>().Length != 2 ||
+            GetComponentsByClass(State.Power).Length != 2)
             throw new InvalidOperationException("Dynamic battery registration touched the default instance.");
         spare.DestroyComponent();
         if (spare.Visit.Ends != 1 || !spare.LifetimeToken.IsCancellationRequested || spare.IsValid() ||
@@ -204,7 +206,73 @@ $probe = @'
 $source = $source.Replace($start, "$start`n            CheckBindings(phase);")
 $source = $source.Replace($frame, "$frame`n            await VerifyComponentsAsync();")
 # Only insert the probe after editing the original template. It has its own NextFrameAsync loop.
-$source = $source.Replace($declaration, "$declaration<ComponentId>").Replace($property, "$probe`n`n$property")
+$source = $source.Replace($declaration, "$declaration<(ComponentId Signal, TSubclassOf<UActorComponent> Power)>").Replace($property, "$probe`n`n$property")
+if (-not $Editor) {
+    $entry = "$game/Managed/GameEntry.cs"
+    $gameEntry = [IO.File]::ReadAllText($entry)
+    $anchor = 'internal const int Revision = 2;'
+    if (!$gameEntry.Contains($anchor)) { throw "Missing V2 hook in $entry." }
+    $afterRestore = @'
+internal const int Revision = 2;
+    internal static Action? AfterRestore;
+    public void OnWorldReload(ActorWorld world) => AfterRestore?.Invoke();
+'@
+    [IO.File]::WriteAllText($entry, $gameEntry.Replace($anchor, $afterRestore))
+    $reload = '_ = AdvanceAsync("OnReload");'
+    $move = 'DistanceMoved += step;'
+    if (!$source.Contains($reload) -or !$source.Contains($move)) { throw "Missing rollback hooks in $beacon." }
+    $onReload = @'
+#if GAME_PATCH
+        if (File.Exists(Path.Combine(Path.GetDirectoryName(typeof(ActorWorld).Assembly.Location)!, "Rollback.ready")))
+        {
+            var script = FindComponent<UBeaconSignal>(State.Signal) ?? throw new InvalidDataException("Lost the dynamic signal.");
+            var proxy = FindComponent<USceneComponent>(State.Signal) ?? throw new InvalidDataException("Lost the proxy.");
+            void CheckLifetime()
+            {
+                foreach (var target in new USceneComponent[] { script, proxy })
+                {
+                    try { target.DestroyComponent(); throw new InvalidDataException("Destroyed a live component during recovery."); }
+                    catch (InvalidOperationException) { }
+                }
+                try { AddComponent<UBeaconSignal>(); throw new InvalidDataException("Added a component during recovery."); }
+                catch (InvalidOperationException) { }
+            }
+            CheckLifetime();
+            try { Battery.Charge = 0; throw new InvalidDataException("Changed a live property during recovery."); }
+            catch (InvalidOperationException) { }
+            GameEntry.AfterRestore = () =>
+            {
+                CheckLifetime();
+                throw new InvalidOperationException("Intentional component rollback.");
+            };
+            return;
+        }
+#endif
+        _ = AdvanceAsync("OnReload");
+'@
+    $afterMove = @'
+DistanceMoved += step;
+#if !GAME_PATCH
+            string marker = Path.Combine(Path.GetDirectoryName(typeof(ActorWorld).Assembly.Location)!, "Rollback");
+            if (File.Exists(marker))
+            {
+                var signal = FindComponent<UBeaconSignal>(State.Signal) ?? throw new InvalidDataException("Missing original signal.");
+                File.Move(marker, marker + ".ready");
+                while (!File.Exists(marker + ".resume")) await World.NextFrameAsync();
+                if (!ReferenceEquals(signal, FindComponent<UBeaconSignal>(State.Signal)) || signal.VisitStamp != 3 ||
+                    signal.LifetimeToken.IsCancellationRequested || !ReferenceEquals(Battery, GetComponent<UPowerSource>()) ||
+                    Battery.Charge != 18 || Battery.AmplifyReading(9) != 113)
+                    throw new InvalidDataException("Rollback lost the V1 script, component state or event dispatch.");
+                signal.DestroyComponent();
+                if (signal.Visit.Ends != 1 || FindComponent<UBeaconSignal>(State.Signal) != null)
+                    throw new InvalidDataException("Could not retire the V1 signal after rollback.");
+                File.Move(marker + ".resume", marker + ".passed");
+                return;
+            }
+#endif
+'@
+    $source = $source.Replace($reload, $onReload).Replace($move, $afterMove)
+}
 [IO.File]::WriteAllText($beacon, $source)
 if ($InitOnly) { return $game }
 
@@ -212,6 +280,33 @@ if (!$Editor) {
     & $cli build $game -Engine $Engine
     & $cli verify $game -Engine $Engine
     Write-Host "PASS Shipping managed components, scene attachments, events and dynamic lifetime V1 -> V2 -> V1. Report at $game/out/Verify.json"
+    $bin = "$game/out/Package/Windows/$name/Binaries/Win64"
+    $marker = "$bin/Managed/Rollback"
+    function Wait-ComponentRollback([string] $stage) {
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (![IO.File]::Exists("$marker.$stage")) {
+            if ($timer.Elapsed.TotalSeconds -ge 20) { throw "Rollback timed out at $stage. Inspect $bin/Beacon.csv." }
+            Start-Sleep -Milliseconds 75
+        }
+    }
+    try {
+        [IO.File]::WriteAllText($marker, '')
+        & $cli run $game -Engine $Engine
+        try {
+            Wait-ComponentRollback ready
+            try {
+                & $cli hotfix $game -Engine $Engine
+                throw 'V2 unexpectedly committed.'
+            } catch {
+                if ($_.Exception.Message -cne 'error Intentional component rollback.') { throw }
+            }
+            [IO.File]::Move("$marker.ready", "$marker.resume")
+            Wait-ComponentRollback passed
+        } finally { & $cli stop $game -Engine $Engine }
+    } finally {
+        foreach ($suffix in '', '.ready', '.resume', '.passed') { [IO.File]::Delete("$marker$suffix") }
+    }
+    Write-Host 'PASS rejected V2 left the V1 components, properties, events and lifetime intact.'
     return
 }
 
@@ -221,7 +316,7 @@ $report = "$game/out/ManagedComponents"
 $log = "$report.log"
 $flags = @("$game/$name.uproject", '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoSplash', '-NoAutoSave', '-NoLiveCoding',
     "-ExecCmds=Automation RunTests $test", '-TestExit=Automation Test Queue Empty', "-ReportExportPath=$report",
-    '-stdout', '-FullStdOutLogOutput')
+    '-stdout', '-FullStdOutLogOutput', '-UnrealNetManagedComponents')
 & "$Engine/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" @flags *> $log
 if ($LASTEXITCODE -or ![IO.File]::Exists("$report/index.json")) { throw "PIE did not complete. Inspect $log." }
 $results = Get-Content -LiteralPath "$report/index.json" -Raw | ConvertFrom-Json
@@ -230,6 +325,12 @@ $trace = "$game/Binaries/UnrealNet/Win64/Beacon.csv"
 if ($run.Count -ne 1 -or $run[0].state -ne 'Success' -or $run[0].errors -or $run[0].warnings) {
     throw "PIE failed. Inspect $trace and $log."
 }
+$calls = @($run[0].entries | ForEach-Object {
+    if ($_.event.message -match '^Managed component ProcessEvent V(\d+) visit (\d+)$') {
+        "$($Matches[1])/$($Matches[2])"
+    }
+})
+if (($calls -join ',') -cne '1/1,2/2,1/3,1/1') { throw "Missing component call coverage. Inspect $report/index.json." }
 $rows = @(Get-Content -LiteralPath $trace | ConvertFrom-Csv -Header PID,Phase,Version,Actor,Class,Start,End,BeforeX,AfterX,Distance)
 if ($rows.Count -ne 4 -or ($rows.Distance -join ',') -cne '10,35,45,10' -or ($rows.Version -join ',') -cne '1,2,1,1' -or
     ($rows.Phase -join ',') -cne 'BeginPlay,OnReload,OnReload,BeginPlay') {

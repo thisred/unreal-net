@@ -50,12 +50,18 @@ bool UOrbitScriptComponent::CanEditChange(const FProperty* InProperty) const
 
 void UOrbitScriptComponent::BeginPlay()
 {
+    // Super dispatches ReceiveBeginPlay on Blueprint children. Their inherited C# events
+    // must be callable even if the owner bridge has not begun play yet.
+    if (OrbitComponentType() && GetClass()->HasAnyClassFlags(CLASS_CompiledFromBlueprint))
+        BindRegisteredActor(true);
     Super::BeginPlay();
     BeginScript();
 }
 
 void UOrbitScriptSceneComponent::BeginPlay()
 {
+    if (GetClass()->HasAnyClassFlags(CLASS_CompiledFromBlueprint))
+        BindRegisteredActor(true);
     Super::BeginPlay();
     BeginScript();
 }

@@ -5,6 +5,7 @@
 #include "UnrealNetReflection.h"
 
 #include "Editor.h"
+#include "Components/SceneComponent.h"
 #include "Engine/Blueprint.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -77,6 +78,56 @@ FString CheckBeaconInheritance(AActor* Owner, int32 Revision, int32 Visit)
     Owner->ProcessEvent(Read, Args.GetStructMemory());
     if (Value->GetPropertyValue_InContainer(Args.GetStructMemory()) != 29 + Visit + 7 + 100 * Revision)
         return TEXT("ReadBeacon did not dispatch through the derived C# overrides in the active DLL.");
+    return {};
+}
+
+FString CheckManagedComponents(AActor* Owner, int32 Revision, int32 Visit)
+{
+    auto FindDefault = [Owner](const TCHAR* Name)
+    {
+        const auto* Property = FindFProperty<FObjectProperty>(Owner->GetClass(), Name);
+        return Property ? Cast<UActorComponent>(Property->GetObjectPropertyValue_InContainer(Owner)) : nullptr;
+    };
+    UActorComponent* Battery = FindDefault(TEXT("Battery"));
+    UActorComponent* Display = FindDefault(TEXT("Display"));
+    if (!IsValid(Battery) || !IsValid(Display) || Battery->IsA<USceneComponent>() || !Display->IsA<USceneComponent>())
+        return TEXT("Expected a logic component and a scene component on the Beacon.");
+    for (UActorComponent* Component : {Battery, Display})
+    {
+        UClass* Class = Component->GetClass();
+        if (Component->GetOwner() != Owner || !Class->HasMetaData(TEXT("BlueprintSpawnableComponent")) ||
+            !FKismetEditorUtilities::CanCreateBlueprintOfClass(Class))
+            return TEXT("Expected Blueprintable, spawnable components on the current Actor.");
+        if (Visit == 1)
+        {
+            UPackage* Outer = GetTransientPackage();
+            const auto Name = MakeUniqueObjectName(Outer, UBlueprint::StaticClass(), TEXT("BP_ManagedPart"));
+            TStrongObjectPtr<UBlueprint> Child(FKismetEditorUtilities::CreateBlueprint(Class, Outer, Name, BPTYPE_Normal));
+            if (!Child.IsValid()) return TEXT("Could not create a Blueprint derived from a managed component.");
+            Child->SetFlags(RF_Transient);
+            Child->ClearFlags(RF_Standalone);
+            FKismetEditorUtilities::CompileBlueprint(Child.Get(), EBlueprintCompileOptions::SkipSave);
+            if (Child->Status == BS_Error || !Child->GeneratedClass || Child->GeneratedClass->GetSuperClass() != Class)
+                return TEXT("Could not compile the managed component Blueprint.");
+        }
+    }
+    UFunction* Read = Battery->FindFunction(TEXT("ReadPowerLabel"));
+    if (!Read || Read->GetOuter() != Battery->GetClass()->GetSuperClass() || !Read->HasAnyFunctionFlags(FUNC_BlueprintEvent))
+        return TEXT("Missing inherited BlueprintNativeEvent on the battery.");
+    const auto* Prefix = FindFProperty<FStrProperty>(Read, TEXT("Prefix"));
+    const auto* Amount = FindFProperty<FIntProperty>(Read, TEXT("Amount"));
+    const auto* Label = CastField<FStrProperty>(Read->GetReturnProperty());
+    if (!Prefix || !Amount || !Amount->HasAllPropertyFlags(CPF_OutParm | CPF_ReferenceParm) || !Label)
+        return TEXT("Incorrect ReadPowerLabel signature.");
+    FStructOnScope Args(Read);
+    Prefix->SetPropertyValue_InContainer(Args.GetStructMemory(), TEXT("test"));
+    Amount->SetPropertyValue_InContainer(Args.GetStructMemory(), 9);
+    Battery->ProcessEvent(Read, Args.GetStructMemory());
+    const int32 Charge = 17 + Visit;
+    const int32 Gain = 3 + Visit;
+    if (Label->GetPropertyValue_InContainer(Args.GetStructMemory()) != FString::Printf(TEXT("test/%d/battery"), Charge) ||
+        Amount->GetPropertyValue_InContainer(Args.GetStructMemory()) != 9 + Charge + Gain + 100 * Revision)
+        return TEXT("The component event did not dispatch to the active C# override.");
     return {};
 }
 
@@ -361,10 +412,16 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
                                      Phase == EPhase::Restart ? TEXT("restarted") : TEXT("running"),
                                      Current->GetUniqueID(), X, Moved));
 
+        const int32 Revision = Phase == EPhase::Patch ? 2 : 1;
+        const int32 Visit = Phase == EPhase::Patch ? 2 : Phase == EPhase::Restore ? 3 : 1;
+        if (FParse::Param(FCommandLine::Get(), TEXT("UnrealNetManagedComponents")))
+        {
+            const FString Error = CheckManagedComponents(Current, Revision, Visit);
+            if (!Error.IsEmpty()) return Fail(Error);
+            Test.AddInfo(FString::Printf(TEXT("Managed component ProcessEvent V%d visit %d"), Revision, Visit));
+        }
         if (FParse::Param(FCommandLine::Get(), TEXT("UnrealNetObjectCalls")))
         {
-            const int32 Revision = Phase == EPhase::Patch ? 2 : 1;
-            const int32 Visit = Phase == EPhase::Patch ? 2 : Phase == EPhase::Restore ? 3 : 1;
             FString Error = CheckBeaconInheritance(Current, Revision, Visit);
             if (!Error.IsEmpty()) return Fail(Error);
             Error = CheckFriendCalls(Current, Revision, Visit);

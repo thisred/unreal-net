@@ -3,14 +3,14 @@ namespace Orbit.Bindings;
 /// <summary>A built-in or managed component class. The default value is invalid.</summary>
 public readonly struct TSubclassOf<T> where T : UActorComponent
 {
-    private readonly ushort _kind;
-    // A selector may survive hot reload. Store the route, never a collectible Type.
-    internal string? ManagedName { get; }
+    // Positive values are native kinds. Negative values select a managed name in this process.
+    // Keep the selector unmanaged so existing AActor<TState> declarations still work.
+    private readonly int _kind;
+    internal string? ManagedName => _kind < 0 ? ComponentNames.Get(_kind) : null;
 
-    private TSubclassOf(ushort kind, string? managedName = null)
+    private TSubclassOf(int kind)
     {
         _kind = kind;
-        ManagedName = managedName;
     }
 
     public static TSubclassOf<T> Of<TDerived>() where TDerived : T
@@ -20,15 +20,37 @@ public readonly struct TSubclassOf<T> where T : UActorComponent
             return new TSubclassOf<T>(ComponentTypes.Kind<TDerived>());
         if (type.IsGenericType || type.FullName is not { Length: > 0 and < 1024 } name)
             throw new ArgumentException("Expected a generated UE component class.");
-        return new TSubclassOf<T>(0, name);
+        return new TSubclassOf<T>(ComponentNames.Register(name));
     }
 
     internal ushort Kind
     {
         get
         {
-            return _kind != 0 ? _kind : throw new ArgumentException("Specify a registered component class with Of<TDerived>().");
+            return _kind > 0 ? checked((ushort)_kind) : throw new ArgumentException("Specify a registered component class with Of<TDerived>().");
         }
+    }
+}
+
+// Like a UE name, a selector can outlive the current DLL. Only store names, never collectible Types.
+internal static class ComponentNames
+{
+    private static readonly Dictionary<string, int> Ids = new(StringComparer.Ordinal);
+    private static readonly List<string> Names = [];
+
+    internal static int Register(string name)
+    {
+        lock (Ids)
+        {
+            if (Ids.TryGetValue(name, out int id)) return id;
+            Names.Add(name);
+            return Ids[name] = -Names.Count;
+        }
+    }
+
+    internal static string Get(int id)
+    {
+        lock (Ids) return Names[~id];
     }
 }
 
