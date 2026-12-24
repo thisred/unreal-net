@@ -268,3 +268,17 @@ $bin = "$game/out/Package/Windows/PowerShiftManaged/Binaries/Win64"
 ## 多入口和后台安装
 
 同一份多入口 Shipping 包分别跑本地安装和后台 HTTP 测试。详见[多玩法验收](../GameplayFeatures.md)。两种方式共用同一个项目，独立的用户目录在通过后清理。大厅、练习和 PowerShift 各有入口，和单入口工程的默认地图、程序集归属、分块规则不同，需单独准备这份项目。
+
+## 跨语言调用、容器和垃圾回收长测
+
+```powershell
+./Tools/Tests/Test-ShiftStress.ps1 -Project $game -SeedOnly
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftStress.ps1 -Project $game -Engine $engine -Prepared -Seconds 150 -Rounds 3
+```
+
+总时长由多轮 PIE 平分，默认 60 秒、3 轮。第一组经 UE 反射进入 C#，读写标量属性。第二组包含嵌套蓝图事件、`ref/out` 和数组、字典、集合的整值与元素操作。每轮重复触发 UE GC，检查临时 UObject 弱引用失效、挂载号、调用次数和最终状态。
+
+测试目录中的 `Stress.json` 记录每轮调用耗时、游戏线程托管分配、GC 次数与托管堆快照。复合调用含多次跨语言操作。计时用于相同机器和工作负载之间的比较，单次堆快照不能证明不存在泄漏。
+
+本轮 UE 5.9 Win64 的原图验收运行 150 秒、3 轮，通过 9,107,456 次标量调用、569,216 次复合调用和 78 次 UE GC。三轮均值范围分别为 1.933–2.306 和 7.519–9.074 微秒，游戏线程每次托管分配约 104 和 1,083 字节。第一轮与其他测试进程并行运行，这组结果用于功能回归和定位分配，未做独占机器基准或跨语言排名。

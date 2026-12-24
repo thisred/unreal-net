@@ -26,6 +26,7 @@ $files = [ordered]@{
         'Test-ShiftWidgets.ps1','Test-ShiftProxies.ps1','Test-ShiftData.ps1',
         'Test-ShiftModules.ps1','Test-ShiftWorlds.ps1','Test-ShiftNet.ps1',
         'Test-ShiftReplication.ps1','Test-ShiftServer.ps1','Test-ShiftStartup.ps1','StartupUpdateTests.cs',
+        'Test-ShiftStress.ps1',
         'WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
     'Tools/Tests/Gameplay' = @('Test-Graph.ps1')
     'Tools/Updates' = @('Publish-GameUpdate.ps1')
@@ -57,6 +58,7 @@ $files = [ordered]@{
         'Private/UnrealNetShiftWorldsTest.cpp',
         'Private/UnrealNetShiftNetTest.cpp',
         'Private/UnrealNetShiftReplicationTest.cpp',
+        'Private/UnrealNetShiftStressTest.cpp',
         'Private/UnrealNetShiftMethodsTest.cpp',
         'Private/UnrealNetReflection.h','Private/UnrealNetReflection.cpp','Private/UnrealNetPersistenceTest.cpp',
         'Private/UnrealNetFunctionGraphs.h','Private/UnrealNetFunctionGraphs.cpp',
