@@ -86,7 +86,8 @@ internal sealed partial class ScriptSurface
             "TickComponent", "BindRegisteredActor", "DetachActor", "ReadReference", "SetScriptType", "ScriptBridge",
             "WriteScriptValue", "TransferScriptValue", "InvokeScriptEvent", "DispatchManagedDamage", "CallParentDamage",
             "CallScriptFrame", "InvokeScriptFrame", "DispatchBlueprintFrame", "ReadDefaultComponent",
-            "GetOrbitScriptBridge", "InvokeOrbitParentDamage", "SetScriptTickGroup", "FName", "FText", "FGameplayTag"
+            "GetOrbitScriptBridge", "InvokeOrbitParentDamage", "SetScriptTickGroup", "FName", "FText", "FGameplayTag",
+            "TSubclassOf"
         };
         bool script = type.IsDefined(typeof(OrbitScriptAttribute), false);
         var declaration = type.GetCustomAttribute<UClassAttribute>(inherit: false);
@@ -395,6 +396,16 @@ internal sealed partial class ScriptSurface
         (type.IsSubclassOf(typeof(UObject)) || type.IsSubclassOf(typeof(AActor)) || type.IsSubclassOf(typeof(UActorComponent))) &&
         type.IsDefined(typeof(UClassAttribute), false);
 
+    internal static Type? ClassTarget(Type type)
+    {
+        if (!type.IsGenericType || type.GetGenericTypeDefinition() != typeof(TSubclassOf<>)) return null;
+        var target = type.GetGenericArguments()[0];
+        if (target == typeof(AActor) || target == typeof(APawn) || target == typeof(ACharacter) ||
+            target == typeof(APlayerController) || target == typeof(UObject) || target == typeof(UActorComponent) ||
+            target == typeof(USceneComponent) || IsManagedObjectType(target)) return target;
+        throw new InvalidDataException($"Unsupported TSubclassOf target {target}. Use a UE binding root or a [UClass] script.");
+    }
+
     // UE invokes the parent's generated methods on child instances. Preserve their original
     // slot indices and MethodInfo rather than sorting inherited and declared members together.
     private Dictionary<string, MemberInfo> InheritMembers(ScriptSurface parent, HashSet<string> names)
@@ -612,6 +623,14 @@ internal sealed partial class ScriptSurface
             if (type == typeof(FVector) || IsNativeText(type) || IsNativeStruct(type))
             {
                 return new(p, p.Name, type.Name, NativeDefault(type.Name)!) { Buffered = true };
+            }
+            if (ClassTarget(type) is { } target)
+            {
+                return new(p, p.Name, NativeType(type), "")
+                {
+                    Buffered = true,
+                    ManagedObjectType = IsManagedObjectType(target) ? target : null
+                };
             }
             if (type == typeof(int[]))
             {

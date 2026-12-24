@@ -26,7 +26,8 @@ internal enum ScriptValueKind
     LinearColor = 20,
     Name = 21,
     Text = 22,
-    GameplayTag = 23
+    GameplayTag = 23,
+    Class = 24
 }
 
 internal sealed unsafe partial class ScriptAccess

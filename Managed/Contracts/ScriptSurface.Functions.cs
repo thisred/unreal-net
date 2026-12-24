@@ -33,6 +33,7 @@ internal sealed partial class ScriptSurface
         if (type == typeof(Dictionary<int, int>)) return "TMap<int32,int32>";
         if (type == typeof(HashSet<int>)) return "TSet<int32>";
         if (type == typeof(FVector) || IsNativeText(type) || IsNativeStruct(type)) return type.Name;
+        if (ClassTarget(type) is { } target) return $"TSubclassOf<{target.Name}>";
         if (IsNativeStructArray(type)) return $"TArray<{type.GetElementType()!.Name}>";
         if (IsReference(type)) return type.Name + "*";
         if (UsesContainer(type)) return DescribeContainer(type, false).NativeType;
@@ -113,6 +114,10 @@ internal sealed partial class ScriptSurface
                 Enumerations.Add(type, enumeration);
             }
             AppendEnum(shape, enumeration);
+        }
+        else if (ClassTarget(type) is { } target)
+        {
+            if (IsManagedObjectType(target)) AppendObjectReference(shape, target);
         }
         else if (UsesContainer(type))
         {

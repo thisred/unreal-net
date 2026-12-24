@@ -113,7 +113,14 @@ internal static class ManagedEmitter
         }
         code.AppendLine("            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, \"Unknown UE component kind.\")");
         code.AppendLine("        };\n    }");
-        code.AppendLine("\n    internal static ushort Kind<T>() where T : UActorComponent\n    {");
+        code.AppendLine("\n    internal static readonly string[] ClassPaths =\n    [");
+        foreach (var type in components)
+        {
+            string module = type.Module ?? (type.Name.StartsWith("UOrbit", StringComparison.Ordinal) ? "OrbitBridge" : "Engine");
+            code.AppendLine($"        \"/Script/{module}.{type.Name[1..]}\",");
+        }
+        code.AppendLine("    ];");
+        code.AppendLine("\n    internal static ushort Kind<T>()\n    {");
         for (int i = 0; i < components.Length; i++)
         {
             code.AppendLine($"        if (typeof(T) == typeof({components[i].Name})) return {i + 1};");

@@ -6,6 +6,7 @@
 #include "Internationalization/StringTableRegistry.h"
 #include "Internationalization/Text.h"
 #include "Misc/Parse.h"
+#include "OrbitActors.h"
 #include "OrbitElementCodec.h"
 #include "OrbitManagedObject.h"
 #include "UObject/EnumProperty.h"
@@ -175,6 +176,11 @@ struct FOrbitMember
     const FProperty* Field;
 };
 
+struct FClassPathValue
+{
+    FString Path;
+};
+
 // UE can recursively parse formatting expressions and load LOCTABLE assets. Only
 // replay bounded histories referring to string tables already known to this process.
 bool ValidTextHistory(const FString& History)
@@ -251,6 +257,11 @@ class FOrbitStructTransfer
         }
         return FOrbitScriptBuffer::Transfer(Value, 1, nullptr, 0, false) == Length &&
                Bytes(Value.GetCharArray().GetData(), Length * sizeof(TCHAR));
+    }
+
+    bool Packet(FClassPathValue& Value)
+    {
+        return Tag(FOrbitScriptBuffer::ClassKind) && TransferString(Value.Path);
     }
 
     bool Packet(FName& Value)
@@ -949,6 +960,29 @@ int32 FOrbitScriptBuffer::TransferContainer(const FProperty* Property, void* Val
     if (Encoded.Num() <= Count)
         FMemory::Memcpy(Data, Encoded.GetData(), Encoded.Num());
     return Encoded.Num();
+}
+
+int32 FOrbitScriptBuffer::TransferClass(UClass* Base, UClass*& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    if (Kind != ClassKind || !IsInGameThread() || !IsValid(Base))
+        return -2;
+    FClassPathValue Packet;
+    if (!bWrite)
+    {
+        if (!OrbitNative::IsClassValue(Base, Value))
+            return -4;
+        if (Value)
+            Packet.Path = Value->GetPathName();
+        return TransferPacket(Packet, Data, Count, false);
+    }
+    const int32 Result = TransferPacket(Packet, Data, Count, true);
+    if (Result != 0)
+        return Result;
+    UClass* Resolved = Packet.Path.IsEmpty() ? nullptr : OrbitNative::ResolveClassValue(Packet.Path);
+    if ((!Resolved && !Packet.Path.IsEmpty()) || !OrbitNative::IsClassValue(Base, Resolved))
+        return -4;
+    Value = Resolved;
+    return 0;
 }
 
 int32 FOrbitScriptBuffer::Transfer(FName& Value, int32 Kind, void* Data, int32 Count, bool bWrite)

@@ -759,6 +759,24 @@ bool FOrbitCallFrame::Put(int32 Index, bool Value)
     return Store(Index, Value);
 }
 
+bool FOrbitCallFrame::PutClassValue(int32 Index, UClass* Base, UClass* Value)
+{
+    const auto* Previous = Find<FClassValue>(Index);
+    if (Previous && (Previous->Base.IsStale() || (Previous->Base.IsValid() && Previous->Base.Get() != Base)))
+        return false;
+    return OrbitNative::IsClassValue(Base, Value) && Store(Index, FClassValue{Base, Value});
+}
+
+bool FOrbitCallFrame::GetClassValue(int32 Index, UClass* Base, UClass*& Value) const
+{
+    const auto* Entry = Find<FClassValue>(Index);
+    if (!Entry || Entry->Base.IsStale() || Entry->Value.IsStale() ||
+        (Entry->Base.IsValid() && Entry->Base.Get() != Base) || !OrbitNative::IsClassValue(Base, Entry->Value.Get()))
+        return false;
+    Value = Entry->Value.Get();
+    return true;
+}
+
 bool FOrbitCallFrame::PutMappedEnum(int32 Index, uint8 Byte)
 {
     const auto* Previous = Find<FEnumValue>(Index);
@@ -900,6 +918,23 @@ int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count
         return Buffer.operator()<FName>();
     if (Kind == FOrbitScriptBuffer::TextKind)
         return Buffer.operator()<FText>();
+    if (Kind == FOrbitScriptBuffer::ClassKind)
+    {
+        const auto* Previous = Slot.TryGet<FClassValue>();
+        if (!Previous && (!bWrite || !bEmpty))
+            return -2;
+        if (Previous && (Previous->Base.IsStale() || Previous->Value.IsStale()))
+            return -1;
+        // A managed input or return has no native declaration yet. GetClassValue
+        // enforces the eventual signature before the caller can observe the value.
+        UClass* Base = Previous ? Previous->Base.Get() : nullptr;
+        UClass* Value = Previous ? Previous->Value.Get() : nullptr;
+        const int32 Result = FOrbitScriptBuffer::TransferClass(Base ? Base : UObject::StaticClass(), Value,
+                                                                Kind, Data, Count, bWrite);
+        if (bWrite && Result == 0)
+            Slot.Set<FClassValue>(FClassValue{Base, Value});
+        return Result;
+    }
     if (Kind < 1 || Kind > 14)
         return -2;
     if (Kind == 14)

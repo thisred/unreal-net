@@ -15,7 +15,8 @@ internal static partial class SurfaceTests
             !bootstrap.Contains("""OrbitNative::ConfigurePlayerDefaults(*this, TEXT(""), TEXT(""), ErrorMessage);""") ||
             !bootstrap.Contains("inline UClass* OrbitFindManagedActorClass(") ||
             !bootstrap.Contains("inline UClass* OrbitFindManagedObjectClass(") ||
-            !bootstrap.Contains("#if WITH_EDITOR\n#define ORBIT_HAS_MANAGED_REFERENCE_CLASSES 1\n\ninline UClass* OrbitFindManagedReferenceClass(") ||
+            !bootstrap.Contains("#define ORBIT_HAS_MANAGED_REFERENCE_CLASSES 1\n\ninline UClass* OrbitFindManagedReferenceClass(") ||
+            bootstrap.Contains("#if WITH_EDITOR\n#define ORBIT_HAS_MANAGED_REFERENCE_CLASSES") ||
             !bootstrap.Contains("OrbitFindManagedActorClass(ManagedType)") ||
             !bootstrap.Contains("OrbitFindManagedObjectClass(ManagedType)") ||
             bootstrap.Contains("OrbitFindManagedComponentClass(ManagedType)"))
@@ -68,6 +69,7 @@ internal static partial class SurfaceTests
         VerifyStructProperties();
         VerifyMathStructs();
         VerifyNativeText();
+        VerifyClassReferences();
         VerifyDefaultComponents();
         VerifyManagedComponents();
         VerifyPlayerClasses();

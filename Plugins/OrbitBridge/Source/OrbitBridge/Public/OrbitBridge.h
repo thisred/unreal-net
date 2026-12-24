@@ -12,14 +12,14 @@ class ORBITBRIDGE_API FOrbitBridge
     static void Unmount(uint32 Id);
     static bool HasPanel();
     static bool ReloadWorld(int32 Version, FString& Error, UWorld* ExpectedWorld = nullptr);
+    // Type pins may reference abstract classes. Never consult the spawn factories or editor resolvers here.
+    static UClass* FindNativeReferenceClass(const FString& ManagedType);
 #if WITH_EDITOR
     // Returns 1 while compiling, 0 when applied, 2 for no changes, 3 for an edit
     // requiring a full build (no delta applied), and a negative value on failure.
     static int32 UpdateMethods(UWorld* World, bool bPoll, FString& Error);
     DECLARE_DELEGATE_RetVal_OneParam(UClass*, FEditorActorResolver, const FString&);
     static FEditorActorResolver& EditorActorResolver();
-    // Type pins may reference abstract classes. Never consult the spawn factories or editor resolvers here.
-    static UClass* FindNativeReferenceClass(const FString& ManagedType);
     DECLARE_DELEGATE_TwoParams(FEditorActorPreview, AActor*, const FString&);
     static FEditorActorPreview& EditorActorPreview();
     // Start with the prepared managed names. The active editor layout may replace or clear either role.

@@ -5,6 +5,8 @@
 #include "Editor.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
@@ -34,6 +36,13 @@ FString FUnrealNetClassSpec::ReferenceName(const FString& Type, bool bFunction)
     if (!Type.StartsWith(TEXT("TObjectPtr<"), ESearchCase::CaseSensitive) || !Type.EndsWith(TEXT(">")))
         return {};
     return Type.Mid(11, Type.Len() - 12);
+}
+
+FString FUnrealNetClassSpec::ClassConstraint(const FString& Type)
+{
+    if (!Type.StartsWith(TEXT("TSubclassOf<"), ESearchCase::CaseSensitive) || !Type.EndsWith(TEXT(">")))
+        return {};
+    return Type.Mid(12, Type.Len() - 13);
 }
 
 bool FUnrealNetClassSpec::IsReference(const FString& Type, bool bFunction) const
@@ -329,8 +338,29 @@ bool ReadReferences(const FJsonObject& Item, FUnrealNetClassSpec& Spec, bool bNa
     return true;
 }
 
+UClass* EngineClassConstraint(const FString& Name)
+{
+    if (Name == TEXT("UObject"))
+        return UObject::StaticClass();
+    if (Name == TEXT("AActor"))
+        return AActor::StaticClass();
+    if (Name == TEXT("APawn"))
+        return APawn::StaticClass();
+    if (Name == TEXT("ACharacter"))
+        return ACharacter::StaticClass();
+    if (Name == TEXT("APlayerController"))
+        return APlayerController::StaticClass();
+    if (Name == TEXT("UActorComponent"))
+        return UActorComponent::StaticClass();
+    if (Name == TEXT("USceneComponent"))
+        return USceneComponent::StaticClass();
+    return nullptr;
+}
+
 bool IsManagedType(const FString& Type, const FUnrealNetClassSpec& Spec, bool bFunction)
 {
+    if (const FString Base = FUnrealNetClassSpec::ClassConstraint(Type); !Base.IsEmpty())
+        return EngineClassConstraint(Base) || Spec.IsReference(Base + TEXT("*"), true);
     UnrealNetContainers::FType Container;
     if (Container.Parse(Type))
         return Container.IsSupported(Spec, bFunction);
@@ -1008,6 +1038,24 @@ bool LoadParents(const FLayoutMap& Proposed, FString& Error)
     }
     // A saved asset can still use a native pin removed by a newer editor layout.
     IndexReferences(ActiveLayouts);
+    // Check class selectors after all saved class shells are available. A selector
+    // may refer to its own class or to a class loaded after this asset.
+    for (const auto& Pair : DynamicClasses)
+    {
+        const auto& Spec = ActiveLayouts.FindChecked(Pair.Key);
+        const UClass* Class = Pair.Value->GetClass();
+        for (const auto& Field : Spec.Fields)
+        {
+            if (FUnrealNetClassSpec::ClassConstraint(Field.Kind).IsEmpty())
+                continue;
+            const auto* Picker = FindFProperty<FClassProperty>(Class, Field.Name);
+            if (!Picker || !Picker->MetaClass || Picker->MetaClass != FUnrealNetReflection::ResolveClassConstraint(Field.Kind))
+            {
+                Error = TEXT("Saved C# class selector has a different base: ") + Pair.Key + TEXT(".") + Field.Name.ToString();
+                return false;
+            }
+        }
+    }
     return true;
 }
 
@@ -1322,6 +1370,16 @@ UClass* FUnrealNetReflection::Find(const FString& ManagedName)
 {
     const auto* Dynamic = DynamicClasses.Find(ManagedName);
     return Dynamic ? (*Dynamic)->GetClass() : nullptr;
+}
+
+UClass* FUnrealNetReflection::ResolveClassConstraint(const FString& Type)
+{
+    const FString Name = FUnrealNetClassSpec::ClassConstraint(Type);
+    if (Name.IsEmpty())
+        return nullptr;
+    if (UClass* Engine = EngineClassConstraint(Name))
+        return Engine;
+    return ResolveReference(Name + TEXT("*"));
 }
 
 UClass* FUnrealNetReflection::ResolveReference(const FString& Type)

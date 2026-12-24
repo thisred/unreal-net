@@ -1,12 +1,24 @@
 namespace Orbit.Bindings;
 
-/// <summary>A built-in or managed component class. The default value is invalid.</summary>
-public readonly struct TSubclassOf<T> where T : UActorComponent
+/// <summary>A UE class constrained to T. The default is null and cannot be used as a component filter.</summary>
+public readonly struct TSubclassOf<T> : IEquatable<TSubclassOf<T>> where T : class
 {
-    // Positive values are native kinds. Negative values select a managed name in this process.
-    // Keep the selector unmanaged so existing AActor<TState> declarations still work.
+    // Preserve native component kinds and existing negative managed ids in unmanaged actor state.
+    // Full UE paths also use the name table. A path never identifies a managed component filter.
     private readonly int _kind;
-    internal string? ManagedName => _kind < 0 ? ComponentNames.Get(_kind) : null;
+    internal string? ManagedName => _kind < 0 && ComponentNames.Get(_kind) is { } name && name[0] != '/' ? name : null;
+
+    public bool IsNull => _kind == 0;
+    public string Path
+    {
+        get
+        {
+            if (_kind == 0) return "";
+            if (_kind > 0) return ComponentTypes.ClassPaths[_kind - 1];
+            string name = ComponentNames.Get(_kind);
+            return name[0] == '/' ? name : "managed:" + name;
+        }
+    }
 
     private TSubclassOf(int kind)
     {
@@ -17,11 +29,46 @@ public readonly struct TSubclassOf<T> where T : UActorComponent
     {
         var type = typeof(TDerived);
         if (type.Assembly == typeof(UActorComponent).Assembly)
-            return new TSubclassOf<T>(ComponentTypes.Kind<TDerived>());
-        if (type.IsGenericType || type.FullName is not { Length: > 0 and < 1024 } name)
-            throw new ArgumentException("Expected a generated UE component class.");
+        {
+            if (type.IsAssignableTo(typeof(UActorComponent))) return new(ComponentTypes.Kind<TDerived>());
+            if (type == typeof(UObject)) return FromPath("/Script/CoreUObject.Object");
+            if (type == typeof(AActor) || type == typeof(APawn) || type == typeof(ACharacter) || type == typeof(APlayerController))
+                return FromPath("/Script/Engine." + type.Name[1..]);
+            throw new NotSupportedException($"No UE class selector is registered for {type}.");
+        }
+        if (type.IsGenericType || type.FullName is not { Length: > 0 and < 1024 } name ||
+            !type.IsAssignableTo(typeof(UActorComponent)) && !type.IsAssignableTo(typeof(AActor)) && !type.IsAssignableTo(typeof(UObject)))
+            throw new ArgumentException("Expected a generated UE class.");
         return new TSubclassOf<T>(ComponentNames.Register(name));
     }
+
+    /// <summary>Reference an already loaded class by its UE object path. UE validates the base class on transfer.</summary>
+    public static TSubclassOf<T> FromPath(string path)
+    {
+        StructText.Validate(path);
+        if (path.Length == 0) return default;
+        int dot = path.IndexOf('.');
+        bool script = path.StartsWith("/Script/", StringComparison.Ordinal);
+        if (dot <= (script ? 8 : 6) || dot >= 1024 || path.Length - dot - 1 is 0 or >= 1024 ||
+            path.LastIndexOf('.') != dot || path.Contains(':') || path.Contains('\\') || path.Contains("//", StringComparison.Ordinal) ||
+            path[dot - 1] == '/' || path.AsSpan(dot + 1).Contains('/') || path.Any(char.IsWhiteSpace) ||
+            !script && (!(path.StartsWith("/Game/", StringComparison.Ordinal) ||
+                path.StartsWith("/Engine/Transient.UnrealNet_", StringComparison.Ordinal)) || !path.EndsWith("_C", StringComparison.Ordinal)))
+            throw new ArgumentException("Expected a UE class path such as /Script/Engine.Actor or /Game/BP_Item.BP_Item_C.", nameof(path));
+        if (script && typeof(T).IsAssignableTo(typeof(UActorComponent)))
+        {
+            int index = Array.IndexOf(ComponentTypes.ClassPaths, path);
+            if (index >= 0) return new(index + 1);
+        }
+        return new(ComponentNames.Register(path));
+    }
+
+    public override string ToString() => Path;
+    public bool Equals(TSubclassOf<T> other) => _kind == other._kind;
+    public override bool Equals(object? obj) => obj is TSubclassOf<T> other && Equals(other);
+    public override int GetHashCode() => _kind;
+    public static bool operator ==(TSubclassOf<T> left, TSubclassOf<T> right) => left.Equals(right);
+    public static bool operator !=(TSubclassOf<T> left, TSubclassOf<T> right) => !left.Equals(right);
 
     internal ushort Kind
     {

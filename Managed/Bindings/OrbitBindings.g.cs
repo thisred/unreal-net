@@ -377,7 +377,23 @@ internal static class ComponentTypes
         };
     }
 
-    internal static ushort Kind<T>() where T : UActorComponent
+    internal static readonly string[] ClassPaths =
+    [
+        "/Script/Engine.ActorComponent",
+        "/Script/OrbitBridge.OrbitScriptComponent",
+        "/Script/Engine.PhysicsHandleComponent",
+        "/Script/Engine.SceneComponent",
+        "/Script/Engine.CameraComponent",
+        "/Script/Engine.ChildActorComponent",
+        "/Script/OrbitBridge.OrbitScanTargetScriptComponent",
+        "/Script/Engine.PrimitiveComponent",
+        "/Script/Engine.MeshComponent",
+        "/Script/Engine.ShapeComponent",
+        "/Script/Engine.BoxComponent",
+        "/Script/Engine.StaticMeshComponent",
+    ];
+
+    internal static ushort Kind<T>()
     {
         if (typeof(T) == typeof(UActorComponent)) return 1;
         if (typeof(T) == typeof(UOrbitScriptComponent)) return 2;

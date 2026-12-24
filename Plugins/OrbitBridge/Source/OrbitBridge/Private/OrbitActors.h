@@ -11,6 +11,9 @@ struct FOrbitCallFrame;
 
 namespace OrbitNative
 {
+UClass* ResolveClassValue(const FString& Path);
+bool IsClassValue(const UClass* Base, const UClass* Value);
+
 using FOrbitScriptSink = int32(CDECL*)(uint32 Mount, uint64 OwnerKey, uint32 ScriptId, int32 Operation,
                                        const TCHAR* Text, int32 Length, float Delta, int32 Value,
                                        FOrbitCallFrame* Frame);

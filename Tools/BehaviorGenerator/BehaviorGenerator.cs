@@ -272,6 +272,15 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         accessor == "EnumByte" || (accessor == "ObjectReference" && type is INamedTypeSymbol named && !IsBindingRoot(named))
             ? $"({TypeName(type)})" : "";
 
+    private static string? ClassAccessor(ITypeSymbol type)
+    {
+        if (type is not INamedTypeSymbol { MetadataName: "TSubclassOf`1", TypeArguments: [INamedTypeSymbol target] } selector ||
+            selector.ContainingNamespace.ToDisplayString() != "Orbit.Bindings" || target.IsGenericType ||
+            target.NullableAnnotation == NullableAnnotation.Annotated || !IsBindingRoot(target) && ManagedRoot(target) == null)
+            return null;
+        return $"Class<{TypeName(target)}>";
+    }
+
     private static string? Accessor(ITypeSymbol type)
     {
         if (type.NullableAnnotation == NullableAnnotation.Annotated)
@@ -297,7 +306,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             _ when type.ToDisplayString() == "System.Collections.Generic.HashSet<int>" => "IntSet",
             _ when type.ToDisplayString() == "Orbit.Bindings.FVector" => "LiveVector",
             _ when LiteralCodec(type) is { } codec => $"Literal<{TypeName(type)}, {codec}>",
-            _ => StructAccessor(type) ?? ContainerAccessor(type)
+            _ => ClassAccessor(type) ?? StructAccessor(type) ?? ContainerAccessor(type)
         };
     }
 

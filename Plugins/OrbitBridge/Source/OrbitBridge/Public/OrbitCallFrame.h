@@ -32,6 +32,21 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     bool Put(int32 Index, float Value);
     bool Put(int32 Index, bool Value);
 
+    bool PutClassValue(int32 Index, UClass* Base, UClass* Value);
+    bool GetClassValue(int32 Index, UClass* Base, UClass*& Value) const;
+    template <typename T> bool Put(int32 Index, TSubclassOf<T> Value)
+    {
+        return PutClassValue(Index, T::StaticClass(), Value.GetGCPtr().Get());
+    }
+    template <typename T> bool Get(int32 Index, TSubclassOf<T>& Value) const
+    {
+        UClass* Class;
+        if (!GetClassValue(Index, T::StaticClass(), Class))
+            return false;
+        Value = Class;
+        return true;
+    }
+
     bool PutStruct(int32 Index, UScriptStruct* Type, bool bArray, const void* Source);
     bool GetStruct(int32 Index, UScriptStruct* Type, bool bArray, void* Target) const;
     bool PutPayload(int32 Index, UScriptStruct* Type, bool bArray, const TArray<uint8>& Bytes);
@@ -168,10 +183,16 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     };
     const FContainerValue* FindContainer(int32 Index, FName Type) const;
 
+    struct FClassValue
+    {
+        TWeakObjectPtr<UClass> Base;
+        TWeakObjectPtr<UClass> Value;
+    };
+
     // Kinds 10 and 11 share the struct variant. 15 and 16 are property-only operations.
     using FValue = TVariant<FEmptyVariantState, FString, FVector, TArray<int32>, uint64, FEnumValue, int32, float, bool,
                             FObjectValue, FStructValue, TMap<int32, int32>, TSet<int32>, FContainerValue,
-                            FComponentValue, FName, FText>;
+                            FComponentValue, FName, FText, FClassValue>;
     FValue Slots[17];
     int32 Error = 0;
 

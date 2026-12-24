@@ -91,3 +91,14 @@
 ```
 
 在同一项目的原地图验证 `FName`、`FText` 和 `FGameplayTag`。核对名称后缀、文本命名空间和键、已注册标签、空值、嵌套结构体和容器，以及真实 UE 调用的参数和返回值。脚本只在隔离工程注册 `Orbit.Shift.Probe`。独立自动化用例为 `UnrealNet.Editor.NameTypes`。
+
+## 强类型类引用
+
+```powershell
+./Tools/Tests/Test-ShiftClasses.ps1 -Project $game -Engine $engine
+./Tools/Tests/Test-ShiftClasses.ps1 -Project $game -SeedOnly
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftClasses.ps1 -Project $game -Engine $engine -Prepared
+```
+
+动态测试在原地图创建新类，分别检查自引用和 `TSubclassOf<AActor>` 对已有 `BP_Lift` 的接收。第二次把约束收紧为地图所用的原生 `APowerGate`，再通过 UHT 核对 `BP_Lift`。两次都检查属性、参数、返回值、事件、`ref/out`、清空以及拒绝错误类 `BP_Rules` 后原值不变。

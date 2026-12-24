@@ -34,6 +34,12 @@ const FName Ref(TEXT("ref"));
 const FName StructKind(TEXT("Struct"));
 const FName StructArrayKind(TEXT("StructArray"));
 const FName ReferenceKind(TEXT("ManagedReference"));
+const FName ClassReferenceKind(TEXT("ManagedClassReference"));
+
+bool IsClassType(FName Type)
+{
+    return Type.ToString().StartsWith(TEXT("TSubclassOf<"));
+}
 
 bool UsesContainer(FName Type)
 {
@@ -75,7 +81,7 @@ FName PacketType(FName Type, const UClass* ReferenceClass)
     if (!ReferenceClass)
         return Type;
     if (!UsesContainer(Type))
-        return ReferenceKind;
+        return IsClassType(Type) ? ClassReferenceKind : ReferenceKind;
     const FString Name = Type.ToString();
     int32 Separator;
     if (!Name.FindLastChar(TEXT(','), Separator) && !Name.FindLastChar(TEXT('<'), Separator))
@@ -136,6 +142,10 @@ bool HasType(const FProperty* Property, FName Type, const FOrbitBlueprintEnum& E
         return false;
     if (Structure)
         return StructType(Property) == Structure && Property->IsA<FArrayProperty>() == IsStructArray(Type);
+    if (const auto* Picker = CastField<FClassProperty>(Property))
+        return ReferenceClass && IsClassType(Type) && Picker->MetaClass == ReferenceClass;
+    if (ReferenceClass && IsClassType(Type))
+        return false;
     if (Enum.Type)
     {
         const auto* Byte = CastField<FByteProperty>(Property);
@@ -218,6 +228,14 @@ bool WriteInput(const FOrbitCallFrame& Frame, int32 Index, const FProperty* Prop
         return Frame.Get(Index, *Property->ContainerPtrToValuePtr<TMap<int32, int32>>(Data));
     if (Property->IsA<FSetProperty>())
         return Frame.Get(Index, *Property->ContainerPtrToValuePtr<TSet<int32>>(Data));
+    if (const auto* Picker = CastField<FClassProperty>(Property))
+    {
+        UClass* Value = nullptr;
+        if (!Frame.GetClassValue(Index, Picker->MetaClass.Get(), Value))
+            return false;
+        Picker->SetObjectPropertyValue_InContainer(Data, Value);
+        return true;
+    }
     if (const auto* Object = CastField<FObjectProperty>(Property))
     {
         UObject* Value = nullptr;
@@ -263,6 +281,9 @@ bool ReadOutput(FOrbitCallFrame& Frame, int32 Index, const FProperty* Property, 
         return Frame.Put(Index, *Property->ContainerPtrToValuePtr<TMap<int32, int32>>(Data));
     if (Property->IsA<FSetProperty>())
         return Frame.Put(Index, *Property->ContainerPtrToValuePtr<TSet<int32>>(Data));
+    if (const auto* Picker = CastField<FClassProperty>(Property))
+        return Frame.PutClassValue(Index, Picker->MetaClass.Get(),
+                                   Cast<UClass>(Picker->GetObjectPropertyValue_InContainer(Data)));
     if (const auto* Object = CastField<FObjectProperty>(Property))
     {
         UObject* Value = Object->GetObjectPropertyValue_InContainer(Data);
@@ -429,6 +450,15 @@ bool FOrbitBlueprintBinding::TryDispatchFrame(UObject* Instance, const TArray<FO
     {
         auto& Value = Packet.Values.AddDefaulted_GetRef();
         Value.ReferenceClass = ReferenceClass;
+        if (ReferenceClass && IsClassType(Type))
+        {
+            UClass* Class = nullptr;
+            if (!Frame.GetClassValue(Index, ReferenceClass, Class))
+                return false;
+            Value.Kind = ClassReferenceKind;
+            Value.Object = Class;
+            return true;
+        }
         if (ReferenceClass && !UsesContainer(Type))
         {
             UObject* Object = nullptr;
@@ -475,6 +505,8 @@ bool FOrbitBlueprintValue::Put(FOrbitCallFrame& Frame, int32 Index, const FOrbit
         return Kind == OrbitBlueprint::EnumType && Param.Enum.Put(Frame, Index, Byte);
     if (ReferenceClass != Param.ReferenceClass || Kind != OrbitBlueprint::PacketType(Param.Type, ReferenceClass))
         return false;
+    if (Kind == OrbitBlueprint::ClassReferenceKind)
+        return (!Object || Object->IsA<UClass>()) && Frame.PutClassValue(Index, ReferenceClass, Cast<UClass>(Object.Get()));
     if (Kind == OrbitBlueprint::ReferenceKind)
         return OrbitBlueprint::PutReference(Frame, Index, ReferenceClass, Object.Get());
     if (OrbitBlueprint::UsesContainer(Kind))
@@ -597,6 +629,16 @@ struct FWildcardPin
     FOrbitBlueprintValue Pack() const
     {
         FOrbitBlueprintValue Input;
+        if (const auto* Picker = CastField<FClassProperty>(Property))
+        {
+            if (Address)
+            {
+                Input.Kind = ClassReferenceKind;
+                Input.ReferenceClass = Picker->MetaClass;
+                Input.Object = Picker->GetObjectPropertyValue(Address);
+            }
+            return Input;
+        }
         Input.ReferenceClass = ManagedReference(Property);
         if (Address && Property && Property->IsA<FNameProperty>())
         {
@@ -631,6 +673,17 @@ struct FWildcardPin
 
     void Apply(const FOrbitBlueprintPacket& Packet, int32 Index) const
     {
+        if (const auto* Picker = CastField<FClassProperty>(Property))
+        {
+            const auto* Value = Packet.Find(Index, ClassReferenceKind);
+            if (Value && Address && Value->ReferenceClass == Picker->MetaClass)
+            {
+                UClass* Class = Cast<UClass>(Value->Object.Get());
+                if (!Value->Object || (Class && Class->IsChildOf(Picker->MetaClass)))
+                    Picker->SetObjectPropertyValue(Address, Class);
+            }
+            return;
+        }
         if (Address && Property && Property->IsA<FNameProperty>())
         {
             if (const auto* Value = Packet.Find(Index, NameType))

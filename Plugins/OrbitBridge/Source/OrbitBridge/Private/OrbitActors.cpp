@@ -36,7 +36,6 @@
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UnrealType.h"
 
-#if WITH_EDITOR
 UClass* FOrbitBridge::FindNativeReferenceClass(const FString& ManagedType)
 {
 #if defined(ORBIT_HAS_MANAGED_REFERENCE_CLASSES)
@@ -47,6 +46,7 @@ UClass* FOrbitBridge::FindNativeReferenceClass(const FString& ManagedType)
 #endif
 }
 
+#if WITH_EDITOR
 FOrbitBridge::FEditorActorResolver& FOrbitBridge::EditorActorResolver()
 {
     static FEditorActorResolver Resolver;
@@ -433,7 +433,29 @@ uint64 BorrowActor(AActor* Actor)
 
 namespace
 {
-enum class EManagedFactory { Actor, Object, Component };
+enum class EManagedFactory { Actor, Object, Component, ClassReference };
+
+#if WITH_EDITOR
+FString DynamicClassIdentity(const UClass* Class)
+{
+    const UObject* Defaults = Class->GetDefaultObject(false);
+    if (!IsValid(Defaults))
+        return {};
+    if (const auto* Component = Cast<UOrbitBlueprintComponent>(Defaults))
+        return Component->GetManagedName();
+    if (const auto* Scene = Cast<UOrbitBlueprintSceneComponent>(Defaults))
+        return Scene->GetManagedName();
+    if (const auto* Object = Cast<UOrbitBlueprintObject>(Defaults))
+        return Object->GetManagedName();
+    FString Name;
+    VisitOrbitBlueprintActor(Defaults, [&](const auto* Actor)
+    {
+        Name = Actor->GetManagedName();
+        return true;
+    });
+    return Name;
+}
+#endif
 
 #if !WITH_EDITOR
 struct FCookedFactory
@@ -498,14 +520,18 @@ UClass* ResolveManagedFactory(EManagedFactory Kind, const FString& Name)
     {
         return Resolver.IsBound() ? Resolver.Execute(Name) : nullptr;
     };
-    UClass* Dynamic = Kind == EManagedFactory::Actor ? ResolveEditor(FOrbitBridge::EditorActorResolver()) :
+    UClass* Dynamic = Kind == EManagedFactory::Actor || Kind == EManagedFactory::ClassReference
+                          ? ResolveEditor(FOrbitBridge::EditorActorResolver()) :
                       Kind == EManagedFactory::Object ? ResolveEditor(FOrbitBridge::EditorObjectResolver()) :
                                                          ResolveEditor(FOrbitBridge::EditorComponentResolver());
     if (Dynamic)
-        return Dynamic;
+        return Kind == EManagedFactory::ClassReference && !DynamicClassIdentity(Dynamic).Equals(Name, ESearchCase::CaseSensitive)
+                   ? nullptr : Dynamic;
 #endif
     UClass* Native = nullptr;
-    if (Kind == EManagedFactory::Actor)
+    if (Kind == EManagedFactory::ClassReference)
+        Native = FOrbitBridge::FindNativeReferenceClass(Name);
+    else if (Kind == EManagedFactory::Actor)
         Native = OrbitFindManagedActorClass(Name);
     else if (Kind == EManagedFactory::Object)
         Native = OrbitFindManagedObjectClass(Name);
@@ -520,6 +546,53 @@ UClass* ResolveManagedFactory(EManagedFactory Kind, const FString& Name)
 #endif
 }
 } // namespace
+
+bool IsClassValue(const UClass* Base, const UClass* Value)
+{
+    if (!IsValid(Base))
+        return false;
+    if (!Value)
+        return true;
+    if (!IsValid(Value) || !Value->IsChildOf(Base) ||
+        Value->HasAnyClassFlags(CLASS_Deprecated | CLASS_NewerVersionExists))
+        return false;
+    if (Value->HasAnyClassFlags(CLASS_Native))
+        return Value->GetOutermost()->GetName().StartsWith(TEXT("/Script/"), ESearchCase::CaseSensitive);
+    if (!Cast<UBlueprintGeneratedClass>(Value) || !Value->GetName().EndsWith(TEXT("_C"), ESearchCase::CaseSensitive))
+        return false;
+#if WITH_EDITOR
+    if (Value->GetOutermost() == GetTransientPackage())
+    {
+        const FString Name = DynamicClassIdentity(Value);
+        auto& Resolver = FOrbitBridge::EditorActorResolver();
+        return !Name.IsEmpty() && Resolver.IsBound() && Resolver.Execute(Name) == Value;
+    }
+#endif
+    return Value->GetOutermost()->GetName().StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive);
+}
+
+UClass* ResolveClassValue(const FString& Path)
+{
+    if (!IsInGameThread())
+        return nullptr;
+    if (Path.StartsWith(TEXT("managed:"), ESearchCase::CaseSensitive))
+        return ResolveManagedFactory(EManagedFactory::ClassReference, Path.Mid(8));
+    // A selector is not an asset loader. A package path must already identify a loaded class.
+    FString Package, Object;
+    const bool bScript = Path.StartsWith(TEXT("/Script/"), ESearchCase::CaseSensitive);
+    if ((!bScript && !Path.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) &&
+         !Path.StartsWith(TEXT("/Engine/Transient.UnrealNet_"), ESearchCase::CaseSensitive)) ||
+        !Path.Split(TEXT("."), &Package, &Object) || Package.Len() >= NAME_SIZE || Object.IsEmpty() ||
+        Object.Len() >= NAME_SIZE || Object.Contains(TEXT(".")) || Object.Contains(TEXT(":")) ||
+        (!bScript && !Object.EndsWith(TEXT("_C"), ESearchCase::CaseSensitive)) || !FPackageName::IsValidObjectPath(Path))
+        return nullptr;
+    UPackage* Outer = FindPackage(nullptr, *Package);
+    if (!Outer)
+        return nullptr;
+    const FName Name(*Object, FNAME_Find);
+    UClass* Type = Name.IsNone() ? nullptr : FindObjectFast<UClass>(Outer, Name);
+    return IsValid(Type) && Type->GetPathName().Equals(Path, ESearchCase::CaseSensitive) ? Type : nullptr;
+}
 
 void ConfigurePlayerDefaults(AGameModeBase& Mode, const FString& NativePawn, const FString& NativeController,
                              FString& Error)

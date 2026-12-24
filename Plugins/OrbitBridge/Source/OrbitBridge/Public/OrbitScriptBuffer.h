@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Templates/SubclassOf.h"
 #include "UObject/Class.h"
 #include "UObject/ObjectPtr.h"
 #include "UObject/ReflectedTypeAccessors.h"
@@ -20,6 +21,17 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
     static constexpr uint8 ComponentKind = 17; // ScriptValueKind.Component
     static constexpr uint8 NameKind = 21;
     static constexpr uint8 TextKind = 22;
+    static constexpr uint8 ClassKind = 24;
+    static int32 TransferClass(UClass* Base, UClass*& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
+    template <typename T>
+    static int32 Transfer(TSubclassOf<T>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+    {
+        UClass* Class = Value.GetGCPtr().Get();
+        const int32 Result = TransferClass(T::StaticClass(), Class, Kind, Data, Count, bWrite);
+        if (bWrite && Result == 0)
+            Value = Class;
+        return Result;
+    }
     static int32 Transfer(FName& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(FText& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(FString& Value, int32 Kind, void* Data, int32 Count, bool bWrite);

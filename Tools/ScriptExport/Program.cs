@@ -415,11 +415,9 @@ internal static class Program
             EmitClassLookup(code, "Component", componentTypes.Where(type => !type.IsAbstract));
         // Reflected properties and function pins can target abstract classes even when factories cannot create them.
         code.AppendLine();
-        code.AppendLine("#if WITH_EDITOR");
         code.AppendLine("#define ORBIT_HAS_MANAGED_REFERENCE_CLASSES 1");
         EmitClassLookup(code, "Reference", objects.Concat(componentTypes).Where(type => type.IsAbstract),
             componentTypes.Count == 0 ? ["Actor", "Object"] : ["Actor", "Object", "Component"]);
-        code.AppendLine("#endif");
         return code.ToString().ReplaceLineEndings("\n");
     }
 
@@ -773,7 +771,7 @@ internal static class Program
                     method = "TransferContainer";
                     argument = reflected;
                 }
-                else if (field.ManagedObjectType != null)
+                else if (field.ManagedObjectType != null && ScriptSurface.ClassTarget(type) == null)
                 {
                     method = "TransferTypedObject";
                     argument = reflected;

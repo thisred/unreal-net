@@ -351,6 +351,18 @@ int32 FOrbitBlueprintBinding::TransferProperty(UObject* Instance, const FPropert
         return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<FName>(Instance), Kind, Data, Count, bWrite);
     if (Field->IsA<FTextProperty>())
         return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<FText>(Instance), Kind, Data, Count, bWrite);
+    if (const auto* Picker = CastField<FClassProperty>(Field))
+    {
+        UClass* Value = Cast<UClass>(Picker->GetObjectPropertyValue_InContainer(Instance));
+        const int32 Result = FOrbitScriptBuffer::TransferClass(Picker->MetaClass.Get(), Value, Kind, Data, Count, bWrite);
+        if (bWrite && Result == 0)
+        {
+            if (!IsValid(Instance))
+                return -1;
+            Picker->SetObjectPropertyValue_InContainer(Instance, Value);
+        }
+        return Result;
+    }
     if (const auto* Map = CastField<FMapProperty>(Field))
     {
         if (!Map->KeyProp->IsA<FIntProperty>() || !Map->ValueProp->IsA<FIntProperty>())

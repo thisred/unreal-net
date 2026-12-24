@@ -1259,6 +1259,7 @@ public partial void LootChanged(int total);
 | `FName` | `FName` | `FName.None` 表示空名。比较时忽略 ASCII 字母大小写，可作字典键和集合元素 |
 | `FText` | `FText` | `new FText("文本")` 创建固定文字。返回从 UE 读取的原值可保留可序列化的本地化信息。仅比较当前显示内容用 `HasSameDisplayString`，字符串表须已加载 |
 | `FGameplayTag` | `FGameplayTag` | `FGameplayTag.Empty` 表示空标签。非空标签必须已在 UE 注册，可作字典键和集合元素 |
+| `TSubclassOf<T>` | `TSubclassOf<T>` | 类选择器。支持属性和函数，`default` 表示未选择，读 `IsNull` 判断 |
 | `FVector` | `FVector` | 三个有限的双精度数 |
 | `FRotator` | `FRotator` | 角度顺序为 Pitch、Yaw、Roll，单位为度 |
 | `FTransform` | `FTransform` | 平移、单位四元数和缩放。默认使用 `FTransform.Identity`，不能用全零四元数 |
@@ -1282,6 +1283,22 @@ public partial void LootChanged(int total);
 以上属性使用无参的 `[UProperty(BlueprintReadWrite = true)]`。独立的字符串属性最多 65,536 个 UTF-16 代码单元，整数数组最多 65,536 项。枚举成员名和数值、结构体成员名和类型都参与接口校验。修改反射结构或委托签名后要重新打包。具体材质等子类可通过 `UObject?` 属性传递，暂不支持在属性上声明具体代理子类。
 
 `[UDelegate]` 会导出 `BlueprintAssignable` 动态多播委托，C# 用方法调用触发广播，UE 或蓝图负责订阅。委托最多支持 8 个输入参数，返回 `void`，不接受 `ref` 或 `out`。此处的实包测试用 UE 的 `AddDynamic` 绑定监听器，验证字段类型、委托标记、参数和广播次数。
+
+### 用属性和函数选择蓝图类
+
+```csharp
+[UProperty(BlueprintReadWrite = true)]
+public partial TSubclassOf<APowerGate> GateClass { get; set; }
+
+[UFunction]
+public TSubclassOf<APowerGate> ChooseGate(TSubclassOf<APowerGate> value)
+{
+    GateClass = value.IsNull ? TSubclassOf<APowerGate>.Of<APowerGate>() : value;
+    return GateClass;
+}
+```
+
+可用 `AActor`、`APawn`、`ACharacter`、`APlayerController`、`UObject`、`UActorComponent`、`USceneComponent` 或自定义 `[UClass]` 作为约束。用 `Of<TDerived>()` 引用 C# 类型，用 `FromPath("/Game/PowerShift/Blueprints/BP_Lift.BP_Lift_C")` 指向已加载的蓝图类。写入时 UE 检查真实父类，路径不存在或父类不匹配会拒绝写入，保留原值。读回的 `Path` 是解析后的 UE 路径。动态类路径只在当前会话有效。已有蓝图仍以原生类为父类时，使用同一原生父类或更宽的 `AActor` 约束。
 
 ### 用一个函数传入多个值、返回数组和更新数量
 

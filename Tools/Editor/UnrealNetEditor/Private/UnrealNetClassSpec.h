@@ -173,6 +173,7 @@ struct FUnrealNetClassSpec
     }
 
     static FString ReferenceName(const FString& Type, bool bFunction);
+    static FString ClassConstraint(const FString& Type);
     bool IsReference(const FString& Type, bool bFunction) const;
     UClass* NativeRoot() const;
     UClass* ParentClass() const;

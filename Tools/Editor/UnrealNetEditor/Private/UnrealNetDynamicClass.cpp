@@ -22,6 +22,7 @@
 #include "UObject/UObjectHash.h"
 #include "UObject/UnrealType.h"
 #include "UnrealNetClassSpec.h"
+#include "UnrealNetReflection.h"
 
 // Class pickers are read by name through ReadActorClassProperty, never by
 // index. Include them in Blueprint variable migration, but not in managed slots.
@@ -43,10 +44,10 @@ namespace
 {
 bool MatchesVariable(const FProperty* Property, const FString& Kind)
 {
-    if (Kind != TEXT("TSubclassOf<AActor>"))
+    if (FUnrealNetClassSpec::ClassConstraint(Kind).IsEmpty())
         return UnrealNetStructs::MatchesProperty(Property, Kind);
     const auto* Picker = CastField<FClassProperty>(Property);
-    return Picker && Picker->MetaClass == AActor::StaticClass();
+    return Picker && Picker->MetaClass && Picker->MetaClass == FUnrealNetReflection::ResolveClassConstraint(Kind);
 }
 
 void HideGeneratedComponent(UClass* Class)
@@ -94,13 +95,7 @@ FBPVariableDescription DescribeVariable(const FUnrealNetFieldSpec& Field, const 
     Set(TEXT("ToolTip"), Field.ToolTip);
     Set(TEXT("ClampMin"), Field.ClampMin);
     Set(TEXT("ClampMax"), Field.ClampMax);
-    if (Field.Kind == TEXT("TSubclassOf<AActor>"))
-    {
-        Variable.VarType.PinCategory = UEdGraphSchema_K2::PC_Class;
-        Variable.VarType.PinSubCategoryObject = AActor::StaticClass();
-    }
-    else
-        UnrealNetFrames::PinType(Field.Kind, false, Variable.VarType);
+    UnrealNetFrames::PinType(Field.Kind, false, Variable.VarType);
     Variable.VarGuid = Previous && Previous->VarType == Variable.VarType ? Previous->VarGuid : FGuid::NewGuid();
     if (IsScalar(Field.Kind))
         Variable.DefaultValue = Field.DefaultValue;
