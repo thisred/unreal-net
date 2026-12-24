@@ -33,8 +33,7 @@ internal sealed partial class ScriptSurface
         if (type == typeof(Dictionary<int, int>)) return "TMap<int32,int32>";
         if (type == typeof(HashSet<int>)) return "TSet<int32>";
         if (type == typeof(FVector)) return "FVector";
-        if (type == typeof(AActor)) return "AActor*";
-        if (type == typeof(UObject)) return "UObject*";
+        if (IsReference(type)) return type.Name + "*";
         if (UsesContainer(type)) return DescribeContainer(type, false).NativeType;
         if (StructElement(type) is { } element)
         {
@@ -116,6 +115,7 @@ internal sealed partial class ScriptSurface
         else if (UsesContainer(type))
         {
             var container = DescribeContainer(type, false, nullability.Create(p));
+            AppendObjectReference(shape, container.ManagedObjectType);
             if (container.Enumeration is { } key)
             {
                 var enumeration = DescribeEnum(key);
@@ -138,10 +138,11 @@ internal sealed partial class ScriptSurface
         else if (type.IsClass)
         {
             bool nullable = nullability.Create(p).ReadState == NullabilityState.Nullable;
-            if (nullable != (type == typeof(AActor) || type == typeof(UObject)))
+            if (nullable != IsReference(type))
             {
-                throw new InvalidDataException($"Expected string, non-null collections, AActor? or UObject? on {p.Member.Name}.");
+                throw new InvalidDataException($"Expected string, non-null collections or a nullable object reference on {p.Member.Name}.");
             }
+            if (IsManagedObjectType(type)) AppendObjectReference(shape, type);
         }
     }
 

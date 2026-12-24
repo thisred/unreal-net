@@ -64,7 +64,7 @@ public partial int StackCount { get; set; }
 | 已经由原生头生成的简单 Actor | 若当前关卡没有放置该原生类实例，可以用「编译 C#」更新，`SpawnActor<T>` 在 PIE 中优先使用动态类 |
 | 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor 上可使用 0 到 16 个参数，包括对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
 | 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
-| 新增 [C# UObject](#用-c-创建有原生属性的-uobject) 或修改它的反射属性、函数、事件、委托 | 关闭编辑器，运行 `prepare -Open`。发布时重新 `build` |
+| 新增 [C# UObject](#用-c-创建有原生属性的-uobject)，修改它的反射声明，或让 Actor 的反射字段、函数和委托引用它 | 关闭编辑器，运行 `prepare -Open`。嵌在容器和结构体里的自定义对象也适用。发布时重新 `build` |
 | 新增或改动 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 的原生声明、默认玩家标记 | 关闭编辑器，运行 `prepare -Open`。只改方法体仍可热更 |
 | 重写原生伤害、组件、Actor 类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
@@ -239,9 +239,11 @@ public Dictionary<EItemGrade, FItemStack> IndexLoot(int itemId, FItemStack item,
 
 | C# 声明 | 可用组合 |
 |---|---|
-| `Dictionary<TKey, TValue>` | 键选 `int`、`string` 或标有 `[UEnum]` 的字节枚举。值选 `int`、自定义 `[UStruct]`、`UObject?` 或 `AActor?` |
-| `HashSet<T>` | `int`、`string`、上述枚举、`UObject?` 或 `AActor?` |
-| `T[]` | `int`、自定义 `[UStruct]`、`UObject?` 或 `AActor?` |
+| `Dictionary<TKey, TValue>` | 键选 `int`、`string` 或标有 `[UEnum]` 的字节枚举。值选 `int`、自定义 `[UStruct]` 或可空对象引用 |
+| `HashSet<T>` | `int`、`string`、上述枚举或可空对象引用 |
+| `T[]` | `int`、自定义 `[UStruct]` 或可空对象引用 |
+
+可空对象引用包括 `AActor?`、`UObject?` 和用 `[UClass]` 声明的 [自定义 UObject](#用-c-创建有原生属性的-uobject)，例如 `UFriendState?`。在 UObject 自身的实时属性上，数组元素支持整数和可空对象引用。
 
 这些组合可以用作结构体成员、实时属性、函数和蓝图事件的输入、返回值及 `ref/out`。蓝图使用对应的 Map、Set 和 Array 引脚。集合本身用非空类型声明，清空时赋 `[]`。直接嵌套容器、结构体键和对象键尚未支持。多播委托需要传递字典、集合或对象数组时，用带 `[UStruct]` 的类型包装。
 
@@ -500,6 +502,7 @@ public void AnnounceLoot()
 |---|---|
 | `AActor?` | Actor 引用，可传空。非空值必须是当前世界中已登记的 Actor |
 | `UObject?` | Object 引用，可传空。沿用 UE 弱引用和世界校验，已知类型保留具体代理，其他对象可使用 `GetName()`、`IsValid()`。跨帧使用前检查有效性 |
+| `UFriendState?` 等自定义 UObject | 蓝图显示具体的对象类型。参数、返回值、`ref/out` 和委托都保留这个类型，传空值时使用 `null` |
 | `[UEnum]` 字节枚举 | [编辑器](Tools/Editor/UnrealNetEditor/Private/UnrealNetEnums.cpp) 生成独立的蓝图枚举。UE 重载时使用连续序号，绑定把蓝图的 0、1、2 映射回 C# 的 0、7、42。蓝图应按枚举成员分支，避免直接把序号当成业务数值 |
 | `int[]` | UE 的 `TArray<int32>`，允许空数组，最多 65,536 项，不能传 null。普通参数按值复制，`ref/out` 显式写回 |
 | `FItemStack`、`FItemStack[]` | 蓝图结构体引脚及对应的数组引脚。使用[生成的结构体类型](#在编辑器里新增自定义-ustruct-属性)校验各个参数和返回值，结构体数组以整组为单位写回 |
@@ -731,11 +734,26 @@ public sealed partial class AFriendOwner : AActor
 
 在游戏线程上通过 `World.NewObject<T>()` 创建对象。构造函数执行时还没有绑定 UE，初始化属性请放在创建之后。对象以当前世界为 Outer，标记为临时对象。要让它跨过 UE 垃圾回收，需像例子中的 `Friend` 一样用存活实例的 `UPROPERTY` 持有。单独保留 C# 引用无法保活 UE 对象，也不会跨地图存档。
 
-声明使用带 `[UClass]` 的公开、密封、直接继承 `UObject` 的类，类名以 U 开头，提供公开无参构造。实时属性使用 `public partial` 和 `BlueprintReadWrite` 或 `VisibleInstanceOnly`，支持 `int`、`float`、`bool`、`string`、`int[]`、`FVector`、`AActor?`、`UObject?`。标量要显式给出默认值。Actor 的生命周期和默认组件设置不适用于 UObject。
+声明使用带 `[UClass]` 的公开、密封、直接继承 `UObject` 的类，类名以 U 开头，提供公开无参构造。实时属性使用 `public partial` 和 `BlueprintReadWrite` 或 `VisibleInstanceOnly`，支持 `int`、`float`、`bool`、`string`、`FVector`、可空对象引用，以及[数组、字典和集合](#按-id名称或品质查道具)。数值和布尔属性要显式给出默认值。Actor 的生命周期和默认组件设置不适用于 UObject。
 
-Actor、脚本组件和 UObject 的实时属性都可以直接写成 `UFriendState?`。蓝图会看到具体类型，C# 可以直接读写它的字段。两个类可以互相引用，也可以用 `null` 断开引用。含这类字段的 Actor 需要生成原生类，调整声明后关闭编辑器再运行 `prepare`。函数签名、容器元素和引擎资产仍使用 `UObject?`。
+Actor、脚本组件、UObject 和 `[UStruct]` 可以直接引用 `UFriendState?`。两个类可以互相引用，也可以用 `null` 断开引用。函数参数、返回值、事件和委托会生成具体的蓝图引脚。使用这些类型的 Actor 需要生成原生类，包括通过结构体或容器间接引用的情况。调整反射声明后关闭编辑器再运行 `prepare`。传递材质等引擎资产时仍使用 `UObject?`。
 
-同一 DLL 中重复读取同一个对象会得到同一份代理。热更后普通 C# 字段会重置，旧代理的 `IsValid()` 返回 `false`。在 Actor 的 `OnReload` 恢复阶段可以读回对象属性。写属性、创建对象、调用蓝图事件和广播委托请等到恢复完成。
+同一 DLL 中重复读取同一个对象会得到同一份代理。热更后普通 C# 字段会重置，旧代理的 `IsValid()` 返回 `false`，需要从新代理重新获取容器的实时视图。在 Actor 的 `OnReload` 恢复阶段可以读回对象属性。写属性、创建对象、调用蓝图事件和广播委托请等到恢复完成。
+
+### 用好友 ID 查找对象
+
+把下面的成员加入 `AFriendOwner`。在 `BeginPlay` 创建好友后调用 `ContactsLive.Set(42, state)`。蓝图调用 `FindContact` 时可以从返回引脚直接读取 `Nickname`，查询不到时返回空引用。
+
+```csharp
+[UProperty(BlueprintReadWrite = true)]
+public partial Dictionary<int, UFriendState?> Contacts { get; set; }
+
+[UFunction]
+public UFriendState? FindContact(int id) =>
+    ContactsLive.TryGetValue(id, out var contact) ? contact : null;
+```
+
+`Contacts` 读取整个字典的快照，`ContactsLive` 直接读写单个 UE 条目。也可以声明 `UFriendState?[]` 或 `HashSet<UFriendState?>`。对象元素可以为空，集合本身不能为 `null`。同一实例在集合中按对象身份去重。
 
 ### 让蓝图调用 C# 对象并接收通知
 
@@ -760,7 +778,7 @@ private int AdjustGain_Implementation(int points) => points;
 public partial void ShowChange(string label, int newValue);
 
 [UDelegate]
-public partial void ReputationChanged(int newValue, UObject? source);
+public partial void ReputationChanged(int newValue, UFriendState? source);
 ```
 
 `World.NewObject<UFriendState>()` 创建生成的原生类，使用 C# 提供的 `AdjustGain_Implementation`。要覆盖计算逻辑或实现 `ShowChange`，以生成的 `FriendState` 为父类创建蓝图，在游戏世界中用 **Construct Object from Class** 创建该子类实例，Outer 选当前 Actor，把结果赋给可写的对象引用。其他蓝图可以在实例上绑定 `ReputationChanged`。UE 调用会派发到当前 DLL，切换版本后无需重新注册原生对象的监听器。
@@ -854,7 +872,7 @@ public partial void LootChanged(int total);
 | `HashSet<int>` | `TSet<int32>` | 独立属性最多 16,383 项，按值读写 |
 | `Dictionary<int, FItemStack>`、`Dictionary<string, UObject?>`、`Dictionary<EItemGrade, int>` 等 | `TMap` | [键和值的组合](#按-id名称或品质查道具)可在结构体成员中使用 |
 | `HashSet<string>`、`HashSet<EItemGrade>`、`HashSet<AActor?>` 等 | `TSet` | 字符串、枚举或可空对象引用 |
-| `UObject?[]`、`AActor?[]` | `TArray` | 保留元素顺序，支持 `null` 元素 |
+| `UObject?[]`、`AActor?[]`、`UFriendState?[]` | `TArray` | 保留元素顺序，支持 `null` 元素 |
 
 以上属性使用无参的 `[UProperty(BlueprintReadWrite = true)]`。独立的字符串属性最多 65,536 个 UTF-16 代码单元，整数数组最多 65,536 项。枚举成员名和数值、结构体成员名和类型都参与接口校验。修改反射结构或委托签名后要重新打包。具体材质等子类可通过 `UObject?` 属性传递，暂不支持在属性上声明具体代理子类。
 
@@ -877,7 +895,7 @@ string display = ResolveLoot("宝箱📦", new FVector(2.25, 3.5, 5.125), source
 | C# → 蓝图 | `DecorateLoot` 是 `BlueprintImplementableEvent`。装甲蓝图拼接总数，未覆盖时 C# 使用原标签 |
 | C# → UE 监听者 | `LootResolved` 广播最终字符串、数量和整数数组。实包用动态委托接收并逐项对照 |
 
-函数签名支持 `int`、`float`、`bool`、`string`、`FVector`、`int[]`、`AActor?`、`UObject?`、标记了 `[UEnum]` 的字节枚举、标记了 `[UStruct]` 的结构体及其数组，以及[字典、集合和对象数组](#按-id名称或品质查道具)。函数可用其中一种作为返回值或返回 `void`。字符串、数组和集合须非空引用。使用公开的 `partial` 类，普通函数保留方法体，事件和委托写成 `public partial` 声明。暂不支持重载、可选参数、泛型函数和 `in`。
+函数签名支持 `int`、`float`、`bool`、`string`、`FVector`、`int[]`、`AActor?`、`UObject?`、自定义对象如 `UFriendState?`、标记了 `[UEnum]` 的字节枚举、标记了 `[UStruct]` 的结构体及其数组，以及[字典、集合和对象数组](#按-id名称或品质查道具)。函数可用其中一种作为返回值或返回 `void`。字符串、数组和集合须非空引用。使用公开的 `partial` 类，普通函数保留方法体，事件和委托写成 `public partial` 声明。暂不支持重载、可选参数、泛型函数和 `in`。
 
 UHT 不允许参数名与继承的反射属性重名。C# 参数 `tags` 会导出成 `Tags`，与 `AActor.Tags` 冲突，可以改用 `seenCodes`。
 

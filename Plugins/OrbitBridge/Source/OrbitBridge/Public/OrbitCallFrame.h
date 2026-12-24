@@ -2,10 +2,12 @@
 
 #include "CoreMinimal.h"
 #include "Misc/TVariant.h"
+#include "UObject/Object.h"
 #include "UObject/ReflectedTypeAccessors.h"
 #include <type_traits>
 
 class AActor;
+class UOrbitManagedObject;
 
 /** One synchronous call. Slots 0..15 are arguments and slot 16 is the return value. */
 struct ORBITBRIDGE_API FOrbitCallFrame
@@ -63,6 +65,25 @@ struct ORBITBRIDGE_API FOrbitCallFrame
 
     bool Get(int32 Index, AActor*& Out) const;
     bool Get(int32 Index, UObject*& Out) const;
+
+    // Generated classes can reference each other. Defer the upcast and class check until
+    // template instantiation, when both declarations are complete.
+    template <typename T> bool Put(int32 Index, T* Value)
+    {
+        static_assert(std::is_base_of_v<UOrbitManagedObject, T>);
+        UObject* Object = Value;
+        return (!Object || Object->IsA<T>()) && Put(Index, Object);
+    }
+
+    template <typename T> bool Get(int32 Index, T*& Out) const
+    {
+        static_assert(std::is_base_of_v<UOrbitManagedObject, T>);
+        UObject* Object;
+        if (!Get(Index, Object) || (Object && !Object->IsA<T>()))
+            return false;
+        Out = static_cast<T*>(Object);
+        return true;
+    }
 
     template <typename T> bool Get(int32 Index, T& Out) const
     {

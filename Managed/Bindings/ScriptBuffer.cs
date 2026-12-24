@@ -25,6 +25,7 @@ internal sealed unsafe partial class ScriptAccess
 {
     internal int Transfer(string name, ScriptValueKind kind, void* data, int count, bool write)
     {
+        ObjectDisposedException.ThrowIf(!IsCurrent, typeof(UObject));
         if (write)
         {
             CheckEnabled();

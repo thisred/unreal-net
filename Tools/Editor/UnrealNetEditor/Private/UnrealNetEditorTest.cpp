@@ -85,7 +85,8 @@ FString CheckFriendCalls(AActor* Owner, int32 Revision, int32 Visit)
     const auto* Peer = FindFProperty<FObjectProperty>(Describe, TEXT("Peer"));
     const auto* Summary = CastField<FStrProperty>(Describe->GetReturnProperty());
     if (!Prefix || !Total || !Total->HasAllPropertyFlags(CPF_OutParm | CPF_ReferenceParm) ||
-        !Peer || !Peer->HasAnyPropertyFlags(CPF_OutParm) || Peer->HasAnyPropertyFlags(CPF_ReferenceParm) || !Summary)
+        !Peer || Peer->PropertyClass != State->PropertyClass || !Peer->HasAnyPropertyFlags(CPF_OutParm) ||
+        Peer->HasAnyPropertyFlags(CPF_ReferenceParm) || !Summary)
         return TEXT("Incorrect DescribeFriend signature or ref/out flags.");
 
     const auto* Signal = FindFProperty<FMulticastDelegateProperty>(Friend->GetClass(), TEXT("FriendScored"));
@@ -94,6 +95,9 @@ FString CheckFriendCalls(AActor* Owner, int32 Revision, int32 Visit)
     if (!Signal || !Signal->HasAnyPropertyFlags(CPF_BlueprintAssignable) || !Signal->SignatureFunction ||
         !Handler || !Handler->IsSignatureCompatibleWith(Signal->SignatureFunction) || !Receipt)
         return TEXT("Missing the assignable FriendScored delegate or compatible ReceiveScore listener.");
+    const auto* Source = FindFProperty<FObjectProperty>(Signal->SignatureFunction, TEXT("Source"));
+    if (!Source || Source->PropertyClass != State->PropertyClass || State->PropertyClass == UObject::StaticClass())
+        return TEXT("Expected a concrete FriendState pin on the event, listener and delegate.");
 
     FStructOnScope DescribeArgs(Describe);
     uint8* Data = DescribeArgs.GetStructMemory();

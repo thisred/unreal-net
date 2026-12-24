@@ -152,6 +152,11 @@ public static class ScriptContainers
         {
             return (IEqualityComparer<T>)(object)ActorIdentity.Instance;
         }
+        // A live UE object has one proxy per active scope, regardless of user-defined Equals.
+        if (typeof(T).IsAssignableTo(typeof(UObject)))
+        {
+            return (IEqualityComparer<T>)(object)ReferenceEqualityComparer.Instance;
+        }
         return EqualityComparer<T>.Default;
     }
 
@@ -307,6 +312,21 @@ public static class ScriptContainers
         }
 
         public static void Write(ScriptStructWriter writer, UObject? value)
+        {
+            writer.WriteObjectReference(value);
+        }
+    }
+
+    public readonly struct ObjectReference<T> : IScriptElement<T?> where T : UObject
+    {
+        public static bool SupportsWriterReuse { get { return true; } }
+
+        public static T? Read(ref ScriptStructReader reader)
+        {
+            return (T?)reader.ReadObjectReference();
+        }
+
+        public static void Write(ScriptStructWriter writer, T? value)
         {
             writer.WriteObjectReference(value);
         }

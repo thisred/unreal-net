@@ -5,7 +5,8 @@ using Orbit.Bindings;
 
 namespace Orbit.Contracts;
 
-internal sealed record ScriptStructField(string Name, string Type, ScriptStruct? Structure, ScriptEnum? Enumeration);
+internal sealed record ScriptStructField(string Name, string Type, ScriptStruct? Structure, ScriptEnum? Enumeration,
+    Type? ManagedObjectType);
 
 internal sealed record ScriptStruct(Type Type, ScriptStructField[] Fields, int Depth);
 
@@ -27,6 +28,7 @@ internal sealed partial class ScriptSurface
         foreach (var member in structure.Fields)
         {
             shape.Append(':').Append(member.Name).Append('=').Append(member.Type);
+            AppendObjectReference(shape, member.ManagedObjectType);
             if (member.Structure is { } nested)
             {
                 shape.Append('{');
@@ -144,7 +146,8 @@ internal sealed partial class ScriptSurface
             }
             string nativeType = reference ? $"TObjectPtr<{value.Name}>" : container?.NativeType ?? NativeType(value);
             fields[i] = new ScriptStructField(member.Name, nativeType, nested,
-                enumeration == null ? null : DescribeEnum(enumeration));
+                enumeration == null ? null : DescribeEnum(enumeration),
+                IsManagedObjectType(value) ? value : container?.ManagedObjectType);
         }
         ancestors.Remove(type);
         var result = new ScriptStruct(type, fields, depth);

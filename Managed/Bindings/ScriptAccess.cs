@@ -3,7 +3,15 @@ namespace Orbit.Bindings;
 internal sealed unsafe partial class ScriptAccess(ActorWorld world, ulong owner, uint id,
     Dictionary<string, int> properties, Dictionary<string, int> events)
 {
-    internal bool Enabled { get; set; }
+    // A cached live collection can outlast the scope in which it was acquired.
+    // Recheck the current version and its write permission even after recovery or rollback.
+    internal object? ObjectVersion { get; set; }
+    internal bool IsCurrent => ObjectVersion == null || ReferenceEquals(world.ObjectScope?.Token, ObjectVersion);
+    internal bool Enabled
+    {
+        get => ObjectVersion == null ? field : IsCurrent && world.ObjectScope!.Writable;
+        set;
+    }
 
     internal ulong Read(int slot)
     {

@@ -95,7 +95,7 @@ public sealed partial class BehaviorGenerator
     private static string Read(ITypeSymbol type, int slot)
     {
         string accessor = Accessor(type)!;
-        string cast = accessor == "EnumByte" ? $"({TypeName(type)})" : "";
+        string cast = ReadCast(type, accessor);
         return $"{cast}__orbitFrame[{slot}].Read{accessor}()";
     }
 

@@ -3,7 +3,7 @@ using Orbit.Bindings;
 
 namespace Orbit.Contracts;
 
-internal sealed record ScriptContainer(string NativeType, Type? Structure, Type? Enumeration);
+internal sealed record ScriptContainer(string NativeType, Type? Structure, Type? Enumeration, Type? ManagedObjectType);
 
 internal sealed partial class ScriptSurface
 {
@@ -27,7 +27,7 @@ internal sealed partial class ScriptSurface
 
     private static bool IsReference(Type type)
     {
-        return type == typeof(AActor) || type == typeof(UObject);
+        return type == typeof(AActor) || type == typeof(UObject) || IsManagedObjectType(type);
     }
 
     private static ScriptContainer DescribeContainer(Type type, bool property, NullabilityInfo? metadata = null)
@@ -47,10 +47,12 @@ internal sealed partial class ScriptSurface
             return property && reference ? $"TObjectPtr<{element.Name}>" : NativeType(element);
         }
 
+        static Type? Target(Type element) => IsManagedObjectType(element) ? element : null;
+
         if (type.IsSZArray)
         {
-            string element = Element(type.GetElementType()!, metadata?.ElementType);
-            return new($"TArray<{element}>", null, null);
+            var element = type.GetElementType()!;
+            return new($"TArray<{Element(element, metadata?.ElementType)}>", null, null, Target(element));
         }
         var arguments = type.GetGenericArguments();
         var key = arguments[0];
@@ -58,7 +60,7 @@ internal sealed partial class ScriptSurface
         bool namedKey = key == typeof(string) || key.IsEnum;
         if (arguments.Length == 1 && (namedKey || IsReference(key)))
         {
-            return new($"TSet<{Element(key, metadata?.GenericTypeArguments[0])}>", null, enumeration);
+            return new($"TSet<{Element(key, metadata?.GenericTypeArguments[0])}>", null, enumeration, Target(key));
         }
         if (arguments.Length == 2 && (key == typeof(int) || namedKey))
         {
@@ -68,7 +70,7 @@ internal sealed partial class ScriptSurface
             {
                 string first = Element(key, metadata?.GenericTypeArguments[0]);
                 string second = Element(value, metadata?.GenericTypeArguments[1]);
-                return new($"TMap<{first},{second}>", structure, enumeration);
+                return new($"TMap<{first},{second}>", structure, enumeration, Target(value));
             }
         }
         throw new InvalidDataException($"Unsupported Blueprint argument or return type {type}.");

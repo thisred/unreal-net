@@ -58,6 +58,7 @@ internal sealed partial class ScriptSurface
     internal List<MethodInfo> Functions { get; } = [];
     internal Dictionary<Type, ScriptEnum> Enumerations { get; } = [];
     internal Dictionary<Type, ScriptStruct> Structures { get; } = [];
+    internal HashSet<Type> ObjectReferences { get; } = [];
 
     internal ScriptSurface(Type type)
     {
@@ -228,8 +229,7 @@ internal sealed partial class ScriptSurface
         foreach (var field in Properties)
         {
             shape.Append(field.Live ? "|live:" : "|read:").Append(field.NativeType).Append(':').Append(field.Name).Append('=').Append(field.Default);
-            // The native name omits the namespace. A different managed route must invalidate stale bindings too.
-            if (field.ManagedObjectType is { } target) shape.Append("|object:").Append(target.FullName);
+            AppendObjectReference(shape, field.ManagedObjectType);
             if (field.Enumeration is { } enumeration)
             {
                 Enumerations.TryAdd(enumeration.Type, enumeration);
@@ -251,9 +251,17 @@ internal sealed partial class ScriptSurface
         Schema = BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape.ToString())));
     }
 
-    // Keep typed references local to live properties. Function frames and containers use IsReference instead.
     private static bool IsManagedObjectType(Type type) =>
         type.BaseType == typeof(UObject) && type.IsDefined(typeof(UClassAttribute), false);
+
+    // Record the managed route, not just the short UE name. Never recurse through the
+    // referenced object's own fields: two classes may legally refer to one another.
+    private void AppendObjectReference(StringBuilder shape, Type? target)
+    {
+        if (target == null) return;
+        ObjectReferences.Add(target);
+        shape.Append("|object:").Append(target.FullName);
+    }
 
     private static void ValidateObjectProperty(PropertyInfo property, UPropertyAttribute options)
     {
@@ -265,9 +273,10 @@ internal sealed partial class ScriptSurface
         var type = property.PropertyType;
         if (property.Name.Length + (type == typeof(bool) ? 1 : 0) > 1023)
             throw new InvalidDataException($"UObject property name is too long on {member}.");
-        bool reference = IsReference(type) || IsManagedObjectType(type);
-        if (!reference && type != typeof(int) && type != typeof(float) && type != typeof(bool) &&
-            type != typeof(string) && type != typeof(FVector) && type != typeof(int[]))
+        bool reference = IsReference(type);
+        if (!reference && !UsesContainer(type) && type != typeof(int) && type != typeof(float) && type != typeof(bool) &&
+            type != typeof(string) && type != typeof(FVector) && type != typeof(int[]) &&
+            type != typeof(Dictionary<int, int>) && type != typeof(HashSet<int>))
             throw new InvalidDataException($"Unsupported UObject property type on {member}.");
         if (type.IsClass)
         {
@@ -410,6 +419,7 @@ internal sealed partial class ScriptSurface
                 return new(p, p.Name, container.NativeType, "")
                 {
                     Buffered = true,
+                    ManagedObjectType = container.ManagedObjectType,
                     Enumeration = container.Enumeration == null ? null : DescribeEnum(container.Enumeration),
                     Structure = container.Structure == null ? null : DescribeStruct(container.Structure)
                 };

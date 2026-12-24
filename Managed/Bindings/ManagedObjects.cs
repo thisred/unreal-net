@@ -87,16 +87,15 @@ public abstract partial class UObject
 {
     internal ScriptAccess? Access { get; private set; }
     internal Delegate?[] Calls { get; private set; } = [];
-    private object? _version;
-    private bool IsCurrent => _version == null || ReferenceEquals(_owner?.ObjectScope?.Token, _version);
+    private bool IsCurrent => Access?.IsCurrent ?? true;
 
     internal void Attach(ActorWorld world, ulong key, ScriptAccess access, object version, Delegate?[] calls)
     {
         _owner = world;
         _key = key;
+        access.ObjectVersion = version;
         Access = access;
         Calls = calls;
-        _version = version;
     }
 
     protected ActorWorld World => _world;
@@ -105,10 +104,8 @@ public abstract partial class UObject
     {
         get
         {
-            var scope = _world.ObjectScope;
-            var access = Access ?? throw new InvalidOperationException("Expected a generated UObject instance.");
-            access.Enabled = scope!.Writable;
-            return access;
+            ObjectDisposedException.ThrowIf(!IsCurrent, this);
+            return Access ?? throw new InvalidOperationException("Expected a generated UObject instance.");
         }
     }
 
@@ -125,10 +122,32 @@ public abstract partial class UObject
     protected void WriteString(string name, string value) => new ScriptValue(Native, name).WriteString(value);
     protected int[] ReadIntArray(string name) => new ScriptValue(Native, name).ReadIntArray();
     protected void WriteIntArray(string name, int[] value) => new ScriptValue(Native, name).WriteIntArray(value);
+    protected Dictionary<int, int> ReadIntMap(string name) => new ScriptValue(Native, name).ReadIntMap();
+    protected void WriteIntMap(string name, Dictionary<int, int> value) => new ScriptValue(Native, name).WriteIntMap(value);
+    protected HashSet<int> ReadIntSet(string name) => new ScriptValue(Native, name).ReadIntSet();
+    protected void WriteIntSet(string name, HashSet<int> value) => new ScriptValue(Native, name).WriteIntSet(value);
     protected FVector ReadLiveVector(string name) => new ScriptValue(Native, name).ReadLiveVector();
     protected void WriteLiveVector(string name, FVector value) => new ScriptValue(Native, name).WriteLiveVector(value);
     protected AActor? ReadActorReference(string name) => new ScriptValue(Native, name).ReadActorReference();
     protected void WriteActorReference(string name, AActor? value) => new ScriptValue(Native, name).WriteActorReference(value);
     protected UObject? ReadObjectReference(string name) => new ScriptValue(Native, name).ReadObjectReference();
     protected void WriteObjectReference(string name, UObject? value) => new ScriptValue(Native, name).WriteObjectReference(value);
+
+    protected T ReadContainer<T, TCodec>(string name) where T : class where TCodec : IScriptElement<T>
+        => new ScriptValue(Native, name).ReadContainer<T, TCodec>();
+
+    protected void WriteContainer<T, TCodec>(string name, T value) where T : class where TCodec : IScriptElement<T>
+        => new ScriptValue(Native, name).WriteContainer<T, TCodec>(value);
+
+    protected LivePath OpenPath(string name) => new(Native, name, default);
+
+    protected LiveMap<TKey, TValue, TKeyCodec, TValueCodec> OpenMap<TKey, TValue, TKeyCodec, TValueCodec>(string name)
+        where TKey : notnull where TKeyCodec : IScriptElement<TKey> where TValueCodec : IScriptElement<TValue>
+        => new(OpenPath(name));
+
+    protected LiveSet<T, TCodec> OpenSet<T, TCodec>(string name) where TCodec : IScriptElement<T>
+        => new(OpenPath(name));
+
+    protected LiveArray<T, TCodec> OpenArray<T, TCodec>(string name) where TCodec : IScriptElement<T>
+        => new(OpenPath(name));
 }

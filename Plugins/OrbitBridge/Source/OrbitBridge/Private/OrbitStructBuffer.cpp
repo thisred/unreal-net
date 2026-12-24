@@ -2,6 +2,7 @@
 
 #include "GameFramework/Actor.h"
 #include "OrbitElementCodec.h"
+#include "OrbitManagedObject.h"
 #include "UObject/EnumProperty.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
@@ -11,6 +12,11 @@ namespace
 constexpr int32 MaxStructBytes = OrbitElements::MaxBytes;
 static_assert(PLATFORM_LITTLE_ENDIAN && sizeof(TCHAR) == 2);
 
+bool IsManagedReference(const FObjectProperty* Field)
+{
+    return Field->PropertyClass && Field->PropertyClass->IsChildOf(UOrbitManagedObject::StaticClass());
+}
+
 FString ObjectName(const FProperty* Field)
 {
     if (const auto* Object = CastField<FObjectProperty>(Field))
@@ -19,6 +25,8 @@ FString ObjectName(const FProperty* Field)
             return TEXT("AActor*");
         if (Object->PropertyClass == UObject::StaticClass())
             return TEXT("UObject*");
+        if (IsManagedReference(Object))
+            return TEXT("U") + Object->PropertyClass->GetName() + TEXT("*");
     }
     return {};
 }
@@ -229,7 +237,10 @@ class FOrbitStructTransfer
             return false;
         if (!Source)
             return FOrbitScriptBuffer::Transfer(Object, Kind, &Key, 1, false) == 1 && Bytes(&Key, sizeof(Key));
-        if (!Bytes(&Key, sizeof(Key)) || FOrbitScriptBuffer::Transfer(Object, Kind, &Key, 1, true) != 0)
+        // Both whole containers and individual element writes use the generic object tag.
+        // Reject a valid handle to the wrong class before publishing it to UE.
+        if (!Bytes(&Key, sizeof(Key)) || FOrbitScriptBuffer::Transfer(Object, Kind, &Key, 1, true) != 0 ||
+            (Object && !Object->IsA(Field->PropertyClass)))
             return false;
         Field->SetObjectPropertyValue(Address, Object.Get());
         return true;
@@ -402,7 +413,8 @@ class FOrbitStructTransfer
         {
             if (Object->PropertyClass == AActor::StaticClass())
                 return TransferReference<AActor>(Object, Address, 4);
-            return Object->PropertyClass == UObject::StaticClass() && TransferReference<UObject>(Object, Address, 9);
+            return (Object->PropertyClass == UObject::StaticClass() || IsManagedReference(Object)) &&
+                   TransferReference<UObject>(Object, Address, 9);
         }
         if (!FOrbitScriptBuffer::ContainerType(Field).IsNone())
             return Tag(14) && TransferContainerBody(Field, Address, Depth);

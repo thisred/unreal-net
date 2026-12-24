@@ -23,14 +23,34 @@ $name = [IO.Path]::GetFileName($game)
 @'
 using Orbit.Bindings;
 using Orbit.Contracts;
+using System.Collections.Generic;
 
 namespace __GAME__;
+
+[UStruct]
+public struct FFriendGroup
+{
+    [UProperty] public UFriendState? Leader { get; set; }
+    [UProperty] public UFriendState?[] Members { get; set; }
+}
 
 [UClass]
 public sealed partial class UFriendProfile : UObject
 {
     [UProperty(BlueprintReadWrite = true)]
     public partial UFriendState? Contact { get; set; }
+
+    // Forward reference to UFriendState. The callback goes through a generated UE function.
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial UFriendState? SelectContact(UFriendState? candidate, ref UFriendState? current, out UFriendProfile? owner);
+
+    private UFriendState? SelectContact_Implementation(UFriendState? candidate, ref UFriendState? current, out UFriendProfile? owner)
+    {
+        var previous = current;
+        current = candidate;
+        owner = candidate == null ? null : this;
+        return previous;
+    }
 
     // Simulate a mismatched caller bypassing the public C# setter.
     internal void CheckWrongType()
@@ -71,6 +91,15 @@ public sealed partial class UFriendState : UObject
     [UProperty(VisibleInstanceOnly = true)]
     public partial UFriendProfile? Profile { get; set; }
 
+    [UProperty(BlueprintReadWrite = true)]
+    public partial UFriendProfile?[] Profiles { get; set; }
+
+    [UProperty(BlueprintReadWrite = true)]
+    public partial Dictionary<string, UFriendState?> Contacts { get; set; }
+
+    [UProperty(BlueprintReadWrite = true)]
+    public partial HashSet<UFriendState?> Party { get; set; }
+
     [UProperty(0, VisibleInstanceOnly = true)]
     public partial int LastSignal { get; set; }
 
@@ -86,9 +115,9 @@ public sealed partial class UFriendState : UObject
     private int AdjustBonus_Implementation(int bonus) => FriendScore(bonus);
 
     [UFunction(BlueprintNativeEvent = true)]
-    public partial string ResolveFriend(string prefix, ref int total, out UObject? peer);
+    public partial string ResolveFriend(string prefix, ref int total, out UFriendState? peer);
 
-    private string ResolveFriend_Implementation(string prefix, ref int total, out UObject? peer)
+    private string ResolveFriend_Implementation(string prefix, ref int total, out UFriendState? peer)
     {
         // Re-enter UE while the outer call frame still has pending ref/out parameters.
         total = AdjustBonus(total);
@@ -100,18 +129,32 @@ public sealed partial class UFriendState : UObject
     public partial void ShowFriend(int score);
 
     [UDelegate]
-    public partial void FriendScored(int score, UObject? source);
+    public partial void FriendScored(int score, UFriendState? source);
 
     [UFunction]
-    public void ReceiveScore(int score, UObject? source) => LastSignal = ReferenceEquals(source, this) ? score : -1;
+    public void ReceiveScore(int score, UFriendState? source) => LastSignal = ReferenceEquals(source, this) ? score : -1;
 
     [UFunction]
-    public string DescribeFriend(string prefix, ref int total, out UObject? peer)
+    public string DescribeFriend(string prefix, ref int total, out UFriendState? peer)
     {
         string summary = ResolveFriend(prefix, ref total, out peer);
         ShowFriend(total);
         FriendScored(total, peer);
         return summary;
+    }
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial UFriendState?[] GatherFriends(Dictionary<string, UFriendState?> known, ref UFriendProfile?[] pending,
+        out HashSet<UFriendState?> found, FFriendGroup group);
+
+    private UFriendState?[] GatherFriends_Implementation(Dictionary<string, UFriendState?> known, ref UFriendProfile?[] pending,
+        out HashSet<UFriendState?> found, FFriendGroup group)
+    {
+        if (pending.Length != 2 || pending[1] != Profile || group.Leader != this || group.Members.Length != 2)
+            throw new InvalidOperationException("Typed container inputs did not reach the native event.");
+        pending = [pending[1], null];
+        found = [known["Main"], known["Empty"]];
+        return [group.Members[0], group.Members[1], known["Main"]];
     }
 
     internal void VerifyCalls(int visit)
@@ -123,6 +166,18 @@ public sealed partial class UFriendState : UObject
         if (total != 1000 * GameEntry.Revision + 100 + visit + 13 || !ReferenceEquals(peer, this) ||
             summary != $"好友/{visit}" || LastSignal != (previous == 0 ? 0 : total))
             throw new InvalidOperationException("UObject event dispatch, proxy identity or ref/out transfer failed.");
+
+        var profile = Profile!;
+        UFriendState? selected = null;
+        if (profile.SelectContact(this, ref selected, out var owner) != null || selected != this || owner != profile ||
+            profile.SelectContact(null, ref selected, out owner) != this || selected != null || owner != null)
+            throw new InvalidOperationException("Object input, result, ref or out lost its type or identity.");
+        var pending = Profiles;
+        var group = new FFriendGroup { Leader = this, Members = [this, null] };
+        var results = GatherFriends(Contacts, ref pending, out var found, group);
+        if (results.Length != 3 || results[0] != this || results[1] != null || results[2] != this ||
+            pending.Length != 2 || pending[0] != profile || pending[1] != null || !found.SetEquals(Party))
+            throw new InvalidOperationException("Typed object array, map, struct or set round trip failed.");
     }
 
     internal void VerifyDefaults()
@@ -137,6 +192,22 @@ public sealed partial class UFriendState : UObject
         profile.Contact = this;
         profile.CheckWrongType();
         Profile = profile;
+        Profiles = [null];
+        ProfilesLive.Add(profile);
+        Contacts = new() { ["Empty"] = null };
+        ContactsLive.Set("Main", this);
+        Party = [null];
+        if (!PartyLive.Add(this) || PartyLive.Add(this))
+            throw new InvalidOperationException("Typed live set lost UE object identity.");
+
+        // A deliberately mismatched codec must not replace even the first element.
+        try
+        {
+            WriteContainer<UObject?[], ScriptContainers.References<UObject?, ScriptContainers.ObjectReference>>(
+                nameof(Profiles), [profile, this]);
+        }
+        catch (ArgumentException) { return; }
+        throw new InvalidOperationException("A typed container accepted the wrong UE class.");
     }
 
     internal void RecordVisit(AActor actor, int visit)
@@ -159,6 +230,10 @@ public sealed partial class UFriendState : UObject
             MeetingPoint != new FVector(visit, -2.5, 3.75) || Requester?.Id != actor.Id ||
             !ReferenceEquals(RelatedState, this) || !ReferenceEquals(Profile?.Contact, this))
             throw new InvalidOperationException($"UFriendState lost native state from visit {visit}.");
+        if (ProfilesLive.Count != 2 || ProfilesLive[0] != null || ProfilesLive[1] != Profile ||
+            ContactsLive.Count != 2 || ContactsLive["main"] != this || ContactsLive["Empty"] != null ||
+            PartyLive.Count != 2 || !PartyLive.Contains(this) || !PartyLive.Contains(null))
+            throw new InvalidOperationException("Lost live object collection after reload, rollback or GC.");
     }
 }
 '@.Replace('__GAME__', $name) | Set-Content -LiteralPath "$game/Managed/UFriendState.cs" -Encoding utf8NoBOM
@@ -183,6 +258,8 @@ $probe = @'
         ExpectBlocked(() => state.FriendLabel = "rejected");
         ExpectBlocked(() => state.AdjustBonus(5));
         ExpectBlocked(() => state.FriendScored(5, state));
+        ExpectBlocked(() => state.ProfilesLive.Add(null));
+        ExpectBlocked(() => state.Contacts = []);
         ExpectBlocked(() => World.NewObject<UFriendState>());
 
         static void ExpectBlocked(Action operation)
@@ -344,7 +421,7 @@ if ($InitOnly) { return $game }
 if (!$Editor) {
     & $cli build $game -Engine $Engine
     & $cli verify $game -Engine $Engine
-    Write-Host "PASS Shipping UFriendState properties and nested native events V1 -> V2 -> V1. Report at $game/out/Verify.json"
+    Write-Host "PASS Shipping typed UObject references, containers and nested events V1 -> V2 -> V1. Report at $game/out/Verify.json"
     $bin = "$game/out/Package/Windows/$name/Binaries/Win64"
     $marker = "$bin/Managed/Rollback"
     function Wait-ObjectRollback([string] $stage) {

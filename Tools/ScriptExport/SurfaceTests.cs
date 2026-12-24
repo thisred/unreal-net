@@ -64,6 +64,7 @@ internal static partial class SurfaceTests
         VerifyManagedObjects();
         VerifyManagedObjectFunctions();
         VerifyTypedObjectProperties();
+        VerifyTypedObjectCalls();
         VerifyModuleExport();
         Console.WriteLine("PASS  deterministic Actor and component export, invalid properties, signatures, duplicates and missing markers.");
     }
@@ -213,9 +214,42 @@ internal static partial class SurfaceTests
         Reject("generated public partial", typeof(AAutomaticLink));
         Reject("Unsupported type", typeof(AAssetLink));
         Reject("Unsupported type", typeof(AUnmarkedLink));
-        Reject("Unsupported type", typeof(ALinkArray));
-        Reject("Unsupported Blueprint argument", typeof(ALinkFunction));
         Console.WriteLine("PASS  typed UObject references on Actors, script components and objects, cycles, schema and invalid targets.");
+    }
+
+    private static void VerifyTypedObjectCalls()
+    {
+        Type[] scripts = [typeof(ALinkFunction), typeof(ALinkArray), typeof(ALinkBundleOwner), typeof(ULinkDirectory),
+            typeof(UFirstLink), typeof(USecondLink)];
+        var editor = new EditorSchema();
+        string header = Program.Generate(scripts, editor, report: false);
+        const string shape = "orbit-actor-v2/Orbit.ScriptExport.ALinkFunction|Callable:frame:void:Connect(value:UFirstLink*|object:Orbit.ScriptExport.UFirstLink:Link;)";
+        if (new ScriptSurface(typeof(ALinkFunction)).Schema !=
+            System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape))) ||
+            header != Program.Generate(scripts.Reverse(), report: false) ||
+            !header.Contains("void Connect(UFirstLink* Link)") ||
+            !header.Contains("UFirstLink* Swap(UFirstLink* Item, UPARAM(ref) USecondLink*& Other, UFirstLink*& Previous)") ||
+            !header.Contains("DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOrbitLinkDirectory_Updated, UFirstLink*, Value)") ||
+            !header.Contains("TArray<TObjectPtr<UFirstLink>> Links;") ||
+            !header.Contains("TMap<FString,TObjectPtr<UFirstLink>> ByName;") ||
+            !header.Contains("TSet<TObjectPtr<USecondLink>> Seen;") ||
+            !header.Contains("TObjectPtr<UFirstLink> Primary = nullptr;") ||
+            !header.Contains("TArray<UFirstLink*> Resolve(const TMap<int32,UFirstLink*>& Inputs, TSet<USecondLink*>& Others)") ||
+            !header.Contains("TransferContainer(FOrbitScriptBuffer::FindDeclaredProperty(StaticClass(), TEXT(\"Links\"))"))
+            throw new InvalidDataException("Managed object names, containers or frame directions were lost during export.");
+
+        using var manifest = JsonDocument.Parse(editor.Serialize(scripts));
+        if (manifest.RootElement.GetProperty("actors").GetArrayLength() != 0 ||
+            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))))
+            throw new InvalidDataException("Actors with concrete object pins or nested object fields need native code.");
+
+        foreach (var owner in new[] { typeof(ALinkFunction), typeof(ALinkArray), typeof(FLinkBundle), typeof(ALinkBundleOwner) })
+            Reject("not included in this export", owner);
+        Reject("nullable object reference", typeof(ANonNullCall));
+        Reject("nullable object elements", typeof(ANonNullElements));
+        Reject("Unsupported Blueprint argument", typeof(AUnmarkedCall));
+        Reject("Unsupported Blueprint argument", typeof(AObjectKey));
+        Console.WriteLine("PASS  typed UObject function signatures, struct members, reference containers, export dependencies and schema.");
     }
 
     private static void VerifyModuleExport()
@@ -1030,4 +1064,61 @@ public sealed class ALinkArray : AActor
 public sealed class ALinkFunction : AActor
 {
     [UFunction] public void Connect(UFirstLink? link) { }
+}
+
+[UStruct]
+public struct FLinkBundle
+{
+    [UProperty] public UFirstLink? Primary { get; set; }
+    [UProperty] public HashSet<USecondLink?> Seen { get; set; }
+}
+
+[UClass]
+public sealed class ALinkBundleOwner : AActor
+{
+    [UFunction] public FLinkBundle Echo(FLinkBundle bundle) => bundle;
+}
+
+[UClass]
+public sealed class ULinkDirectory : UObject
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)]
+    public Dictionary<string, UFirstLink?> ByName { get; set; } = [];
+
+    [GeneratedBinding, UDelegate] public void Updated(UFirstLink? value) { }
+    [UFunction] public UFirstLink? Swap(UFirstLink? item, ref USecondLink? other, out UFirstLink? previous)
+    {
+        previous = other?.Previous;
+        other = item?.Next;
+        return item;
+    }
+    [UFunction] public UFirstLink?[] Resolve(Dictionary<int, UFirstLink?> inputs, out HashSet<USecondLink?> others)
+    {
+        others = [];
+        return [.. inputs.Values];
+    }
+}
+
+[UClass]
+public sealed class ANonNullCall : AActor
+{
+    [UFunction] public UFirstLink Echo(UFirstLink? value) => value!;
+}
+
+[UClass]
+public sealed class ANonNullElements : AActor
+{
+    [UFunction] public void SetLinks(UFirstLink[] items) { }
+}
+
+[UClass]
+public sealed class AUnmarkedCall : AActor
+{
+    [UFunction] public void SetLink(UUnmarkedProbe? value) { }
+}
+
+[UClass]
+public sealed class AObjectKey : AActor
+{
+    [UFunction] public void SetLinks(Dictionary<UFirstLink, int> items) { }
 }

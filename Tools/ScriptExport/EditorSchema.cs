@@ -14,9 +14,10 @@ internal sealed class EditorSchema
 
     internal void IncludeActor(Type type, ScriptSurface surface)
     {
-        // Dynamic actors cannot describe a concrete managed UObject class on a reflected property.
+        // Custom object pins and fields (including nested structs) require a generated native UClass.
         if (surface.ActorBase == ScriptActorBase.Actor && !surface.OverridesDamage && surface.Components.Count == 0 &&
-            surface.Properties.All(p => p.ManagedObjectType == null && (p.Buffered || p.NativeType is "int32" or "float" or "bool")))
+            surface.ObjectReferences.Count == 0 &&
+            surface.Properties.All(p => p.Buffered || p.NativeType is "int32" or "float" or "bool"))
         {
             _actors.Add(type, surface);
         }

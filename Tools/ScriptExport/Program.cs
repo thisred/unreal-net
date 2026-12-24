@@ -279,8 +279,9 @@ internal static class Program
             code.AppendLine("#include \"GameFramework/GameModeBase.h\"");
             code.AppendLine("#include \"OrbitHUD.h\"");
         }
-        var references = entries.SelectMany(entry => entry.Surface.Properties)
-            .Select(field => field.ManagedObjectType).OfType<Type>().ToHashSet();
+        var ordered = ScriptSurface.OrderedStructures(structs.Values);
+        var references = entries.SelectMany(entry => entry.Surface.ObjectReferences)
+            .Concat(ordered.SelectMany(s => s.Fields).Select(f => f.ManagedObjectType).OfType<Type>()).ToHashSet();
         if (references.Count != 0 || entries.Any(entry => entry.Surface.Functions.Any(FunctionEmitter.UsesContainers) ||
             entry.Surface.Properties.Any(p => p.Structure != null || ScriptSurface.UsesContainer(p.Property.PropertyType))))
         {
@@ -307,7 +308,6 @@ internal static class Program
                 code.AppendLine($"class {target.Name};");
             }
         }
-        var ordered = ScriptSurface.OrderedStructures(structs.Values);
         foreach (var field in ordered.SelectMany(s => s.Fields))
         {
             if (field.Enumeration is { } enumeration)
@@ -437,7 +437,7 @@ internal static class Program
                 "float" => " = 0.0f",
                 "bool" => " = false",
                 "FVector" => " = FVector::ZeroVector",
-                "TObjectPtr<UObject>" or "TObjectPtr<AActor>" => " = nullptr",
+                _ when field.Type.StartsWith("TObjectPtr<", StringComparison.Ordinal) => " = nullptr",
                 _ when field.Enumeration is { } e && e.Type.Name == field.Type => $" = {e.Type.Name}::{e.Entries[0].Name}",
                 _ => ""
             };
@@ -653,14 +653,14 @@ internal static class Program
                 string argument = $"this->{field.Name}";
                 string reflected = $"FOrbitScriptBuffer::FindDeclaredProperty(StaticClass(), TEXT(\"{field.Name}\")), &{argument}";
                 bool typed = ScriptSurface.UsesContainer(type);
-                if (field.ManagedObjectType != null)
-                {
-                    method = "TransferTypedObject";
-                    argument = reflected;
-                }
-                else if (typed)
+                if (typed)
                 {
                     method = "TransferContainer";
+                    argument = reflected;
+                }
+                else if (field.ManagedObjectType != null)
+                {
+                    method = "TransferTypedObject";
                     argument = reflected;
                 }
                 else if (field.Structure is { } structure)

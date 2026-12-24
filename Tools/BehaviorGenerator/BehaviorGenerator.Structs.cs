@@ -64,7 +64,7 @@ public sealed partial class BehaviorGenerator
                 accessor = $"Enum<{TypeName(member.Type)}>";
             }
             string field = Escape(member.Name);
-            reads.AppendLine($"        result.{field} = reader.Read{accessor}();");
+            reads.AppendLine($"        result.{field} = {ReadCast(member.Type, accessor)}reader.Read{accessor}();");
             writes.AppendLine($"        writer.Write{accessor}(value.{field});");
         }
         string scope = type.ContainingNamespace.IsGlobalNamespace ? "" : $"namespace {type.ContainingNamespace};";

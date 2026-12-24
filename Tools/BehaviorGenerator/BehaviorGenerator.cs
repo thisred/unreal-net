@@ -62,17 +62,13 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         string suffix;
         if (member is IPropertySymbol property)
         {
-            // Only live properties can name a generated gameplay class. Frames and containers
-            // still use their existing UObject reference codecs.
-            bool typedObject = property.Type.NullableAnnotation == NullableAnnotation.Annotated &&
-                property.Type.BaseType?.ToDisplayString() == "Orbit.Bindings.UObject" &&
-                property.Type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UClassAttribute");
-            string? accessor = typedObject ? "ObjectReference" : Accessor(property.Type);
+            string? accessor = Accessor(property.Type);
             bool isObject = type.BaseType?.ToDisplayString() == "Orbit.Bindings.UObject";
             if (isObject && accessor is not ("Int32" or "Single" or "Boolean" or "String" or "IntArray" or
-                "LiveVector" or "ActorReference" or "ObjectReference"))
+                "IntMap" or "IntSet" or "LiveVector" or "ActorReference" or "ObjectReference") &&
+                ContainerAccessor(property.Type) == null)
             {
-                Error(context, member, "UObject properties support int, float, bool, string, int[], FVector, AActor?, UObject? or a nullable generated UObject.");
+                Error(context, member, "UObject properties support int, float, bool, string, int[], FVector, nullable actor or object references, reference arrays and supported maps or sets.");
                 return;
             }
             if ((!Flag(attribute, "BlueprintReadWrite") && !Flag(attribute, "VisibleInstanceOnly")) || accessor == null ||
@@ -84,7 +80,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             }
             suffix = "Property";
             string declaration = TypeName(property.Type);
-            string cast = accessor == "EnumByte" || typedObject ? $"({declaration})" : "";
+            string cast = ReadCast(property.Type, accessor);
             string assigned = accessor == "EnumByte" ? "(byte)value" : "value";
             source = $$"""
                 public partial {{declaration}} {{name}}
@@ -93,7 +89,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
                         set { this.Write{{accessor}}(nameof(this.{{name}}), {{assigned}}); }
                     }
                 """;
-            if (!isObject && ContainerSignature(property.Type, live: true) is { } view)
+            if (ContainerSignature(property.Type, live: true) is { } view)
             {
                 string viewName = LiveName(context, property);
                 source += $$"""
@@ -140,16 +136,31 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             """);
     }
 
+    private static bool IsManagedObject(ITypeSymbol type) =>
+        type is INamedTypeSymbol { IsSealed: true, IsGenericType: false } &&
+        type.BaseType?.ToDisplayString() == "Orbit.Bindings.UObject" &&
+        type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UClassAttribute");
+
+    private static string? ReferenceAccessor(ITypeSymbol type)
+    {
+        if (type.NullableAnnotation != NullableAnnotation.Annotated) return null;
+        return type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString() switch
+        {
+            "Orbit.Bindings.AActor" => "ActorReference",
+            "Orbit.Bindings.UObject" => "ObjectReference",
+            _ when IsManagedObject(type) => "ObjectReference",
+            _ => null
+        };
+    }
+
+    private static string ReadCast(ITypeSymbol type, string accessor) =>
+        accessor == "EnumByte" || (accessor == "ObjectReference" && IsManagedObject(type)) ? $"({TypeName(type)})" : "";
+
     private static string? Accessor(ITypeSymbol type)
     {
         if (type.NullableAnnotation == NullableAnnotation.Annotated)
         {
-            return type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString() switch
-            {
-                "Orbit.Bindings.AActor" => "ActorReference",
-                "Orbit.Bindings.UObject" => "ObjectReference",
-                _ => null
-            };
+            return ReferenceAccessor(type);
         }
         if (type is IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_Int32 })
         {

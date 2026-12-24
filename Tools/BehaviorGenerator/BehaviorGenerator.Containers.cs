@@ -39,16 +39,9 @@ public sealed partial class BehaviorGenerator
 
     private static string? ReferenceCodec(ITypeSymbol type)
     {
-        if (type.NullableAnnotation != NullableAnnotation.Annotated)
-        {
-            return null;
-        }
-        return type.WithNullableAnnotation(NullableAnnotation.NotAnnotated).ToDisplayString() switch
-        {
-            "Orbit.Bindings.UObject" => ContainerCodecs + "ObjectReference",
-            "Orbit.Bindings.AActor" => ContainerCodecs + "ActorReference",
-            _ => null
-        };
+        if (ReferenceAccessor(type) is not { } accessor) return null;
+        string argument = IsManagedObject(type) ? $"<{TypeName(type.WithNullableAnnotation(NullableAnnotation.NotAnnotated))}>" : "";
+        return ContainerCodecs + accessor + argument;
     }
 
     private static string? KeyCodec(ITypeSymbol type)
