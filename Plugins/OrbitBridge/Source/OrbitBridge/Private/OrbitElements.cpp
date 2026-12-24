@@ -1,5 +1,6 @@
 #include "OrbitScriptBuffer.h"
 
+#include "Components/ActorComponent.h"
 #include "OrbitElementCodec.h"
 
 namespace OrbitElements
@@ -72,24 +73,72 @@ int32 MapOperation(const FMapProperty* Property, void* Address, EOperation Op, T
 int32 SetOperation(const FSetProperty* Property, void* Address, EOperation Op, TConstArrayView<uint8> Input, void* Data)
 {
     FScriptSetHelper Set(Property, Address);
+    const auto* Object = CastField<FObjectProperty>(Property->ElementProp);
+    const bool bComponents = Object && FOrbitScriptBuffer::IsManagedComponentClass(Object->PropertyClass);
+    // Several destroyed instances and an explicit nullptr all read as the same C# null.
+    // Scan only for a component count or a null key. Live keys still use UE's hash table.
+    auto IsMissing = [Object](const void* Element)
+    {
+        return !FOrbitScriptBuffer::IsLiveComponent(Cast<UActorComponent>(Object->GetObjectPropertyValue(Element)));
+    };
     if (Op == EOperation::Count)
-        return Input.IsEmpty() ? WriteCount(Set.Num(), Data) : -4;
+    {
+        if (!Input.IsEmpty()) return -4;
+        int32 Count = Set.Num();
+        if (bComponents)
+        {
+            int32 Missing = 0;
+            for (auto It = Set.CreateIterator(); It; ++It)
+                if (IsMissing(Set.GetElementPtr(It))) ++Missing;
+            if (Missing > 1) Count -= Missing - 1;
+        }
+        return WriteCount(Count, Data);
+    }
     if (Op == EOperation::Get || Op == EOperation::Upsert)
         return -2;
 
     FOrbitPendingValue Item(Property->ElementProp);
     if (!Decode(Item.Field, Input, Item.Address))
         return -4;
-    const int32 Index = Set.FindElementIndexFromHash(Item.Address);
+    auto FindIndex = [&](const void* Key) -> int32
+    {
+        if (bComponents && !Object->GetObjectPropertyValue(Key))
+        {
+            for (auto It = Set.CreateIterator(); It; ++It)
+                if (IsMissing(Set.GetElementPtr(It))) return It.GetInternalIndex();
+            return INDEX_NONE;
+        }
+        return Set.FindElementIndexFromHash(Key);
+    };
+    const int32 Index = FindIndex(Item.Address);
+    auto RemoveItem = [&]
+    {
+        if (!bComponents || Object->GetObjectPropertyValue(Item.Address))
+        {
+            Set.RemoveAt(Index);
+            return;
+        }
+        // GC may already have cleared individual pointers without rebuilding their hashes.
+        // Remove every equivalent entry at once, after validating any replacement.
+        FOrbitPendingValue Pending(Property);
+        FScriptSetHelper Live(Property, Pending.Address);
+        for (auto It = Set.CreateIterator(); It; ++It)
+        {
+            const void* Element = Set.GetElementPtr(It);
+            if (!IsMissing(Element)) Live.AddElement(Element);
+        }
+        Set.EmptyElements();
+        Set.MoveAssign(Pending.Address);
+    };
     if (Op == EOperation::Update)
     {
         // Changing a key in place would invalidate the hash table.
         FOrbitPendingValue Replacement(Item.Field);
         if (!Decode(Item.Field, Input, Replacement.Address) || !Input.IsEmpty())
             return -4;
-        if (Index == INDEX_NONE || Set.FindElementIndexFromHash(Replacement.Address) != INDEX_NONE)
+        if (Index == INDEX_NONE || FindIndex(Replacement.Address) != INDEX_NONE)
             return 0;
-        Set.RemoveAt(Index);
+        RemoveItem();
         Set.AddElement(Replacement.Address);
         return 1;
     }
@@ -107,7 +156,7 @@ int32 SetOperation(const FSetProperty* Property, void* Address, EOperation Op, T
     if (Index == INDEX_NONE)
         return 0;
     if (Op == EOperation::Remove)
-        Set.RemoveAt(Index);
+        RemoveItem();
     return 1;
 }
 

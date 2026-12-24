@@ -306,7 +306,21 @@ $probe = @'
         if (RemoteSupply != null) throw new InvalidDataException("Failed to clear the component reference.");
         RemoteSupply = spare;
         if (RemoteSupply != spare) throw new InvalidDataException("Failed to assign the spare battery.");
+        var secondSpare = AddComponent<UBeaconBattery>();
+        panel.Sources = [remote, spare, secondSpare, null];
         spare.DestroyComponent();
+        secondSpare.DestroyComponent();
+        if (panel.Sources.Count != 2 || panel.SourcesLive.Count != 2 || !panel.SourcesLive.Contains(null) ||
+            panel.SourcesLive.Add(null) || panel.SourcesLive.TryReplace(null, remote) ||
+            !panel.SourcesLive.TryReplace(null, Battery) || panel.SourcesLive.Contains(null) ||
+            !panel.Sources.SetEquals([remote, Battery]))
+            throw new InvalidDataException("Expired components did not collapse to a single replaceable null.");
+        var lastSpare = AddComponent<UBeaconBattery>();
+        panel.SourcesLive.Add(lastSpare);
+        lastSpare.DestroyComponent();
+        if (!panel.SourcesLive.Contains(null) || !panel.SourcesLive.Remove(null) ||
+            panel.SourcesLive.Remove(null) || panel.SourcesLive.Count != 2 || !panel.SourcesLive.Add(null))
+            throw new InvalidDataException("Live set lookup or removal lost an expired component.");
         if (RemoteSupply != null) throw new InvalidDataException("A destroyed component still resolved.");
         RemoteSupply = remote;
         try { RemoteSupply = spare; throw new InvalidDataException("Accepted a retired component script."); }

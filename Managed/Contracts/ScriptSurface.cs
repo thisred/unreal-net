@@ -391,7 +391,10 @@ internal sealed partial class ScriptSurface
     {
         if (target == null) return;
         ObjectReferences.Add(target);
-        shape.Append("|object:").Append(target.FullName);
+        // UObjects and components can have the same U-prefixed name across versions,
+        // but they use different handle tables and wire tags.
+        shape.Append(target.IsSubclassOf(typeof(USceneComponent)) ? "|scene-component:" :
+            target.IsSubclassOf(typeof(UActorComponent)) ? "|component:" : "|object:").Append(target.FullName);
     }
 
     private static void ValidateObjectProperty(PropertyInfo property, UPropertyAttribute options)

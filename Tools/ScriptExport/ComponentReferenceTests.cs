@@ -16,9 +16,19 @@ namespace Orbit.ScriptExport
                 typeof(URefComponentCatalog), typeof(ComponentReferenceScript)];
             string header = Program.Generate(scripts, report: false);
             var hub = new ScriptSurface(typeof(ARefComponentHub));
-            const string shape = "orbit-actor-v2/Orbit.ScriptExport.ARefComponentCall|Callable:frame:void:Connect(value:URefLogicBase*|object:Orbit.ScriptExport.URefLogicBase:Link;)";
-            if (new ScriptSurface(typeof(ARefComponentCall)).Schema != BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape))) ||
-                header != Program.Generate(scripts.Reverse(), report: false) ||
+            // UE uses the U prefix for all three kinds of reference. The wire schema must distinguish them.
+            static void CheckShape(Type owner, string members)
+            {
+                string shape = $"orbit-actor-v2/{owner.FullName}{members}";
+                ulong expected = BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape)));
+                if (new ScriptSurface(owner).Schema != expected)
+                    throw new InvalidDataException($"Lost the component reference kind in {owner.Name}.");
+            }
+            CheckShape(typeof(ARefComponentCall),
+                "|Callable:frame:void:Connect(value:URefLogicBase*|component:Orbit.ScriptExport.URefLogicBase:Link;)");
+            CheckShape(typeof(ARefComponentField),
+                "|live:TObjectPtr<URefMountBase>:ActiveMount=nullptr|scene-component:Orbit.ScriptExport.URefMountBase");
+            if (header != Program.Generate(scripts.Reverse(), report: false) ||
                 !hub.ObjectReferences.SetEquals([typeof(URefLogicBase), typeof(URefLogic), typeof(URefMountBase), typeof(URefMount)]) ||
                 hub.Properties.Single(p => p.Name == "SelectedMount").ManagedObjectType != typeof(URefMountBase) ||
                 hub.Properties.Single(p => p.Name == "LegacyAnchor") is not { NativeType: "FOrbitComponentReference", Live: false, ManagedObjectType: null } ||
