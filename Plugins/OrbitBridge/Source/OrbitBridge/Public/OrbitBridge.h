@@ -18,6 +18,8 @@ class ORBITBRIDGE_API FOrbitBridge
     static FEditorActorResolver& EditorActorResolver();
     DECLARE_DELEGATE_RetVal_OneParam(UClass*, FEditorComponentResolver, const FString&);
     static FEditorComponentResolver& EditorComponentResolver();
+    DECLARE_DELEGATE_RetVal_OneParam(UClass*, FEditorObjectResolver, const FString&);
+    static FEditorObjectResolver& EditorObjectResolver();
 #endif
     static int32 Result(uint32 Id, FString& Error);
 };

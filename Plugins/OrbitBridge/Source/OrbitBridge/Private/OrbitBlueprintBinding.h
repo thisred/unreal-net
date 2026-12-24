@@ -4,7 +4,7 @@
 #include "OrbitScriptBuffer.h"
 #include "UObject/UnrealType.h"
 
-// All three native roots keep the same reflected fields directly on their CDOs.
+// Actors, components and UObjects keep the same reflected fields directly on their CDOs.
 // Templates only adapt that storage and the per-instance managed call bridge.
 // Property and K2 marshalling operate on the actual UObject, including Blueprint children.
 struct FOrbitBlueprintBinding

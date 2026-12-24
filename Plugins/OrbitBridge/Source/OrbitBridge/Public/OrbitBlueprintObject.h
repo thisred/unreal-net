@@ -1,0 +1,58 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "OrbitManagedActor.h"
+#include "OrbitManagedObject.h"
+#include "OrbitBlueprintObject.generated.h"
+
+/** Native parent for editor-generated C# UObject Blueprints and their Blueprint children. */
+UCLASS(Abstract, Blueprintable, BlueprintType)
+class ORBITBRIDGE_API UOrbitBlueprintObject : public UOrbitManagedObject
+{
+    GENERATED_BODY()
+
+  public:
+    void ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
+                         const TArray<FOrbitBlueprintFunction>& Functions,
+                         const TMap<FName, FOrbitBlueprintEnum>& Enums);
+    const FString& GetManagedName() const;
+    uint64 GetManagedSchema() const;
+    virtual const TCHAR* OrbitManagedType() const override { return *GetManagedName(); }
+
+    UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    int32 DispatchManagedFunction(FName Method, int32 Argument);
+
+    UFUNCTION(BlueprintCallable, Category = "C#",
+              meta = (BlueprintInternalUseOnly = "true", AutoCreateRefTerm = "Inputs"))
+    FOrbitBlueprintPacket DispatchManagedFrame(FName Method, const TArray<FOrbitBlueprintValue>& Inputs);
+
+    virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const override;
+    virtual int32 WriteScriptValue(int32 Slot, uint32 Bits) override;
+    virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite) override;
+
+  protected:
+    virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override;
+    virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) override;
+
+  private:
+    friend struct FOrbitBlueprintBinding;
+
+    UPROPERTY()
+    FString ManagedClassName;
+
+    UPROPERTY()
+    uint64 ManagedSchema = 0;
+
+    UPROPERTY()
+    TArray<FName> ManagedPropertySlots;
+
+#if !WITH_EDITORONLY_DATA
+    mutable TArray<const FProperty*> CookedProperties;
+#endif
+
+    UPROPERTY()
+    TMap<FName, FOrbitBlueprintEnum> ManagedPropertyEnums;
+
+    UPROPERTY()
+    TArray<FOrbitBlueprintFunction> ManagedFunctionSlots;
+};

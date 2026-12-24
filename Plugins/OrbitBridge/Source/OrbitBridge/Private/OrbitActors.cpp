@@ -44,6 +44,12 @@ FOrbitBridge::FEditorComponentResolver& FOrbitBridge::EditorComponentResolver()
     static FEditorComponentResolver Resolver;
     return Resolver;
 }
+
+FOrbitBridge::FEditorObjectResolver& FOrbitBridge::EditorObjectResolver()
+{
+    static FEditorObjectResolver Resolver;
+    return Resolver;
+}
 #endif
 
 namespace OrbitNative
@@ -690,7 +696,14 @@ int32 CDECL NewManagedObject(uint32 Mount, const TCHAR* ManagedType, int32 Lengt
     if (FStringView(ManagedType, Length).FindChar(0, NullIndex))
         return -2;
     const FString Name(Length, ManagedType);
-    UClass* Class = OrbitFindManagedObjectClass(Name);
+    UClass* Class = nullptr;
+#if WITH_EDITOR
+    auto& Resolver = FOrbitBridge::EditorObjectResolver();
+    if (Resolver.IsBound())
+        Class = Resolver.Execute(Name);
+#endif
+    if (!Class)
+        Class = OrbitFindManagedObjectClass(Name);
     if (!IsValid(Class) || !Class->IsChildOf(UOrbitManagedObject::StaticClass()) ||
         Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
         return -4;

@@ -74,12 +74,12 @@ $files = [ordered]@{
         'OrbitQueries.cpp','OrbitQueries.h','OrbitOverlaps.cpp','OrbitPlayers.cpp','OrbitPlayers.h','OrbitAudio.cpp','OrbitAudio.h',
         'OrbitAutomation.cpp','OrbitAutomation.h',
         'OrbitManagedActor.cpp','OrbitScriptComponent.cpp','OrbitWorldArrays.h','OrbitBlueprintCalls.cpp','OrbitStructBuffer.cpp',
-        'OrbitBlueprintComponent.cpp','OrbitBlueprintBinding.h'
+        'OrbitBlueprintComponent.cpp','OrbitBlueprintObject.cpp','OrbitBlueprintBinding.h'
     )
     "$runtime/Public" = @(
         'OrbitBridge.h','OrbitCallFrame.h','OrbitComponentReference.h','OrbitManagedActor.h','OrbitBlueprintCalls.h','OrbitBlueprintComponent.h',
         'OrbitHUD.h','OrbitScenePreview.h',
-        'OrbitManagedObject.h','OrbitScriptBuffer.h','OrbitScriptComponent.h','OrbitWorldSubsystem.h'
+        'OrbitManagedObject.h','OrbitBlueprintObject.h','OrbitScriptBuffer.h','OrbitScriptComponent.h','OrbitWorldSubsystem.h'
     )
     $sample = @(
         '.gitignore','README.md','FirstGame.uproject','Config/DefaultEngine.ini','Config/DefaultGame.ini','Content/.gitkeep',

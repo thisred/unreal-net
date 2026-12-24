@@ -24,6 +24,11 @@ class ORBITBRIDGE_API UOrbitManagedObject : public UObject
     virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) { return -2; }
     int32 CallScriptFunction(int32 Index, int32 Value);
     int32 CallScriptFrame(int32 Index, FOrbitCallFrame& Frame);
+    void PreserveScriptFailure(int32 Error)
+    {
+        if (ScriptDispatch.ActiveFrame)
+            ScriptDispatch.ActiveFrame->PreserveFailure(Error);
+    }
 
   private:
     FOrbitScriptDispatch ScriptDispatch;
