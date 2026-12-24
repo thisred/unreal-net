@@ -66,6 +66,10 @@ public static partial class Entry
                     case -6:
                         WidgetHandle.World?.CancelPendingWork();
                         break;
+#if ORBIT_EDITOR
+                    case -7:
+                        return _session.UpdateMethods(slot);
+#endif
                     default:
                         bool handled = false;
                         DispatchExtension(_session, operation, slot, ref handled);

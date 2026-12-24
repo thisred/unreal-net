@@ -7,9 +7,11 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "FileHelpers.h"
+#include "HAL/FileManager.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "OrbitManagedActor.h"
@@ -35,7 +37,8 @@ bool CheckUnrealNetMenu(FAutomationTestBase& Test)
     }
     for (const TCHAR* Name :
          {TEXT("UnrealNet.CreateActor"), TEXT("UnrealNet.OpenProject"), TEXT("UnrealNet.Compile"),
-          TEXT("UnrealNet.Patch"), TEXT("UnrealNet.Restore"), TEXT("UnrealNet.Preview"), TEXT("UnrealNet.Persist")})
+          TEXT("UnrealNet.Methods"), TEXT("UnrealNet.Patch"), TEXT("UnrealNet.Restore"),
+          TEXT("UnrealNet.Preview"), TEXT("UnrealNet.Persist")})
     {
         if (!Section->FindEntry(Name))
         {
@@ -43,7 +46,7 @@ bool CheckUnrealNetMenu(FAutomationTestBase& Test)
             return false;
         }
     }
-    Test.AddInfo(TEXT("Found all seven C# actions in the Tools menu."));
+    Test.AddInfo(TEXT("Found all eight C# actions in the Tools menu."));
     return true;
 }
 
@@ -301,6 +304,159 @@ bool FUnrealNetPlayReloadTest::RunTest(const FString&)
         return false;
     }
     AddCommand(new FUnrealNetPlayReloadCommand(*this, Beacon, Probe, CreateName));
+    return true;
+}
+
+namespace
+{
+// The template moves X only in BeginPlay and OnReload. A cached delegate reports each
+// distinct method result through DistanceMoved, with the private change count in the hundreds.
+class FUnrealNetMethodCommand final : public IAutomationLatentCommand
+{
+    enum class EPhase { Setup, Compile, Original, First, Second, Patch, Restore, Stop, Finish };
+    FAutomationTestBase& Test;
+    const FString Source;
+    FString LastWritten;
+    TWeakObjectPtr<AActor> Beacon;
+    EPhase Phase = EPhase::Setup;
+    double Deadline = FPlatformTime::Seconds() + 90.0;
+
+    bool OwnsFixture() const
+    {
+        FString Current;
+        return !LastWritten.IsEmpty() && FFileHelper::LoadFileToString(Current, *Source) &&
+               Current.Equals(LastWritten, ESearchCase::CaseSensitive);
+    }
+
+    bool Fail(const TCHAR* Reason)
+    {
+        Test.AddError(FString::Printf(TEXT("Method update phase %d: %s"), static_cast<int32>(Phase), Reason));
+        if (GEditor->IsPlaySessionInProgress())
+            FEndPlayMapCommand().Update();
+        if (OwnsFixture())
+            IFileManager::Get().Delete(*Source);
+        return true;
+    }
+
+    bool Advance(EPhase Next, const TCHAR* Action = nullptr)
+    {
+        Phase = Next;
+        Deadline = FPlatformTime::Seconds() + 90.0;
+        return Action && !FUnrealNetActions::Start(Action) ? Fail(TEXT("Action did not start.")) : false;
+    }
+
+    bool Edit(int32 Value)
+    {
+        const FString Body = FString::Printf(
+            TEXT("namespace PlayLab;\n")
+            TEXT("public sealed partial class APlayLabBeacon\n{\n")
+            TEXT("    private int _last, _changes;\n")
+            TEXT("    private System.Func<int>? _bound;\n")
+            TEXT("    private int Value() { return GameEntry.Revision == 1 ? %d : 44; }\n")
+            TEXT("    public override void Tick(float dt)\n    {\n")
+            TEXT("        if (_bound == null) _bound = Value;\n")
+            TEXT("        int current = _bound();\n")
+            TEXT("        if (current != _last) { ++_changes; _last = current; }\n")
+            TEXT("        DistanceMoved = 100 * _changes + current;\n")
+            TEXT("    }\n}\n"), Value);
+        if ((!LastWritten.IsEmpty() && !OwnsFixture()) ||
+            !FFileHelper::SaveStringToFile(Body, *Source, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM,
+                                          &IFileManager::Get(), LastWritten.IsEmpty() ? FILEWRITE_NoReplaceExisting : FILEWRITE_None))
+            return Fail(TEXT("Cannot write fixture or it was changed externally."));
+        LastWritten = Body;
+        if (Value == 11)
+            return Advance(EPhase::Compile, TEXT("compile"));
+        return Advance(Value == 22 ? EPhase::First : EPhase::Second, TEXT("methods"));
+    }
+
+  public:
+    FUnrealNetMethodCommand(FAutomationTestBase& InTest, FString InSource) : Test(InTest), Source(MoveTemp(InSource)) {}
+
+    bool Update() override
+    {
+        if (FPlatformTime::Seconds() >= Deadline)
+            return Fail(TEXT("Timed out waiting for the expected action or Beacon state."));
+        if (FUnrealNetActions::IsBusy())
+            return false;
+        if (Phase == EPhase::Setup)
+            return Edit(11);
+        if (!FUnrealNetActions::Succeeded())
+            return Fail(TEXT("C# action failed. See LogUnrealNetEditor."));
+        if (Phase == EPhase::Compile)
+        {
+            FStartPIECommand(false).Update();
+            return Advance(EPhase::Original);
+        }
+        if (Phase == EPhase::Stop)
+        {
+            if (GEditor->IsPlaySessionInProgress() || GEditor->PlayWorld)
+                return false;
+            if (!OwnsFixture() || !IFileManager::Get().Delete(*Source, true))
+                return Fail(TEXT("Could not remove the test fixture."));
+            return Advance(EPhase::Finish, TEXT("compile"));
+        }
+        if (Phase == EPhase::Finish)
+        {
+            Test.AddInfo(TEXT("Verified two in-place method updates, DLL replacement and restore."));
+            return true;
+        }
+        UWorld* World = GEditor->PlayWorld;
+        if (!World || !World->HasBegunPlay())
+            return false;
+        if (Phase == EPhase::Original)
+        {
+            UClass* Type = FindObject<UClass>(nullptr, TEXT("/Script/OrbitBridge.PlayLabBeacon"));
+            if (!Type)
+                return Fail(TEXT("Missing template Beacon class."));
+            TActorIterator<AActor> It(World, Type);
+            if (!It)
+                return Fail(TEXT("Missing template Beacon."));
+            Beacon = *It;
+        }
+        if (!Beacon.IsValid() || Beacon->GetWorld() != World)
+            return Fail(TEXT("The original Beacon was replaced."));
+        const auto* Property = FindFProperty<FIntProperty>(Beacon->GetClass(), TEXT("DistanceMoved"));
+        if (!Property)
+            return Fail(TEXT("Missing DistanceMoved."));
+        const int32 Expected = Phase == EPhase::First ? 222 : Phase == EPhase::Second ? 333 : Phase == EPhase::Patch ? 144 : 111;
+        const int32 X = Phase == EPhase::Patch ? 135 : Phase == EPhase::Restore ? 145 : 110;
+        if (Property->GetPropertyValue_InContainer(Beacon.Get()) != Expected || Beacon->GetActorLocation().X != X)
+            return false; // The template's async move and the next Tick may occur on separate frames.
+        Test.AddInfo(FString::Printf(TEXT("PIE Beacon %u X=%d DistanceMoved=%d"), Beacon->GetUniqueID(), X, Expected));
+        if (Phase == EPhase::Original || Phase == EPhase::First)
+            return Edit(Phase == EPhase::Original ? 22 : 33);
+        if (Phase == EPhase::Second)
+            return Advance(EPhase::Patch, TEXT("patch"));
+        if (Phase == EPhase::Patch)
+            return Advance(EPhase::Restore, TEXT("restore"));
+        FEndPlayMapCommand().Update();
+        return Advance(EPhase::Stop);
+    }
+};
+} // namespace
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUnrealNetMethodTest, "UnrealNet.Editor.MethodUpdates",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FUnrealNetMethodTest::RunTest(const FString&)
+{
+    if (!FParse::Param(FCommandLine::Get(), TEXT("UnrealNetMethodFixture")))
+    {
+        AddInfo(TEXT("Skipped. Supply -UnrealNetMethodFixture in a fresh temporary PlayLab project."));
+        return true;
+    }
+    const FString Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
+    const FString Source = Folder / TEXT("Managed/MethodFixture.cs");
+    TArray<UPackage*> Dirty;
+    FEditorFileUtils::GetDirtyWorldPackages(Dirty);
+    if (!GEditor || GEditor->IsPlaySessionInProgress() || FUnrealNetActions::IsBusy() || !Dirty.IsEmpty() ||
+        !Folder.Contains(TEXT("/out/")) || FCString::Strcmp(FApp::GetProjectName(), TEXT("PlayLab")) != 0 ||
+        FPaths::FileExists(Source) || !FAutomationEditorCommonUtils::CreateNewMap())
+    {
+        AddError(TEXT("Expected a new temporary out/.../PlayLab fixture and idle editor."));
+        return false;
+    }
+    AddCommand(new FUnrealNetMethodCommand(*this, Source));
     return true;
 }
 

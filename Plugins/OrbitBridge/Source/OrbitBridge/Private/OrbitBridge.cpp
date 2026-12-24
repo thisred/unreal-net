@@ -288,6 +288,27 @@ bool FOrbitBridge::ReloadWorld(int32 Version, FString& Error)
     return false;
 }
 
+#if WITH_EDITOR
+int32 FOrbitBridge::UpdateMethods(UWorld* World, bool bPoll, FString& Error)
+{
+    using namespace OrbitNative;
+    if (!IsInGameThread() || !Entry || !WorldId || Dispatching || Unmounting || !IsValid(World) ||
+        World != BoundWorld.Get() || World->bIsTearingDown)
+    {
+        Error = TEXT("No matching idle Orbit world.");
+        return -1;
+    }
+    // Compiler status and diagnostics belong to this editor request, never to the UMG LastCode.
+    TGuardValue<bool> Guard(Dispatching, true);
+    TCHAR Message[2048] = {};
+    const int32 Status = Entry(-7, WorldId, bPoll ? 1 : 0, OrbitSchema, Functions, UE_ARRAY_COUNT(Functions),
+                               Message, UE_ARRAY_COUNT(Message));
+    if (Status < 0)
+        Error = Message[0] ? Message : TEXT("The managed host rejected the method update. Run prepare again.");
+    return Status;
+}
+#endif
+
 uint32 FOrbitBridge::Mount(UWidgetTree* Tree, FString& Error)
 {
     using namespace OrbitNative;

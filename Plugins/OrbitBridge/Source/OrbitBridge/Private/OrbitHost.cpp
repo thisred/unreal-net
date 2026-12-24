@@ -18,9 +18,11 @@ FOrbitEntry LoadOrbitHost(FString& Error)
 
 #elif PLATFORM_WINDOWS
 #include "HAL/PlatformFile.h"
+#include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/App.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 
 THIRD_PARTY_INCLUDES_START
 #include <coreclr_delegates.h>
@@ -105,6 +107,13 @@ FOrbitEntry LoadOrbitHost(FString& Error)
     FPaths::MakePlatformFilename(Assembly);
     hostfxr_handle Context = nullptr;
     const hostfxr_initialize_parameters Options{sizeof(hostfxr_initialize_parameters), nullptr, *Root};
+#if defined(UNREALNET_EDITOR_HOST)
+    // CoreCLR reads this during startup. Do not leave it set for later editor child processes.
+    constexpr const TCHAR* Modifiable = TEXT("DOTNET_MODIFIABLE_ASSEMBLIES");
+    const FString Previous = FPlatformMisc::GetEnvironmentVariable(Modifiable);
+    FPlatformMisc::SetEnvironmentVar(Modifiable, TEXT("debug"));
+    ON_SCOPE_EXIT { FPlatformMisc::SetEnvironmentVar(Modifiable, *Previous); };
+#endif
     int32 Code = Init(*Config, &Options, &Context);
     if (Code < 0 || !Context)
     {

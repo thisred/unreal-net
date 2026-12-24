@@ -4,6 +4,17 @@
     <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
     <DefineConstants Condition="'$(OrbitStandalone)' == 'true'">$(DefineConstants);ORBIT_STANDALONE</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(OrbitEditor)' == 'true'">
+    <DefineConstants>$(DefineConstants);ORBIT_EDITOR</DefineConstants>
+    <MetadataUpdaterSupport>true</MetadataUpdaterSupport>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(OrbitEditor)' == 'true'">
+    <Reference Include="Microsoft.CodeAnalysis" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.dll" />
+    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(OrbitEditor)' != 'true'">
+    <Compile Remove="MethodUpdates.cs" />
+  </ItemGroup>
   <ItemGroup Condition="'$(OrbitStandalone)' == 'true'">
     <Compile Remove="*Probe.cs;PanelSession.cs;Sample/**/*.cs" />
   </ItemGroup>

@@ -11,7 +11,11 @@ $net = 'D:\UnrealNet\unreal-net.ps1'
 & $net prepare . -Open
 ```
 
-首次准备后，可以直接打开 `FirstGame.uproject`。编辑器内打开 **工具 → C# · Unreal .NET**。停止播放时可以创建 C# Actor、打开项目和编译 C#。单人 PIE 播放时，修改 `Managed/AFirstGameBeacon.cs` 并保存，点「热更新 C#」加载本次改动，点「恢复 C# 原版」回到上次编译的 V1。大纲中选择 Beacon 查看位置与 `DistanceMoved`，或检查 `Binaries/UnrealNet/Win64/Beacon.csv`。
+首次准备后，可以直接打开 `FirstGame.uproject`。编辑器内打开 **工具 → C# · Unreal .NET**。停止播放时可以创建 C# Actor、打开项目和编译 C#。
+
+单人 PIE 中改已有同步方法的实现，保存后点「更新 C# 方法」。下次调用时生效，保留实例字段和订阅，不重跑 `BeginPlay` 或 `OnReload`。停止播放后点「编译 C#」可让下次 PIE 使用已保存的代码。
+
+模板里的 `AdvanceAsync` 是一次性异步操作。修改 `Managed/AFirstGameBeacon.cs` 中的补丁步长并保存，点「替换 C# DLL」触发 `OnReload`，点「恢复 C# 原版」回到上次编译的 V1。大纲中选择 Beacon 查看位置与 `DistanceMoved`，或检查 `Binaries/UnrealNet/Win64/Beacon.csv`。
 
 ## 不重启编辑器添加属性
 

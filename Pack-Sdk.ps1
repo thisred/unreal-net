@@ -16,7 +16,7 @@ $files = [ordered]@{
     '' = @('unreal-net.ps1','Export-Uht.ps1','Test-Editor.ps1')
     'Tools/Benchmarks' = @('ActorBenchmark.cs','ContainerBenchmark.cs','ElementBenchmark.cs','NestedBenchmark.cs','OperationTiming.cs')
     'Tools/Tests' = @('Test-WorldQueries.ps1','WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
-    'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','Actor.ps1')
+    'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1')
     'Tools/Editor/UnrealNetEditor' = @(
         'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
         'Private/UnrealNetClassSpec.h','Private/UnrealNetDynamicActor.h','Private/UnrealNetDynamicActor.cpp',
@@ -58,7 +58,7 @@ $files = [ordered]@{
         'Orbit.Contracts.csproj','ActorScript.cs','IGameEntry.cs','ScriptAttributes.cs','ScriptSurface.cs','ScriptSurface.Functions.cs','ScriptSurface.Structs.cs'
     )
     'Managed/Host' = @(
-        'Orbit.Host.csproj','ActorScripts.cs','DevelopmentReload.cs','Entry.cs','GameModule.cs','ScriptBinder.cs','WorldSession.cs'
+        'Orbit.Host.csproj','ActorScripts.cs','DevelopmentReload.cs','MethodUpdates.cs','Entry.cs','GameModule.cs','ScriptBinder.cs','WorldSession.cs'
     )
     $plugin = @('OrbitBridge.uplugin')
     $runtime = @('OrbitBridge.Build.cs')

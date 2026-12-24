@@ -1,0 +1,20 @@
+<Project>
+  <!-- Keep the editor's source, generated trees and compilation settings in the same
+       image as its IL. Publishing or restoring a DLL also restores its exact baseline. -->
+  <Target Name="OrbitEditorMethods" BeforeTargets="CoreCompile" Condition="'$(AssemblyName)' == 'Orbit.Game'">
+    <ItemGroup>
+      <_OrbitOption Include="/target:library;/debug:embedded;/optimize-;/langversion:$(LangVersion)" />
+      <_OrbitOption Include="/define:$(DefineConstants.Replace(';', ','))" />
+      <_OrbitOption Include="/nullable:$(Nullable)" Condition="'$(Nullable)' != ''" />
+      <_OrbitOption Include="/unsafe" Condition="'$(AllowUnsafeBlocks)' == 'true'" />
+      <_OrbitOption Include="/checked" Condition="'$(CheckForOverflowUnderflow)' == 'true'" />
+      <_OrbitOption Include="/warnaserror" Condition="'$(TreatWarningsAsErrors)' == 'true'" />
+      <_OrbitOption Include="/nowarn:$(NoWarn.Replace(';', ','))" />
+      <_OrbitOption Include="@(ReferencePathWithRefAssemblies->'/reference:&quot;%(FullPath)&quot;')" />
+      <_OrbitOption Include="@(Compile->'&quot;%(FullPath)&quot;')" />
+      <EmbeddedFiles Include="$(IntermediateOutputPath)Orbit.Methods.rsp;$(MSBuildProjectFullPath)" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)Orbit.Methods.rsp" Lines="@(_OrbitOption)"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" Encoding="UTF-8" />
+  </Target>
+</Project>

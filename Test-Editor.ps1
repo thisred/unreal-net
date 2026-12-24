@@ -40,7 +40,10 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
         throw "Editor test failed. Inspect $log."
     }
     $messages = @($run[0].entries | ForEach-Object { $_.event.message })
-    if ($TestName -eq $test -and $messages -notcontains 'Found all seven C# actions in the Tools menu.') {
+    if ($Phase -eq 'Methods' -and $messages -notcontains 'Verified two in-place method updates, DLL replacement and restore.') {
+        throw "The in-place update test was skipped or incomplete. Inspect $log."
+    }
+    if ($TestName -eq $test -and $messages -notcontains 'Found all eight C# actions in the Tools menu.') {
         throw "The Tools menu was not verified. Inspect $log."
     }
     if ($TestName -eq $dynamic -and !($messages -match 'PID \d+ verified new and changed C# Actor layouts')) {
@@ -102,6 +105,7 @@ $plugin = "$game/Plugins/OrbitBridge"
 $files = @("$plugin/Binaries/Win64/UnrealEditor-OrbitBridge.dll","$plugin/Binaries/Win64/UnrealEditor-UnrealNetEditor.dll",
     "$plugin/Source/OrbitBridge/Public/OrbitScriptTypes.h")
 $native = (Get-FileHash -LiteralPath $files).Hash
+Invoke-EditorTest 'Methods' '-UnrealNetMethodFixture' 'UnrealNet.Editor.MethodUpdates'
 Invoke-EditorTest 'Create' "-UnrealNetCreateActor=$name"
 if (![IO.File]::Exists("$game/Managed/$name.cs")) { throw 'No Actor was created.' }
 Invoke-EditorTest 'Dynamic' '-UnrealNetDynamicFixture' $dynamic

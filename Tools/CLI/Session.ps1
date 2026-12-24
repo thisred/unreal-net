@@ -126,7 +126,7 @@ function Publish-UnrealNetModule([int] $Version, [string] $Destination) {
     [IO.Directory]::CreateDirectory($Destination) | Out-Null
     $temp = "$Destination/$([IO.Path]::GetRandomFileName())"
     try {
-        [IO.File]::Copy("$work/Game$Version/bin/$name/release/Orbit.Game.dll", $temp)
+        [IO.File]::Copy("$gameBuild$Version/bin/$name/release/Orbit.Game.dll", $temp)
         [IO.File]::Move($temp, "$Destination/Orbit.Game.dll", $true)
     } finally { [IO.File]::Delete($temp) }
 }

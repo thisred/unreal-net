@@ -59,12 +59,44 @@ bool Finish(bool bSuccess, const FText& Message)
 
 bool CanCompile()
 {
-    return !PendingProcess && GEditor && !GEditor->IsPlaySessionInProgress() && !GEditor->PlayWorld;
+    return !FUnrealNetActions::IsBusy() && GEditor && !GEditor->IsPlaySessionInProgress() && !GEditor->PlayWorld;
 }
 
 bool CanPatch()
 {
-    return !PendingProcess && GEditor && IsValid(GEditor->PlayWorld.Get()) && !GEditor->PlayWorld->bIsTearingDown;
+    return !FUnrealNetActions::IsBusy() && GEditor && IsValid(GEditor->PlayWorld.Get()) && !GEditor->PlayWorld->bIsTearingDown;
+}
+
+void StartMethodUpdate()
+{
+    const TWeakObjectPtr<UWorld> OriginalWorld = GEditor->PlayWorld.Get();
+    PendingTick = FTSTicker::GetCoreTicker().AddTicker(TEXT("UnrealNet.UpdateMethods"), 0.0f,
+        [OriginalWorld, bPoll = false](float) mutable
+        {
+            if (!GEditor || !OriginalWorld.IsValid() || GEditor->PlayWorld.Get() != OriginalWorld.Get() ||
+                OriginalWorld->bIsTearingDown)
+            {
+                PendingTick.Reset();
+                Finish(false, LOCTEXT("PlayEnded", "游戏世界已切换或停止，已跳过本次热更。"));
+                return false;
+            }
+            FString Error;
+            const int32 Status = FOrbitBridge::UpdateMethods(OriginalWorld.Get(), bPoll, Error);
+            if (Status == 1)
+            {
+                bPoll = true;
+                return true;
+            }
+            PendingTick.Reset();
+            if (Status == 0)
+                Finish(true, LOCTEXT("MethodsUpdated", "已更新 C# 方法，保留当前脚本实例。"));
+            else if (Status == 2)
+                Finish(true, LOCTEXT("MethodsUnchanged", "没有需要更新的 C# 方法。"));
+            else
+                Finish(false, FText::Format(LOCTEXT("MethodsError", "C# 方法更新失败。{0}"), FText::FromString(Error)));
+            return false;
+        });
+    Notify(LOCTEXT("UpdatingMethods", "正在更新 C# 方法…"), SNotificationItem::CS_Pending);
 }
 
 bool ApplyVersion(int32 Version)
@@ -174,7 +206,7 @@ void OpenProject()
 
 bool FUnrealNetActions::IsBusy()
 {
-    return PendingProcess.IsValid();
+    return PendingProcess.IsValid() || PendingTick.IsValid();
 }
 
 bool FUnrealNetActions::Succeeded()
@@ -189,11 +221,17 @@ bool FUnrealNetActions::Start(const FString& Command, const FString& ActorName)
         return false;
     bLastSuccess = false;
     const bool bPatch = Command == TEXT("patch");
+    const bool bMethods = Command == TEXT("methods");
     const bool bActor = Command == TEXT("actor");
-    if (bPatch || Command == TEXT("restore"))
+    if (bMethods || bPatch || Command == TEXT("restore"))
     {
         if (!CanPatch())
             return Finish(false, LOCTEXT("NoPlay", "请先在编辑器中启动单人游戏。"));
+        if (bMethods)
+        {
+            StartMethodUpdate();
+            return true;
+        }
         if (!bPatch)
             return ApplyVersion(1);
     }
@@ -234,6 +272,7 @@ bool FUnrealNetActions::Start(const FString& Command, const FString& ActorName)
             const int32 Code = PendingProcess->GetReturnCode();
             UE_LOG(LogUnrealNetEditor, Display, TEXT("%s"), *PendingProcess->GetFullOutputWithoutDelegate());
             PendingProcess.Reset();
+            PendingTick.Reset();
 
             if (Code != 0)
                 Finish(false, LOCTEXT("BuildError", "C# 操作失败，请查看输出日志中的 LogUnrealNetEditor。"));
@@ -306,8 +345,12 @@ class FUnrealNetEditorModule final : public IModuleInterface
             LOCTEXT("CompileTip", "保存脚本后编译原版业务 DLL，下次播放时使用。"), FSlateIcon(),
             FUIAction(FExecuteAction::CreateLambda([] { FUnrealNetActions::Start(TEXT("compile")); }),
                       FCanExecuteAction::CreateStatic(&CanCompile)));
-        Section.AddMenuEntry(TEXT("UnrealNet.Patch"), LOCTEXT("Patch", "热更新 C#"),
-            LOCTEXT("PatchTip", "编译补丁并加载到当前游戏世界。"), FSlateIcon(),
+        Section.AddMenuEntry(TEXT("UnrealNet.Methods"), LOCTEXT("Methods", "更新 C# 方法"),
+            LOCTEXT("MethodsTip", "将已保存的方法体改动应用到当前脚本实例，下次调用时生效。"), FSlateIcon(),
+            FUIAction(FExecuteAction::CreateLambda([] { FUnrealNetActions::Start(TEXT("methods")); }),
+                      FCanExecuteAction::CreateStatic(&CanPatch)));
+        Section.AddMenuEntry(TEXT("UnrealNet.Patch"), LOCTEXT("Patch", "替换 C# DLL"),
+            LOCTEXT("PatchTip", "编译并加载完整补丁，重建脚本实例并调用 OnReload。"), FSlateIcon(),
             FUIAction(FExecuteAction::CreateLambda([] { FUnrealNetActions::Start(TEXT("patch")); }),
                       FCanExecuteAction::CreateStatic(&CanPatch)));
         Section.AddMenuEntry(TEXT("UnrealNet.Restore"), LOCTEXT("Restore", "恢复 C# 原版"),

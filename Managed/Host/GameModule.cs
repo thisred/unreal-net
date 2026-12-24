@@ -8,6 +8,9 @@ namespace Orbit.Host;
 internal sealed partial class GameModule : AssemblyLoadContext
 {
     internal IGameEntry Game { get; private set; } = null!;
+#if ORBIT_EDITOR
+    internal MethodUpdates Methods { get; private set; } = null!;
+#endif
 
     private GameModule() : base(isCollectible: true)
     {
@@ -37,7 +40,15 @@ internal sealed partial class GameModule : AssemblyLoadContext
         var context = new GameModule();
         try
         {
+#if ORBIT_EDITOR
+            // A later compile may replace the file. Always build deltas against the loaded image.
+            var image = new byte[stream.Length];
+            stream.ReadExactly(image);
+            var game = context.LoadFromStream(new MemoryStream(image));
+            context.Methods = new MethodUpdates(image);
+#else
             var game = context.LoadFromStream(stream);
+#endif
             if (game.GetName().Name != "Orbit.Game")
             {
                 throw new InvalidDataException("Expected Orbit.Game.");

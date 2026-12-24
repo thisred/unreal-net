@@ -1,16 +1,23 @@
+$gameBuild = if ($editorMode) { "$work/EditorGame" } else { "$work/Game" }
+
 function Build-UnrealNetModule([int] $Version) {
-    & dotnet build $gameProject -c Release "-p:PatchVersion=$Version" --artifacts-path "$work/Game$Version" --nologo -v:q
+    $options = @()
+    if ($editorMode) {
+        $options = @('-p:Optimize=false', '-p:DebugType=embedded', '-p:EmbedAllSources=true',
+            "-p:CustomAfterMicrosoftCommonTargets=$sdkRoot/Tools/CLI/EditorMethods.targets")
+    }
+    & dotnet build $gameProject -c Release "-p:PatchVersion=$Version" @options --artifacts-path "$gameBuild$Version" --nologo -v:q
     if ($LASTEXITCODE) { throw "Game V$Version build failed." }
 }
 
 function Export-UnrealNetScripts([int] $Version, [string] $Destination) {
-    $dll = "$work/Game$Version/bin/$name/release/Orbit.Game.dll"
+    $dll = "$gameBuild$Version/bin/$name/release/Orbit.Game.dll"
     & dotnet $exporter --assembly $dll $Destination
     if ($LASTEXITCODE) { throw "Could not export the project's C# types." }
 }
 
 function Export-UnrealNetPreviews {
-    & dotnet $exporter --previews "$work/Game1/bin/$name/release/Orbit.Game.dll" $work
+    & dotnet $exporter --previews "${gameBuild}1/bin/$name/release/Orbit.Game.dll" $work
     if ($LASTEXITCODE) { throw 'Could not generate editor previews.' }
 }
 

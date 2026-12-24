@@ -119,9 +119,9 @@ function Build-UnrealNetGame {
 }
 
 function Install-UnrealNetHost {
-    & dotnet publish "$sdkRoot/Managed/Host/Orbit.Host.csproj" -c Release @properties --artifacts-path $artifacts -o $managed
+    & dotnet publish "$sdkRoot/Managed/Host/Orbit.Host.csproj" -c Release @properties "-p:OrbitEditor=$editorMode" --artifacts-path $artifacts -o $managed
     if ($LASTEXITCODE) { throw 'Publishing standalone host failed.' }
-    Copy-Item -LiteralPath "$work/Game1/bin/$name/release/Orbit.Game.dll" -Destination $managed -Force
+    Copy-Item -LiteralPath "${gameBuild}1/bin/$name/release/Orbit.Game.dll" -Destination $managed -Force
     Install-UnrealNetRuntime
     foreach ($assembly in 'Orbit.Bindings','Orbit.Contracts') {
         if ((Get-FileHash -LiteralPath "$work/References/$assembly.dll").Hash -ne

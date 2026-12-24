@@ -5,4 +5,9 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
+  <!-- Never reuse the editor's Roslyn dependency manifest for a packaged host. -->
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Orbit.Host' and '$(OrbitStandalone)' == 'true'">
+    <ArtifactsProjectName>Orbit.Host.Player</ArtifactsProjectName>
+    <ArtifactsProjectName Condition="'$(OrbitEditor)' == 'true'">Orbit.Host.Editor</ArtifactsProjectName>
+  </PropertyGroup>
 </Project>

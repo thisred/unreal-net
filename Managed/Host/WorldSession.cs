@@ -36,6 +36,15 @@ internal sealed partial class WorldSession
         (overlapError ?? inputError)?.Throw();
     }
 
+#if ORBIT_EDITOR
+    internal int UpdateMethods(int slot)
+    {
+        if (Scripts is { IsDispatching: true })
+            throw new InvalidOperationException("Defer the method update until the script callback returns.");
+        return _module.Methods.Update(_module.Game.GetType().Assembly, slot);
+    }
+#endif
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal void Reload(int version)
     {
