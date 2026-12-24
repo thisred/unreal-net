@@ -44,27 +44,56 @@ internal static class FunctionEmitter
         return string.Join(", ", parameters.Select(p => $"{ParameterType(p, reflected)} {ScriptSurface.ParameterName(p)}"));
     }
 
+    internal static void EmitInterface(StringBuilder code, Type type, ScriptSurface surface)
+    {
+        string? parent = surface.InterfaceParent?.Name;
+        code.AppendLine();
+        code.AppendLine($"// {type.FullName} {surface.Schema:X16}");
+        code.AppendLine("UINTERFACE(BlueprintType, Blueprintable)");
+        code.AppendLine($"class ORBITBRIDGE_API U{type.Name[1..]} : public {(parent == null ? "UInterface" : "U" + parent[1..])}");
+        code.AppendLine("{");
+        code.AppendLine("    GENERATED_BODY()");
+        code.AppendLine("};");
+        code.AppendLine();
+        code.AppendLine($"class ORBITBRIDGE_API {type.Name}" + (parent == null ? "" : $" : public {parent}"));
+        code.AppendLine("{");
+        code.AppendLine("    GENERATED_BODY()");
+        code.AppendLine("  public:");
+        foreach (var method in surface.Functions)
+        {
+            code.AppendLine($"    UFUNCTION(BlueprintCallable, BlueprintNativeEvent, Category = \"Orbit|{type.Name}\")");
+            code.AppendLine($"    {ScriptSurface.NativeType(method.ReturnType)} {method.Name}({Arguments(method.GetParameters(), true)});");
+        }
+        code.AppendLine("};");
+    }
+
     internal static void EmitFunction(StringBuilder code, string owner, MethodInfo method, int slot, FunctionKind kind,
-        bool repNotify)
+        bool repNotify, MethodInfo? contract)
     {
         var parameters = method.GetParameters();
         string result = ScriptSurface.NativeType(method.ReturnType);
-        string specifier = kind == FunctionKind.Callable ? "" : $"{kind}, ";
-        if (ScriptSurface.IsRpc(kind))
-            specifier += ScriptSurface.IsReliable(method) ? "Reliable, " : "Unreliable, ";
         code.AppendLine();
-        code.AppendLine($"    UFUNCTION(BlueprintCallable, {specifier}Category = \"Orbit|{owner}\")");
-        string declaration = $"    {result} {method.Name}({Arguments(parameters, true)})";
-        if (kind != FunctionKind.Callable)
+        if (contract != null)
         {
-            code.AppendLine(declaration + ";");
-            if (kind == FunctionKind.BlueprintImplementableEvent)
-            {
-                return;
-            }
-            declaration = $"    virtual {result} {method.Name}_Implementation({Arguments(parameters, false)})";
+            // UHT owns the reflected declaration on the interface. Only supply its native override.
+            code.AppendLine($"    virtual {result} {method.Name}_Implementation({Arguments(parameters, false)}) override");
         }
-        code.AppendLine(declaration);
+        else
+        {
+            string specifier = kind == FunctionKind.Callable ? "" : $"{kind}, ";
+            if (ScriptSurface.IsRpc(kind))
+                specifier += ScriptSurface.IsReliable(method) ? "Reliable, " : "Unreliable, ";
+            code.AppendLine($"    UFUNCTION(BlueprintCallable, {specifier}Category = \"Orbit|{owner}\")");
+            string declaration = $"    {result} {method.Name}({Arguments(parameters, true)})";
+            if (kind != FunctionKind.Callable)
+            {
+                code.AppendLine(declaration + ";");
+                if (kind == FunctionKind.BlueprintImplementableEvent)
+                    return;
+                declaration = $"    virtual {result} {method.Name}_Implementation({Arguments(parameters, false)})";
+            }
+            code.AppendLine(declaration);
+        }
         code.AppendLine("    {");
         if (repNotify)
         {
@@ -73,7 +102,7 @@ internal static class FunctionEmitter
         }
         else if (ScriptSurface.UsesFrame(method))
         {
-            EmitManagedCall(code, method, parameters, result, slot);
+            EmitManagedCall(code, method, parameters, result, slot, contract);
         }
         else
         {
@@ -95,12 +124,14 @@ internal static class FunctionEmitter
             method.GetParameters().Any(parameter => ScriptSurface.UsesContainer(parameter.ParameterType));
     }
 
-    private static void EmitContainerLookup(StringBuilder code, MethodInfo method, string indent, string fail)
+    private static void EmitContainerLookup(StringBuilder code, MethodInfo method, string indent, string fail,
+        Type? contract = null)
     {
         if (UsesContainers(method))
         {
             // A derived Blueprint may have overridden this function with a different UFunction owner.
-            code.AppendLine($"{indent}UFunction* const orbitFunction = StaticClass()->FindFunctionByName(TEXT(\"{method.Name}\"), EIncludeSuperFlag::ExcludeSuper);");
+            string owner = contract == null ? "" : $"U{contract.Name[1..]}::";
+            code.AppendLine($"{indent}UFunction* const orbitFunction = {owner}StaticClass()->FindFunctionByName(TEXT(\"{method.Name}\"), EIncludeSuperFlag::ExcludeSuper);");
             code.AppendLine($"{indent}if (!orbitFunction) {fail}");
         }
     }
@@ -117,14 +148,17 @@ internal static class FunctionEmitter
         return $"{operation}Container({index}, {field}, &{value})";
     }
 
-    private static void EmitManagedCall(StringBuilder code, MethodInfo method, ParameterInfo[] parameters, string result, int slot)
+    private static void EmitManagedCall(StringBuilder code, MethodInfo method, ParameterInfo[] parameters, string result, int slot,
+        MethodInfo? contract)
     {
         string fail = result == "void" ? "return;" : $"return {DefaultValue(result)};";
-        EmitContainerLookup(code, method, "        ", fail);
+        EmitContainerLookup(code, method, "        ", fail, contract?.DeclaringType);
+        // A C# implementation may give its parameters different names than the interface declaration.
+        var reflected = contract?.GetParameters() ?? parameters;
         code.AppendLine("        FOrbitCallFrame orbitFrame;");
         foreach (var p in parameters.Where(p => !p.IsOut))
         {
-            code.AppendLine($"        if (!orbitFrame.{Transfer("Put", p, ScriptSurface.ParameterName(p))}) {fail}");
+            code.AppendLine($"        if (!orbitFrame.{Transfer("Put", reflected[p.Position], ScriptSurface.ParameterName(p))}) {fail}");
         }
         code.AppendLine($"        if (CallScriptFrame({slot}, orbitFrame) != 0) {fail}");
         // Publish ref/out only after every conversion, including the return value, succeeds.
@@ -133,7 +167,7 @@ internal static class FunctionEmitter
         {
             string type = ScriptSurface.NativeType(p.ParameterType);
             code.AppendLine($"        {type} orbitOut{p.Position} = {DefaultValue(type)};");
-            code.AppendLine($"        if (!orbitFrame.{Transfer("Get", p, $"orbitOut{p.Position}")}) {fail}");
+            code.AppendLine($"        if (!orbitFrame.{Transfer("Get", reflected[p.Position], $"orbitOut{p.Position}")}) {fail}");
         }
         if (result != "void")
         {

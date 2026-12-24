@@ -76,6 +76,7 @@ internal static class Program
             t.IsDefined(typeof(UClassAttribute), false) || t.IsAssignableTo(typeof(AActor)) || t.IsAssignableTo(typeof(UObject)) ||
             t.IsAssignableTo(typeof(UActorComponent)) ||
             t.IsDefined(typeof(UEnumAttribute), false) || t.IsDefined(typeof(UStructAttribute), false) ||
+            t.IsDefined(typeof(UInterfaceAttribute), false) ||
             t.IsDefined(typeof(FormerlySerializedAsAttribute), false)).ToArray();
         // Native routes have no assembly qualifier. Even a non-script type could shadow a script.
         var routes = scripts.Select(t => t.FullName).ToHashSet(StringComparer.Ordinal);
@@ -245,6 +246,8 @@ internal static class Program
             if (type.IsDefined(typeof(FormerlySerializedAsAttribute), false))
                 throw new InvalidDataException($"[FormerlySerializedAs] requires a [UStruct] on {type.FullName}.");
             var surface = new ScriptSurface(type);
+            if (surface.IsInterface) extraHeaders.Add("UObject/Interface.h");
+            if (surface.Properties.Any(p => p.InterfaceType != null)) extraHeaders.Add("UObject/ScriptInterface.h");
             if (surface.Properties.Any(p => p.Replicated)) extraHeaders.Add("Net/UnrealNetwork.h");
             foreach (Type value in surface.Properties.Select(p => p.Property.PropertyType)
                 .Concat(surface.Functions.SelectMany(m => m.GetParameters().Append(m.ReturnParameter).Select(p => p.ParameterType))))
@@ -260,9 +263,10 @@ internal static class Program
             {
                 continue;
             }
-            string name = surface.IsUClass ? type.Name : "UOrbit" + type.Name + "Component";
+            string name = surface.IsUClass || surface.IsInterface ? type.Name : "UOrbit" + type.Name + "Component";
             // UE reflection drops the A or U prefix when registering class names.
-            if (!names.Add(name[1..]) || ((surface.IsObject || surface.IsComponent) && BoundObjectNames.Contains(name)))
+            if (!names.Add(name[1..]) || ((surface.IsObject || surface.IsComponent) && BoundObjectNames.Contains(name)) ||
+                (surface.IsInterface && BoundObjectNames.Contains("U" + name[1..])))
             {
                 throw new InvalidDataException($"Duplicate generated UE class {name}.");
             }
@@ -300,8 +304,12 @@ internal static class Program
         // Compare the actual gameplay types. Matching only the UE name can bind a class
         // from a different namespace or assembly when exporting a subset of modules.
         var exportedClasses = entries.Where(entry => entry.Surface.IsUClass).Select(entry => entry.Type).ToHashSet();
+        var exportedInterfaces = entries.Where(entry => entry.Surface.IsInterface).Select(entry => entry.Type).ToHashSet();
         foreach (var entry in entries)
         {
+            foreach (var contract in entry.Surface.InterfaceReferences)
+                if (!exportedInterfaces.Contains(contract))
+                    throw new InvalidDataException($"Interface {contract.FullName} on {entry.Type.FullName} is not included in this export.");
             if (entry.Surface.ManagedBase is { } parent)
             {
                 if (!exportedClasses.Contains(parent))
@@ -333,7 +341,7 @@ internal static class Program
         // inheritance as an incoming typed reference in the editor.
         references.UnionWith(entries.Where(e => e.Surface.IsObject).Select(e => e.Surface.ManagedBase).OfType<Type>());
         if (references.Count != 0 || entries.Any(entry => entry.Surface.Functions.Any(FunctionEmitter.UsesContainers) ||
-            entry.Surface.Properties.Any(p => p.Structure != null || ScriptSurface.UsesContainer(p.Property.PropertyType))))
+            entry.Surface.Properties.Any(p => p.Structure != null || p.InterfaceType != null || ScriptSurface.UsesContainer(p.Property.PropertyType))))
         {
             code.AppendLine("#include \"UObject/UnrealType.h\"");
         }
@@ -390,9 +398,12 @@ internal static class Program
         foreach (var structure in ordered)
             if (structure.FormerName is { } old && !names.Add(old[1..]))
                 throw new InvalidDataException($"Conflicting former struct name '{old}' on {structure.Type.FullName}.");
+        foreach (var contract in entries.Where(e => e.Surface.IsInterface).OrderBy(e => e.Type.GetInterfaces().Length))
+            FunctionEmitter.EmitInterface(code, contract.Type, contract.Surface);
         // Inheritance and CreateDefaultSubobject<T> require complete classes.
         // Emit components first, then keep the existing full-name order within each depth.
-        foreach (var (type, name, surface, defaults) in entries.OrderByDescending(entry => entry.Surface.IsComponent)
+        foreach (var (type, name, surface, defaults) in entries.Where(e => !e.Surface.IsInterface)
+            .OrderByDescending(entry => entry.Surface.IsComponent)
             .ThenBy(entry => InheritanceDepth(entry.Surface.ManagedBase)))
         {
             foreach (var method in surface.Functions.Skip(surface.InheritedFunctionCount)
@@ -527,6 +538,7 @@ internal static class Program
 
     private static void Emit(StringBuilder code, Type type, string name, ScriptSurface surface, string? preview, string defaults)
     {
+        string interfaces = string.Concat(surface.DeclaredInterfaces.Select(contract => $", public {contract.Name}"));
         code.AppendLine();
         if (surface.IsObject || surface.IsActor)
         {
@@ -536,7 +548,7 @@ internal static class Program
                 ? "UCLASS(Abstract, NotBlueprintable, BlueprintType)"
                 : "UCLASS(Blueprintable, BlueprintType)");
             var parent = surface.ManagedBase?.Name ?? (surface.IsObject ? "UOrbitManagedObject" : $"AOrbitManaged{surface.ActorBase}");
-            code.AppendLine($"class ORBITBRIDGE_API {name} : public {parent}");
+            code.AppendLine($"class ORBITBRIDGE_API {name} : public {parent}{interfaces}");
         }
         else if (surface.IsComponent)
         {
@@ -544,7 +556,7 @@ internal static class Program
                 ? "UCLASS(Abstract, NotBlueprintable, BlueprintType, ClassGroup=(Orbit), meta=(OrbitManagedComponent=\"true\"))"
                 : "UCLASS(BlueprintType, Blueprintable, ClassGroup=(Orbit), meta=(OrbitManagedComponent=\"true\", BlueprintSpawnableComponent))");
             string parent = surface.ManagedBase?.Name ?? (surface.IsSceneComponent ? "UOrbitScriptSceneComponent" : "UOrbitScriptComponent");
-            code.AppendLine($"class ORBITBRIDGE_API {name} : public {parent}");
+            code.AppendLine($"class ORBITBRIDGE_API {name} : public {parent}{interfaces}");
         }
         else
         {
@@ -653,7 +665,7 @@ internal static class Program
                 continue;
             }
             FunctionEmitter.EmitFunction(code, type.Name, method, i, kind,
-                replicated.Any(field => field.ReplicatedUsing == method.Name));
+                replicated.Any(field => field.ReplicatedUsing == method.Name), surface.InterfaceMethods.GetValueOrDefault(method.Name));
         }
         if (surface.OverridesDamage)
         {
@@ -783,6 +795,11 @@ internal static class Program
                 else if (typed)
                 {
                     method = "TransferContainer";
+                    argument = reflected;
+                }
+                else if (field.InterfaceType != null)
+                {
+                    method = "TransferInterface";
                     argument = reflected;
                 }
                 else if (field.ManagedObjectType != null && ScriptSurface.PointerTarget(type) == null)

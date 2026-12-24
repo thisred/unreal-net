@@ -30,12 +30,13 @@ internal sealed class EditorSchema
     {
         if (!surface.IsUClass)
         {
-            // Legacy script components are always emitted as native classes.
+            // Legacy script components and interface signatures are always compiled by UHT.
             _nativeClasses.UnionWith(surface.ObjectReferences);
             return;
         }
         _classes.Add(type, surface);
-        if (surface.OverridesDamage || surface.DeclaresNetworking || !CanDescribe(type, surface))
+        if (surface.OverridesDamage || surface.DeclaresNetworking || surface.InterfaceReferences.Count != 0 ||
+            !CanDescribe(type, surface))
             _nativeClasses.Add(type);
     }
 

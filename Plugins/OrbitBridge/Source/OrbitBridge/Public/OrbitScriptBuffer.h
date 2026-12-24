@@ -46,6 +46,7 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
     static constexpr uint8 NameKind = 21;
     static constexpr uint8 TextKind = 22;
     static constexpr uint8 ClassKind = 24;
+    static constexpr uint8 InterfaceKind = 28;
     template <COrbitSoftPointer P>
     static int32 Transfer(P& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
     {
@@ -80,6 +81,8 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
     static constexpr uint8 WeakKind = 27; // ScriptValueKind.Weak
     static int32 TransferWeak(const FProperty* Property, void* Address, int32 Kind, void* Data, int32 Count,
                               bool bWrite);
+    static int32 TransferInterface(const FProperty* Property, void* Address, int32 Kind, void* Data, int32 Count,
+                                   bool bWrite);
     static int32 TransferStruct(UScriptStruct* Type, void* Address, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 TransferStructArray(UScriptStruct* Type, void* Address, int32 Kind, void* Data, int32 Count,
                                      bool bWrite);

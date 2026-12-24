@@ -51,7 +51,7 @@ internal sealed partial class ScriptSurface
         bool multicast = kind == FunctionKind.Delegate;
         if (!method.IsPublic || method.IsStatic || method.IsGenericMethod || method.IsSpecialName ||
             method.ReturnType.IsByRef || parameters.Length > (multicast ? 8 : 16) ||
-            (IsObject && (method.Name.Length > 1023 || parameters.Any(p => p.IsOptional || p.IsDefined(typeof(ParamArrayAttribute))))))
+            ((IsObject || IsInterface) && (method.Name.Length > 1023 || parameters.Any(p => p.IsOptional || p.IsDefined(typeof(ParamArrayAttribute))))))
         {
             throw new InvalidDataException($"Invalid Blueprint signature on {method.DeclaringType!.Name}.{method.Name}.");
         }
@@ -69,7 +69,7 @@ internal sealed partial class ScriptSurface
                 throw new InvalidDataException($"Wrap typed containers in a [UStruct] for Blueprint delegate {method.Name}.");
             }
             if (!IsEnumIdentifier(name) || !names.Add(name) ||
-                (IsObject && (name.Length > 1023 || name is "CallScriptFunction" or "CallScriptFrame" or
+                ((IsObject || IsInterface) && (name.Length > 1023 || name is "CallScriptFunction" or "CallScriptFrame" or
                     "StaticClass" or "FOrbitCallFrame" or "MoveTemp")) ||
                 (!multicast && Properties.Any(field => field.Name.Equals(name, StringComparison.OrdinalIgnoreCase))))
             {

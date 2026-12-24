@@ -1262,6 +1262,7 @@ public partial void LootChanged(int total);
 | `TSubclassOf<T>` | `TSubclassOf<T>` | 类选择器。支持属性和函数，`default` 表示未选择，读 `IsNull` 判断 |
 | `TSoftObjectPtr<T>`、`TSoftClassPtr<T>` | 同名 UE 软引用 | 属性和函数按路径传递，支持尚未挂载的资源包。读写引用不会加载资源 |
 | `TWeakObjectPtr<T>` | `TWeakObjectPtr<T>` | 弱引用属性。可作蓝图成员，函数改用普通对象参数 |
+| `TScriptInterface<T>` | `TScriptInterface<T>` | 持有实现了自定义 `[UInterface]` 的 C# 脚本。需原生生成 |
 | `FVector` | `FVector` | 三个有限的双精度数 |
 | `FRotator` | `FRotator` | 角度顺序为 Pitch、Yaw、Roll，单位为度 |
 | `FTransform` | `FTransform` | 平移、单位四元数和缩放。默认使用 `FTransform.Identity`，不能用全零四元数 |
@@ -1330,6 +1331,35 @@ public APowerGate? CurrentGate() => LastGate.Get();
 ```
 
 弱引用只记录所属世界和对象标识。可以指向同一世界的 `AActor`、`UObject`、`UActorComponent`、`USceneComponent` 以及它们的 C# 自定义类。在游戏线程调用 `Get()` 获取当前有效的代理或脚本，对象销毁或世界断开后返回 `null`。`IsNull` 用来判断句柄是否为空，判断对象是否仍有效用 `IsValid()`。写入 `default` 可显式清除属性。弱引用不会阻止 UE 垃圾回收。
+
+### 用 UE 接口连接不同的 C# 类型
+
+```csharp
+[UInterface]
+public interface IShiftPower
+{
+    [UFunction] int Charge(int units);
+}
+
+[UClass]
+public sealed partial class AShiftRelay : AActor, IShiftPower
+{
+    [UProperty(0, BlueprintReadWrite = true)] public partial int StoredCharge { get; set; }
+    [UFunction] public int Charge(int units) => StoredCharge += units;
+}
+
+[UClass]
+public sealed partial class AShiftSwitch : AActor
+{
+    [UProperty(BlueprintReadWrite = true)]
+    public partial TScriptInterface<IShiftPower> Target { get; set; }
+
+    public void Connect(IShiftPower power) => Target = new(power);
+    [UFunction] public int Apply(int units) => Target.Get()?.Charge(units) ?? 0;
+}
+```
+
+接口和实现方法都标记 `[UFunction]`。接口声明、实现类或接口属性的结构变更需要 `prepare`。生成器输出 UE 的 U/I 接口、蓝图原生事件和实现函数。蓝图可以发接口消息，C# 通过 `Get()` 直接调用当前绑定的托管实现。用 `default` 清除选择。当前托管接口属性要求目标有已绑定的 C# 实现，纯蓝图实现暂不能转换成 C# 接口。
 
 ### 用一个函数传入多个值、返回数组和更新数量
 

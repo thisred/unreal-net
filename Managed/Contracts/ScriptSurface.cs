@@ -19,6 +19,7 @@ internal sealed record ScriptProperty(PropertyInfo Property, string Name, string
     internal string? FormerName { get; init; }
     internal string? NativeFormerName => NativeType == "bool" && FormerName != null ? "b" + FormerName : FormerName;
     internal Type? ManagedObjectType { get; init; }
+    internal Type? InterfaceType { get; init; }
     internal ScriptEnum? Enumeration { get; init; }
     internal ScriptStruct? Structure { get; init; }
 }
@@ -87,8 +88,14 @@ internal sealed partial class ScriptSurface
             "WriteScriptValue", "TransferScriptValue", "InvokeScriptEvent", "DispatchManagedDamage", "CallParentDamage",
             "CallScriptFrame", "InvokeScriptFrame", "DispatchBlueprintFrame", "ReadDefaultComponent",
             "GetOrbitScriptBridge", "InvokeOrbitParentDamage", "SetScriptTickGroup", "FName", "FText", "FGameplayTag",
-            "TSubclassOf", "TSoftObjectPtr", "TSoftClassPtr", "TWeakObjectPtr"
+            "TSubclassOf", "TSoftObjectPtr", "TSoftClassPtr", "TWeakObjectPtr", "TScriptInterface"
         };
+        IsInterface = type.IsDefined(typeof(UInterfaceAttribute), false);
+        if (IsInterface)
+        {
+            Schema = DescribeInterface(type, names);
+            return;
+        }
         bool script = type.IsDefined(typeof(OrbitScriptAttribute), false);
         var declaration = type.GetCustomAttribute<UClassAttribute>(inherit: false);
         ScriptSurface? parent = null;
@@ -258,7 +265,8 @@ internal sealed partial class ScriptSurface
                 if (attr.IsLive)
                 {
                     if (!p.IsDefined(typeof(GeneratedBindingAttribute)) || !p.SetMethod.IsPublic ||
-                        ((field.ManagedObjectType != null || attr.IsReplicated) && p.SetMethod.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit))) ||
+                        ((field.ManagedObjectType != null || field.InterfaceType != null || attr.IsReplicated) &&
+                            p.SetMethod.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit))) ||
                         field.NativeType == "FOrbitComponentReference")
                     {
                         throw new InvalidDataException($"Use a supported generated public partial property for {type.Name}.{p.Name}.");
@@ -328,6 +336,7 @@ internal sealed partial class ScriptSurface
         // Resolve conditions after collecting every property so declaration order is immaterial.
         if (metadata != null) ApplyMetadata(metadata);
         if (DeclaresNetworking) ValidateRepNotifies(type);
+        ResolveInterfaces(type, parent, names);
         // An SCS root is also a Blueprint variable. The native root can still
         // use a name that overlaps a reflected field, function or former alias.
         RootNameConflict = ActorDefaults?.RootName is { } rootName &&
@@ -353,6 +362,7 @@ internal sealed partial class ScriptSurface
         if (EditorPreview is { } scene)
             shape.Append("|editor-preview:").Append(scene.Name).Append(':').Append(scene.LightScaleProperty);
         if (OverridesDamage) shape.Append("|override:TakeDamage");
+        foreach (var contract in DeclaredInterfaces) AppendInterface(shape, "implements", contract);
         foreach (var field in Properties.Skip(InheritedPropertyCount))
         {
             shape.Append(field.Live ? "|live:" : "|read:").Append(field.NativeType).Append(':').Append(field.Name).Append('=').Append(field.Default);
@@ -361,6 +371,7 @@ internal sealed partial class ScriptSurface
                 shape.Append(field.BlueprintReadWrite ? "|replicated:rw:" : "|replicated:ro:").Append(field.ReplicatedUsing);
             field.Metadata?.AppendTo(shape);
             AppendObjectReference(shape, field.ManagedObjectType);
+            if (field.InterfaceType is { } contract) AppendInterface(shape, "interface-value", contract);
             if (field.Enumeration is { } enumeration)
             {
                 Enumerations.TryAdd(enumeration.Type, enumeration);
@@ -650,6 +661,13 @@ internal sealed partial class ScriptSurface
             if (type == typeof(FVector) || IsNativeText(type) || IsNativeStruct(type))
             {
                 return new(p, p.Name, type.Name, NativeDefault(type.Name)!) { Buffered = true };
+            }
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(TScriptInterface<>))
+            {
+                Type contract = type.GetGenericArguments()[0];
+                if (!contract.IsInterface || !contract.IsDefined(typeof(UInterfaceAttribute), false))
+                    throw new InvalidDataException($"TScriptInterface requires a [UInterface] target on {p.DeclaringType!.Name}.{p.Name}.");
+                return new(p, p.Name, $"TScriptInterface<{contract.Name}>", "") { Buffered = true, InterfaceType = contract };
             }
             if (PointerTarget(type) is { } target)
             {

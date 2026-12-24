@@ -9,6 +9,7 @@
 #include "OrbitScriptBuffer.h"
 #include "Templates/AlignmentTemplates.h"
 #include "UObject/Class.h"
+#include "UObject/ScriptInterface.h"
 #include "UObject/UnrealType.h"
 
 FOrbitComponentBinding* FOrbitComponentBinding::From(UActorComponent* Component)
@@ -669,6 +670,100 @@ int32 FOrbitScriptBuffer::TransferWeak(const FProperty* Property, void* Address,
     // Explicitly clear stale serial numbers on a null write, even when Get() was already null.
     Field->SetPropertyValue(Address, FWeakObjectPtr(Next));
     return 0;
+}
+
+int32 FOrbitScriptBuffer::TransferInterface(const FProperty* Property, void* Address, int32 Kind, void* Data,
+                                           int32 Count, bool bWrite)
+{
+    // The handle namespaces are distinct. Only an all-zero packet means no target.
+    static_assert(PLATFORM_LITTLE_ENDIAN);
+    constexpr int32 Size = 1 + sizeof(uint64);
+    constexpr uint8 ActorTag = 1, ComponentTag = 2, ObjectTag = 3;
+    if (!IsInGameThread() || Kind != InterfaceKind || !Address || !ValidBuffer(Data, Count) || (bWrite && Count != Size))
+        return -2;
+    const auto* Field = CastField<FInterfaceProperty>(Property);
+    UClass* Interface = Field ? Field->InterfaceClass.Get() : nullptr;
+    if (!IsValid(Interface) || Interface == UInterface::StaticClass() ||
+        !Interface->HasAllClassFlags(CLASS_Interface | CLASS_Native))
+        return -2;
+
+    uint64 Key = 0;
+    uint8 Packet[Size] = {};
+    UObject* Object = nullptr;
+    if (bWrite)
+    {
+        FMemory::Memcpy(Packet, Data, Size);
+        FMemory::Memcpy(&Key, Packet + 1, sizeof(Key));
+        if ((Packet[0] == 0) != (Key == 0))
+            return -4;
+        switch (Packet[0])
+        {
+        case 0: break;
+        case ActorTag: Object = OrbitNative::ResolveActor(Key); break;
+        case ComponentTag: Object = OrbitNative::ResolveActorComponent(Key); break;
+        case ObjectTag: Object = OrbitNative::ResolveTrackedObject(Key); break;
+        default: return -4;
+        }
+        if (Key && !Object)
+            return -1;
+    }
+    else
+        Object = Field->GetPropertyValue(Address).GetObject();
+
+    void* Native = nullptr;
+    uint8 Tag = 0;
+    if (Object)
+    {
+        if (!IsValid(Object) || Object->IsTemplate())
+            return -1;
+        if (!Object->GetClass()->ImplementsInterface(Interface))
+            return -4;
+        // Blueprint-only implementations have an object but no native interface
+        // address. They cannot be represented by a managed interface instance.
+        Native = Object->GetNativeInterfaceAddress(Interface);
+        if (!Native || (!bWrite && Field->GetPropertyValue(Address).GetInterface() != Native))
+            return -4;
+        if (auto* Actor = Cast<AActor>(Object))
+        {
+            auto* Owner = Cast<IOrbitManagedOwner>(Actor);
+            auto* Bridge = Owner ? Owner->GetOrbitScriptBridge() : nullptr;
+            if (!IsValid(Bridge) || Bridge->GetOwner() != Actor || Bridge->IsBeingDestroyed() || !Bridge->IsScriptBound())
+                return -4;
+            Tag = ActorTag;
+            if (!bWrite)
+                Key = OrbitNative::FindActorKey(Actor);
+        }
+        else if (auto* Component = Cast<UActorComponent>(Object))
+        {
+            if (!IsLiveComponent(Component))
+                return -4;
+            Tag = ComponentTag;
+            if (!bWrite && OrbitNative::TrackActorComponent(Component, &Key) != 0)
+                return -1;
+        }
+        else
+        {
+            const auto* Managed = Cast<UOrbitManagedObject>(Object);
+            const TCHAR* Type = Managed ? Managed->OrbitManagedType() : nullptr;
+            if (!Type || !*Type)
+                return -4;
+            Tag = ObjectTag;
+            if (!bWrite && OrbitNative::TrackObject(Object, &Key) != 0)
+                return -1;
+        }
+        if (!Key)
+            return -1;
+    }
+    if (bWrite)
+    {
+        if (Tag != Packet[0])
+            return -4;
+        Field->SetPropertyValue(Address, FScriptInterface(Object, Native));
+        return 0;
+    }
+    Packet[0] = Tag;
+    FMemory::Memcpy(Packet + 1, &Key, sizeof(Key));
+    return CopyElements(Packet, Size, Data, Count);
 }
 
 int32 FOrbitScriptBuffer::Transfer(TObjectPtr<AActor>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)

@@ -47,6 +47,7 @@ class ORBITBRIDGE_API IOrbitManagedOwner
   private:
     friend class UOrbitScriptComponent;
     friend class FOrbitComponentBinding;
+    friend struct FOrbitScriptBuffer;
     virtual UOrbitScriptComponent* GetOrbitScriptBridge() const = 0;
     virtual float InvokeOrbitParentDamage(float Amount, const FDamageEvent& Event, AController* InstigatorController,
                                           AActor* Causer) = 0;

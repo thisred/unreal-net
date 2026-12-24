@@ -46,6 +46,8 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             return;
         }
         var attribute = attributes[0];
+        // Interface methods declare contracts. The implementing class owns the callable thunk.
+        if (member.ContainingType.TypeKind == TypeKind.Interface && IsScriptInterface(member.ContainingType)) return;
 
         if (member is IMethodSymbol callable && (callable.IsVirtual || callable.IsAbstract || callable.IsOverride) &&
             HasClassAttribute(member.ContainingType))
@@ -82,7 +84,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         string suffix;
         if (member is IPropertySymbol property)
         {
-            string? accessor = WeakAccessor(property.Type) ?? Accessor(property.Type);
+            string? accessor = WeakAccessor(property.Type) ?? InterfaceAccessor(property.Type) ?? Accessor(property.Type);
             if ((!Flag(attribute, "BlueprintReadWrite") && !Flag(attribute, "VisibleInstanceOnly") && !IsReplicated(attribute)) ||
                 accessor == null ||
                 property.GetMethod?.DeclaredAccessibility != Accessibility.Public ||
@@ -154,6 +156,15 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
 
     private static bool HasClassAttribute(INamedTypeSymbol type) =>
         type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UClassAttribute");
+
+    private static bool IsScriptInterface(INamedTypeSymbol type) =>
+        type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UInterfaceAttribute");
+
+    private static string? InterfaceAccessor(ITypeSymbol type) =>
+        type is INamedTypeSymbol { MetadataName: "TScriptInterface`1", TypeArguments: [INamedTypeSymbol
+            { TypeKind: TypeKind.Interface, IsGenericType: false, NullableAnnotation: not NullableAnnotation.Annotated } contract] } wrapper &&
+        wrapper.ContainingNamespace.ToDisplayString() == "Orbit.Bindings" && IsScriptInterface(contract)
+            ? $"Interface<{TypeName(contract)}>" : null;
 
     private static bool IsRpc(AttributeData attribute) =>
         Flag(attribute, "Server") || Flag(attribute, "Client") || Flag(attribute, "NetMulticast");

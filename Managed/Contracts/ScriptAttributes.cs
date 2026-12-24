@@ -10,6 +10,12 @@ public sealed class UClassAttribute : Attribute
     public bool DefaultPlayerController { get; set; }
 }
 
+/// <summary>Expose a public I-prefixed C# interface as a native Blueprint interface.</summary>
+[AttributeUsage(AttributeTargets.Interface, Inherited = false)]
+public sealed class UInterfaceAttribute : Attribute
+{
+}
+
 [AttributeUsage(AttributeTargets.Enum)]
 public sealed class UEnumAttribute : Attribute
 {

@@ -122,3 +122,13 @@
 ```
 
 在 PIE 内用两个临时 Actor 测试 `FWeakObjectProperty`。销毁目标 Actor 并运行 UE GC 后，Actor、脚本、根组件及只通过弱引用持有的 UObject 都应失效。检查 C# 缓存、属性重新读取和写回 `default` 后的原生空值。
+
+## 自定义 UE 接口
+
+```powershell
+./Tools/Tests/Test-ShiftInterfaces.ps1 -Project $game -SeedOnly
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftInterfaces.ps1 -Project $game -Engine $engine -Prepared
+```
+
+由 UHT 生成 `UShiftPower` 和 `IShiftPower`。原地图 PIE 中走 `IShiftPower::Execute_Charge`，两个 C# 实现分别按一倍和三倍计算增量。检查 UE 的 `FInterfaceProperty`、实现对象和原生接口地址、读写切换及清空。
