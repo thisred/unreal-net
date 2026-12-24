@@ -27,6 +27,8 @@
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
+FString CheckDynamicHierarchy(AActor* Owner, int32 Revision, int32 Visit);
+
 namespace
 {
 bool CheckUnrealNetMenu(FAutomationTestBase& Test)
@@ -349,10 +351,8 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
     EPhase Phase = EPhase::Compile;
     double Deadline = FPlatformTime::Seconds() + 90.0;
 
-    bool RecompileFixture(bool bObject)
+    bool RecompileFixture(bool bObject, bool bHierarchy, UClass* Class, const FIntProperty* Value)
     {
-        UClass* Class = DynamicFixtureClass(bObject ? TEXT("UOdWallet") : TEXT("UDcBattery"));
-        const auto* Value = Class ? FindFProperty<FIntProperty>(Class, bObject ? TEXT("Coins") : TEXT("Charge")) : nullptr;
         if (!Value || Class->FindPropertyByName(TEXT("Capacity")) ||
             Value->GetPropertyValue_InContainer(Class->GetDefaultObject()) != 17)
             return Fail(TEXT("The first editor compile did not register the initial class layout."));
@@ -369,6 +369,19 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
                 return Fail(TEXT("Expected an editor-created wallet and a generic UObject reference."));
             auto* Wallet = NewObject<UObject>(PreviewOwner.Get(), Class, TEXT("PreviewWallet"), RF_Transient);
             Value->SetPropertyValue_InContainer(Wallet, 73);
+            if (bHierarchy)
+            {
+                auto* Bonus = FindFProperty<FIntProperty>(Class, TEXT("Bonus"));
+                if (!Bonus || Bonus->GetOwnerClass() != Class || Value->GetOwnerClass() != Class->GetSuperClass())
+                    return Fail(TEXT("The child must declare Bonus and inherit Points."));
+                Bonus->SetPropertyValue_InContainer(Wallet, 29);
+                auto* History = FindFProperty<FArrayProperty>(Class, TEXT("History"));
+                if (!History || !History->Inner->IsA<FIntProperty>())
+                    return Fail(TEXT("Missing the array declared on the child."));
+                FScriptArrayHelper Values(History, History->ContainerPtrToValuePtr<void>(Wallet));
+                const int32 Entry = Values.AddValue();
+                CastFieldChecked<FIntProperty>(History->Inner)->SetPropertyValue(Values.GetRawPtr(Entry), 91);
+            }
             State->SetObjectPropertyValue_InContainer(PreviewOwner.Get(), Wallet);
         }
         else
@@ -381,8 +394,8 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
             Battery->RegisterComponent();
             Value->SetPropertyValue_InContainer(Battery, 73);
         }
-        const FString Source = FPaths::ProjectDir() / (bObject ? TEXT("Managed/DynamicObjects.cs")
-                                                            : TEXT("Managed/DynamicComponents.cs"));
+        const FString Source = FPaths::ProjectDir() / (bHierarchy ? TEXT("Managed/DynamicHierarchy.cs") :
+            bObject ? TEXT("Managed/DynamicObjects.cs") : TEXT("Managed/DynamicComponents.cs"));
         if (IFileManager::Get().Copy(*Source, *(Source + TEXT(".next"))) != COPY_OK ||
             !FUnrealNetActions::Start(TEXT("compile")))
             return Fail(TEXT("The dynamic recompile did not start."));
@@ -572,6 +585,12 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
 
         const int32 Revision = Phase == EPhase::Patch ? 2 : 1;
         const int32 Visit = Phase == EPhase::Patch ? 2 : Phase == EPhase::Restore ? 3 : 1;
+        if (FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicHierarchy")))
+        {
+            const FString Error = CheckDynamicHierarchy(Current, Revision, Visit);
+            if (!Error.IsEmpty()) return Fail(Error);
+            Test.AddInfo(FString::Printf(TEXT("Dynamic hierarchy V%d visit %d"), Revision, Visit));
+        }
         if (FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicObjects")))
         {
             UObject* Wallet = RetainedObject(Current);
@@ -671,23 +690,41 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
             const FString Project(FApp::GetProjectName());
             if (UClass* Current = FUnrealNetReflection::Find(Project + TEXT(".A") + Project + TEXT("Beacon")))
                 BeaconClass = Current;
-            const bool bObject = FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicObjects"));
-            if (Phase == EPhase::Compile &&
-                (bObject || FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicComponents"))))
-                return RecompileFixture(bObject);
-            if (Phase == EPhase::Recompile)
+            const bool bHierarchy = FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicHierarchy"));
+            const bool bObject = bHierarchy || FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicObjects"));
+            if (bObject || FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicComponents")))
             {
-                UClass* Class = DynamicFixtureClass(bObject ? TEXT("UOdWallet") : TEXT("UDcBattery"));
-                if (!Class || !PreviewOwner.IsValid()) return Fail(TEXT("Recompile lost the class or its owner."));
-                const auto* Value = FindFProperty<FIntProperty>(Class, bObject ? TEXT("Coins") : TEXT("Charge"));
+                UClass* Class = DynamicFixtureClass(bHierarchy ? TEXT("UHiWallet") :
+                    bObject ? TEXT("UOdWallet") : TEXT("UDcBattery"));
+                if (!Class) return Fail(TEXT("The editor did not register the dynamic class."));
+                const auto* Value = FindFProperty<FIntProperty>(Class, bHierarchy ? TEXT("Points") :
+                    bObject ? TEXT("Coins") : TEXT("Charge"));
+                if (Phase == EPhase::Compile)
+                    return RecompileFixture(bObject, bHierarchy, Class, Value);
+                if (!PreviewOwner.IsValid()) return Fail(TEXT("Recompile lost the preview owner."));
                 const auto* Capacity = FindFProperty<FIntProperty>(Class, TEXT("Capacity"));
                 UObject* Instance = bObject ? RetainedObject(PreviewOwner.Get()) : PreviewOwner->FindComponentByClass(Class);
                 if (!Value || !Capacity || !IsValid(Instance) || !Instance->IsA(Class) ||
                     Value->GetPropertyValue_InContainer(Instance) != 73 ||
                     Capacity->GetPropertyValue_InContainer(Instance) != 30)
                     return Fail(TEXT("Reinstancing lost the edited property or the new Capacity default."));
+                const auto* Bonus = FindFProperty<FIntProperty>(Class, TEXT("Bonus"));
+                if (bHierarchy && (!Bonus || Bonus->GetPropertyValue_InContainer(Instance) != 29))
+                    return Fail(TEXT("Recompiling a parent lost the value declared on its child."));
+                if (bHierarchy)
+                {
+                    auto* History = FindFProperty<FArrayProperty>(Class, TEXT("History"));
+                    auto* Added = Class->FindFunctionByName(TEXT("Available"));
+                    if (!History || !History->Inner->IsA<FIntProperty>() || !Added || Added->GetOuter() != Class->GetSuperClass())
+                        return Fail(TEXT("Missing child array or the new inherited function."));
+                    FScriptArrayHelper Values(History, History->ContainerPtrToValuePtr<void>(Instance));
+                    if (Values.Num() != 1 ||
+                        CastFieldChecked<FIntProperty>(History->Inner)->GetPropertyValue(Values.GetRawPtr(0)) != 91)
+                        return Fail(TEXT("Recompiling a parent lost its child's array contents."));
+                }
                 PreviewOwner->Destroy();
-                Test.AddInfo(bObject ? TEXT("Recompiled UOdWallet with Coins=73 and Capacity=30.")
+                Test.AddInfo(bHierarchy ? TEXT("Recompiled UHiBase with Points=73, Bonus=29 and Capacity=30.") :
+                             bObject ? TEXT("Recompiled UOdWallet with Coins=73 and Capacity=30.")
                                      : TEXT("Recompiled UDcBattery with Charge=73 and Capacity=30."));
             }
             if (FParse::Param(FCommandLine::Get(), TEXT("UnrealNetManagedSpawn")))

@@ -65,15 +65,55 @@ public partial int StackCount { get; set; }
 | 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor、组件和 UObject 上可使用 0 到 16 个参数，包括对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
 | 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
 | 新增直接继承 [UObject](#不重启编辑器添加-uobject) 的简单类或修改其反射属性 | 停止 PIE，点「编译 C#」。用 `World.NewObject<T>()` 创建，使用 `UObject?` 反射属性持有 |
-| 新增 C# UObject 继承链，或让反射字段、函数和委托引用具体的自定义 UObject 类型 | 关闭编辑器，运行 `prepare -Open`。嵌在容器和结构体里的自定义对象也适用。发布时重新 `build` |
-| 新增或更改 [C# Actor 的继承关系](#让多个-actor-共用业务基类)，修改继承链上的反射声明 | 父类和子类一起生成原生类。关闭编辑器后运行 `prepare -Open`，发布时重新 `build` |
+| 新建 [C# 继承链](#在编辑器里添加子类)、扩展已有基类，或给父类增加属性、函数、事件和委托 | 支持以 `AActor`、`AActor<TState>`、`UObject`、`UActorComponent` 和 `USceneComponent` 为根的简单类。停止 PIE，点「编译 C#」 |
 | 新增直接继承 [UActorComponent 或 USceneComponent](#用-c-定义-actorcomponent-和-scenecomponent) 的简单组件，修改其反射属性 | 停止 PIE，点「编译 C#」。需要在「添加组件」里使用时，再点「创建 C# 派生蓝图…」 |
-| 新增组件继承链、默认挂接、原生属性元数据或组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
-| 首次在属性、函数、事件、委托或结构体里使用 [自定义 Actor 引用](#直接引用自定义-actor) 或 [自定义组件引用](#直接引用自定义组件) | 声明方和目标类都需要原生类型。关闭编辑器后运行 `prepare -Open`，发布时重新 `build` |
+| 新增默认挂接、原生属性元数据或组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
+| 首次在反射属性、函数、事件、委托、结构体或容器里使用 [自定义 Actor](#直接引用自定义-actor)、[组件](#直接引用自定义组件) 或 [UObject](#让蓝图直接引用具体的-uobject-类型) 强类型引用 | 声明方和目标类所在的继承树都需要原生类型。关闭编辑器后运行 `prepare -Open`，发布时重新 `build` |
 | 新增或改动 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 的原生声明、默认玩家标记 | 关闭编辑器，运行 `prepare -Open`。只改方法体仍可热更 |
-| 重写原生伤害，删除、改名或更换反射类的基类，改变绑定范围 | 关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
+| 重写原生伤害，删除或改名已有类，更换父类，切换抽象与具体类，改变绑定范围 | 关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
 升级插件或移动 SDK 后先关闭编辑器，重新运行一次 `prepare`。之后可以直接双击 `.uproject`。运行 `prepare` 会刷新原生声明和编辑器基线。
+
+### 在编辑器里添加子类
+
+将以下代码放进项目的 `Managed` 目录。停止 PIE，点 **编译 C#**。也可以先编译基类，再添加子类。每一层都写 `[UClass]`，继承的属性和函数只在首次声明时标注。
+
+```csharp
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+namespace MyGame;
+
+[UClass]
+public abstract partial class ARewardBase : AActor
+{
+    [UProperty(10, BlueprintReadWrite = true)]
+    public partial int Points { get; set; }
+
+    [UFunction]
+    public virtual int Score(int bonus) => Points + bonus;
+}
+
+[UClass]
+public sealed partial class AScorePickup : ARewardBase
+{
+    public override int Score(int bonus) => base.Score(bonus) * 2;
+}
+```
+
+在另一个 Actor 的 `BeginPlay` 中通过基类访问实例，`score` 的值为 26。
+
+```csharp
+var pickup = World.SpawnActor<AScorePickup>(new FVector(0, 500, 0));
+var score = pickup.GetScript<ARewardBase>()?.Score(3);
+```
+
+- 用 `SpawnActor<T>`、`World.NewObject<T>` 或 `AddComponent<T>` 创建实例时选具体类。查询脚本或组件时可以用抽象基类。
+- 修改父类后再次编译，插件按父类到子类的顺序更新蓝图。已编辑的同名同类型属性保留原值，新增属性使用声明的默认值。已发布函数要改引脚时，先增加新函数并迁移调用方。
+- 点 **创建 C# 派生蓝图…**，输入 `AScorePickup`。插件保存 `Generated/CS_RewardBase` 和 `Generated/CS_ScorePickup`，并创建可编辑的 `BP_ScorePickup`。将生成的两组 `.uasset` 和 `.json` 连同子蓝图一起提交。无需为抽象类或其他分支单独创建子蓝图。
+- 同一棵继承树中只要有一个类需要原生注册，例如声明了 [默认组件](#让多个-actor-共用业务基类) 或参与自定义类型的反射引用，整棵树都要运行 `prepare`。仅在普通 C# 方法中使用具体类型不受此限制。发布前重新 `build`。
+
+[Test-DynamicHierarchy.ps1](Tools/Tests/Test-DynamicHierarchy.ps1) 覆盖四类继承树、父类字段迁移、PIE 换版、蓝图保存和冷启动。加 `-WithNativeBase` 会先用 `prepare` 生成两层 Actor 父类，再在编辑器中添加第三层。加 `-WithShipping` 还会打包 Win64 Shipping，加载烘焙后的子蓝图并验证 `V1 → V2 → V1`。
 
 ### 保存 C# Actor 并用蓝图扩展
 
@@ -749,7 +789,7 @@ public override void OnReload()
 
 要给蓝图作者一个可编辑的子类，点 **创建 C# 派生蓝图…** 并输入 `UFriendState`。在内容浏览器打开 `/Game/UnrealNet/BP_FriendState`。把子蓝图和 `Generated/CS_FriendState.uasset`、自动生成的 `Generated/CS_FriendState.json` 一起提交。`World.NewObject<UFriendState>()` 创建注册的 C# 类，只有显式选择子蓝图时才使用它的覆盖。保存蓝图会保存类和默认值，游戏中的对象实例仍由 UE 管理生命周期。
 
-动态注册面向直接继承 `UObject` 的具体类。自定义继承、具体类型的反射引用、组件选择器和 `VisibleInstanceOnly`、`ClampMin` 等原生元数据需要重新运行 `prepare`。只在 C# 方法或普通计算属性中使用 `UFriendState` 不会引入这种反射依赖。发布前运行 `build`。
+动态注册也支持 [UObject 继承链](#让多种对象共享基类)。具体类型的反射引用、组件选择器和 `VisibleInstanceOnly`、`ClampMin` 等原生元数据需要重新运行 `prepare`。只在 C# 方法或普通计算属性中使用 `UFriendState` 不会引入这种反射依赖。发布前运行 `build`。
 
 [Test-DynamicObjects.ps1](Tools/Tests/Test-DynamicObjects.ps1) 验证两次编译、实例属性迁移、强制 GC、跨 DLL 读取、蓝图事件与委托、子蓝图保存和冷启动恢复，并核对原生 DLL 和生成头文件保持不变。
 
@@ -869,7 +909,7 @@ public partial void ReputationChanged(int newValue, UFriendState? source);
 
 ### 让多种对象共享基类
 
-例如普通好友和特别关注的好友共用一套资料，积分规则不同。把下面的代码放入游戏的 `Managed` 目录，关闭编辑器并运行 `prepare`。插件会按继承顺序生成三个 UE 类。
+例如普通好友和特别关注的好友共用一套资料，积分规则不同。把下面的代码放入游戏的 `Managed` 目录，停止 PIE 后点「编译 C#」。插件会按继承顺序生成三个 UE 类。
 
 ```csharp
 using Orbit.Bindings;
@@ -908,7 +948,7 @@ public sealed partial class UFavoriteContact : URegularContact
 }
 ```
 
-在一个 Actor 的 `BeginPlay` 中创建实例。通过基类变量调用 `Reward(3)`，普通好友得到 13 分，特别关注的好友得到 31 分。要长期保留实例，可把它们放进 Actor 的实时属性 `UContact?[]` 或 `Dictionary<int, UContact?>`。
+在一个 Actor 的 `BeginPlay` 中创建实例。通过基类变量调用 `Reward(3)`，普通好友得到 13 分，特别关注的好友得到 31 分。要长期保留实例，可以使用 `UObject?` 实时属性。若需要 `UContact?[]` 或 `Dictionary<int, UContact?>` 强类型反射属性，关闭编辑器并运行 `prepare`。
 
 ```csharp
 UContact regular = World.NewObject<URegularContact>();
@@ -918,7 +958,7 @@ Console.WriteLine($"{regular.Reward(3)}, {favorite.Reward(3)}");
 
 - 继承链上每个自定义类都要声明 `[UClass]`。抽象类允许使用受保护的无参构造，可以作为属性、容器和蓝图引脚的类型。创建实例、派生蓝图时选择具体的 C# 类。`sealed` 只限制 C# 派生。
 - 普通方法在基类用 `[UFunction]` 配合 `virtual` 或 `abstract`，子类只写 `override`。反射属性、事件和委托只声明一次。需要覆盖原生事件的 C# 默认逻辑时，重写 `方法名_Implementation`。调用父类实现用 `base.方法名_Implementation(...)`，避免重新进入蓝图事件。
-- 父类的属性和方法排在派生类新增成员之前。修改方法体可以热更。更换父类或修改反射声明后需重新运行 `prepare`，发布时重新 `build`。多个项目程序集仍遵守原有的模块依赖限制。
+- 父类的属性和方法排在派生类新增成员之前。修改方法体可以热更。给父类添加属性或方法后停止 PIE，点「编译 C#」。更换父类需重新运行 `prepare`，发布时重新 `build`。多个项目程序集仍遵守原有的模块依赖限制。
 
 ## 用 C# 定义 Actor 和蓝图父类
 
@@ -1008,7 +1048,7 @@ if (actor.GetScript<AWeaponBase>() is { } weapon)
 - 每层都标记 `[UClass]`，使用公开、非泛型的类。抽象类可以声明受保护的无参构造，具体类需要公开无参构造。只用具体类创建实例或指定默认玩家。
 - `[UFunction]` 只标在首次声明的方法上。子类使用 `override`，需要父类逻辑时调用 `base`。蓝图原生事件沿用 [UObject 的覆盖方式](#让多种对象共享基类)，重写 `方法名_Implementation`。生命周期方法同样遵循 C# 的覆盖规则。
 - 父类的属性、组件、类选择器和委托直接复用。子组件可用 `Parent = nameof(父类组件)` 指定挂点。如果需要自定义 `RootName`，在直接继承 `AActor` 或 `AActor<TState>` 的类上设置。
-- 修改方法体可以热更。加入派生类、更换基类或改变反射成员后，关闭编辑器并重新运行 `prepare`。继承链上包括空基类在内的所有类都由 UHT 注册。
+- 这里的武器使用了 `[DefaultComponent]`，整棵继承树由 UHT 注册。修改方法体可以热更。加入派生类、更换基类或改变反射成员后，关闭编辑器并重新运行 `prepare`。普通 Actor 可以直接[在编辑器里添加子类](#在编辑器里添加子类)。
 
 ### 直接引用自定义 Actor
 
@@ -1454,7 +1494,7 @@ public sealed partial class UChargeCell : UActorComponent
 2. 要把电池保存到 Actor 蓝图或关卡里，选择 **创建 C# 派生蓝图…**，输入 `UChargeCell`。在「添加组件」里搜索 `BP_ChargeCell`，挂到 Actor 上，再保存 Actor 蓝图或关卡。临时类和生成的父蓝图不会出现在菜单中。把 `Content/UnrealNet/` 下的 `BP_ChargeCell.uasset`、`Generated/CS_ChargeCell.uasset` 和 `Generated/CS_ChargeCell.json` 一起提交。描述文件由插件自动维护。
 3. 再加一个反射属性，停止 PIE 后重新编译。原有同名同类型的属性保留实例值，新属性使用声明的默认值。保存有改动的蓝图和关卡。已经发布的函数和委托需要保留原有签名，改引脚时先用新名字迁移调用方。
 
-该流程支持直接继承两种引擎组件基类的具体类。组件进入 C# 继承链、作为 `[DefaultComponent]` 目标、使用 `VisibleInstanceOnly` 或数值范围元数据、使用组件选择器，或参与[自定义类型的反射引用](#直接引用自定义组件)时，需要重新运行 `prepare`。在方法里调用 `GetComponent<T>()` 或 `AddComponent<T>()` 不会引入这种反射依赖。发布前重新 `build`，确保引用的子蓝图纳入烘焙。
+该流程也支持两种组件的 [C# 继承链](#在编辑器里添加子类)。组件作为 `[DefaultComponent]` 目标、使用 `VisibleInstanceOnly` 或数值范围元数据、使用组件选择器，或参与[自定义类型的反射引用](#直接引用自定义组件)时，需要重新运行 `prepare`。在方法里调用 `GetComponent<T>()` 或 `AddComponent<T>()` 不会引入这种反射依赖。发布前重新 `build`，确保引用的子蓝图纳入烘焙。
 
 [Test-DynamicComponents.ps1](Tools/Tests/Test-DynamicComponents.ps1) 从没有自定义组件的项目开始，验证两类组件注册、属性迁移、场景挂接、蓝图调用、委托、PIE 换版和冷启动后的「添加组件」菜单，并检查原生模块和生成头的哈希。
 

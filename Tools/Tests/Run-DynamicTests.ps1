@@ -4,9 +4,11 @@ param(
     [Alias('Project')] [string] $Destination,
     [Alias('Sdk')] [string] $SdkRoot = "$PSScriptRoot/../..",
     [string] $Engine,
-    [Parameter(Mandatory)] [ValidateSet('Components','Objects')] [string] $Kind,
+    [Parameter(Mandatory)] [ValidateSet('Components','Objects','Hierarchy')] [string] $Kind,
     [Parameter(Mandatory)] [string] $Source,
-    [Parameter(Mandatory)] [string] $Probe
+    [Parameter(Mandatory)] [string] $Probe,
+    [string] $Baseline,
+    [string] $ShippingProbe
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -18,24 +20,33 @@ $game = [IO.Path]::TrimEndingDirectorySeparator($ExecutionContext.SessionState.P
 if (Test-Path -LiteralPath $game) { throw "Expected a new directory: $game" }
 $name = [IO.Path]::GetFileName($game)
 & $cli init $game -Engine $Engine
+$file = "$game/Managed/Dynamic$Kind.cs"
+if ($Baseline) { [IO.File]::WriteAllText($file, $Baseline.Replace('__GAME__', $name)) }
 & $cli prepare $game -Engine $Engine
 $plugin = "$game/Plugins/OrbitBridge"
 $native = @("$plugin/Binaries/Win64/UnrealEditor-OrbitBridge.dll", "$plugin/Binaries/Win64/UnrealEditor-UnrealNetEditor.dll",
     "$plugin/Source/OrbitBridge/Public/OrbitScriptTypes.h")
 $hashes = (Get-FileHash -LiteralPath $native).Hash
 
-# No fixture class is known to UHT. Register it and then add Capacity in the same editor session.
+# Register the new classes and then change the layout in the same editor session.
 $Source = $Source.Replace('__GAME__', $name)
-$file = "$game/Managed/Dynamic$Kind.cs"
 [IO.File]::WriteAllText($file, $Source)
-[IO.File]::WriteAllText("$file.next", $Source.Replace('// NEW_FIELD',
-    '[UProperty(30, BlueprintReadWrite = true)] public partial int Capacity { get; set; }'))
+$added = '[UProperty(30, BlueprintReadWrite = true)] public partial int Capacity { get; set; }'
+if ($Kind -eq 'Hierarchy') { $added += "`n    [UFunction] public int Available() => Capacity - Points;" }
+[IO.File]::WriteAllText("$file.next", $Source.Replace('// NEW_FIELD', $added))
 $beacon = "$game/Managed/A${name}Beacon.cs"
 $before = 'var before = GetActorLocation();'
 $actor = [IO.File]::ReadAllText($beacon)
-if ($Kind -eq 'Objects') {
+if ($Kind -in 'Objects','Hierarchy') {
     $actor = $actor.Replace('public override void BeginPlay()', @'
 [UProperty(BlueprintReadWrite = true)] public partial UObject? RetainedState { get; set; }
+
+    public override void BeginPlay()
+'@)
+}
+if ($Kind -eq 'Hierarchy') {
+    $actor = $actor.Replace('public override void BeginPlay()', @'
+[UProperty(BlueprintReadWrite = true)] public partial AActor? ActiveUnit { get; set; }
 
     public override void BeginPlay()
 '@)
@@ -47,7 +58,7 @@ function Invoke-DynamicTest([string]$Test, [string]$ReportName, [switch]$Reopen)
     $flags = @("$game/$name.uproject", '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoSplash', '-NoAutoSave', '-NoLiveCoding',
         "-ExecCmds=Automation RunTests $Test", '-TestExit=Automation Test Queue Empty', "-ReportExportPath=$report",
         '-stdout', '-FullStdOutLogOutput', "-UnrealNetDynamic$Kind")
-    if ($Kind -eq 'Objects') { $flags += '-UnrealNetObjectGC' }
+    if ($Kind -in 'Objects','Hierarchy') { $flags += '-UnrealNetObjectGC' }
     if ($Reopen) { $flags += "-UnrealNetReopen$Kind" }
     & "$Engine/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" @flags *> "$report.log"
     if ($LASTEXITCODE -or ![IO.File]::Exists("$report/index.json")) { throw "Editor did not complete. Inspect $report.log." }
@@ -60,12 +71,12 @@ function Invoke-DynamicTest([string]$Test, [string]$ReportName, [switch]$Reopen)
 }
 
 $messages = Invoke-DynamicTest 'UnrealNet.Editor.PlayReload' "Dynamic$Kind"
-$subject = if ($Kind -eq 'Objects') { 'UObject' } else { 'components' }
+$subject = switch ($Kind) { Objects { 'UObject' } Components { 'components' } Hierarchy { 'hierarchy' } }
 $calls = @($messages | ForEach-Object {
     if ($_ -match "^Dynamic $subject V(\d+) visit (\d+)$") { "$($Matches[1])/$($Matches[2])" }
 })
 if (($calls -join ',') -cne '1/1,2/2,1/3,1/1') { throw "Missing $subject ProcessEvent coverage." }
-if ($Kind -eq 'Objects' -and @($messages -match '^Collected unowned objects').Count -ne 2) {
+if ($Kind -in 'Objects','Hierarchy' -and @($messages -match '^Collected unowned objects').Count -ne 2) {
     throw 'Missing UObject garbage collection coverage.'
 }
 $trace = "$game/Binaries/UnrealNet/Win64/Beacon.csv"
@@ -76,7 +87,11 @@ if ($rows.Count -ne 4 -or ($rows.Distance -join ',') -cne '10,35,45,10' -or ($ro
 }
 $saved = Invoke-DynamicTest "UnrealNet.Editor.Saved$Kind" "Save$Kind"
 $restored = Invoke-DynamicTest "UnrealNet.Editor.Saved$Kind" "Reopen$Kind" -Reopen
-$expected = if ($Kind -eq 'Objects') { 'Verified saved UObject BP_OdWallet.' } else { 'Verified component menu BP_DcBattery and BP_DcMount.' }
+$expected = switch ($Kind) {
+    Objects { 'Verified saved UObject BP_OdWallet.' }
+    Components { 'Verified component menu BP_DcBattery and BP_DcMount.' }
+    Hierarchy { 'Verified saved C# hierarchies.' }
+}
 if ($saved -cnotcontains $expected -or $restored -cnotcontains $expected) { throw "Missing $subject Blueprint coverage." }
 if (Compare-Object $hashes (Get-FileHash -LiteralPath $native).Hash) { throw 'A native module or UHT header changed during dynamic registration.' }
 
@@ -105,3 +120,15 @@ try {
 }
 if (Compare-Object $active (Get-FileHash -LiteralPath $outputs).Hash) { throw 'An invalid change replaced active outputs.' }
 Write-Host "PASS dynamic $subject, layout migration, PIE reload, saved Blueprints and cold restart. Reports at $game/out"
+
+if ($ShippingProbe) {
+    [IO.File]::WriteAllText($beacon, $actor.Replace($before, $ShippingProbe))
+    Add-Content -LiteralPath "$game/Config/DefaultGame.ini" -Value @'
+
+[/Script/UnrealEd.ProjectPackagingSettings]
++DirectoriesToAlwaysCook=(Path="/Game/UnrealNet")
+'@
+    & $cli build $game -Engine $Engine
+    & $cli verify $game -Engine $Engine
+    Write-Host "PASS Shipping $subject, cooked Blueprint and V1 -> V2 -> V1. Report at $game/out/Verify.json"
+}
