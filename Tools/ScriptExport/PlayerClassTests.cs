@@ -100,13 +100,54 @@ internal static partial class SurfaceTests
         var pawn = drone.RootElement.GetProperty("actors")[0];
         if (pawn.GetProperty("actorBase").GetString() != "Pawn" || !pawn.GetProperty("defaultPlayer").GetBoolean())
             throw new InvalidDataException("Pawn selection was not included in the editor manifest.");
-        VerifyNativeReferences([typeof(AConfiguredRunner)], [typeof(APlayerLayoutConflict)],
+        VerifyNativeReferences([typeof(APlayerLayoutConflict)],
             [typeof(AEditorHeroBase), typeof(AEditorHero), typeof(AInputBase), typeof(AInputLeaf), typeof(ANativeHero)]);
         Console.WriteLine("PASS  dynamic player inheritance, typed player dependencies, cameras and default selections.");
     }
 
     private static void VerifyCharacterDefaults()
     {
+        Type[] family = [typeof(AConfiguredRunner), typeof(ALateRunner), typeof(AInheritedRunner), typeof(AEmptyRunner)];
+        VerifyDynamicReferences(family);
+        using var manifest = JsonDocument.Parse(Manifest(family));
+        var actors = manifest.RootElement.GetProperty("actors").EnumerateArray()
+            .ToDictionary(a => a.GetProperty("nativeName").GetString()!);
+        var runner = actors[nameof(AConfiguredRunner)];
+        var child = actors[nameof(ALateRunner)];
+        var leaf = actors[nameof(AInheritedRunner)];
+        var empty = actors[nameof(AEmptyRunner)];
+        var parts = child.GetProperty("defaultComponents");
+        if (runner.GetProperty("characterDefaults").GetRawText() !=
+                """{"canJump":false,"capsuleHalfHeight":88,"capsuleRadius":36,"maxWalkSpeed":510}""" ||
+            child.GetProperty("characterDefaults").GetRawText() !=
+                """{"baseEyeHeight":62.5,"brakingDecelerationWalking":10,"canCrouch":true,"canJump":false,"capsuleHalfHeight":88,"capsuleRadius":36,"maxAcceleration":1200,"maxStepHeight":0,"maxWalkSpeed":0,"orientRotationToMovement":true,"useControllerRotationPitch":false,"useControllerRotationRoll":false,"useControllerRotationYaw":true}""" ||
+            child.GetProperty("actorDefaults").GetProperty("tags")[0].GetString() != "Runner" ||
+            parts[0].GetRawText() != runner.GetProperty("defaultComponents")[0].GetRawText() ||
+            parts[0].GetProperty("cameraDefaults").GetRawText() != """{"motionBlurAmount":0,"z":64}""" ||
+            parts[1].GetProperty("parent").GetString() != "View" ||
+            parts[1].GetProperty("cameraDefaults").GetRawText() !=
+                """{"applyPhysicalCameraExposure":false,"bloomIntensity":0,"exposureBias":-1.25,"fieldOfView":360,"manualExposure":true,"usePawnControlRotation":false,"x":-2,"y":3}""" ||
+            leaf.GetProperty("defaultComponents").GetRawText() != parts.GetRawText() ||
+            leaf.GetProperty("characterDefaults").GetRawText() != child.GetProperty("characterDefaults").GetRawText() ||
+            empty.TryGetProperty("characterDefaults", out _) ||
+            empty.GetProperty("defaultComponents")[0].TryGetProperty("cameraDefaults", out _))
+            throw new InvalidDataException("Character and camera defaults must preserve explicit zero/false, inherited settings and omitted axes.");
+
+        const string shape = "orbit-actor-v2/Orbit.ScriptExport.AConfiguredRunner|base:ACharacter" +
+            "|character-defaults:CanJump=false:CapsuleHalfHeight=88:CapsuleRadius=36:MaxWalkSpeed=510" +
+            "|component:UCameraComponent:View:|camera-defaults:MotionBlurAmount=0:Z=64";
+        if (new ScriptSurface(typeof(AConfiguredRunner)).Schema !=
+            BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape))))
+            throw new InvalidDataException("Explicit camera and character settings must be part of the layout schema.");
+
+        var inherited = Program.Generate(family, report: false);
+        if (inherited.Split("this->View->SetRelativeLocation(").Length != 2 ||
+            inherited.Split("InitCapsuleSize(").Length != 2 ||
+            !inherited.Contains("this->GetCharacterMovement()->MaxWalkSpeed = 0.0f;") ||
+            !inherited.Contains("this->Rear->SetRelativeLocation(FVector(-2.0f, 3.0f, 0.0f));") ||
+            !inherited.Contains("this->Rear->PostProcessSettings.AutoExposureMethod = AEM_Manual;") ||
+            !inherited.Contains("this->Rear->PostProcessSettings.AutoExposureApplyPhysicalCameraExposure = false;"))
+            throw new InvalidDataException("Native constructors must apply explicit overrides on each declaring class only.");
         var header = Program.Generate([typeof(AConfiguredRunner)], report: false);
         if (!header.Contains("InitCapsuleSize(36.0f, 88.0f)") ||
             !header.Contains("MaxWalkSpeed = 510.0f;") ||
@@ -122,7 +163,11 @@ internal static partial class SurfaceTests
         Reject("[CameraDefaults] requires", typeof(AWrongCameraDefaults));
         Reject("CapsuleHalfHeight", typeof(AInvalidCapsule));
         Reject("FieldOfView", typeof(AInvalidCamera));
-        Console.WriteLine("PASS  generated character and camera defaults, omitted fields and invalid values.");
+        Reject("MaxWalkSpeed", typeof(ANegativeWalkSpeed));
+        Reject("BaseEyeHeight", typeof(ANonFiniteHeight));
+        Reject("BloomIntensity", typeof(ANegativeBloom));
+        Reject("[CameraDefaults] requires", typeof(AMissingCamera));
+        Console.WriteLine("PASS  inherited dynamic character and camera defaults, native constructors, schema, omitted fields and invalid values.");
     }
 
     private static void VerifyHudCommands()
@@ -202,10 +247,37 @@ internal static partial class SurfaceTests
 }
 
 [UClass, CharacterDefaults(CapsuleRadius = 36, CapsuleHalfHeight = 88, MaxWalkSpeed = 510, CanJump = false)]
-public sealed class AConfiguredRunner : ACharacter
+public class AConfiguredRunner : ACharacter
 {
     [DefaultComponent, CameraDefaults(Z = 64, MotionBlurAmount = 0)]
     public UCameraComponent View { get; private set; } = null!;
+}
+
+[UClass, ActorDefaults(Tags = new[] { "Runner" }),
+ CharacterDefaults(MaxWalkSpeed = 0, MaxAcceleration = 1200, BrakingDecelerationWalking = 10, MaxStepHeight = 0,
+    CanCrouch = true, OrientRotationToMovement = true, UseControllerRotationYaw = true,
+    UseControllerRotationPitch = false, UseControllerRotationRoll = false, BaseEyeHeight = 62.5f)]
+public class ALateRunner : AConfiguredRunner
+{
+    [DefaultComponent(Parent = nameof(View)), CameraDefaults(X = -2, Y = 3, FieldOfView = 360,
+        UsePawnControlRotation = false, ManualExposure = true, ApplyPhysicalCameraExposure = false,
+        ExposureBias = -1.25f, BloomIntensity = 0)]
+    public UCameraComponent Rear { get; private set; } = null!;
+}
+[UClass] public sealed class AInheritedRunner : ALateRunner { }
+[UClass, CharacterDefaults] public sealed class AEmptyRunner : ACharacter
+{
+    [DefaultComponent, CameraDefaults] public UCameraComponent View { get; private set; } = null!;
+}
+[UClass, CharacterDefaults(MaxWalkSpeed = -1)] public sealed class ANegativeWalkSpeed : ACharacter { }
+[UClass, CharacterDefaults(BaseEyeHeight = float.PositiveInfinity)] public sealed class ANonFiniteHeight : ACharacter { }
+[UClass] public sealed class ANegativeBloom : AActor
+{
+    [DefaultComponent, CameraDefaults(BloomIntensity = -1)] public UCameraComponent View { get; private set; } = null!;
+}
+[UClass] public sealed class AMissingCamera : AActor
+{
+    [CameraDefaults] public UCameraComponent View { get; private set; } = null!;
 }
 
 [UClass, CharacterDefaults(MaxWalkSpeed = 123)] public sealed class AWrongCharacterDefaults : APawn { }
@@ -268,7 +340,10 @@ public class AUserPawnBase : APawn { }
 {
     [DefaultComponent(Parent = nameof(Pivot))] public UCameraComponent Camera { get; private set; } = null!;
 }
-[UClass, CharacterDefaults(MaxWalkSpeed = 400)] public sealed class ANativeHero : AEditorHeroBase { }
+[UClass, CharacterDefaults(MaxWalkSpeed = 400)] public sealed class ANativeHero : AEditorHeroBase
+{
+    public override float TakeDamage(float amount) => base.TakeDamage(amount);
+}
 
 [UClass]
 public sealed class APawnFieldCollision : APawn

@@ -12,3 +12,12 @@
 第一个脚本在原生构建结束后新增 `ADefaultsProbe`。在同一个编辑器进程里编译两次，验证命名根、组件挂接、标签、Actor 和脚本组件的 Tick 分组，并保留子蓝图和关卡实例的独立设置。随后另启编辑器加载已保存的测试地图，检查文件哈希。可加 `-ReopenOnly` 重复验证第二段。
 
 第二个脚本检查打包前的工厂选择，并用临时清单分别改动标签、根名、分组及整段默认值，确认过期资产被拒绝。它不执行 Cook 或启动实包。涉及 `APowerLab`、原关卡和整套回放的验收单独进行。
+
+## P0-2　角色与相机
+
+```powershell
+./Tools/Tests/Test-ShiftPlayer.ps1 -Project $game -Engine $engine
+./Tools/Tests/Test-PowerShiftCook.ps1 -Project $game -Player
+```
+
+从示例的 `AShiftPlayer.cs` 提取角色和相机的原始声明，用新类测试首次注册，避免替换默认 Pawn。验证胶囊、视点、移动参数、控制器旋转、相机相对位置及后处理。再次编译把步速从 400 调到 520、视野从 90 调到 105，核对子蓝图和实例单独设置的步速及视野，保存并重开地图。打包前检查覆盖显式的零值、布尔值和缺少整段配置。

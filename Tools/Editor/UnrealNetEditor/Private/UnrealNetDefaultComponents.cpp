@@ -154,7 +154,7 @@ bool FActorOverrides::Apply(AActor& Actor, const FUnrealNetClassSpec* Next, FStr
 
 bool Inherits(const FUnrealNetClassSpec& Spec, const FUnrealNetClassSpec& Parent)
 {
-    if (!Spec.RootName.IsEqual(Parent.RootName, ENameCase::CaseSensitive) ||
+    if (!InheritsCharacter(Spec, Parent) || !Spec.RootName.IsEqual(Parent.RootName, ENameCase::CaseSensitive) ||
         (Spec.TickGroup == TG_MAX && Parent.TickGroup != TG_MAX) || Spec.ActorTags.Num() < Parent.ActorTags.Num())
         return false;
     for (int32 Index = 0; Index < Parent.ActorTags.Num(); ++Index)
@@ -165,6 +165,11 @@ bool Inherits(const FUnrealNetClassSpec& Spec, const FUnrealNetClassSpec& Parent
 
 bool Read(const FJsonObject& Item, FUnrealNetClassSpec& Spec, TSet<FName>& Names, FString& Error)
 {
+    if (Item.HasField(TEXT("characterDefaults")) && !ReadCharacter(Item, Spec))
+    {
+        Error = TEXT("Invalid C# character defaults on ") + Spec.ManagedName;
+        return false;
+    }
     if (Item.HasField(TEXT("actorDefaults")) && !ReadActorDefaults(Item, Spec, Names))
     {
         Error = TEXT("Invalid C# actor defaults on ") + Spec.ManagedName;
@@ -196,6 +201,11 @@ bool Read(const FJsonObject& Item, FUnrealNetClassSpec& Spec, TSet<FName>& Names
         }
         Part.Name = FName(*Name);
         Part.Parent = FName(*Parent);
+        if (Data->HasField(TEXT("cameraDefaults")) && !ReadCamera(*Data, Part))
+        {
+            Error = TEXT("Invalid C# camera defaults on ") + Spec.ManagedName + TEXT(".") + Name;
+            return false;
+        }
         // The exporter emits the root first, then parents before children, including inherited slots.
         if (Part.Name.IsNone() || Names.Contains(Part.Name) || Part.Name == TEXT("OrbitRoot") ||
             Part.Name == TEXT("OrbitActorBridge") || Part.Name == USceneComponent::GetDefaultSceneRootVariableName() ||
@@ -258,7 +268,7 @@ static UClass* ComponentClass(const FUnrealNetClassSpec& Spec, const FUnrealNetC
     return FindObject<UClass>(nullptr, *(TEXT("/Script/Engine.") + Part.Type.RightChop(1)));
 }
 
-static USCS_Node* FindInherited(UClass* Parent, FName Name)
+USCS_Node* FindInherited(UClass* Parent, FName Name)
 {
     for (auto* Class = Cast<UBlueprintGeneratedClass>(Parent); Class;
          Class = Cast<UBlueprintGeneratedClass>(Class->GetSuperClass()))

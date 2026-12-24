@@ -1,7 +1,5 @@
 using System.Globalization;
-using System.Reflection;
 using System.Text;
-using Orbit.Bindings;
 using Orbit.Contracts;
 using Camera = Orbit.Bindings.CameraDefaultsAttribute;
 using Character = Orbit.Bindings.CharacterDefaultsAttribute;
@@ -10,52 +8,35 @@ namespace Orbit.ScriptExport;
 
 internal static class CharacterDefaultsEmitter
 {
-    // Read named arguments so an explicit false or zero is distinct from an omitted setting.
-    // Emit in a fixed order so reordering the arguments never changes the static editor schema.
-    internal static string Generate(Type type, ScriptSurface surface, HashSet<string> headers)
+    // Super has already applied inherited settings. Only add this constructor's
+    // assignments, leaving unspecified properties at their native values.
+    internal static string Generate(ScriptSurface surface, HashSet<string> headers)
     {
         var code = new StringBuilder();
-        if (type.CustomAttributes.FirstOrDefault(a => a.AttributeType == typeof(Character)) is { } character)
+        if (surface.DeclaredCharacterDefaults is { } character)
         {
-            if (surface.ActorBase != ScriptActorBase.Character)
-                throw new InvalidDataException($"[CharacterDefaults] requires a [UClass] ACharacter on {type.FullName}.");
             headers.Add("Components/CapsuleComponent.h");
             headers.Add("GameFramework/CharacterMovementComponent.h");
-            EmitCharacter(code, new Settings(type.Name, character), surface.ManagedBase);
+            EmitCharacter(code, character);
         }
-        const BindingFlags flags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
-            BindingFlags.Instance | BindingFlags.Static;
-        foreach (var property in type.GetProperties(flags).OrderBy(p => p.Name, StringComparer.Ordinal))
+        foreach (var component in surface.Components.Skip(surface.InheritedComponentCount).OrderBy(c => c.Name, StringComparer.Ordinal))
         {
-            if (property.CustomAttributes.FirstOrDefault(a => a.AttributeType == typeof(Camera)) is not { } camera) continue;
-            if (!surface.Components.Any(c => c.Property == property && c.NativeType == "UCameraComponent"))
-                throw new InvalidDataException($"[CameraDefaults] requires a [DefaultComponent] UCameraComponent on {type.Name}.{property.Name}.");
+            if (component.CameraDefaults is not { } camera) continue;
             headers.Add("Engine/Scene.h");
-            EmitCamera(code, property.Name, new Settings($"{type.Name}.{property.Name}", camera));
+            EmitCamera(code, component.Name, camera);
         }
         return code.ToString();
     }
 
-    private static void EmitCharacter(StringBuilder code, Settings s, Type? parent)
+    private static void EmitCharacter(StringBuilder code, ScriptOverrides s)
     {
         const string capsule = "this->GetCapsuleComponent()->";
         const string movement = "this->GetCharacterMovement()->";
         const string nav = movement + "GetNavAgentPropertiesRef().";
-        var radius = s.Float(nameof(Character.CapsuleRadius), float.Epsilon);
-        var half = s.Float(nameof(Character.CapsuleHalfHeight), float.Epsilon);
+        var radius = s.Float(nameof(Character.CapsuleRadius));
+        var half = s.Float(nameof(Character.CapsuleHalfHeight));
         if (radius != null || half != null)
         {
-            var effectiveRadius = radius;
-            var effectiveHalf = half;
-            for (; parent != null && (effectiveRadius == null || effectiveHalf == null); parent = parent.BaseType)
-            {
-                if (parent.CustomAttributes.FirstOrDefault(a => a.AttributeType == typeof(Character)) is not { } inherited)
-                    continue;
-                var defaults = new Settings(parent.Name, inherited);
-                effectiveRadius ??= defaults.Float(nameof(Character.CapsuleRadius), float.Epsilon);
-                effectiveHalf ??= defaults.Float(nameof(Character.CapsuleHalfHeight), float.Epsilon);
-            }
-            if (effectiveRadius > effectiveHalf) throw new InvalidDataException($"CapsuleHalfHeight must be at least CapsuleRadius on {s.Owner}.");
             string r = radius.HasValue ? Literal(radius.Value) : capsule + "GetUnscaledCapsuleRadius()";
             string h = half.HasValue ? Literal(half.Value) : capsule + "GetUnscaledCapsuleHalfHeight()";
             code.AppendLine($"        {capsule}InitCapsuleSize({r}, {h});");
@@ -64,16 +45,16 @@ internal static class CharacterDefaultsEmitter
         s.Set(code, nameof(Character.UseControllerRotationYaw), "this->bUseControllerRotationYaw");
         s.Set(code, nameof(Character.UseControllerRotationPitch), "this->bUseControllerRotationPitch");
         s.Set(code, nameof(Character.UseControllerRotationRoll), "this->bUseControllerRotationRoll");
-        s.Set(code, nameof(Character.MaxWalkSpeed), movement + "MaxWalkSpeed", 0);
-        s.Set(code, nameof(Character.MaxAcceleration), movement + "MaxAcceleration", 0);
-        s.Set(code, nameof(Character.BrakingDecelerationWalking), movement + "BrakingDecelerationWalking", 0);
-        s.Set(code, nameof(Character.MaxStepHeight), movement + "MaxStepHeight", 0);
+        s.Set(code, nameof(Character.MaxWalkSpeed), movement + "MaxWalkSpeed");
+        s.Set(code, nameof(Character.MaxAcceleration), movement + "MaxAcceleration");
+        s.Set(code, nameof(Character.BrakingDecelerationWalking), movement + "BrakingDecelerationWalking");
+        s.Set(code, nameof(Character.MaxStepHeight), movement + "MaxStepHeight");
         s.Set(code, nameof(Character.CanJump), nav + "bCanJump");
         s.Set(code, nameof(Character.CanCrouch), nav + "bCanCrouch");
         s.Set(code, nameof(Character.OrientRotationToMovement), movement + "bOrientRotationToMovement");
     }
 
-    private static void EmitCamera(StringBuilder code, string member, Settings s)
+    private static void EmitCamera(StringBuilder code, string member, ScriptOverrides s)
     {
         string camera = $"this->{member}->";
         string post = camera + "PostProcessSettings.";
@@ -83,7 +64,7 @@ internal static class CharacterDefaultsEmitter
         if (x != null || y != null || z != null)
             code.AppendLine($"        {camera}SetRelativeLocation(FVector({Literal(x ?? 0)}, {Literal(y ?? 0)}, {Literal(z ?? 0)}));");
         s.Set(code, nameof(Camera.UsePawnControlRotation), camera + "bUsePawnControlRotation");
-        if (s.Float(nameof(Camera.FieldOfView), .001f, 360) is { } fov)
+        if (s.Float(nameof(Camera.FieldOfView)) is { } fov)
             code.AppendLine($"        {camera}SetFieldOfView({Literal(fov)});");
         if (s.Values.TryGetValue(nameof(Camera.ManualExposure), out var manual))
         {
@@ -92,14 +73,14 @@ internal static class CharacterDefaultsEmitter
         }
         Override(nameof(Camera.ApplyPhysicalCameraExposure), "AutoExposureApplyPhysicalCameraExposure");
         Override(nameof(Camera.ExposureBias), "AutoExposureBias");
-        Override(nameof(Camera.MotionBlurAmount), "MotionBlurAmount", 0);
-        Override(nameof(Camera.BloomIntensity), "BloomIntensity", 0);
+        Override(nameof(Camera.MotionBlurAmount), "MotionBlurAmount");
+        Override(nameof(Camera.BloomIntensity), "BloomIntensity");
 
-        void Override(string key, string field, float min = float.MinValue)
+        void Override(string key, string field)
         {
             if (!s.Values.ContainsKey(key)) return;
             code.AppendLine($"        {post}bOverride_{field} = true;");
-            s.Set(code, key, post + field, min);
+            s.Set(code, key, post + field);
         }
     }
 
@@ -109,25 +90,10 @@ internal static class CharacterDefaultsEmitter
         return literal + (literal.Contains('.') || literal.Contains('E') ? "f" : ".0f");
     }
 
-    private sealed class Settings(string owner, CustomAttributeData data)
+    private static void Set(this ScriptOverrides settings, StringBuilder code, string key, string field)
     {
-        internal string Owner { get; } = owner;
-        internal Dictionary<string, object?> Values { get; } =
-            data.NamedArguments.ToDictionary(a => a.MemberName, a => a.TypedValue.Value, StringComparer.Ordinal);
-
-        internal float? Float(string key, float min = float.MinValue, float max = float.MaxValue)
-        {
-            if (!Values.TryGetValue(key, out var value)) return null;
-            if (value is not float f || !float.IsFinite(f) || f < min || f > max)
-                throw new InvalidDataException($"Invalid {key} on {Owner}.");
-            return f;
-        }
-
-        internal void Set(StringBuilder code, string key, string field, float min = float.MinValue)
-        {
-            if (!Values.TryGetValue(key, out var value)) return;
-            string literal = value is bool flag ? (flag ? "true" : "false") : Literal(Float(key, min)!.Value);
-            code.AppendLine($"        {field} = {literal};");
-        }
+        if (!settings.Values.TryGetValue(key, out var value)) return;
+        string literal = value is bool flag ? (flag ? "true" : "false") : Literal((float)value);
+        code.AppendLine($"        {field} = {literal};");
     }
 }

@@ -1,6 +1,6 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([Parameter(Mandatory)][string] $Project)
+param([Parameter(Mandatory)][string] $Project, [switch] $Player)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -12,14 +12,15 @@ $root = (Resolve-Path -LiteralPath $Project).Path
 $live = "$root/Binaries/UnrealNet/Win64/Managed"
 $work = $live
 $factories = @(Assert-UnrealNetBlueprints)
-if ('ADefaultsProbe' -cnotin $factories.nativeName) { throw 'Missing saved ActorDefaults factory.' }
+$target = if ($Player) { 'AShiftPlayerProbe' } else { 'ADefaultsProbe' }
+if ($target -cnotin $factories.nativeName) { throw "Missing saved $target factory." }
 $manifest = Get-Content -Raw -LiteralPath "$live/EditorTypes.json"
 $work = Join-Path "$root/Intermediate/UnrealNet" "CookCheck-$([guid]::NewGuid().ToString('N'))"
 [IO.Directory]::CreateDirectory($work) | Out-Null
 
 function Test-RejectedLayout([string] $Reason, [scriptblock] $Edit) {
     $snapshot = $manifest | ConvertFrom-Json
-    $actor = $snapshot.actors | Where-Object nativeName -CEQ 'ADefaultsProbe'
+    $actor = $snapshot.actors | Where-Object nativeName -CEQ $target
     & $Edit $actor
     $snapshot | ConvertTo-Json -Depth 64 | Set-Content -LiteralPath "$work/EditorTypes.json"
     try { $null = Assert-UnrealNetBlueprints } catch {
@@ -30,13 +31,21 @@ function Test-RejectedLayout([string] $Reason, [scriptblock] $Edit) {
 }
 
 try {
-    Test-RejectedLayout 'differs in tags[0]' { param($a) $a.actorDefaults.tags[0] = 'Unexpected' }
-    Test-RejectedLayout 'differs in tags' { param($a) $a.actorDefaults.tags = @() }
-    Test-RejectedLayout 'differs in rootName' { param($a) $a.actorDefaults.rootName = 'WrongRoot' }
-    Test-RejectedLayout 'differs in tickGroup' { param($a) $a.actorDefaults.tickGroup = 'PrePhysics' }
-    Test-RejectedLayout 'Actor defaults have changed' { param($a) $a.PSObject.Properties.Remove('actorDefaults') }
+    if ($Player) {
+        Test-RejectedLayout 'differs in canJump' { param($a) $a.characterDefaults.canJump = $false }
+        Test-RejectedLayout 'differs in maxWalkSpeed' { param($a) $a.characterDefaults.maxWalkSpeed = 400 }
+        Test-RejectedLayout 'characterDefaults has changed' { param($a) $a.PSObject.Properties.Remove('characterDefaults') }
+        Test-RejectedLayout 'differs in fieldOfView' { param($a) $a.defaultComponents[0].cameraDefaults.fieldOfView = 90 }
+        Test-RejectedLayout 'differs in exposureBias' { param($a) $a.defaultComponents[0].cameraDefaults.exposureBias = 1 }
+    } else {
+        Test-RejectedLayout 'differs in tags[0]' { param($a) $a.actorDefaults.tags[0] = 'Unexpected' }
+        Test-RejectedLayout 'differs in tags' { param($a) $a.actorDefaults.tags = @() }
+        Test-RejectedLayout 'differs in rootName' { param($a) $a.actorDefaults.rootName = 'WrongRoot' }
+        Test-RejectedLayout 'differs in tickGroup' { param($a) $a.actorDefaults.tickGroup = 'PrePhysics' }
+        Test-RejectedLayout 'actorDefaults has changed' { param($a) $a.PSObject.Properties.Remove('actorDefaults') }
+    }
 } finally {
     [IO.File]::Delete("$work/EditorTypes.json")
     [IO.Directory]::Delete($work)
 }
-Write-Host 'PASS saved ActorDefaults factory and stale layout rejection.'
+Write-Host "PASS saved $target factory and stale layout rejection."

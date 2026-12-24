@@ -110,7 +110,8 @@ internal static partial class SurfaceTests
         Reject("direct subclass", typeof(ASimpleParent), typeof(ALeafRoot));
         Reject("RootName conflicts", typeof(ANamedRoot));
         Reject("Duplicate generated UE class", typeof(AOrbitBlueprintRootActor));
-        VerifyNativeReferences([typeof(ACameraWithDefaults)], [typeof(ASceneNameConflict)], [typeof(ASlotCountConflict)]);
+        VerifyDynamicReferences(typeof(ACameraWithDefaults));
+        VerifyNativeReferences([typeof(ASceneNameConflict)], [typeof(ASlotCountConflict)]);
     }
 
     private static void VerifyActorClassProperties()

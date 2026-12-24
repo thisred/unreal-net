@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Engine/EngineBaseTypes.h"
+#include "UnrealNetPlayerDefaults.h"
 
 class UBlueprint;
 
@@ -95,6 +96,7 @@ struct FUnrealNetComponentSpec
     FName Parent;
     bool bRoot = false;
     bool bScene = false;
+    TOptional<UnrealNetDefaults::FCameraSettings> CameraDefaults = {};
 
     bool operator==(const FUnrealNetComponentSpec&) const = default;
 };
@@ -140,11 +142,17 @@ struct FUnrealNetClassSpec
     FName RootName = NAME_None;
     TArray<FName> ActorTags = {};
     ETickingGroup TickGroup = TG_MAX; // Inherit the independent actor and bridge defaults.
+    TOptional<UnrealNetDefaults::FCharacterSettings> CharacterDefaults = {};
 
     bool HasExplicitRoot() const { return !Components.IsEmpty() && Components[0].bRoot; }
     bool HasNamedRoot() const { return !RootName.IsNone() && RootName != TEXT("OrbitRoot"); }
     bool HasConstructionNodes() const { return !Components.IsEmpty() || HasNamedRoot(); }
     bool HasActorSettings() const { return !ActorTags.IsEmpty() || TickGroup != TG_MAX; }
+    bool HasPlayerSettings() const
+    {
+        return CharacterDefaults.IsSet() ||
+               Components.ContainsByPredicate([](const auto& Part) { return Part.CameraDefaults.IsSet(); });
+    }
 
     static FString ReferenceName(const FString& Type, bool bFunction);
     bool IsReference(const FString& Type, bool bFunction) const;

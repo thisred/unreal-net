@@ -11,15 +11,18 @@ internal static partial class SurfaceTests
 {
     private static void VerifyActorInheritance()
     {
-        Type[] native = [typeof(AAttacker), typeof(AUnit), typeof(AZUnitBase), typeof(AViewBase), typeof(AViewLeaf),
-            typeof(ARunnerBase), typeof(APlayerRunner)];
-        Type[] family = [.. native, typeof(AInputBase), typeof(AInputLeaf), typeof(ASimpleParent), typeof(ASimpleChild), typeof(ASoloAbstract)];
+        Type[] native = [typeof(AAttacker), typeof(AUnit), typeof(AZUnitBase), typeof(AViewBase), typeof(AViewLeaf)];
+        Type[] family = [.. native, typeof(AInputBase), typeof(AInputLeaf), typeof(ARunnerBase), typeof(APlayerRunner),
+            typeof(ASimpleParent), typeof(ASimpleChild), typeof(ASoloAbstract)];
         var editor = new EditorSchema();
         string header = Program.Generate(family, editor, report: false);
         using var manifest = JsonDocument.Parse(editor.Serialize(family));
         if (header != Program.Generate(family.Reverse(), report: false) ||
             !manifest.RootElement.GetProperty("actors").EnumerateArray().Select(a => a.GetProperty("nativeName").GetString())
-                .SequenceEqual([nameof(AInputBase), nameof(AInputLeaf), nameof(ASimpleChild), nameof(ASimpleParent), nameof(ASoloAbstract)]) ||
+                .SequenceEqual([nameof(AInputBase), nameof(AInputLeaf), nameof(APlayerRunner), nameof(ARunnerBase),
+                    nameof(ASimpleChild), nameof(ASimpleParent), nameof(ASoloAbstract)]) ||
+            manifest.RootElement.GetProperty("actors")[2].GetProperty("characterDefaults").GetRawText() !=
+                """{"capsuleHalfHeight":95,"capsuleRadius":32}""" ||
             manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Program.Generate(native, report: false)))))
             throw new InvalidDataException("Only Actor families that require native behavior belong in the static editor schema.");
 

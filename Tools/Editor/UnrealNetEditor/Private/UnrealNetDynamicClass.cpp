@@ -146,6 +146,7 @@ struct FInstanceValues
     FValues Managed;
     FValues ChildVariables;
     TOptional<UnrealNetDefaults::FActorOverrides> ActorOverrides;
+    TOptional<UnrealNetDefaults::FPlayerOverrides> PlayerOverrides;
 };
 using FPreviewState = TMap<FString, FInstanceValues>;
 
@@ -306,6 +307,7 @@ bool CaptureInstances(const TArray<UClass*>& Types, const FUnrealNetClassSpec& S
                       FPreviewState& State, FString& Error)
 {
     const bool bActorSettings = Spec.HasActorSettings() || Next.HasActorSettings();
+    const bool bPlayerSettings = Spec.HasPlayerSettings() || Next.HasPlayerSettings();
     for (UClass* Type : Types)
     {
         TArray<UObject*> Objects;
@@ -317,9 +319,12 @@ bool CaptureInstances(const TArray<UClass*>& Types, const FUnrealNetClassSpec& S
                 continue;
             const bool bDefaults = Object->HasAnyFlags(RF_ClassDefaultObject);
             const bool bDeclaringCDO = bDefaults && Type == Types[0];
-            if (bDeclaringCDO && !bActorSettings)
+            if (bDeclaringCDO && !bActorSettings && !bPlayerSettings)
                 continue;
             FInstanceValues& Instance = State.Add(Object->GetPathName());
+            if (bPlayerSettings && !Instance.PlayerOverrides.Emplace().Capture(
+                                       *CastChecked<AActor>(Object), Spec, Next, bDeclaringCDO, Error))
+                return false;
             if (bActorSettings && !Instance.ActorOverrides.Emplace().Capture(
                                       *CastChecked<AActor>(Object), bDeclaringCDO ? &Spec : nullptr, Error))
                 return false;
@@ -446,6 +451,9 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
                                           ? Type->GetDefaultObject()
                                           : (Type == Class ? nullptr : Type->GetSuperClass()->GetDefaultObject());
             const FInstanceValues* Instance = State.Find(Object->GetPathName());
+            if (Instance && Instance->PlayerOverrides.IsSet() &&
+                !Instance->PlayerOverrides->Apply(*CastChecked<AActor>(Object), Spec, bDefaults && Type == Class, Error))
+                return false;
             if (Instance && Instance->ActorOverrides.IsSet() &&
                 !Instance->ActorOverrides->Apply(*CastChecked<AActor>(Object), bDefaults && Type == Class ? &Spec : nullptr, Error))
                 return false;
@@ -691,7 +699,7 @@ bool FUnrealNetDynamicClass::PrepareUpdate(const FUnrealNetClassSpec& Spec, FStr
     Pending = MakeUnique<FUnrealNetDynamicUpdate>();
     Pending->Candidate = Spec;
     Pending->OriginalVariables = Blueprint->NewVariables;
-    if (!CaptureInstances(Types, Previous, Spec, Pending->OriginalInstances, Error))
+    if (!CaptureInstances(Types, Previous, Declared, Pending->OriginalInstances, Error))
     {
         Pending.Reset();
         return false;

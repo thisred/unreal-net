@@ -128,6 +128,9 @@ function Get-UnrealNetChangedDeclaration($Before, $After, [switch] $Native) {
                 if ($type.PSObject.Properties['actorDefaults']) {
                     $items["$($type.nativeName).ActorDefaults"] = ConvertTo-Json $type.actorDefaults -Compress
                 }
+                if ($type.PSObject.Properties['characterDefaults']) {
+                    $items["$($type.nativeName).CharacterDefaults"] = ConvertTo-Json $type.characterDefaults -Compress
+                }
                 foreach ($kind in 'fields','functions','defaultComponents') {
                     if (!$type.PSObject.Properties[$kind]) { continue }
                     foreach ($slot in $type.$kind) {

@@ -994,7 +994,8 @@ bool ApplyLayouts(FLayoutMap& Proposed, FClassMap& Replaced, FUnrealNetAssetWrit
         if (!Changed.Contains(Pair.Key))
             continue;
         const auto* Previous = ActiveLayouts.Find(Pair.Key);
-        bActorSettings |= Pair.Value.HasActorSettings() || (Previous && Previous->HasActorSettings());
+        bActorSettings |= Pair.Value.HasActorSettings() || Pair.Value.HasPlayerSettings() ||
+                          (Previous && (Previous->HasActorSettings() || Previous->HasPlayerSettings()));
         const auto* Replacement = Replaced.Find(Pair.Key);
         if (Replacement && !*Replacement)
             continue; // A new dynamic class has no existing generated assets.

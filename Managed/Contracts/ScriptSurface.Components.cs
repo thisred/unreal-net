@@ -5,18 +5,9 @@ using Orbit.Bindings;
 
 namespace Orbit.Contracts;
 
-internal sealed record ScriptActorDefaults(string? RootName, string[] Tags, ScriptTickGroup TickGroup)
-{
-    internal void AppendTo(StringBuilder shape)
-    {
-        // Root names and tags cannot contain the schema separators ':' or '|'.
-        shape.Append("|actor-defaults:").Append(RootName).Append(':').Append(TickGroup);
-        foreach (var tag in Tags) shape.Append(':').Append(tag);
-    }
-}
-
 internal sealed record ScriptComponent(PropertyInfo Property, string? Parent, string? Header, bool IsRoot)
 {
+    internal ScriptOverrides? CameraDefaults { get; init; }
     internal string Name => Property.Name;
     internal string NativeType => Property.PropertyType.Name;
     internal bool IsScene => Property.PropertyType.IsAssignableTo(typeof(USceneComponent));
@@ -28,52 +19,6 @@ internal sealed partial class ScriptSurface
 {
     internal List<ScriptComponent> Components { get; } = [];
     internal List<(PropertyInfo Property, string BaseType)> ActorClasses { get; } = [];
-    internal ScriptActorDefaults? ActorDefaults { get; }
-    internal bool RootNameConflict { get; }
-
-    private ScriptActorDefaults? ResolveActorDefaults(Type type, ScriptActorDefaults? inherited)
-    {
-        // Subobject names are case-insensitive, including components declared on descendants.
-        if (inherited?.RootName is { } root && Components.Skip(InheritedComponentCount)
-                .Any(c => c.Name.Equals(root, StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException($"Default component conflicts with inherited RootName '{root}' on {type.FullName}.");
-        if (type.GetCustomAttribute<ActorDefaultsAttribute>(false) is not { } defaults) return inherited;
-        if (!IsActor)
-            throw new InvalidDataException($"[ActorDefaults] requires a [UClass] actor on {type.FullName}.");
-        if (defaults.RootName is { } name)
-        {
-            if (ActorBase != ScriptActorBase.Actor)
-                throw new InvalidDataException($"RootName requires a plain AActor on {type.FullName}.");
-            if (ManagedBase != null)
-                throw new InvalidDataException($"Declare RootName on the first [UClass] in the hierarchy of {type.FullName}.");
-            if (Components.Any(c => c.IsRoot))
-                throw new InvalidDataException($"RootName conflicts with [DefaultComponent(Root = true)] on {type.FullName}.");
-            if (!ValidName(name, tag: false) || name.Equals("OrbitActorBridge", StringComparison.OrdinalIgnoreCase) ||
-                Components.Any(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidDataException($"Invalid or conflicting RootName on {type.FullName}.");
-        }
-        if (!Enum.IsDefined(defaults.TickGroup))
-            throw new InvalidDataException($"Invalid TickGroup on {type.FullName}.");
-        if (defaults.Tags == null)
-            throw new InvalidDataException($"Tags cannot be null on {type.FullName}.");
-        var declared = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var tag in defaults.Tags)
-            if (!ValidName(tag, tag: true) || !declared.Add(tag))
-                throw new InvalidDataException($"Invalid or duplicate actor tag on {type.FullName}.");
-
-        if (defaults.RootName == null && defaults.Tags.Length == 0 && defaults.TickGroup == ScriptTickGroup.Inherit)
-            return inherited;
-        // Mirror the C++ constructor chain: AddUnique preserves the first spelling,
-        // and an omitted tick group leaves the parent's actor and script ticks alone.
-        var tags = inherited == null ? defaults.Tags :
-            inherited.Tags.Concat(defaults.Tags).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var tick = defaults.TickGroup == ScriptTickGroup.Inherit && inherited != null ? inherited.TickGroup : defaults.TickGroup;
-        return new(defaults.RootName ?? inherited?.RootName, tags, tick);
-
-        static bool ValidName(string? name, bool tag) =>
-            !string.IsNullOrEmpty(name) && name.Length < 1024 && !name.Equals("None", StringComparison.OrdinalIgnoreCase) &&
-            name.All(c => char.IsLetterOrDigit(c) || c is '_' or '-' || (tag && c == '.'));
-    }
 
     private void ReserveComponentMembers(HashSet<string> names)
     {
@@ -145,7 +90,11 @@ internal sealed partial class ScriptSurface
         {
             throw new InvalidDataException($"Expected a non-null public auto-property with a private setter on {member}.");
         }
-        var component = new ScriptComponent(property, attribute.Parent, header, attribute.Root);
+        var camera = property.CustomAttributes.FirstOrDefault(a => a.AttributeType == typeof(CameraDefaultsAttribute));
+        var component = new ScriptComponent(property, attribute.Parent, header, attribute.Root)
+        {
+            CameraDefaults = camera == null ? null : ScriptOverrides.Read(camera, member)
+        };
         if (component.IsRoot)
         {
             if (ActorBase != ScriptActorBase.Actor || ManagedBase != null)
@@ -202,6 +151,7 @@ internal sealed partial class ScriptSurface
             shape.Append("|component:").Append(component.NativeType).Append(':').Append(component.Name)
                 .Append(':').Append(component.Parent);
             if (component.IsRoot) shape.Append("|root");
+            component.CameraDefaults?.AppendTo(shape, "camera-defaults");
             if (component.IsManaged)
                 shape.Append(component.IsScene ? "|managed-scene:" : "|managed-component:").Append(component.Property.PropertyType.FullName);
         }

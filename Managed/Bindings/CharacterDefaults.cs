@@ -1,8 +1,8 @@
 namespace Orbit.Bindings;
 
 /// <summary>
-/// Set native constructor defaults for a [UClass] ACharacter. Omitted settings keep the UE defaults.
-/// Distances are centimetres, speeds are centimetres per second. Rebuild the editor after changes.
+/// Set defaults for a [UClass] ACharacter. Omitted settings inherit from its parent.
+/// Distances are centimetres, speeds are centimetres per second.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class CharacterDefaultsAttribute : Attribute
@@ -23,7 +23,7 @@ public sealed class CharacterDefaultsAttribute : Attribute
 }
 
 /// <summary>
-/// Set native defaults on a [DefaultComponent] UCameraComponent. Position is relative to its parent
+/// Set defaults on a [DefaultComponent] UCameraComponent. Position is relative to its parent
 /// in centimetres. Only explicitly supplied settings override the camera's built-in defaults.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]

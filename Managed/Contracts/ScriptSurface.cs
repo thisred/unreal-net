@@ -200,6 +200,10 @@ internal sealed partial class ScriptSurface
         {
             if ((IsObject || IsComponent) && (member.IsDefined(typeof(CameraDefaultsAttribute)) || member.IsDefined(typeof(EditorPreviewAttribute))))
                 throw new InvalidDataException($"Actor settings are not supported on a {(IsObject ? "UObject" : "component")}: {type.Name}.{member.Name}.");
+            if (member is PropertyInfo camera && camera.IsDefined(typeof(CameraDefaultsAttribute)) &&
+                (camera.PropertyType.Name != "UCameraComponent" || !ComponentTypes.CreationHeaders.ContainsKey(camera.PropertyType) ||
+                 !camera.IsDefined(typeof(DefaultComponentAttribute))))
+                throw new InvalidDataException($"[CameraDefaults] requires a [DefaultComponent] UCameraComponent on {type.Name}.{camera.Name}.");
             if (inherited != null && inherited.TryGetValue(member.Name, out var original))
             {
                 ValidateOverride(member, original);
@@ -286,6 +290,7 @@ internal sealed partial class ScriptSurface
             }
         }
         ActorDefaults = ResolveActorDefaults(type, parent?.ActorDefaults);
+        (DeclaredCharacterDefaults, CharacterDefaults) = ResolveCharacterDefaults(type, parent?.CharacterDefaults);
         if (!IsUClass && !script)
         {
             if (Properties.Count + Functions.Count != 0)
@@ -336,6 +341,7 @@ internal sealed partial class ScriptSurface
         if (DefaultPawn) shape.Append("|default:Pawn");
         if (DefaultPlayerController) shape.Append("|default:PlayerController");
         ActorDefaults?.AppendTo(shape);
+        CharacterDefaults?.AppendTo(shape, "character-defaults");
         if (OverridesDamage) shape.Append("|override:TakeDamage");
         foreach (var field in Properties.Skip(InheritedPropertyCount))
         {

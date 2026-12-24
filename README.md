@@ -87,9 +87,10 @@ public partial int StackCount { get; set; }
 | 给 Actor [声明默认组件](#在-c-里声明默认组件和绑定-enhanced-input)、调整 `Parent` 挂点 | 停止 PIE，点「编译 C#」。创建 Actor 时可以用 `Root = true` 指定场景根 |
 | 调整 `[UProperty]` 分类、提示、数值范围、编辑条件或实例可见性 | 停止 PIE，点「编译 C#」，保留同名同类型的值 |
 | 新建 `[ActorDefaults]`，修改标签和 Tick 分组 | 停止 PIE，点「编译 C#」。命名根组件 `RootName` 在建类时指定，已有根的变更见[下文](#在-c-里声明默认组件和绑定-enhanced-input) |
-| 新增 `[CameraDefaults]` 或组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
+| 新增 `[CharacterDefaults]` 或 `[CameraDefaults]`，调整已有设置 | 停止 PIE，点「编译 C#」，检查角色和相机的蓝图默认值。重新打包使用 `build` |
+| 新增组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
 | 反射属性、函数、事件、委托、[结构体](#用结构体保存好友分组)或容器引用 [自定义 Actor](#直接引用自定义-actor)、[组件](#直接引用自定义组件) 或 [UObject](#让蓝图直接引用具体的-uobject-类型) | 简单类停止 PIE 后点「编译 C#」，支持嵌套结构体、自引用和双向引用。关联到必须由 UHT 注册的类时仍需 `prepare` |
-| 添加 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 或切换默认玩家 | 停止 PIE，点「编译 C#」，重新播放。原生角色默认参数和伤害重写仍需 `prepare` |
+| 添加 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 或切换默认玩家 | 停止 PIE，点「编译 C#」，重新播放。原生伤害重写仍需 `prepare` |
 | 重写原生伤害，删除或改名已有类，更换父类，切换抽象与具体类，改变绑定范围 | 关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
 升级插件或移动 SDK 后先关闭编辑器，重新运行一次 `prepare`。之后可以直接双击 `.uproject`。运行 `prepare` 会刷新原生声明和编辑器基线。
@@ -1439,7 +1440,7 @@ GlobalDefaultGameMode=/Script/OrbitBridge.OrbitPlayerGameMode
 
 选好游戏模式后，停止 PIE，点「编译 C#」。现在可以直接增加 `APawn`、`ACharacter` 和 `APlayerController` 子类、添加反射成员、设定默认类或继承其他 C# 玩家类。再次播放时，游戏模式在登录前读取新的选择。`ACharacter` 的根仍是胶囊体，默认组件可以挂在胶囊体下。控制器由 UE 创建，不能用「预览动态 C# Actor」或 `SpawnActor` 创建。
 
-每种默认标记最多选一个具体类。移除标记后相应位置沿用 `AGameModeBase` 的默认值。已有 GameMode 蓝图的项目可直接用普通 `[UClass]`，在蓝图中指定已保存的派生蓝图。插件不会改写项目的 GameMode 设置。包含 `[CharacterDefaults]`、`[CameraDefaults]` 或原生伤害重写的继承树仍需 `prepare`。
+每种默认标记最多选一个具体类。移除标记后相应位置沿用 `AGameModeBase` 的默认值。已有 GameMode 蓝图的项目可直接用普通 `[UClass]`，在蓝图中指定已保存的派生蓝图。插件不会改写项目的 GameMode 设置。包含 原生伤害重写的继承树仍需 `prepare`。
 
 [玩家测试](Tools/Tests/Test-DynamicPlayers.ps1)检查三类玩家、继承、角色移动组件、控制权切换和编辑器重开。加 `-WithShipping` 会再验证打包后的角色、控制器和 Pawn 都使用保存的蓝图类。
 
@@ -1489,7 +1490,7 @@ public sealed partial class ALampSwitch : AActor
 
 ### 直接用 C# 配置角色、相机和按键
 
-可以在 `[UClass]` 角色上声明碰撞体和移动参数，在相机属性上声明视野、位置和后处理设置。插件把这些设置写入 UE 构造函数。省略的设置沿用引擎默认值，显式的 `false` 和 `0` 也会生效。修改后重新运行 `prepare` 或 `build`。
+可以在 `[UClass]` 角色上声明碰撞体和移动参数，在相机属性上声明视野、位置和后处理设置。停止 PIE，点「编译 C#」即可更新动态蓝图。省略的设置沿用父类或引擎默认值，显式的 `false` 和 `0` 也会生效。原生构造函数会使用相同的声明。
 
 ```csharp
 [UClass(DefaultPawn = true)]

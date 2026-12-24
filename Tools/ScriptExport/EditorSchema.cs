@@ -36,7 +36,6 @@ internal sealed class EditorSchema
         }
         _classes.Add(type, surface);
         if (hasPreview || surface.OverridesDamage || surface.DeclaresNetworking ||
-            type.IsDefined(typeof(CharacterDefaultsAttribute), false) ||
             surface.ActorClasses.Count != 0 || !CanDescribe(type, surface))
             _nativeClasses.Add(type);
     }
@@ -59,8 +58,7 @@ internal sealed class EditorSchema
              char.IsAsciiDigit(root[0]) || root.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_')))
             return false;
         if (type.Name.Length >= nameSize - 64 ||
-            surface.Components.Any(c => c.Name.Length >= nameSize - 64 || Reserved(c.Name) ||
-                c.Property.IsDefined(typeof(CameraDefaultsAttribute), false)) ||
+            surface.Components.Any(c => c.Name.Length >= nameSize - 64 || Reserved(c.Name)) ||
             // UE 5.9 UUserDefinedEnum::SetEnums requires fewer than 255 entries.
             // A sparse enum may still use 254 as its largest explicit byte value.
             surface.Enumerations.Values.Any(e => e.Entries.Length >= byte.MaxValue ||
@@ -130,6 +128,9 @@ internal sealed class EditorSchema
         };
     }
 
+    private static Dictionary<string, object>? DescribeDefaults(ScriptOverrides? defaults) =>
+        defaults?.Values.ToDictionary(entry => JsonNamingPolicy.CamelCase.ConvertName(entry.Key), entry => entry.Value);
+
     internal string Serialize(IEnumerable<Type> scripts)
     {
         var native = NativeClosure();
@@ -161,6 +162,7 @@ internal sealed class EditorSchema
                 tags = defaults.Tags,
                 tickGroup = defaults.TickGroup.ToString()
             } : null,
+            characterDefaults = DescribeDefaults(pair.Value.CharacterDefaults),
             parent = pair.Value.ManagedBase?.FullName,
             @abstract = pair.Key.IsAbstract ? true : (bool?)null,
             references = pair.Value.ObjectReferences.Count == 0 ? null :
@@ -206,7 +208,8 @@ internal sealed class EditorSchema
                 type = component.NativeType,
                 parent = component.Parent ?? "",
                 root = component.IsRoot,
-                scene = component.IsScene
+                scene = component.IsScene,
+                cameraDefaults = DescribeDefaults(component.CameraDefaults)
             }),
             // Omitting empty arrays preserves the original manifest bytes for property-only Actors.
             functions = pair.Value.Functions.Count == 0 ? null : pair.Value.Functions.Select(method => DescribeFunction(method, EditorType))

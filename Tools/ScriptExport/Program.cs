@@ -246,7 +246,7 @@ internal static class Program
                 throw new InvalidDataException($"[FormerlySerializedAs] requires a [UStruct] on {type.FullName}.");
             var surface = new ScriptSurface(type);
             if (surface.Properties.Any(p => p.Replicated)) extraHeaders.Add("Net/UnrealNetwork.h");
-            string defaults = CharacterDefaultsEmitter.Generate(type, surface, extraHeaders);
+            string defaults = CharacterDefaultsEmitter.Generate(surface, extraHeaders);
             if (surface.Schema == 0)
             {
                 continue;

@@ -44,6 +44,8 @@ function Assert-UnrealNetSlots([string] $Kind, $Saved, $Expected, [switch] $Pref
                 Assert-UnrealNetSlots "$Kind slot $i entry" $actual.$key $member.Value
             } elseif ($key -ceq 'parameters') {
                 Assert-UnrealNetSlots "$Kind slot $i parameter" $actual.$key $member.Value
+            } elseif ($key -ceq 'cameraDefaults') {
+                Assert-UnrealNetSlots "$Kind slot $i cameraDefaults" (,$property.Value) (,$member.Value)
             } elseif ($key -ceq 'tags') {
                 $tags = $property.Value
                 if ($tags -isnot [array] -or $member.Value -isnot [array] -or $tags.Count -ne $member.Value.Count) {
@@ -237,11 +239,12 @@ function Assert-UnrealNetBlueprints {
                 throw 'The saved class type or schema has changed.'
             }
             Assert-UnrealNetSlots Property $layout.fields $expected.fields
-            if ($layout.PSObject.Properties['actorDefaults'] -or $expected.PSObject.Properties['actorDefaults']) {
-                if (!$layout.PSObject.Properties['actorDefaults'] -or !$expected.PSObject.Properties['actorDefaults']) {
-                    throw 'Actor defaults have changed.'
-                }
-                Assert-UnrealNetSlots ActorDefaults (,$layout.actorDefaults) (,$expected.actorDefaults)
+            foreach ($key in 'actorDefaults','characterDefaults') {
+                $savedProperty = $layout.PSObject.Properties[$key]
+                $expectedProperty = $expected.PSObject.Properties[$key]
+                if (!$savedProperty -and !$expectedProperty) { continue }
+                if (!$savedProperty -or !$expectedProperty -or $savedProperty.Name -cne $key) { throw "$key has changed." }
+                Assert-UnrealNetSlots $key (,$savedProperty.Value) (,$expectedProperty.Value)
             }
             if ($layout.PSObject.Properties['defaultComponents'] -or $expected.PSObject.Properties['defaultComponents']) {
                 if (!$layout.PSObject.Properties['defaultComponents'] -or !$expected.PSObject.Properties['defaultComponents']) {

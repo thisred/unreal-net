@@ -6,6 +6,7 @@
 class AActor;
 class FJsonObject;
 class UBlueprint;
+class USCS_Node;
 struct FUnrealNetClassSpec;
 
 namespace UnrealNetDefaults
@@ -25,6 +26,7 @@ struct FActorOverrides
 
 bool Read(const FJsonObject& Item, FUnrealNetClassSpec& Spec, TSet<FName>& Names, FString& Error);
 bool Inherits(const FUnrealNetClassSpec& Spec, const FUnrealNetClassSpec& Parent);
+USCS_Node* FindInherited(UClass* Parent, FName Name);
 bool Validate(UBlueprint* Asset, const FUnrealNetClassSpec& Previous, const FUnrealNetClassSpec& Next, FString& Error);
 bool Sync(UBlueprint* Asset, const FUnrealNetClassSpec& Spec, FString& Error);
 }
