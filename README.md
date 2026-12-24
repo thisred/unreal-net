@@ -61,16 +61,17 @@ public partial int StackCount { get; set; }
 | 已有同步方法体 | PIE 里点「更新 C# 方法」 |
 | 异步方法、迭代器、lambda 或需要重新执行 `OnReload` | PIE 里点「替换 C# DLL」，前提是 UE 反射声明兼容 |
 | 新增简单 `[UClass]` Actor，增删或改变反射属性 | 停止 PIE，点「编译 C#」。数值、布尔支持只读配置和实时读写。字符串、向量、对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)支持实时读写 |
-| 已由原生头生成的简单 Actor 或组件 | 当前关卡没有使用该原生类、已加载蓝图没有使用其原生组件模板时，可以用「编译 C#」更新。`SpawnActor<T>` 和 `AddComponent<T>` 在 PIE 中优先使用动态类 |
-| 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor 和组件上可使用 0 到 16 个参数，包括对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
+| 已由原生头生成的简单 Actor、组件或 UObject | 原生类型没有关卡实例、已加载的组件模板或仍存活的 UObject 实例时，可以用「编译 C#」更新。`SpawnActor<T>`、`AddComponent<T>` 和 `World.NewObject<T>` 在 PIE 中优先使用动态类 |
+| 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor、组件和 UObject 上可使用 0 到 16 个参数，包括对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
 | 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
-| 新增 [C# UObject](#用-c-创建有原生属性的-uobject)，修改它的反射声明，或让 Actor 的反射字段、函数和委托引用它 | 关闭编辑器，运行 `prepare -Open`。嵌在容器和结构体里的自定义对象也适用。发布时重新 `build` |
+| 新增直接继承 [UObject](#不重启编辑器添加-uobject) 的简单类或修改其反射属性 | 停止 PIE，点「编译 C#」。用 `World.NewObject<T>()` 创建，使用 `UObject?` 反射属性持有 |
+| 新增 C# UObject 继承链，或让反射字段、函数和委托引用具体的自定义 UObject 类型 | 关闭编辑器，运行 `prepare -Open`。嵌在容器和结构体里的自定义对象也适用。发布时重新 `build` |
 | 新增或更改 [C# Actor 的继承关系](#让多个-actor-共用业务基类)，修改继承链上的反射声明 | 父类和子类一起生成原生类。关闭编辑器后运行 `prepare -Open`，发布时重新 `build` |
 | 新增直接继承 [UActorComponent 或 USceneComponent](#用-c-定义-actorcomponent-和-scenecomponent) 的简单组件，修改其反射属性 | 停止 PIE，点「编译 C#」。需要在「添加组件」里使用时，再点「创建 C# 派生蓝图…」 |
 | 新增组件继承链、默认挂接、原生属性元数据或组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
 | 首次在属性、函数、事件、委托或结构体里使用 [自定义 Actor 引用](#直接引用自定义-actor) 或 [自定义组件引用](#直接引用自定义组件) | 声明方和目标类都需要原生类型。关闭编辑器后运行 `prepare -Open`，发布时重新 `build` |
 | 新增或改动 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 的原生声明、默认玩家标记 | 关闭编辑器，运行 `prepare -Open`。只改方法体仍可热更 |
-| 重写原生伤害，删除或改名 Actor、组件，更换组件基类，改变绑定范围 | 关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
+| 重写原生伤害，删除、改名或更换反射类的基类，改变绑定范围 | 关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
 升级插件或移动 SDK 后先关闭编辑器，重新运行一次 `prepare`。之后可以直接双击 `.uproject`。运行 `prepare` 会刷新原生声明和编辑器基线。
 
@@ -698,7 +699,11 @@ view.Scan.SetIsEnabled(!complete);
 
 ## 用 C# 创建有原生属性的 UObject
 
-好友资料、背包状态等数据可以单独存在 UE 对象里。同一世界内换 DLL 时，UE 保留对象和它的反射属性，新 DLL 用自己的 C# 类型重新绑定。把下面两个类放在游戏的 `Managed` 目录下，运行 `prepare` 或 `build` 即可生成原生类。
+好友资料、背包状态等数据可以单独存在 UE 对象里。同一世界内换 DLL 时，UE 保留对象和它的反射属性，新 DLL 用自己的 C# 类型重新绑定。
+
+### 不重启编辑器添加 UObject
+
+升级 SDK 后先关闭项目编辑器并运行一次 `prepare -Open`。在 `Managed/UFriendState.cs` 中写入下面的类，命名空间换成自己的项目名。
 
 ```csharp
 using Orbit.Bindings;
@@ -715,7 +720,44 @@ public sealed partial class UFriendState : UObject
     [UProperty(BlueprintReadWrite = true)]
     public partial string Nickname { get; set; }
 }
+```
 
+在一个简单的 C# Actor 里添加下面的成员。UE 用 `UObject?` 属性持有实例，C# 业务代码通过 `Friend` 获取具体类型。
+
+```csharp
+[UProperty(BlueprintReadWrite = true)]
+public partial UObject? FriendObject { get; set; }
+
+public UFriendState? Friend => FriendObject as UFriendState;
+
+public override void BeginPlay()
+{
+    var state = World.NewObject<UFriendState>();
+    FriendObject = state;
+    state.Nickname = "小明";
+    state.Reputation = 17;
+}
+
+public override void OnReload()
+{
+    if (Friend is { } state)
+        Console.WriteLine($"{state.Nickname} {state.Reputation}");
+}
+```
+
+停止 PIE，选择 **工具 → C# · Unreal .NET → 编译 C#**。进入 PIE 后可以换 DLL，再从 `Friend` 读取同一对象。新增属性、函数、蓝图事件或委托时，停止 PIE 后重新编译。重新编译会保留同名同类型属性的实例值，新属性使用声明的默认值。
+
+要给蓝图作者一个可编辑的子类，点 **创建 C# 派生蓝图…** 并输入 `UFriendState`。在内容浏览器打开 `/Game/UnrealNet/BP_FriendState`。把子蓝图和 `Generated/CS_FriendState.uasset`、自动生成的 `Generated/CS_FriendState.json` 一起提交。`World.NewObject<UFriendState>()` 创建注册的 C# 类，只有显式选择子蓝图时才使用它的覆盖。保存蓝图会保存类和默认值，游戏中的对象实例仍由 UE 管理生命周期。
+
+动态注册面向直接继承 `UObject` 的具体类。自定义继承、具体类型的反射引用、组件选择器和 `VisibleInstanceOnly`、`ClampMin` 等原生元数据需要重新运行 `prepare`。只在 C# 方法或普通计算属性中使用 `UFriendState` 不会引入这种反射依赖。发布前运行 `build`。
+
+[Test-DynamicObjects.ps1](Tools/Tests/Test-DynamicObjects.ps1) 验证两次编译、实例属性迁移、强制 GC、跨 DLL 读取、蓝图事件与委托、子蓝图保存和冷启动恢复，并核对原生 DLL 和生成头文件保持不变。
+
+### 让蓝图直接引用具体的 UObject 类型
+
+如果希望蓝图的属性和引脚直接显示 `UFriendState`，可以改用下面的 Actor。将它与上面的 `UFriendState` 放在同一个文件中，关闭项目编辑器并运行 `prepare -Open`。如果已经保存过动态父蓝图，切换为原生类前需先迁移已有引用。
+
+```csharp
 [UClass]
 public sealed partial class AFriendOwner : AActor
 {

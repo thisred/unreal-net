@@ -19,6 +19,7 @@
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "OrbitManagedActor.h"
+#include "OrbitBlueprintObject.h"
 #include "OrbitScriptComponent.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "ToolMenus.h"
@@ -198,40 +199,52 @@ FString CheckManagedComponents(AActor* Owner, int32 Revision, int32 Visit)
     return CheckComponentDelegate(Battery, Display, Revision, Visit);
 }
 
-UClass* DynamicComponentClass(const TCHAR* Name)
+UClass* DynamicFixtureClass(const TCHAR* Name)
 {
     return FUnrealNetReflection::Find(FString(FApp::GetProjectName()) + TEXT(".") + Name);
 }
 
+FString CheckDynamicCalls(UObject* Receiver, FName Method, FName Signal, FName HandlerName, int32 Revision, int32 Visit)
+{
+    UClass* Class = Receiver->GetClass();
+    const auto* Event = FindFProperty<FMulticastDelegateProperty>(Class, Signal);
+    const auto* Receipt = FindFProperty<FIntProperty>(Class, TEXT("LastReceipt"));
+    UFunction* Handler = Receiver->FindFunction(HandlerName);
+    UFunction* Add = Receiver->FindFunction(Method);
+    const auto* Delta = Add ? FindFProperty<FIntProperty>(Add, TEXT("Delta")) : nullptr;
+    const auto* Result = Add ? CastField<FIntProperty>(Add->GetReturnProperty()) : nullptr;
+    if (!Delta || !Result || !Receipt || !Event || !Event->SignatureFunction ||
+        !Handler || !Handler->IsSignatureCompatibleWith(Event->SignatureFunction))
+        return TEXT("Missing dynamic UFunction or multicast signature.");
+    FScriptDelegate Listener;
+    Listener.BindUFunction(Receiver, Handler->GetFName());
+    if (Visit == 1) Event->AddDelegate(Listener, Receiver);
+    FStructOnScope Args(Add);
+    Delta->SetPropertyValue_InContainer(Args.GetStructMemory(), 1);
+    Receiver->ProcessEvent(Add, Args.GetStructMemory());
+    if (Visit == 3) Event->RemoveDelegate(Listener, Receiver);
+    if (Result->GetPropertyValue_InContainer(Args.GetStructMemory()) != 17 + Visit + 100 * Revision ||
+        Receipt->GetPropertyValue_InContainer(Receiver) != 17 + Visit)
+        return TEXT("Dynamic calls or delegate did not reach the active DLL.");
+    return {};
+}
+
 FString CheckDynamicComponents(AActor* Owner, int32 Revision, int32 Visit)
 {
-    UClass* Class = DynamicComponentClass(TEXT("UDcBattery"));
-    UClass* MountClass = DynamicComponentClass(TEXT("UDcMount"));
+    UClass* Class = DynamicFixtureClass(TEXT("UDcBattery"));
+    UClass* MountClass = DynamicFixtureClass(TEXT("UDcMount"));
     if (!Class || !MountClass) return TEXT("Missing dynamic component classes.");
     UActorComponent* Battery = Owner->FindComponentByClass(Class);
     USceneComponent* Mount = Cast<USceneComponent>(Owner->FindComponentByClass(MountClass));
     if (!Battery || Battery->IsA<USceneComponent>() || !Mount || Mount->GetAttachParent() != Owner->GetRootComponent())
         return TEXT("The dynamic components were not registered on the Beacon.");
-    const auto* Event = FindFProperty<FMulticastDelegateProperty>(Class, TEXT("ChargeChanged"));
-    const auto* Receipt = FindFProperty<FIntProperty>(Class, TEXT("LastReceipt"));
-    UFunction* Handler = Battery->FindFunction(TEXT("ReceiveCharge"));
-    UFunction* Add = Battery->FindFunction(TEXT("AddCharge"));
-    const auto* Delta = Add ? FindFProperty<FIntProperty>(Add, TEXT("Delta")) : nullptr;
-    const auto* Result = Add ? CastField<FIntProperty>(Add->GetReturnProperty()) : nullptr;
-    if (!Delta || !Result || !Receipt || !Event || !Event->SignatureFunction ||
-        !Handler || !Handler->IsSignatureCompatibleWith(Event->SignatureFunction))
-        return TEXT("Missing dynamic component UFunction or multicast signature.");
-    FScriptDelegate Listener;
-    Listener.BindUFunction(Battery, Handler->GetFName());
-    if (Visit == 1) Event->AddDelegate(Listener, Battery);
-    FStructOnScope Args(Add);
-    Delta->SetPropertyValue_InContainer(Args.GetStructMemory(), 1);
-    Battery->ProcessEvent(Add, Args.GetStructMemory());
-    if (Visit == 3) Event->RemoveDelegate(Listener, Battery);
-    if (Result->GetPropertyValue_InContainer(Args.GetStructMemory()) != 17 + Visit + 100 * Revision ||
-        Receipt->GetPropertyValue_InContainer(Battery) != 17 + Visit)
-        return TEXT("Dynamic component calls or delegate did not reach the active DLL.");
-    return {};
+    return CheckDynamicCalls(Battery, TEXT("AddCharge"), TEXT("ChargeChanged"), TEXT("ReceiveCharge"), Revision, Visit);
+}
+
+UObject* RetainedObject(AActor* Owner)
+{
+    const auto* State = Owner ? FindFProperty<FObjectProperty>(Owner->GetClass(), TEXT("RetainedState")) : nullptr;
+    return State ? State->GetObjectPropertyValue_InContainer(Owner) : nullptr;
 }
 
 FString CheckFriendCalls(AActor* Owner, int32 Revision, int32 Visit)
@@ -332,32 +345,47 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
     TWeakObjectPtr<AActor> Probe;
     TWeakObjectPtr<AActor> CollectedFor;
     TStrongObjectPtr<UBlueprint> RulesBlueprint;
-    TWeakObjectPtr<AActor> ComponentPreview;
+    TWeakObjectPtr<AActor> PreviewOwner;
     EPhase Phase = EPhase::Compile;
     double Deadline = FPlatformTime::Seconds() + 90.0;
 
-    bool RecompileComponents()
+    bool RecompileFixture(bool bObject)
     {
-        UClass* Class = DynamicComponentClass(TEXT("UDcBattery"));
-        UClass* Mount = DynamicComponentClass(TEXT("UDcMount"));
-        const auto* Charge = Class ? FindFProperty<FIntProperty>(Class, TEXT("Charge")) : nullptr;
-        if (!Charge || !Mount || !Mount->IsChildOf<UOrbitScriptSceneComponent>() ||
-            !Class->IsChildOf<UOrbitScriptComponent>() || Class->FindPropertyByName(TEXT("Capacity")) ||
-            Charge->GetPropertyValue_InContainer(Class->GetDefaultObject()) != 17)
-            return Fail(TEXT("The first editor compile did not register both component classes."));
+        UClass* Class = DynamicFixtureClass(bObject ? TEXT("UOdWallet") : TEXT("UDcBattery"));
+        const auto* Value = Class ? FindFProperty<FIntProperty>(Class, bObject ? TEXT("Coins") : TEXT("Charge")) : nullptr;
+        if (!Value || Class->FindPropertyByName(TEXT("Capacity")) ||
+            Value->GetPropertyValue_InContainer(Class->GetDefaultObject()) != 17)
+            return Fail(TEXT("The first editor compile did not register the initial class layout."));
         FActorSpawnParameters Params;
         Params.ObjectFlags = RF_Transient;
         Params.bCreateActorPackage = false;
-        ComponentPreview = GEditor->GetEditorWorldContext().World()->SpawnActor<AActor>(Params);
-        if (!ComponentPreview.IsValid()) return Fail(TEXT("Could not spawn the component preview owner."));
-        auto* Battery = NewObject<UActorComponent>(ComponentPreview.Get(), Class, TEXT("PreviewBattery"), RF_Transient);
-        ComponentPreview->AddInstanceComponent(Battery);
-        Battery->RegisterComponent();
-        Charge->SetPropertyValue_InContainer(Battery, 73);
-        const FString Source = FPaths::ProjectDir() / TEXT("Managed/DynamicComponents.cs");
+        UWorld* World = GEditor->GetEditorWorldContext().World();
+        PreviewOwner = World->SpawnActor<AActor>(bObject ? BeaconClass : AActor::StaticClass(), Params);
+        if (!PreviewOwner.IsValid()) return Fail(TEXT("Could not spawn the preview owner."));
+        if (bObject)
+        {
+            const auto* State = FindFProperty<FObjectProperty>(BeaconClass, TEXT("RetainedState"));
+            if (!Class->IsChildOf<UOrbitBlueprintObject>() || !State || State->PropertyClass != UObject::StaticClass())
+                return Fail(TEXT("Expected an editor-created wallet and a generic UObject reference."));
+            auto* Wallet = NewObject<UObject>(PreviewOwner.Get(), Class, TEXT("PreviewWallet"), RF_Transient);
+            Value->SetPropertyValue_InContainer(Wallet, 73);
+            State->SetObjectPropertyValue_InContainer(PreviewOwner.Get(), Wallet);
+        }
+        else
+        {
+            UClass* Mount = DynamicFixtureClass(TEXT("UDcMount"));
+            if (!Mount || !Mount->IsChildOf<UOrbitScriptSceneComponent>() || !Class->IsChildOf<UOrbitScriptComponent>())
+                return Fail(TEXT("The first editor compile did not register both component classes."));
+            auto* Battery = NewObject<UActorComponent>(PreviewOwner.Get(), Class, TEXT("PreviewBattery"), RF_Transient);
+            PreviewOwner->AddInstanceComponent(Battery);
+            Battery->RegisterComponent();
+            Value->SetPropertyValue_InContainer(Battery, 73);
+        }
+        const FString Source = FPaths::ProjectDir() / (bObject ? TEXT("Managed/DynamicObjects.cs")
+                                                            : TEXT("Managed/DynamicComponents.cs"));
         if (IFileManager::Get().Copy(*Source, *(Source + TEXT(".next"))) != COPY_OK ||
             !FUnrealNetActions::Start(TEXT("compile")))
-            return Fail(TEXT("The dynamic component recompile did not start."));
+            return Fail(TEXT("The dynamic recompile did not start."));
         return Advance(EPhase::Recompile);
     }
 
@@ -544,6 +572,17 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
 
         const int32 Revision = Phase == EPhase::Patch ? 2 : 1;
         const int32 Visit = Phase == EPhase::Patch ? 2 : Phase == EPhase::Restore ? 3 : 1;
+        if (FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicObjects")))
+        {
+            UObject* Wallet = RetainedObject(Current);
+            if (!IsValid(Wallet) || Wallet->GetClass() != DynamicFixtureClass(TEXT("UOdWallet")) ||
+                Wallet->GetWorld() != World)
+                return Fail(TEXT("World.NewObject did not retain the registered dynamic UObject in the PIE world."));
+            const FString Error = CheckDynamicCalls(Wallet, TEXT("Deposit"), TEXT("CoinsChanged"), TEXT("ReceiveCoins"),
+                                                    Revision, Visit);
+            if (!Error.IsEmpty()) return Fail(Error);
+            Test.AddInfo(FString::Printf(TEXT("Dynamic UObject V%d visit %d"), Revision, Visit));
+        }
         if (FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicComponents")))
         {
             const FString Error = CheckDynamicComponents(Current, Revision, Visit);
@@ -624,20 +663,6 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
         {
             return Fail(TEXT("C# editor action failed. See the preceding build or reload log."));
         }
-        if (Phase == EPhase::Compile && FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicComponents")))
-            return RecompileComponents();
-        if (Phase == EPhase::Recompile)
-        {
-            UClass* Class = DynamicComponentClass(TEXT("UDcBattery"));
-            const auto* Charge = Class ? FindFProperty<FIntProperty>(Class, TEXT("Charge")) : nullptr;
-            const auto* Capacity = Class ? FindFProperty<FIntProperty>(Class, TEXT("Capacity")) : nullptr;
-            const auto* Battery = ComponentPreview.IsValid() && Class ? ComponentPreview->FindComponentByClass(Class) : nullptr;
-            if (!Charge || !Capacity || !Battery || Charge->GetPropertyValue_InContainer(Battery) != 73 ||
-                Capacity->GetPropertyValue_InContainer(Battery) != 30)
-                return Fail(TEXT("Component reinstancing lost the edited Charge or the new Capacity default."));
-            ComponentPreview->Destroy();
-            Test.AddInfo(TEXT("Recompiled UDcBattery with Charge=73 and Capacity=30."));
-        }
         if (Phase == EPhase::Compile || Phase == EPhase::Recompile)
         {
             FString Error;
@@ -646,6 +671,25 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
             const FString Project(FApp::GetProjectName());
             if (UClass* Current = FUnrealNetReflection::Find(Project + TEXT(".A") + Project + TEXT("Beacon")))
                 BeaconClass = Current;
+            const bool bObject = FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicObjects"));
+            if (Phase == EPhase::Compile &&
+                (bObject || FParse::Param(FCommandLine::Get(), TEXT("UnrealNetDynamicComponents"))))
+                return RecompileFixture(bObject);
+            if (Phase == EPhase::Recompile)
+            {
+                UClass* Class = DynamicFixtureClass(bObject ? TEXT("UOdWallet") : TEXT("UDcBattery"));
+                if (!Class || !PreviewOwner.IsValid()) return Fail(TEXT("Recompile lost the class or its owner."));
+                const auto* Value = FindFProperty<FIntProperty>(Class, bObject ? TEXT("Coins") : TEXT("Charge"));
+                const auto* Capacity = FindFProperty<FIntProperty>(Class, TEXT("Capacity"));
+                UObject* Instance = bObject ? RetainedObject(PreviewOwner.Get()) : PreviewOwner->FindComponentByClass(Class);
+                if (!Value || !Capacity || !IsValid(Instance) || !Instance->IsA(Class) ||
+                    Value->GetPropertyValue_InContainer(Instance) != 73 ||
+                    Capacity->GetPropertyValue_InContainer(Instance) != 30)
+                    return Fail(TEXT("Reinstancing lost the edited property or the new Capacity default."));
+                PreviewOwner->Destroy();
+                Test.AddInfo(bObject ? TEXT("Recompiled UOdWallet with Coins=73 and Capacity=30.")
+                                     : TEXT("Recompiled UDcBattery with Charge=73 and Capacity=30."));
+            }
             if (FParse::Param(FCommandLine::Get(), TEXT("UnrealNetManagedSpawn")))
             {
                 auto* Added = FindFProperty<FIntProperty>(BeaconClass, TEXT("EditorEnergy"));
