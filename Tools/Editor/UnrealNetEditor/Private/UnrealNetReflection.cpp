@@ -661,13 +661,14 @@ bool ApplyLayouts(FLayoutMap& Proposed, FClassMap& Replaced, FUnrealNetAssetWrit
         if (Current && (*Current)->GetBlueprint()->GetOutermost() != GetTransientPackage())
             Persistent.Add(Pair.Key);
     }
-    // No property can point across the native/editor split. A saved class also
-    // needs saved dependencies, but unrelated users and siblings stay transient.
+    // Both PIE and Shipping need one UClass per managed type. A native holder
+    // cannot store a CS_ instance, nor can a native child inherit a CS_ base.
+    // Save all connected generated classes, but only the requested BP_ child.
     Links.Expand(Dynamic, true, true);
     Saved = Persistent;
     if (!SaveTarget.IsEmpty())
         Saved.Add(SaveTarget);
-    Links.Expand(Saved, true, false);
+    Links.Expand(Saved, true, true);
 
     TSet<FString> Replace, Changed;
     for (const FString& Key : Dynamic)
