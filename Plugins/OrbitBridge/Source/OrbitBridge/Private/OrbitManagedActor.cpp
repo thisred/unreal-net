@@ -2,6 +2,7 @@
 
 #include "Components/SceneComponent.h"
 #include "OrbitActors.h"
+#include "OrbitBlueprintBinding.h"
 #include "OrbitCallFrame.h"
 #include "OrbitScriptBuffer.h"
 #include "OrbitScriptComponent.h"
@@ -71,8 +72,8 @@ int32 IOrbitManagedOwner::CallScriptFrame(int32 Index, FOrbitCallFrame& Frame)
 void IOrbitManagedOwner::PreserveScriptFailure(int32 Error)
 {
     auto* ScriptBridge = GetOrbitScriptBridge();
-    if (IsValid(ScriptBridge) && ScriptBridge->ScriptDispatch.ActiveFrame)
-        ScriptBridge->ScriptDispatch.ActiveFrame->PreserveFailure(Error);
+    if (IsValid(ScriptBridge))
+        ScriptBridge->PreserveScriptFailure(Error);
 }
 
 int32 IOrbitManagedOwner::ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const
@@ -207,52 +208,17 @@ void AOrbitBlueprintActor::ConfigureScript(const FString& Name, uint64 Schema, c
                                            const TArray<FOrbitBlueprintFunction>& Functions,
                                            const TMap<FName, FOrbitBlueprintEnum>& Enums)
 {
-    if (GetClass()->GetSuperClass() == StaticClass())
-    {
-        ManagedClassName = Name;
-        ManagedSchema = Schema;
-        ManagedPropertySlots = Slots;
-#if !WITH_EDITORONLY_DATA
-        CookedProperties.Reset();
-#endif
-        ManagedPropertyEnums = Enums;
-        ManagedFunctionSlots = Functions;
-        SetScriptType(*Name);
-    }
-    else
-    {
-        SetScriptType(*GetManagedName());
-    }
-}
-
-const AOrbitBlueprintActor* AOrbitBlueprintActor::FindScriptDefaults() const
-{
-    // Child Blueprints can still contain the old descriptor after the generated parent is recompiled.
-    const UClass* Base = StaticClass();
-    for (const UClass* Type = GetClass(); Type && Type != Base; Type = Type->GetSuperClass())
-    {
-        if (Type->GetSuperClass() != Base)
-            continue;
-        if (Type == GetClass() && HasAnyFlags(RF_ClassDefaultObject))
-            return this;
-        // Never force CDO construction while Kismet is reinstancing a class.
-        const auto* Defaults = Cast<AOrbitBlueprintActor>(Type->GetDefaultObject(false));
-        return IsValid(Defaults) ? Defaults : nullptr;
-    }
-    return nullptr;
+    SetScriptType(*FOrbitBlueprintBinding::Configure(this, Name, Schema, Slots, Functions, Enums));
 }
 
 const FString& AOrbitBlueprintActor::GetManagedName() const
 {
-    static const FString Empty;
-    const auto* Defaults = FindScriptDefaults();
-    return Defaults ? Defaults->ManagedClassName : Empty;
+    return FOrbitBlueprintBinding::GetManagedName(this);
 }
 
 uint64 AOrbitBlueprintActor::GetManagedSchema() const
 {
-    const auto* Defaults = FindScriptDefaults();
-    return Defaults ? Defaults->ManagedSchema : 0;
+    return FOrbitBlueprintBinding::GetManagedSchema(this);
 }
 
 void AOrbitBlueprintActor::PostInitializeComponents()
@@ -263,123 +229,119 @@ void AOrbitBlueprintActor::PostInitializeComponents()
 
 int32 AOrbitBlueprintActor::DispatchManagedFunction(FName Method, int32 Argument)
 {
-    const auto* Defaults = FindScriptDefaults();
-    if (!Defaults || !IsInGameThread())
-        return -1;
-    // A saved graph names a method. Alphabetical C# slot numbers can change when another method is added.
-    const int32 Slot = Defaults->ManagedFunctionSlots.IndexOfByPredicate(
-        [Method](const FOrbitBlueprintFunction& Entry)
-        { return Entry.Name == Method && Entry.bDispatch && Entry.Result.IsNone(); });
-    return Slot == INDEX_NONE ? -1 : CallScriptFunction(Slot, Argument);
+    return FOrbitBlueprintBinding::DispatchFunction(this, Method, Argument);
+}
+
+FOrbitBlueprintPacket AOrbitBlueprintActor::DispatchManagedFrame(FName Method,
+                                                                 const TArray<FOrbitBlueprintValue>& Inputs)
+{
+    return FOrbitBlueprintBinding::DispatchFrame(this, Method, Inputs);
 }
 
 int32 AOrbitBlueprintActor::InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out)
 {
-    Out = 0;
-    const auto* Defaults = FindScriptDefaults();
-    if (!Defaults || !Defaults->ManagedFunctionSlots.IsValidIndex(Slot) || !IsInGameThread())
-        return -2;
-    const auto& Entry = Defaults->ManagedFunctionSlots[Slot];
+    return FOrbitBlueprintBinding::InvokeEvent(this, Slot, Argument, Out);
+}
+
+int32 AOrbitBlueprintActor::InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame)
+{
+    return FOrbitBlueprintBinding::InvokeFrame(this, Slot, Frame);
+}
+
+int32 AOrbitBlueprintActor::ReadScriptValue(int32 Slot, uint64& Out) const
+{
+    return FOrbitBlueprintBinding::Read(this, Slot, Out);
+}
+
+int32 AOrbitBlueprintActor::WriteScriptValue(int32 Slot, uint32 Bits)
+{
+    return FOrbitBlueprintBinding::Write(this, Slot, Bits);
+}
+
+int32 AOrbitBlueprintActor::TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    return FOrbitBlueprintBinding::Transfer(this, Slot, Kind, Data, Count, bWrite);
+}
+
+int32 FOrbitBlueprintBinding::InvokeBlueprintEvent(UObject* Instance, const FOrbitBlueprintFunction& Entry,
+                                                   int32 Argument, int32& Out)
+{
     if (Entry.bDelegate)
     {
         FOrbitCallFrame Frame;
         if (Entry.Parameters.Num() > 1 || (!Entry.Parameters.IsEmpty() && !Frame.Put(0, Argument)))
             return -2;
-        return Broadcast(Entry, Frame);
+        return Broadcast(Instance, Entry, Frame);
     }
-    UFunction* Target = FindFunction(Entry.Name);
+    UFunction* Target = Instance->FindFunction(Entry.Name);
     if (!Entry.bEvent || !Entry.Result.IsNone() || !Entry.Matches(Target))
         return -2;
     // Only the validated scalar ABI reaches this path. Look up the actual override after any reinstancing.
     int32 Parameters[2] = {};
     if (!Entry.Argument.IsNone())
         FindFProperty<FIntProperty>(Target, Entry.Argument)->SetPropertyValue_InContainer(Parameters, Argument);
-    ProcessEvent(Target, Parameters);
+    Instance->ProcessEvent(Target, Parameters);
     if (Entry.bReturnsInt)
         Out = CastFieldChecked<FIntProperty>(Target->GetReturnProperty())->GetPropertyValue_InContainer(Parameters);
     return 0;
 }
 
-const FProperty* AOrbitBlueprintActor::FindScriptProperty(int32 Slot) const
+int32 FOrbitBlueprintBinding::TransferProperty(UObject* Instance, const FProperty* Field,
+                                               const TMap<FName, FOrbitBlueprintEnum>& Enums, int32 Kind, void* Data,
+                                               int32 Count, bool bWrite)
 {
-    const auto* Defaults = FindScriptDefaults();
-    if (!Defaults || !Defaults->ManagedPropertySlots.IsValidIndex(Slot))
-        return nullptr;
-#if !WITH_EDITORONLY_DATA
-    if (IsInGameThread())
-    {
-        auto& Properties = Defaults->CookedProperties;
-        if (Properties.IsEmpty())
-            Properties.SetNumZeroed(Defaults->ManagedPropertySlots.Num());
-        auto& Field = Properties[Slot];
-        if (!Field)
-            Field = FindFProperty<FProperty>(Defaults->GetClass(), Defaults->ManagedPropertySlots[Slot],
-                                             EFieldIterationFlags::None);
-        return Field;
-    }
-#endif
-    return FOrbitScriptBuffer::FindDeclaredProperty(Defaults->GetClass(), Defaults->ManagedPropertySlots[Slot]);
-}
-
-int32 AOrbitBlueprintActor::TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite)
-{
-    if (!IsInGameThread())
-        return -2;
-    const FProperty* Field = FindScriptProperty(Slot);
-    if (!Field || (bWrite && Field->HasAnyPropertyFlags(CPF_BlueprintReadOnly)))
-        return -2;
     if (Kind == 15)
-        return FOrbitScriptBuffer::TransferElement(Field, Field->ContainerPtrToValuePtr<void>(this), Data, Count,
+        return FOrbitScriptBuffer::TransferElement(Field, Field->ContainerPtrToValuePtr<void>(Instance), Data, Count,
                                                    bWrite);
     if (Kind == 16)
-        return FOrbitScriptBuffer::TransferNestedElement(Field, Field->ContainerPtrToValuePtr<void>(this), Data, Count,
+        return FOrbitScriptBuffer::TransferNestedElement(Field, Field->ContainerPtrToValuePtr<void>(Instance), Data, Count,
                                                          bWrite);
     if (Kind == 14)
-        return FOrbitScriptBuffer::TransferContainer(Field, Field->ContainerPtrToValuePtr<void>(this), Kind, Data,
+        return FOrbitScriptBuffer::TransferContainer(Field, Field->ContainerPtrToValuePtr<void>(Instance), Kind, Data,
                                                      Count, bWrite);
     if (Field->IsA<FStrProperty>())
-        return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<FString>(this), Kind, Data, Count, bWrite);
+        return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<FString>(Instance), Kind, Data, Count, bWrite);
     if (const auto* Map = CastField<FMapProperty>(Field))
     {
         if (!Map->KeyProp->IsA<FIntProperty>() || !Map->ValueProp->IsA<FIntProperty>())
             return -2;
-        return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<TMap<int32, int32>>(this), Kind, Data, Count,
+        return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<TMap<int32, int32>>(Instance), Kind, Data, Count,
                                             bWrite);
     }
     if (const auto* Set = CastField<FSetProperty>(Field))
     {
         if (!Set->ElementProp->IsA<FIntProperty>())
             return -2;
-        return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<TSet<int32>>(this), Kind, Data, Count,
+        return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<TSet<int32>>(Instance), Kind, Data, Count,
                                             bWrite);
     }
     if (const auto* Array = CastField<FArrayProperty>(Field))
     {
         if (const auto* Inner = CastField<FStructProperty>(Array->Inner))
-            return FOrbitScriptBuffer::TransferStructArray(Inner->Struct, Array->ContainerPtrToValuePtr<void>(this),
+            return FOrbitScriptBuffer::TransferStructArray(Inner->Struct, Array->ContainerPtrToValuePtr<void>(Instance),
                                                            Kind, Data, Count, bWrite);
         if (!Array->Inner->IsA<FIntProperty>())
             return -2;
-        return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<TArray<int32>>(this), Kind, Data, Count,
+        return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<TArray<int32>>(Instance), Kind, Data, Count,
                                             bWrite);
     }
     if (const auto* Struct = CastField<FStructProperty>(Field))
     {
         if (Struct->Struct == TBaseStructure<FVector>::Get())
-            return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<FVector>(this), Kind, Data, Count,
+            return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<FVector>(Instance), Kind, Data, Count,
                                                 bWrite);
-        return FOrbitScriptBuffer::TransferStruct(Struct->Struct, Field->ContainerPtrToValuePtr<void>(this), Kind, Data,
+        return FOrbitScriptBuffer::TransferStruct(Struct->Struct, Field->ContainerPtrToValuePtr<void>(Instance), Kind, Data,
                                                   Count, bWrite);
     }
     if (const auto* Object = CastField<FObjectProperty>(Field))
     {
-        UObject* Current = Object->GetObjectPropertyValue_InContainer(this);
+        UObject* Current = Object->GetObjectPropertyValue_InContainer(Instance);
         if (Object->PropertyClass == AActor::StaticClass())
         {
             TObjectPtr<AActor> Actor = Cast<AActor>(Current);
             const int32 Result = FOrbitScriptBuffer::Transfer(Actor, Kind, Data, Count, bWrite);
             if (!Result && bWrite)
-                Object->SetObjectPropertyValue_InContainer(this, Actor.Get());
+                Object->SetObjectPropertyValue_InContainer(Instance, Actor.Get());
             return Result;
         }
         if (Object->PropertyClass != UObject::StaticClass())
@@ -387,14 +349,13 @@ int32 AOrbitBlueprintActor::TransferScriptValue(int32 Slot, int32 Kind, void* Da
         TObjectPtr<UObject> Value = Current;
         const int32 Result = FOrbitScriptBuffer::Transfer(Value, Kind, Data, Count, bWrite);
         if (!Result && bWrite)
-            Object->SetObjectPropertyValue_InContainer(this, Value.Get());
+            Object->SetObjectPropertyValue_InContainer(Instance, Value.Get());
         return Result;
     }
     const auto* Byte = CastField<FByteProperty>(Field);
     if (!Byte || Kind != 5 || Count < 0 || Count > 65536 || (Count && !Data) || (bWrite && Count != 1))
         return -2;
-    const auto* Defaults = FindScriptDefaults();
-    const auto* Enum = Defaults ? Defaults->ManagedPropertyEnums.Find(Field->GetFName()) : nullptr;
+    const auto* Enum = Enums.Find(Field->GetFName());
     if (!Enum || !Enum->Type || Byte->Enum != Enum->Type)
         return -2;
     if (bWrite)
@@ -402,10 +363,10 @@ int32 AOrbitBlueprintActor::TransferScriptValue(int32 Slot, int32 Kind, void* Da
         const int32 Ordinal = Enum->Values.IndexOfByKey(*static_cast<uint8*>(Data));
         if (Ordinal == INDEX_NONE)
             return -4;
-        Byte->SetPropertyValue_InContainer(this, static_cast<uint8>(Ordinal));
+        Byte->SetPropertyValue_InContainer(Instance, static_cast<uint8>(Ordinal));
         return 0;
     }
-    const uint8 Ordinal = Byte->GetPropertyValue_InContainer(this);
+    const uint8 Ordinal = Byte->GetPropertyValue_InContainer(Instance);
     if (!Enum->Values.IsValidIndex(Ordinal))
         return -4;
     if (Count)
@@ -413,22 +374,15 @@ int32 AOrbitBlueprintActor::TransferScriptValue(int32 Slot, int32 Kind, void* Da
     return 1;
 }
 
-int32 AOrbitBlueprintActor::ReadScriptValue(int32 Slot, uint64& Out) const
+int32 FOrbitBlueprintBinding::ReadProperty(const UObject* Instance, const FProperty* Property, uint64& Out)
 {
-    Out = 0;
-    if (Slot == -1)
-    {
-        Out = GetManagedSchema();
-        return Out ? 0 : -2;
-    }
-    const FProperty* Property = FindScriptProperty(Slot);
     if (const auto* Int = CastField<FIntProperty>(Property))
-        Out = static_cast<uint32>(Int->GetPropertyValue_InContainer(this));
+        Out = static_cast<uint32>(Int->GetPropertyValue_InContainer(Instance));
     else if (const auto* Bool = CastField<FBoolProperty>(Property))
-        Out = Bool->GetPropertyValue_InContainer(this) ? 1u : 0u;
+        Out = Bool->GetPropertyValue_InContainer(Instance) ? 1u : 0u;
     else if (const auto* Float = CastField<FFloatProperty>(Property))
     {
-        const float Value = Float->GetPropertyValue_InContainer(this);
+        const float Value = Float->GetPropertyValue_InContainer(Instance);
         uint32 Bits;
         FMemory::Memcpy(&Bits, &Value, sizeof(Bits));
         Out = Bits;
@@ -438,20 +392,19 @@ int32 AOrbitBlueprintActor::ReadScriptValue(int32 Slot, uint64& Out) const
     return 0;
 }
 
-int32 AOrbitBlueprintActor::WriteScriptValue(int32 Slot, uint32 Bits)
+int32 FOrbitBlueprintBinding::WriteProperty(UObject* Instance, const FProperty* Property, uint32 Bits)
 {
-    const FProperty* Property = FindScriptProperty(Slot);
     if (!Property || Property->HasAnyPropertyFlags(CPF_BlueprintReadOnly))
         return -2;
     if (const auto* Int = CastField<FIntProperty>(Property))
-        Int->SetPropertyValue_InContainer(this, static_cast<int32>(Bits));
+        Int->SetPropertyValue_InContainer(Instance, static_cast<int32>(Bits));
     else if (const auto* Bool = CastField<FBoolProperty>(Property))
-        Bool->SetPropertyValue_InContainer(this, Bits != 0);
+        Bool->SetPropertyValue_InContainer(Instance, Bits != 0);
     else if (const auto* Float = CastField<FFloatProperty>(Property))
     {
         float Value;
         FMemory::Memcpy(&Value, &Bits, sizeof(Value));
-        Float->SetPropertyValue_InContainer(this, Value);
+        Float->SetPropertyValue_InContainer(Instance, Value);
     }
     else
         return -2;

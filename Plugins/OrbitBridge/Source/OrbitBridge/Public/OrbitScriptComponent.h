@@ -31,6 +31,7 @@ class ORBITBRIDGE_API FOrbitComponentBinding
     virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) { return -2; }
     int32 CallScriptFunction(int32 Index, int32 Value);
     int32 CallScriptFrame(int32 Index, FOrbitCallFrame& Frame);
+    void PreserveScriptFailure(int32 Error);
     int32 ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const;
     void BeginScript();
     void TickScript(float DeltaTime);

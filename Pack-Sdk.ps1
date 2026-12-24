@@ -71,10 +71,11 @@ $files = [ordered]@{
         'OrbitElementCodec.h','OrbitElements.cpp','OrbitInput.cpp','OrbitInput.h','OrbitMapping.cpp','OrbitMapping.h',
         'OrbitQueries.cpp','OrbitQueries.h','OrbitOverlaps.cpp','OrbitPlayers.cpp','OrbitPlayers.h','OrbitAudio.cpp','OrbitAudio.h',
         'OrbitAutomation.cpp','OrbitAutomation.h',
-        'OrbitManagedActor.cpp','OrbitScriptComponent.cpp','OrbitWorldArrays.h','OrbitBlueprintCalls.cpp','OrbitStructBuffer.cpp'
+        'OrbitManagedActor.cpp','OrbitScriptComponent.cpp','OrbitWorldArrays.h','OrbitBlueprintCalls.cpp','OrbitStructBuffer.cpp',
+        'OrbitBlueprintComponent.cpp','OrbitBlueprintBinding.h'
     )
     "$runtime/Public" = @(
-        'OrbitBridge.h','OrbitCallFrame.h','OrbitComponentReference.h','OrbitManagedActor.h','OrbitBlueprintCalls.h',
+        'OrbitBridge.h','OrbitCallFrame.h','OrbitComponentReference.h','OrbitManagedActor.h','OrbitBlueprintCalls.h','OrbitBlueprintComponent.h',
         'OrbitHUD.h','OrbitScenePreview.h',
         'OrbitManagedObject.h','OrbitScriptBuffer.h','OrbitScriptComponent.h','OrbitWorldSubsystem.h'
     )

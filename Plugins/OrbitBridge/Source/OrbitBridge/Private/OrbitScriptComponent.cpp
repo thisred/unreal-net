@@ -231,6 +231,12 @@ int32 FOrbitComponentBinding::CallScriptFrame(int32 Index, FOrbitCallFrame& Fram
     return ScriptDispatch.CallManaged(Component->IsBeingDestroyed() ? 0 : ActorKey, Component->GetUniqueID(), Index, 0, &Frame);
 }
 
+void FOrbitComponentBinding::PreserveScriptFailure(int32 Error)
+{
+    if (ScriptDispatch.ActiveFrame)
+        ScriptDispatch.ActiveFrame->PreserveFailure(Error);
+}
+
 int32 UOrbitManagedObject::CallScriptFunction(int32 Index, int32 Value)
 {
     uint64 Key = 0;

@@ -1,6 +1,7 @@
 #include "OrbitBlueprintCalls.h"
 
 #include "Misc/EngineVersionComparison.h"
+#include "OrbitBlueprintBinding.h"
 #include "OrbitCallFrame.h"
 #include "OrbitManagedActor.h"
 #include "OrbitScriptBuffer.h"
@@ -238,12 +239,13 @@ bool FOrbitBlueprintFunction::MatchesFrame(const UFunction* Function, TArrayView
     return bHasReturn ? HasType(Return, Result, ResultEnum, ResultStructure) : !Return;
 }
 
-int32 AOrbitBlueprintActor::Broadcast(const FOrbitBlueprintFunction& Entry, const FOrbitCallFrame& Frame)
+int32 FOrbitBlueprintBinding::Broadcast(UObject* Instance, const FOrbitBlueprintFunction& Entry,
+                                        const FOrbitCallFrame& Frame)
 {
-    const auto* Property = FindFProperty<FMulticastDelegateProperty>(GetClass(), Entry.Name);
+    const auto* Property = FindFProperty<FMulticastDelegateProperty>(Instance->GetClass(), Entry.Name);
     if (!Entry.MatchesDelegate(Property))
         return -2;
-    const auto* List = Property->GetMulticastDelegate(Property->ContainerPtrToValuePtr<void>(this));
+    const auto* List = Property->GetMulticastDelegate(Property->ContainerPtrToValuePtr<void>(Instance));
     if (!List || !List->IsBound())
         return 0;
     UFunction* Signature = Property->SignatureFunction;
@@ -264,18 +266,13 @@ int32 AOrbitBlueprintActor::Broadcast(const FOrbitBlueprintFunction& Entry, cons
     return 0;
 }
 
-int32 AOrbitBlueprintActor::InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame)
+int32 FOrbitBlueprintBinding::InvokeBlueprintFrame(UObject* Instance, const FOrbitBlueprintFunction& Entry,
+                                                   FOrbitCallFrame& Frame)
 {
     using namespace OrbitBlueprint;
-    if (!IsInGameThread())
-        return -2;
-    const auto* Defaults = FindScriptDefaults();
-    if (!Defaults || !Defaults->ManagedFunctionSlots.IsValidIndex(Slot))
-        return -2;
-    const auto& Entry = Defaults->ManagedFunctionSlots[Slot];
     if (Entry.bDelegate)
-        return Broadcast(Entry, Frame);
-    UFunction* Target = FindFunction(Entry.Name);
+        return Broadcast(Instance, Entry, Frame);
+    UFunction* Target = Instance->FindFunction(Entry.Name);
     // K2 reorders outputs. Keep this override's validated fields only for this synchronous call.
     const FProperty* Fields[ReturnIndex];
     if (!Entry.bEvent || Entry.Result.IsNone() || !Entry.MatchesFrame(Target, Fields))
@@ -289,7 +286,7 @@ int32 AOrbitBlueprintActor::InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame
         if (Param.Direction != Out && !WriteInput(Frame, Index, Fields[Index], Data, Param.Enum))
             return -2;
     }
-    ProcessEvent(Target, Data);
+    Instance->ProcessEvent(Target, Data);
     for (int32 Index = 0; Index < Entry.Parameters.Num(); ++Index)
     {
         const auto& Param = Entry.Parameters[Index];
@@ -302,33 +299,18 @@ int32 AOrbitBlueprintActor::InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame
     return 0;
 }
 
-FOrbitBlueprintPacket AOrbitBlueprintActor::DispatchManagedFrame(FName Method,
-                                                                 const TArray<FOrbitBlueprintValue>& Inputs)
-{
-    if (!IsInGameThread())
-        return {};
-    FOrbitBlueprintPacket Packet;
-    if (!TryDispatchFrame(Method, Inputs, Packet))
-    {
-        PreserveScriptFailure(-2);
-        return {};
-    }
-    return Packet;
-}
-
-bool AOrbitBlueprintActor::TryDispatchFrame(FName Method, const TArray<FOrbitBlueprintValue>& Inputs,
-                                            FOrbitBlueprintPacket& Packet)
+bool FOrbitBlueprintBinding::TryDispatchFrame(UObject* Instance, const TArray<FOrbitBlueprintFunction>& Functions,
+                                              FName Method, const TArray<FOrbitBlueprintValue>& Inputs,
+                                              FOrbitBlueprintPacket& Packet,
+                                              TFunctionRef<int32(int32, FOrbitCallFrame&)> CallManaged)
 {
     using namespace OrbitBlueprint;
-    const auto* Defaults = FindScriptDefaults();
-    if (!Defaults)
-        return false;
-    const int32 Slot = Defaults->ManagedFunctionSlots.IndexOfByPredicate(
+    const int32 Slot = Functions.IndexOfByPredicate(
         [Method](const FOrbitBlueprintFunction& Entry)
         { return Entry.Name == Method && Entry.bDispatch && !Entry.Result.IsNone(); });
     if (Slot == INDEX_NONE)
         return false;
-    const auto& Entry = Defaults->ManagedFunctionSlots[Slot];
+    const auto& Entry = Functions[Slot];
     if (Entry.Parameters.Num() > ReturnIndex)
         return false;
     FOrbitCallFrame Frame;
@@ -342,7 +324,7 @@ bool AOrbitBlueprintActor::TryDispatchFrame(FName Method, const TArray<FOrbitBlu
             return false;
         ++Input;
     }
-    if (Input != Inputs.Num() || CallScriptFrame(Slot, Frame) != 0)
+    if (Input != Inputs.Num() || CallManaged(Slot, Frame) != 0)
         return false;
 
     Packet.OutputMask = Entry.Result == VoidType ? 0u : (1u << ReturnIndex);
@@ -355,7 +337,7 @@ bool AOrbitBlueprintActor::TryDispatchFrame(FName Method, const TArray<FOrbitBlu
         auto& Value = Packet.Values.AddDefaulted_GetRef();
         if (Structure || !UsesContainer(Type))
             return Value.Get(Frame, Index, Type, Enum, Structure);
-        UFunction* Target = FindFunction(Entry.Name);
+        UFunction* Target = Instance->FindFunction(Entry.Name);
         if (!Target)
             return false;
         const auto* Property = Index == ReturnIndex ? Target->GetReturnProperty()

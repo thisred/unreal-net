@@ -191,10 +191,7 @@ class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
     virtual int32 WriteScriptValue(int32 Slot, uint32 Bits) override;
 
   private:
-    const AOrbitBlueprintActor* FindScriptDefaults() const;
-    bool TryDispatchFrame(FName Method, const TArray<FOrbitBlueprintValue>& Inputs, FOrbitBlueprintPacket& Packet);
-    int32 Broadcast(const FOrbitBlueprintFunction& Entry, const FOrbitCallFrame& Frame);
-    const FProperty* FindScriptProperty(int32 Slot) const;
+    friend struct FOrbitBlueprintBinding;
 
     UPROPERTY()
     FString ManagedClassName;

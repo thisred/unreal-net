@@ -16,6 +16,8 @@ class ORBITBRIDGE_API FOrbitBridge
     static int32 UpdateMethods(UWorld* World, bool bPoll, FString& Error);
     DECLARE_DELEGATE_RetVal_OneParam(UClass*, FEditorActorResolver, const FString&);
     static FEditorActorResolver& EditorActorResolver();
+    DECLARE_DELEGATE_RetVal_OneParam(UClass*, FEditorComponentResolver, const FString&);
+    static FEditorComponentResolver& EditorComponentResolver();
 #endif
     static int32 Result(uint32 Id, FString& Error);
 };

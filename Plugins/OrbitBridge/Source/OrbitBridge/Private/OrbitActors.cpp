@@ -38,6 +38,12 @@ FOrbitBridge::FEditorActorResolver& FOrbitBridge::EditorActorResolver()
     static FEditorActorResolver Resolver;
     return Resolver;
 }
+
+FOrbitBridge::FEditorComponentResolver& FOrbitBridge::EditorComponentResolver()
+{
+    static FEditorComponentResolver Resolver;
+    return Resolver;
+}
 #endif
 
 namespace OrbitNative
@@ -962,13 +968,24 @@ int32 CDECL AddManagedComponent(uint64 ActorKey, const TCHAR* ManagedType, int32
     if (!IsInGameThread() || !Out || !ManagedType || Length <= 0 || Length >= NAME_SIZE)
         return -2;
     *Out = 0;
-#if defined(ORBIT_HAS_MANAGED_COMPONENTS)
+#if WITH_EDITOR || defined(ORBIT_HAS_MANAGED_COMPONENTS)
     const FStringView Name(ManagedType, Length);
     int32 NullIndex;
     if (Name.FindChar(0, NullIndex))
         return -2;
-    if (UClass* Type = OrbitFindManagedComponentClass(FString(Name)))
+    const FString ManagedName(Name);
+#if WITH_EDITOR
+    auto& Resolver = FOrbitBridge::EditorComponentResolver();
+    if (Resolver.IsBound())
+    {
+        if (UClass* Type = Resolver.Execute(ManagedName))
+            return CreateRuntimeComponent(ActorKey, Type, Out, true);
+    }
+#endif
+#if defined(ORBIT_HAS_MANAGED_COMPONENTS)
+    if (UClass* Type = OrbitFindManagedComponentClass(ManagedName))
         return CreateRuntimeComponent(ActorKey, Type, Out, true);
+#endif
 #endif
     return -4;
 }

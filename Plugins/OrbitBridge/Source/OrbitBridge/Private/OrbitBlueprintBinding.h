@@ -1,0 +1,172 @@
+#pragma once
+
+#include "OrbitManagedActor.h"
+#include "OrbitScriptBuffer.h"
+#include "UObject/UnrealType.h"
+
+// All three native roots keep the same reflected fields directly on their CDOs.
+// Templates only adapt that storage and the per-instance managed call bridge.
+// Property and K2 marshalling operate on the actual UObject, including Blueprint children.
+struct FOrbitBlueprintBinding
+{
+    template <typename T>
+    static const FString& Configure(T* Instance, const FString& Name, uint64 Schema, const TArray<FName>& Slots,
+                                    const TArray<FOrbitBlueprintFunction>& Functions,
+                                    const TMap<FName, FOrbitBlueprintEnum>& Enums)
+    {
+        if (Instance->GetClass()->GetSuperClass() != T::StaticClass())
+            return Instance->GetManagedName();
+        Instance->ManagedClassName = Name;
+        Instance->ManagedSchema = Schema;
+        Instance->ManagedPropertySlots = Slots;
+#if !WITH_EDITORONLY_DATA
+        Instance->CookedProperties.Reset();
+#endif
+        Instance->ManagedPropertyEnums = Enums;
+        Instance->ManagedFunctionSlots = Functions;
+        return Instance->ManagedClassName;
+    }
+
+    template <typename T> static const FString& GetManagedName(const T* Instance)
+    {
+        static const FString Empty;
+        const auto* Defaults = FindDefaults(Instance);
+        return Defaults ? Defaults->ManagedClassName : Empty;
+    }
+
+    template <typename T> static uint64 GetManagedSchema(const T* Instance)
+    {
+        const auto* Defaults = FindDefaults(Instance);
+        return Defaults ? Defaults->ManagedSchema : 0;
+    }
+
+    template <typename T> static int32 Read(const T* Instance, int32 Slot, uint64& Out)
+    {
+        Out = 0;
+        if (Slot == -1)
+        {
+            Out = GetManagedSchema(Instance);
+            return Out ? 0 : -2;
+        }
+        return ReadProperty(Instance, FindProperty(FindDefaults(Instance), Slot), Out);
+    }
+
+    template <typename T> static int32 Write(T* Instance, int32 Slot, uint32 Bits)
+    {
+        return WriteProperty(Instance, FindProperty(FindDefaults(Instance), Slot), Bits);
+    }
+
+    template <typename T> static int32 Transfer(T* Instance, int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite)
+    {
+        if (!IsInGameThread())
+            return -2;
+        const auto* Defaults = FindDefaults(Instance);
+        const FProperty* Field = FindProperty(Defaults, Slot);
+        if (!Field || (bWrite && Field->HasAnyPropertyFlags(CPF_BlueprintReadOnly)))
+            return -2;
+        return TransferProperty(Instance, Field, Defaults->ManagedPropertyEnums, Kind, Data, Count, bWrite);
+    }
+
+    template <typename T> static int32 DispatchFunction(T* Instance, FName Method, int32 Argument)
+    {
+        if (!IsInGameThread())
+            return -1;
+        const auto* Defaults = FindDefaults(Instance);
+        if (!Defaults)
+            return -1;
+        // Saved graphs name methods. Alphabetical slots can shift after recompilation.
+        const int32 Slot = Defaults->ManagedFunctionSlots.IndexOfByPredicate(
+            [Method](const FOrbitBlueprintFunction& Entry)
+            { return Entry.Name == Method && Entry.bDispatch && Entry.Result.IsNone(); });
+        return Slot == INDEX_NONE ? -1 : Instance->CallScriptFunction(Slot, Argument);
+    }
+
+    template <typename T>
+    static FOrbitBlueprintPacket DispatchFrame(T* Instance, FName Method, const TArray<FOrbitBlueprintValue>& Inputs)
+    {
+        if (!IsInGameThread())
+            return {};
+        const auto* Defaults = FindDefaults(Instance);
+        FOrbitBlueprintPacket Packet;
+        if (!Defaults || !TryDispatchFrame(Instance, Defaults->ManagedFunctionSlots, Method, Inputs, Packet,
+                                           [Instance](int32 Slot, FOrbitCallFrame& Frame)
+                                           { return Instance->CallScriptFrame(Slot, Frame); }))
+        {
+            Instance->PreserveScriptFailure(-2);
+            return {};
+        }
+        return Packet;
+    }
+
+    template <typename T> static int32 InvokeEvent(T* Instance, int32 Slot, int32 Argument, int32& Out)
+    {
+        Out = 0;
+        const auto* Entry = FindEntry(Instance, Slot);
+        return Entry ? InvokeBlueprintEvent(Instance, *Entry, Argument, Out) : -2;
+    }
+
+    template <typename T> static int32 InvokeFrame(T* Instance, int32 Slot, FOrbitCallFrame& Frame)
+    {
+        const auto* Entry = FindEntry(Instance, Slot);
+        return Entry ? InvokeBlueprintFrame(Instance, *Entry, Frame) : -2;
+    }
+
+  private:
+    template <typename T> static const T* FindDefaults(const T* Instance)
+    {
+        // A child Blueprint may still contain a stale descriptor after its generated parent changed.
+        const UClass* Base = T::StaticClass();
+        for (const UClass* Type = Instance->GetClass(); Type && Type != Base; Type = Type->GetSuperClass())
+        {
+            if (Type->GetSuperClass() != Base)
+                continue;
+            if (Type == Instance->GetClass() && Instance->HasAnyFlags(RF_ClassDefaultObject))
+                return Instance;
+            // Never force CDO construction while Kismet is reinstancing a class.
+            const auto* Defaults = Cast<T>(Type->GetDefaultObject(false));
+            return IsValid(Defaults) ? Defaults : nullptr;
+        }
+        return nullptr;
+    }
+
+    template <typename T> static const FOrbitBlueprintFunction* FindEntry(const T* Instance, int32 Slot)
+    {
+        if (!IsInGameThread())
+            return nullptr;
+        const auto* Defaults = FindDefaults(Instance);
+        return Defaults && Defaults->ManagedFunctionSlots.IsValidIndex(Slot) ? &Defaults->ManagedFunctionSlots[Slot]
+                                                                             : nullptr;
+    }
+
+    template <typename T> static const FProperty* FindProperty(const T* Defaults, int32 Slot)
+    {
+        if (!Defaults || !Defaults->ManagedPropertySlots.IsValidIndex(Slot))
+            return nullptr;
+#if !WITH_EDITORONLY_DATA
+        if (IsInGameThread())
+        {
+            auto& Properties = Defaults->CookedProperties;
+            if (Properties.IsEmpty())
+                Properties.SetNumZeroed(Defaults->ManagedPropertySlots.Num());
+            auto& Field = Properties[Slot];
+            if (!Field)
+                Field = FindFProperty<FProperty>(Defaults->GetClass(), Defaults->ManagedPropertySlots[Slot],
+                                                 EFieldIterationFlags::None);
+            return Field;
+        }
+#endif
+        return FOrbitScriptBuffer::FindDeclaredProperty(Defaults->GetClass(), Defaults->ManagedPropertySlots[Slot]);
+    }
+
+    static int32 ReadProperty(const UObject* Instance, const FProperty* Property, uint64& Out);
+    static int32 WriteProperty(UObject* Instance, const FProperty* Property, uint32 Bits);
+    static int32 TransferProperty(UObject* Instance, const FProperty* Field,
+                                  const TMap<FName, FOrbitBlueprintEnum>& Enums, int32 Kind, void* Data, int32 Count,
+                                  bool bWrite);
+    static int32 InvokeBlueprintEvent(UObject* Instance, const FOrbitBlueprintFunction& Entry, int32 Argument, int32& Out);
+    static int32 InvokeBlueprintFrame(UObject* Instance, const FOrbitBlueprintFunction& Entry, FOrbitCallFrame& Frame);
+    static int32 Broadcast(UObject* Instance, const FOrbitBlueprintFunction& Entry, const FOrbitCallFrame& Frame);
+    static bool TryDispatchFrame(UObject* Instance, const TArray<FOrbitBlueprintFunction>& Functions, FName Method,
+                                 const TArray<FOrbitBlueprintValue>& Inputs, FOrbitBlueprintPacket& Packet,
+                                 TFunctionRef<int32(int32, FOrbitCallFrame&)> CallManaged);
+};
