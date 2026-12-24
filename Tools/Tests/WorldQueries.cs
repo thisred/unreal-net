@@ -3,9 +3,20 @@ using Orbit.Bindings;
 // Copied only into the disposable FirstGame project by Test-WorldQueries.ps1.
 internal static class WorldQueries
 {
-    internal static async Task VerifyAsync(AActor beacon)
+    internal static async Task VerifyAsync(QueryLab.AQueryLabBeacon beacon)
     {
         var world = beacon.World;
+        var markerOffset = new FVector(5, 10, 15);
+        Require(beacon.Trigger.GetAttachParent() == beacon.GetRootComponent() &&
+            beacon.Marker.GetAttachParent() == beacon.Trigger &&
+            beacon.GetComponents<UBoxComponent>() is [var single] && single == beacon.Trigger,
+            "default component tree and proxy identity");
+        Reject<NotSupportedException>(beacon.Trigger.DestroyComponent);
+        Require(beacon.Grabber == beacon.GetComponent<UPhysicsHandleComponent>() &&
+            beacon.Grabber.GetOwner()?.Id == beacon.Id, "non-scene default component");
+        Reject<NotSupportedException>(beacon.Grabber.DestroyComponent);
+        if (beacon.DistanceMoved == 0) beacon.Marker.SetRelativeLocation(markerOffset);
+        Require(beacon.Marker.GetRelativeTransform().Translation == markerOffset, "default component survives reload");
         var start = new FVector(0, 10000, 2000);
         var end = start with { X = 400 };
         var center = start with { X = 100 };
@@ -61,6 +72,7 @@ internal static class WorldQueries
             Require(first.GetComponentLocation() == end, "ordinary movement does not sweep");
             first.DestroyComponent();
             Reject<ObjectDisposedException>(() => world.LineTraceSingleByChannel(start, end, out _, ignoredComponent: first));
+            VerifyComponentLookup(near, start, end);
             near.Destroy();
             Reject<ObjectDisposedException>(() => world.OverlapBlockingBoxByChannel(center, half, ignoredActor: near));
             VerifyHandle(beacon, second);
@@ -71,18 +83,138 @@ internal static class WorldQueries
             if (near.IsValid()) near.Destroy();
             if (far.IsValid()) far.Destroy();
         }
+        await VerifyOverlapsAsync(beacon);
+        await VerifyEnhancedInputAsync(world);
+    }
+
+    private static async Task VerifyEnhancedInputAsync(ActorWorld world)
+    {
+        const string context = "/Game/OrbitTests/IMC_OrbitProbe.IMC_OrbitProbe";
+        const string path = "/Game/OrbitTests/IA_OrbitProbe.IA_OrbitProbe";
+        const string name = "IA_OrbitProbe";
+        Require(!world.TryBindInputAction(name, ETriggerEvent.Started, _ => { }, out var missing, 99) && missing == null,
+            "missing input player");
+        Require(!world.TryBindInputAction("IA_Unknown", ETriggerEvent.Started, _ => { }, out _), "missing action");
+        Reject<ArgumentOutOfRangeException>(() => world.BindInputAction(name, (ETriggerEvent)3, _ => { }));
+        Reject<ArgumentException>(() => world.AddInputMappingContext("/Game/Bad"));
+        using var mapping = world.AddInputMappingContext(context, 42);
+        using (world.AddInputMappingContext(context, 42)) { }
+        Reject<InvalidOperationException>(() => world.AddInputMappingContext(context, 45));
+
+        int started = 0, triggered = 0, completed = 0, canceled = 0, once = 0;
+        bool correctValue = true;
+        using var start = world.BindInputAction(path, ETriggerEvent.Started, _ => started++);
+        using var end = world.BindInputAction(name, ETriggerEvent.Completed, _ =>
+        {
+            if (started != 0) completed++;
+        });
+        IDisposable? oneShot = null;
+        oneShot = world.BindInputAction(name, ETriggerEvent.Triggered, _ => { ++once; oneShot!.Dispose(); });
+        var removed = world.BindInputAction(path, ETriggerEvent.Triggered, _ => canceled++);
+        Task.Run(() => Reject<InvalidOperationException>(removed.Dispose)).GetAwaiter().GetResult();
+        removed.Dispose();
+        // This closure deliberately lives until retirement. A leaked subscription would pin this game DLL.
+        _ = world.BindInputAction(name, ETriggerEvent.Triggered, value =>
+        {
+            if (started != 0) triggered++;
+            correctValue &= value.Type == EInputActionValueType.Axis2D && value.Vector == new FVector(.25, .75, 0);
+        });
+        for (int i = 0; i < 24 && completed == 0; i++) await world.NextFrameAsync();
+        Require(started == 1 && triggered >= 2 && completed == 1 && correctValue && canceled == 0 && once == 1,
+            $"Enhanced Input started={started} triggered={triggered} completed={completed} axis={correctValue} removed={canceled} once={once}");
+    }
+
+    private static void VerifyComponentLookup(AActor actor, FVector start, FVector end)
+    {
+        // Cross both native cleanup thresholds and re-query the same components by array and hit.
+        var boxes = Enumerable.Range(0, 33).Select(_ => actor.AddComponent<UBoxComponent>()).ToArray();
+        var old = boxes[16];
+        old.DestroyComponent();
+        boxes[16] = AddBox(actor);
+        Require(!old.IsValid() && boxes[16].Id != old.Id && actor.FindComponent<UBoxComponent>(old.Id) == null,
+            "replacement cannot reuse a retired component ID");
+        Require(actor.GetComponents<UBoxComponent>().ToHashSet().SetEquals(boxes), "component proxy identity");
+        for (int i = 0; i < 8; ++i)
+            Require(actor.World.LineTraceSingleByChannel(start, end, out var hit) && hit.Component == boxes[16],
+                "repeated hit reuses the same component");
+    }
+
+    private static async Task VerifyOverlapsAsync(QueryLab.AQueryLabBeacon beacon)
+    {
+        var world = beacon.World;
+        var inside = new FVector(0, 20000, 2000);
+        var outside = inside with { X = 120 };
+        var sensor = beacon.Trigger;
+        ConfigureBox(sensor);
+        sensor.SetWorldLocation(inside);
+        var visitor = world.SpawnTargetPoint(outside);
+        try
+        {
+            var box = AddBox(visitor);
+            foreach (var component in new[] { sensor, box })
+            {
+                component.SetCollisionResponseToChannel(ECollisionChannel.ECC_PhysicsBody, ECollisionResponse.ECR_Overlap);
+                component.SetGenerateOverlapEvents(true);
+            }
+            await world.NextFrameAsync();
+
+            // Leave this game-assembly closure on the persistent sensor. Both retired DLLs must still unload.
+            List<ComponentOverlap> events = [];
+            _ = sensor.SubscribeOverlap(e => events.Add(e));
+            List<bool> onceEvents = [];
+            IDisposable? once = null;
+            once = sensor.SubscribeOverlap(e =>
+            {
+                onceEvents.Add(e.IsBegin);
+                once!.Dispose();
+            });
+            int canceled = 0, late = 0, visitorEvents = 0;
+            using var dying = box.SubscribeOverlap(_ => visitorEvents++);
+            var pending = sensor.SubscribeOverlap(_ => canceled++);
+            box.SetWorldLocation(inside);
+            box.SetWorldLocation(outside);
+            pending.Dispose();
+            using var next = sensor.SubscribeOverlap(_ => late++);
+            Require(events.Count == 0 && onceEvents.Count == 0, "overlap callbacks are deferred");
+            await world.NextFrameAsync();
+
+            Require(events is [{ IsBegin: true }, { IsBegin: false }] && events.All(e =>
+                e.Component == sensor && e.OtherActor == visitor && e.OtherComponent == box && !e.FromSweep),
+                "same-frame begin and end preserve order and component identity");
+            Require(onceEvents is [true] && canceled == 0 && late == 0,
+                "overlap self-removal, pending cancellation and late subscription");
+
+            Require(visitorEvents == 2, "both sides received overlap events");
+            box.SetWorldLocation(inside);
+            Require(box.IsOverlappingComponent(sensor), "visitor reentered the sensor");
+            box.SetWorldLocation(outside);
+            box.DestroyComponent();
+            await world.NextFrameAsync();
+            Require(visitorEvents == 2, "destroyed overlap source skips pending callbacks");
+            Require(events.Count == 4 && events[2].OtherActor == visitor && events[2].OtherComponent == null &&
+                events[3].OtherComponent == null, "expired counterpart does not invalidate the transition");
+        }
+        finally
+        {
+            if (visitor.IsValid()) visitor.Destroy();
+        }
     }
 
     private static UBoxComponent AddBox(AActor actor)
     {
         actor.SetActorEnableCollision(true);
         var box = actor.AddComponent<UBoxComponent>();
+        ConfigureBox(box);
+        return box;
+    }
+
+    private static void ConfigureBox(UBoxComponent box)
+    {
         box.SetBoxExtent(new FVector(20, 20, 20));
         box.SetCollisionObjectType(ECollisionChannel.ECC_PhysicsBody);
         box.SetCollisionResponseToAllChannels(ECollisionResponse.ECR_Ignore);
         box.SetCollisionResponseToChannel(ECollisionChannel.ECC_Visibility, ECollisionResponse.ECR_Block);
         box.SetCollisionEnabled(ECollisionEnabled.QueryAndPhysics);
-        return box;
     }
 
     private static void VerifyHandle(AActor actor, UBoxComponent box)

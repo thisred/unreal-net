@@ -43,6 +43,18 @@ internal sealed class ScriptBinder(ActorWorld world)
             };
             field.Property.SetValue(script, value);
         }
+        // Default subobjects are constructed once by UE. Bind the existing objects again before OnReload.
+        for (int i = 0; i < surface.Components.Count; i++)
+        {
+            var component = surface.Components[i];
+            ulong key = access.Read(surface.Properties.Count + i);
+            var proxy = key == 0 ? null : world.GetComponentProxy(key);
+            if (!component.Property.PropertyType.IsInstanceOfType(proxy))
+            {
+                throw new InvalidDataException($"Expected native {component.NativeType} for {type.Name}.{component.Name}.");
+            }
+            component.Property.SetValue(script, proxy);
+        }
 
         var calls = new Func<int, int>[surface.Functions.Count];
         var frameCalls = new Delegate?[surface.Functions.Count];

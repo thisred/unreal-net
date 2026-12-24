@@ -47,8 +47,9 @@ namespace
 struct FTrackedActor
 {
     TWeakObjectPtr<AActor> Actor;
-    TArray<uint64> Components;
+    TMap<FObjectKey, uint64> Components;
     bool bOwned;
+    int32 NextComponentSweep = 16;
 };
 
 struct FTrackedComponent
@@ -104,8 +105,8 @@ void ForgetActor(AActor* Actor)
     uint64 Key;
     if (!ActorKeys.IsEmpty() && ActorKeys.RemoveAndCopyValue(FObjectKey(Actor), Key))
     {
-        for (uint64 ComponentKey : Actors.FindChecked(Key).Components)
-            TrackedComponents.Remove(ComponentKey);
+        for (const auto& Component : Actors.FindChecked(Key).Components)
+            TrackedComponents.Remove(Component.Value);
         Actors.Remove(Key);
     }
 }
@@ -707,27 +708,34 @@ int32 PendingAssetCount()
 
 static int32 FindOrTrackComponent(uint64 ActorKey, UActorComponent* Component, uint64* Out)
 {
-    // Construction scripts can replace components without destroying their actor.
-    auto& Keys = Actors.FindChecked(ActorKey).Components;
-    for (int32 Index = Keys.Num() - 1; Index >= 0; --Index)
+    // Traces and overlap notifications repeatedly visit the same bodies. Look them up by object
+    // identity without resolving every other component on the owner on every contact.
+    auto& Owner = Actors.FindChecked(ActorKey);
+    auto& Keys = Owner.Components;
+    const FObjectKey ObjectKey(Component);
+    if (const uint64* Existing = Keys.Find(ObjectKey))
     {
-        const uint64 Key = Keys[Index];
-        UActorComponent* Existing = ResolveActorComponent(Key);
-        if (Existing == Component)
-            *Out = Key;
-        else if (!Existing)
-        {
-            TrackedComponents.Remove(Key);
-            Keys.RemoveAtSwap(Index);
-        }
-    }
-    if (*Out)
+        *Out = *Existing;
         return 0;
+    }
+    // Construction scripts can replace components without destroying their actor.
+    if (Keys.Num() >= Owner.NextComponentSweep)
+    {
+        for (auto It = Keys.CreateIterator(); It; ++It)
+        {
+            if (!ResolveActorComponent(It.Value()))
+            {
+                TrackedComponents.Remove(It.Value());
+                It.RemoveCurrent();
+            }
+        }
+        Owner.NextComponentSweep = FMath::Max(16, Keys.Num() * 2);
+    }
     const uint64 Key = IssueWorldKey();
     if (!Key)
         return -2;
     TrackedComponents.Add(Key, FTrackedComponent{Component, ActorKey});
-    Keys.Add(Key);
+    Keys.Add(ObjectKey, Key);
     *Out = Key;
     return 0;
 }
@@ -821,7 +829,7 @@ int32 CDECL DestroyComponent(uint64 Key)
                 return -4;
         }
     }
-    Actors.FindChecked(Ref.ActorKey).Components.RemoveSingleSwap(Key);
+    Actors.FindChecked(Ref.ActorKey).Components.Remove(FObjectKey(Component));
     TrackedComponents.Remove(Key);
     Component->DestroyComponent();
     return 0;

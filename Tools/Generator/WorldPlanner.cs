@@ -60,7 +60,8 @@ internal static class WorldPlanner
             "AActor.FindSceneComponent", "AActor.TakeDamage", "AActor.Id", "AActor.AddComponent", "AActor.FindComponent",
             "UActorComponent.IsValid", "UActorComponent.NativeKey", "UActorComponent.GetNativeKey",
             "UActorComponent.GetName", "UActorComponent.Id",
-            "UActorComponent.DestroyComponent", "USceneComponent.AttachTo", "UStaticMeshComponent.GetStaticMesh"
+            "UActorComponent.DestroyComponent", "USceneComponent.AttachTo", "UStaticMeshComponent.GetStaticMesh",
+            "UPrimitiveComponent.SubscribeOverlap"
         };
         // A pinned derived method can precede its base. Siblings may still declare the same name.
         var related = Proxies.ToDictionary(proxy => proxy, proxy => Proxies.Where(other =>

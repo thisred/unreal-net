@@ -230,7 +230,8 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
     }
     foreach ($expected in 'ObjectKind', 'GetObjectName', 'LoadAsset', 'ComponentKind', 'GetComponentName',
         'AddComponent', 'DestroyComponent', 'GetStaticMesh', 'BeginLoadAsset', 'PollLoadAsset', 'ReleaseLoadAsset', 'ReadWorldClock',
-        'ReadInputKey', 'ReadPlayerView', 'GetPlayerPawn', 'AddMovementInput', 'AddLookInput', 'FindActorByTag', 'QueryCollision') {
+        'ReadInputKey', 'ReadPlayerView', 'GetPlayerPawn', 'AddMovementInput', 'AddLookInput', 'FindActorByTag', 'QueryCollision', 'SetOverlapSink',
+        'BindInputAction', 'UnbindInputAction', 'AddInputMapping', 'RemoveInputMapping') {
         $adapter = [regex]::Match($managed, "internal const int $($expected)Slot = (\d+);")
         if (!$adapter.Success -or $slots[$ui.Count + [int]$adapter.Groups[1].Value] -cne $expected) {
             throw "Missing or mismatched adapter $expected."
@@ -239,7 +240,7 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
     if (!$managed.Contains('public UStaticMesh? GetStaticMesh()') -or !$managed.Contains('_world.Function(ActorWorld.GetStaticMeshSlot)') -or
         !$managed.Contains('_world.GetObjectProxy<UStaticMesh>(key)') -or !$managed.Contains('_world.GetObjectProxy<UTexture>(__key)') -or
         !$managed.Contains('newMesh?.GetNativeKey(_world) ?? 0UL') -or !$managed.Contains('value?.GetNativeKey(_world) ?? 0UL') -or
-        $probe -cmatch 'GetStaticMesh|LoadAsset|ReadWorldClock|UStaticMeshComponent_|TextureParameterValue|QueryCollision|ReadInputKey|GetPlayerPawn|UPhysicsHandleComponent_') {
+        $probe -cmatch 'GetStaticMesh|LoadAsset|ReadWorldClock|UStaticMeshComponent_|TextureParameterValue|QueryCollision|SetOverlapSink|ReadInputKey|GetPlayerPawn|UPhysicsHandleComponent_|BindInputAction|UnbindInputAction|AddInputMapping|RemoveInputMapping') {
         throw 'Missing typed asset proxies, wrong world dispatch or asset operations leaked into UIKit.'
     }
     foreach ($expected in 'TrackObject(Target->CreateDynamicMaterialInstance(', 'Cast<UMaterialInstanceDynamic>(ResolveTrackedObject(Key))',
@@ -399,7 +400,8 @@ public sealed partial class ARejected : AActor
     $second.args = @('bool')
     $second.parameterNames = @('bEnabled')
     $conflicts = @('UPrimitiveComponent.GetName', 'UPhysicsHandleComponent.GetNativeKey', 'UBoxComponent.GetMass', 'UCameraComponent.AttachTo',
-        'UCameraComponent.DestroyComponent', 'UBoxComponent.Id', 'AActor.FindComponent', 'UStaticMeshComponent.GetStaticMesh')
+        'UBoxComponent.SubscribeOverlap', 'UCameraComponent.DestroyComponent', 'UBoxComponent.Id', 'AActor.FindComponent',
+        'UStaticMeshComponent.GetStaticMesh')
     $siblings = @('UBoxComponent.GetSyntheticSize', 'UCameraComponent.GetSyntheticSize')
     foreach ($key in $conflicts + $siblings) {
         $item = $template.PSObject.Copy()

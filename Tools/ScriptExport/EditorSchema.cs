@@ -14,7 +14,8 @@ internal sealed class EditorSchema
 
     internal void IncludeActor(Type type, ScriptSurface surface)
     {
-        if (surface.IsActor && !surface.OverridesDamage &&
+        // Native constructors own the default subobject graph. A layout change requires regeneration.
+        if (surface.IsActor && !surface.OverridesDamage && surface.Components.Count == 0 &&
             surface.Properties.All(p => p.Buffered || p.NativeType is "int32" or "float" or "bool"))
         {
             _actors.Add(type, surface);

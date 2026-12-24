@@ -2,16 +2,21 @@
 
 #include "Camera/PlayerCameraManager.h"
 #include "Engine/World.h"
+#include "EnhancedInputComponent.h"
+#include "EnhancedPlayerInput.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PawnMovementComponent.h"
 #include "GameFramework/PlayerController.h"
+#include "InputAction.h"
 #include "InputCoreTypes.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/PackageName.h"
 #include "OrbitActors.h"
+#include "UObject/StrongObjectPtr.h"
 
 namespace OrbitNative
 {
-static int32 LocalController(uint32 Mount, int32 Index, APlayerController*& Controller)
+int32 LocalController(uint32 Mount, int32 Index, APlayerController*& Controller)
 {
     UWorld* World = ResolveWorld(Mount);
     if (!World)
@@ -20,6 +25,174 @@ static int32 LocalController(uint32 Mount, int32 Index, APlayerController*& Cont
         return -2;
     Controller = UGameplayStatics::GetPlayerController(World, Index);
     return IsValid(Controller) && !Controller->IsActorBeingDestroyed() && Controller->IsLocalController() ? 0 : 1;
+}
+
+int32 LoadInputAsset(const TCHAR* Name, int32 Length, UClass* AssetClass, UObject*& Out)
+{
+    Out = nullptr;
+    int32 NullIndex;
+    if (!IsInGameThread() || !AssetClass || !Name || Length <= 0 || Length >= NAME_SIZE ||
+        FStringView(Name, Length).FindChar(0, NullIndex))
+        return -2;
+    const FString Path(Length, Name);
+    FString Package, Asset;
+    if (!Path.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) || !Path.Split(TEXT("."), &Package, &Asset) ||
+        !FPackageName::IsValidObjectPath(Path) || !Asset.Equals(FPackageName::GetShortName(Package), ESearchCase::CaseSensitive))
+        return -2;
+
+    // A runtime action in a loaded package might never have existed on disk.
+    Out = StaticFindObject(AssetClass, nullptr, Path);
+    if (!Out && FPackageName::DoesPackageExist(Package))
+        Out = StaticLoadObject(AssetClass, nullptr, Path, {}, LOAD_NoWarn | LOAD_Quiet | LOAD_NoRedirects);
+    return IsValid(Out) && Out->IsA(AssetClass) ? 0 : 2;
+}
+
+namespace
+{
+struct FOrbitActionBinding
+{
+    uint32 Mount;
+    TWeakObjectPtr<UEnhancedInputComponent> Component;
+    uint32 Handle;
+    // Enhanced Input bindings themselves only hold weak references to the action.
+    TStrongObjectPtr<UInputAction> LoadedAsset;
+
+    void Remove() const
+    {
+        if (UEnhancedInputComponent* Input = Component.Get(); Input && !Input->IsBeingDestroyed())
+            Input->RemoveBindingByHandle(Handle);
+    }
+};
+
+TMap<uint64, FOrbitActionBinding> InputBindings;
+
+bool IsActionStage(ETriggerEvent Stage)
+{
+    return Stage == ETriggerEvent::Started || Stage == ETriggerEvent::Triggered || Stage == ETriggerEvent::Ongoing ||
+           Stage == ETriggerEvent::Completed || Stage == ETriggerEvent::Canceled;
+}
+
+UInputComponent* ReadyInputComponent(AActor* Owner)
+{
+    if (!IsValid(Owner) || Owner->IsActorBeingDestroyed())
+        return nullptr;
+    UInputComponent* Input = Owner->InputComponent;
+    return IsValid(Input) && Input->IsRegistered() && !Input->IsBeingDestroyed() ? Input : nullptr;
+}
+
+// The same action often has multiple trigger stages and a Blueprint value binding.
+// Refuse a short name only when it identifies distinct actions.
+int32 FindBoundAction(FName Name, UEnhancedInputComponent* Controller, UEnhancedInputComponent* Pawn,
+                      const UInputAction*& Action)
+{
+    if (Name.IsNone())
+        return 2;
+    auto Match = [&](const UInputAction* Candidate)
+    {
+        if (!IsValid(Candidate) || Candidate->GetFName() != Name)
+            return true;
+        if (Action && Action != Candidate)
+            return false;
+        Action = Candidate;
+        return true;
+    };
+    for (const auto* Input : {Controller, Pawn})
+    {
+        if (!Input)
+            continue;
+        for (const auto& Binding : Input->GetActionEventBindings())
+            if (!Match(Binding->GetAction()))
+                return -3;
+        for (const auto& Binding : Input->GetActionValueBindings())
+            if (!Match(Binding.GetAction()))
+                return -3;
+    }
+    return Action ? 0 : 2;
+}
+} // namespace
+
+int32 CDECL BindInputAction(uint32 Mount, int32 Index, const TCHAR* Name, int32 Length, uint8 Stage, uint64 Token,
+                            FOrbitActionSink Sink)
+{
+    const auto Trigger = static_cast<ETriggerEvent>(Stage);
+    int32 NullIndex;
+    if (!Sink || !Token || !IsActionStage(Trigger) || !Name || Length <= 0 || Length >= NAME_SIZE ||
+        FStringView(Name, Length).FindChar(0, NullIndex))
+        return -2;
+    APlayerController* Controller;
+    if (const int32 Status = LocalController(Mount, Index, Controller))
+        return Status;
+
+    UObject* Asset = nullptr;
+    if (*Name == TEXT('/'))
+    {
+        if (const int32 Status = LoadInputAsset(Name, Length, UInputAction::StaticClass(), Asset))
+            return Status;
+        if (const int32 Status = LocalController(Mount, Index, Controller))
+            return Status;
+    }
+    else if (!FName::IsValidXName(FStringView(Name, Length), INVALID_OBJECTNAME_CHARACTERS TEXT("\\")))
+        return -2;
+
+    if (InputBindings.Contains(Token))
+        return -2;
+    if (!IsValid(Controller->PlayerInput))
+        return 1;
+    if (!Controller->PlayerInput->IsA<UEnhancedPlayerInput>())
+        return -4;
+    UInputComponent* PCInput = ReadyInputComponent(Controller);
+    UInputComponent* PawnInput = ReadyInputComponent(Controller->GetPawn());
+    auto* PCEnhanced = Cast<UEnhancedInputComponent>(PCInput);
+    auto* PawnEnhanced = Cast<UEnhancedInputComponent>(PawnInput);
+    UEnhancedInputComponent* Target = PCEnhanced ? PCEnhanced : PawnEnhanced;
+    if (!Target)
+        return PCInput || PawnInput ? -4 : 1;
+
+    UInputAction* LoadedAction = Cast<UInputAction>(Asset);
+    const UInputAction* Action = LoadedAction;
+    if (!Action)
+    {
+        const FName ShortName(Length, Name, FNAME_Find);
+        if (const int32 Status = FindBoundAction(ShortName, PCEnhanced, PawnEnhanced, Action))
+            return Status;
+    }
+
+    // The token identifies the bound stage. Even Started can report Triggered in the
+    // instance when both events occur together. The sink queues a copy, never user code.
+    const auto& Binding = Target->BindActionInstanceLambda(Action, Trigger,
+        [Mount, Token, Sink](const FInputActionInstance& Instance)
+        {
+            // UE clones delegates before dispatch, so removal alone cannot revoke an in-flight copy.
+            if (!ResolveWorld(Mount) || !InputBindings.Contains(Token))
+                return;
+            const FInputActionValue Value = Instance.GetValue();
+            const FVector Axis = Value.Get<FVector>();
+            Sink(Mount, Token, Axis.X, Axis.Y, Axis.Z, static_cast<uint8>(Value.GetValueType()));
+        });
+    InputBindings.Add(Token, FOrbitActionBinding{Mount, Target, Binding.GetHandle(), TStrongObjectPtr<UInputAction>(LoadedAction)});
+    return 0;
+}
+
+int32 CDECL UnbindInputAction(uint32 Mount, uint64 Token)
+{
+    if (!IsInGameThread() || !Mount || !Token)
+        return -2;
+    if (const FOrbitActionBinding* Binding = InputBindings.Find(Token))
+    {
+        // ResolveWorld already rejects a tearing-down world. Release its bindings anyway.
+        if (Binding->Mount != Mount)
+            return -1;
+        Binding->Remove();
+        InputBindings.Remove(Token);
+    }
+    return 0;
+}
+
+void ClearInputActions()
+{
+    for (const auto& Pair : InputBindings)
+        Pair.Value.Remove();
+    InputBindings.Reset();
 }
 
 int32 CDECL ReadInputKey(uint32 Mount, int32 Index, const TCHAR* Name, int32 Length, uint8* Flags, float* Value)

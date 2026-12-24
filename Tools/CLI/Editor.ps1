@@ -25,7 +25,8 @@ function Build-UnrealNetEditor {
         }
     }
     New-UnrealNetBindings
-    & $build "$($name)Editor" Win64 Development "-Project=$($uproject.FullName)" -WaitMutex -NoHotReloadFromIDE
+    # Different engine versions can build concurrently but otherwise rotate the same per-user UBT log.
+    & $build "$($name)Editor" Win64 Development "-Project=$($uproject.FullName)" "-Log=$work/EditorBuild.txt" -WaitMutex -NoHotReloadFromIDE
     if ($LASTEXITCODE -or ![IO.File]::Exists($player) -or
         ![IO.File]::Exists("$bridge/Binaries/Win64/UnrealEditor-UnrealNetEditor.dll")) {
         throw "Failed to build the $name editor modules."

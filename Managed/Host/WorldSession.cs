@@ -27,9 +27,12 @@ internal sealed partial class WorldSession
         {
             return;
         }
+        var overlapError = _world.PumpOverlaps();
+        var inputError = _world.PumpInputActions();
         _world.PumpGameTime();
         _world.PumpAssetLoads();
         AfterTick(_world);
+        (overlapError ?? inputError)?.Throw();
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

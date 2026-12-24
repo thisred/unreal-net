@@ -15,7 +15,7 @@ $sample = 'Samples/FirstGame'
 $files = [ordered]@{
     '' = @('unreal-net.ps1','Export-Uht.ps1','Test-Editor.ps1')
     'Tools/Benchmarks' = @('ActorBenchmark.cs','ContainerBenchmark.cs','ElementBenchmark.cs','NestedBenchmark.cs','OperationTiming.cs')
-    'Tools/Tests' = @('Test-WorldQueries.ps1','WorldQueries.cs')
+    'Tools/Tests' = @('Test-WorldQueries.ps1','WorldQueries.cs','QueryLab.cpp')
     'Tools/CLI' = @('Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','Actor.ps1')
     'Tools/Editor/UnrealNetEditor' = @(
         'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
@@ -49,10 +49,10 @@ $files = [ordered]@{
         'ScriptContainers.cs','ScriptElements.cs',
         'ScriptAccess.cs','ScriptBuffer.cs','ScriptCollections.cs','ScriptFrame.cs','ScriptStruct.cs','ScriptValue.cs','StatefulActor.cs','UActorComponent.cs',
         'UObject.cs','UPrimitiveComponent.cs','USceneComponent.cs','WidgetHandle.cs','WorldArrays.cs','WorldTime.cs',
-        'WorldInput.cs','WorldQueries.cs'
+        'WorldInput.cs','WorldQueries.cs','WorldOverlaps.cs','EnhancedInput.cs'
     )
     'Managed/Contracts' = @(
-        'ScriptSurface.Containers.cs',
+        'ScriptSurface.Containers.cs','ScriptSurface.Components.cs',
         'Orbit.Contracts.csproj','ActorScript.cs','IGameEntry.cs','ScriptAttributes.cs','ScriptSurface.cs','ScriptSurface.Functions.cs','ScriptSurface.Structs.cs'
     )
     'Managed/Host' = @(
@@ -62,7 +62,8 @@ $files = [ordered]@{
     $runtime = @('OrbitBridge.Build.cs')
     "$runtime/Private" = @(
         'OrbitActors.cpp','OrbitActors.h','OrbitBridge.cpp','OrbitClick.h','OrbitHost.cpp','OrbitHost.h',
-        'OrbitElementCodec.h','OrbitElements.cpp','OrbitInput.cpp','OrbitInput.h','OrbitQueries.cpp','OrbitQueries.h',
+        'OrbitElementCodec.h','OrbitElements.cpp','OrbitInput.cpp','OrbitInput.h','OrbitMapping.cpp','OrbitMapping.h',
+        'OrbitQueries.cpp','OrbitQueries.h','OrbitOverlaps.cpp',
         'OrbitManagedActor.cpp','OrbitScriptComponent.cpp','OrbitWorldArrays.h','OrbitBlueprintCalls.cpp','OrbitStructBuffer.cpp'
     )
     "$runtime/Public" = @(

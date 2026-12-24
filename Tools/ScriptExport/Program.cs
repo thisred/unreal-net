@@ -147,6 +147,11 @@ internal static class Program
         {
             code.AppendLine("#include \"UObject/UnrealType.h\"");
         }
+        foreach (string header in entries.SelectMany(e => e.Surface.Components).Select(c => c.Header)
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            code.AppendLine($"#include \"{header}\"");
+        }
         if (entries.Count != 0 || enums.Count != 0 || structs.Count != 0)
         {
             code.AppendLine("#include \"OrbitScriptTypes.generated.h\"");
@@ -198,7 +203,8 @@ internal static class Program
             Emit(code, type, name, surface);
             if (report)
             {
-                Console.WriteLine($"{type.FullName} {surface.Schema:X16} | {surface.Properties.Count} properties | {surface.Functions.Count} functions");
+                string components = surface.Components.Count == 0 ? "" : $" | {surface.Components.Count} default components";
+                Console.WriteLine($"{type.FullName} {surface.Schema:X16} | {surface.Properties.Count} properties | {surface.Functions.Count} functions{components}");
             }
         }
         code.AppendLine();
@@ -266,7 +272,22 @@ internal static class Program
         code.AppendLine(surface.IsActor
             ? $"        SetScriptType(TEXT(\"{type.FullName}\"));"
             : $"        ScriptType = TEXT(\"{type.FullName}\");");
+        foreach (var component in surface.Components)
+        {
+            code.AppendLine($"        this->{component.Name} = CreateDefaultSubobject<{component.NativeType}>(TEXT(\"{component.Name}\"));");
+            if (component.IsScene)
+            {
+                string parent = component.Parent == null ? "GetRootComponent()" : $"this->{component.Parent}.Get()";
+                code.AppendLine($"        this->{component.Name}->SetupAttachment({parent});");
+            }
+        }
         code.AppendLine("    }");
+        foreach (var component in surface.Components)
+        {
+            code.AppendLine();
+            code.AppendLine($"    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = \"Orbit|{type.Name}\")");
+            code.AppendLine($"    TObjectPtr<{component.NativeType}> {component.Name};");
+        }
         foreach (var field in surface.Properties)
         {
             string init = field.Default.Length == 0 ? "" : " = " + field.Default;
@@ -319,6 +340,12 @@ internal static class Program
                 _ => throw new InvalidDataException(field.NativeType)
             };
             code.AppendLine($"        case {i}: {read}");
+        }
+        // Append component slots after properties so their order never changes live field indices.
+        for (int i = 0; i < surface.Components.Count; i++)
+        {
+            string member = surface.Components[i].Name;
+            code.AppendLine($"        case {surface.Properties.Count + i}: return this->ReadDefaultComponent(this->{member}.Get(), Out);");
         }
         code.AppendLine("        default: return -2;");
         code.AppendLine("        }");

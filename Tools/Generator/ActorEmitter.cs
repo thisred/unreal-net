@@ -13,7 +13,8 @@ internal static class ActorEmitter
         "ObjectKind", "GetObjectName", "LoadAsset", "GetComponentName", "AddComponent", "DestroyComponent", "GetStaticMesh",
         "BeginLoadAsset", "PollLoadAsset", "ReleaseLoadAsset", "ReadWorldClock",
         "ReadInputKey", "ReadPlayerView", "GetPlayerPawn", "AddMovementInput", "AddLookInput",
-        "FindActorByTag", "QueryCollision"
+        "FindActorByTag", "QueryCollision", "SetOverlapSink",
+        "BindInputAction", "UnbindInputAction", "AddInputMapping", "RemoveInputMapping"
     ];
 
     internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body,

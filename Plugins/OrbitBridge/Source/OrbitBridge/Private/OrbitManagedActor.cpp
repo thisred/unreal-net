@@ -42,6 +42,14 @@ int32 AOrbitManagedActor::ReadReference(const FOrbitComponentReference& Referenc
     return IsValid(ScriptBridge) ? ScriptBridge->ReadReference(Reference, Out) : -1;
 }
 
+int32 AOrbitManagedActor::ReadDefaultComponent(UActorComponent* Component, uint64& Out) const
+{
+    Out = 0;
+    if (!IsValid(Component) || Component->GetOwner() != this)
+        return -1;
+    return OrbitNative::TrackActorComponent(Component, &Out);
+}
+
 int32 AOrbitManagedActor::ReadScriptValue(int32 Slot, uint64& Out) const
 {
     Out = 0;

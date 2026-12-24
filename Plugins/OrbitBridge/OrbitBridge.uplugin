@@ -6,6 +6,9 @@
     "Category": "Scripting",
     "CanContainContent": false,
     "SupportedTargetPlatforms": [ "Win64", "Mac", "IOS" ],
+    "Plugins": [
+        { "Name": "EnhancedInput", "Enabled": true }
+    ],
     "Modules": [
         { "Name": "OrbitBridge", "Type": "Runtime", "LoadingPhase": "Default", "PlatformAllowList": [ "Win64", "Mac", "IOS" ] },
         { "Name": "OrbitBridgeEditor", "Type": "EditorNoCommandlet", "LoadingPhase": "Default", "PlatformAllowList": [ "Win64", "Mac" ] }

@@ -149,6 +149,8 @@ public sealed partial class ActorWorld
     {
         internal readonly Invocation Root;
         internal readonly List<AssetRequest> Assets = [];
+        internal readonly Queue<OverlapDelivery> Overlaps = new();
+        internal readonly Queue<InputDelivery> Inputs = new();
         internal readonly Queue<GameWait> Waits = new();
         private readonly Queue<GameWait> _workers = new();
         internal volatile bool Closed;
@@ -183,6 +185,9 @@ public sealed partial class ActorWorld
         internal void Close(ActorWorld world)
         {
             CollectWorkers(closing: true);
+            world.CloseInputs(this);
+            Overlaps.Clear();
+            world.PruneOverlaps();
             while (Waits.TryDequeue(out var wait))
             {
                 wait.TryComplete(0, 0);

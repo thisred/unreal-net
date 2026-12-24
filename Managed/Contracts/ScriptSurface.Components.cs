@@ -1,0 +1,107 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text;
+using Orbit.Bindings;
+
+namespace Orbit.Contracts;
+
+internal sealed record ScriptComponent(PropertyInfo Property, string? Parent, string Header)
+{
+    internal string Name => Property.Name;
+    internal string NativeType => Property.PropertyType.Name;
+    internal bool IsScene => Property.PropertyType.IsAssignableTo(typeof(USceneComponent));
+}
+
+internal sealed partial class ScriptSurface
+{
+    internal List<ScriptComponent> Components { get; } = [];
+
+    private static readonly Dictionary<Type, string> ComponentHeaders = new()
+    {
+        [typeof(USceneComponent)] = "Components/SceneComponent.h",
+        [typeof(UStaticMeshComponent)] = "Components/StaticMeshComponent.h",
+        [typeof(UBoxComponent)] = "Components/BoxComponent.h",
+        [typeof(UCameraComponent)] = "Camera/CameraComponent.h",
+        [typeof(UChildActorComponent)] = "Components/ChildActorComponent.h",
+        [typeof(UPhysicsHandleComponent)] = "PhysicsEngine/PhysicsHandleComponent.h"
+    };
+
+    // FName folds case. AOrbitManagedActor has an existing root and a script bridge subobject.
+    private static readonly HashSet<string> ReservedComponentNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "None", "OrbitRoot", "OrbitActorBridge", "RootComponent", "Owner", "Instigator", "PrimaryActorTick",
+        "InstanceComponents", "BlueprintCreatedComponents", "CreateDefaultSubobject",
+        "Slot", "Out", "StaticClass", "GENERATED_BODY"
+    };
+
+    private void AddDefaultComponent(PropertyInfo property, DefaultComponentAttribute attribute)
+    {
+        string member = $"{property.DeclaringType!.Name}.{property.Name}";
+        if (!IsActor || property.IsDefined(typeof(UPropertyAttribute)))
+        {
+            throw new InvalidDataException($"[DefaultComponent] requires a [UClass] Actor and cannot be combined with [UProperty]: {member}.");
+        }
+        if (!ComponentHeaders.TryGetValue(property.PropertyType, out var header))
+        {
+            throw new InvalidDataException($"Unsupported default component type {property.PropertyType.Name} on {member}.");
+        }
+        if (ReservedComponentNames.Contains(property.Name) || property.Name.Length > 1023 ||
+            ComponentHeaders.Keys.Any(t => property.Name == t.Name))
+        {
+            throw new InvalidDataException($"Reserved or invalid default component name {member}.");
+        }
+        if (property.GetMethod is not { IsPublic: true, IsStatic: false } ||
+            property.SetMethod is not { IsPrivate: true } || property.GetIndexParameters().Length != 0 ||
+            !property.GetMethod.IsDefined(typeof(CompilerGeneratedAttribute)) ||
+            !property.SetMethod.IsDefined(typeof(CompilerGeneratedAttribute)) ||
+            property.SetMethod.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit)) ||
+            new NullabilityInfoContext().Create(property).ReadState == NullabilityState.Nullable)
+        {
+            throw new InvalidDataException($"Expected a non-null public auto-property with a private setter on {member}.");
+        }
+        Components.Add(new ScriptComponent(property, attribute.Parent, header));
+    }
+
+    private void OrderDefaultComponents(StringBuilder shape)
+    {
+        if (Components.Count == 0) return;
+        var declarations = Components.ToArray();
+        var byName = declarations.ToDictionary(c => c.Name, StringComparer.Ordinal);
+        var visiting = new HashSet<string>();
+        var emitted = new HashSet<string>();
+        Components.Clear();
+
+        // Start in ordinal member order and emit parents first, independent of source order.
+        foreach (var component in declarations) Visit(component);
+
+        void Visit(ScriptComponent component)
+        {
+            if (emitted.Contains(component.Name)) return;
+            if (!visiting.Add(component.Name))
+            {
+                throw new InvalidDataException($"Default component attachment cycle at {component.Name}.");
+            }
+            if (component.Parent != null)
+            {
+                if (!component.IsScene)
+                {
+                    throw new InvalidDataException($"Only scene components can specify Parent on {component.Name}.");
+                }
+                if (!byName.TryGetValue(component.Parent, out var parent))
+                {
+                    throw new InvalidDataException($"Unknown default component parent '{component.Parent}' on {component.Name}.");
+                }
+                if (!parent.IsScene)
+                {
+                    throw new InvalidDataException($"Default component parent {parent.Name} must be a scene component on {component.Name}.");
+                }
+                Visit(parent);
+            }
+            visiting.Remove(component.Name);
+            emitted.Add(component.Name);
+            Components.Add(component);
+            shape.Append("|component:").Append(component.NativeType).Append(':').Append(component.Name)
+                .Append(':').Append(component.Parent);
+        }
+    }
+}

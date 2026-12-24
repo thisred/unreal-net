@@ -20,6 +20,14 @@ public sealed class OrbitScriptAttribute : Attribute
 {
 }
 
+/// <summary>Create a native default component on a [UClass] Actor. Use a public auto-property with a private setter.</summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class DefaultComponentAttribute : Attribute
+{
+    /// <summary>Scene components attach to this named scene component, or the Actor's root if omitted.</summary>
+    public string? Parent { get; set; }
+}
+
 [AttributeUsage(AttributeTargets.Property)]
 public class UPropertyAttribute : Attribute
 {

@@ -13,6 +13,8 @@
 
 `prepare` 为本项目生成绑定、编译 UE 编辑器模块和 C# 代码，安装本地 .NET 运行时。`-Open` 在成功后打开项目。使用现成模板时跳过 `init`，把路径换成 `./Samples/FirstGame`。UE 安装在其他位置时，给 `prepare`、`generate` 或 `build` 加上 `-Engine 'D:\Epic\UE_5.7'`。也可以执行 `./Pack-Sdk.ps1`，解压 `out/UnrealNet-SDK.zip`，在解压目录运行上面的命令。源码包不含 Orbit 游戏、蓝图资产或预生成的绑定。
 
+使用 UE 5.9 时，创建工程就要指定引擎，例如 `./unreal-net.ps1 init ./MyGame -Engine 'D:\Epic\UE_5.9'`。后续 `prepare` 和 `build` 也传入同一路径。5.9 空项目在 `Config/DefaultGame.ini` 排除了 Landmass 笔刷材质的 `Internal` 和 `Sprite` 目录，以避免打包时引用编辑器资源。如果项目需要这些材质，请检查这两条 `DirectoriesToNeverCook`。工具不会给已有工程追加排除项。编辑器模块构建日志保存在项目的 `Intermediate/UnrealNet/EditorBuild.txt`。
+
 ### 在 UE 编辑器里写 C#
 
 打开关卡编辑器的 **工具 → C# · Unreal .NET**。模板使用 UE 自带的空地图，Beacon 没有可见网格。用单人「播放」在编辑器内运行游戏（PIE），可在大纲中选中 Beacon 查看位置和 `DistanceMoved`。
@@ -888,6 +890,75 @@ private void UpdateCarry()
 - `World.FindActorByTag("Lab")` 按 Actor 标签查找第一个匹配对象，建议用唯一标签并缓存结果。玩家、场景命中和标签查询可以取得 UE 已有对象的代理，不能通过 `Destroy()` 销毁借用的 Actor。跨帧缓存时检查 `IsValid()`，热更后用 `GetComponent<T>()` 找回已有手柄。
 - 使用自定义 `Managed/Api.json` 时，请将 `UPhysicsHandleComponent` 加入 `$auto`。升级 SDK 后先重新运行 `prepare`，Shipping 需要重新 `build`。独立回归可运行 [Test-WorldQueries.ps1](Tools/Tests/Test-WorldQueries.ps1)。
 
+### 在 C# 里声明默认组件和绑定 Enhanced Input
+
+下面的 Actor 自带碰撞盒和子网格。把类编译进项目后，在派生蓝图里给 `Lamp` 选择网格，玩家按下交互键就能切换灯的可见性。示例假定本地玩家的 Enhanced Input 已初始化，项目有 `IMC_Game` 映射和其中的 `IA_Use` 动作。替换成项目的真实资产路径，并确认打包包含这些资产。
+
+```csharp
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+[UClass]
+public sealed partial class ALampSwitch : AActor
+{
+    [DefaultComponent]
+    public UBoxComponent Sensor { get; private set; } = null!;
+
+    [DefaultComponent(Parent = nameof(Sensor))]
+    public UStaticMeshComponent Lamp { get; private set; } = null!;
+
+    public override void BeginPlay() => BindControls();
+    public override void OnReload() => BindControls();
+
+    private void BindControls()
+    {
+        World.AddInputMappingContext("/Game/Input/IMC_Game.IMC_Game", priority: 0);
+        World.BindInputAction("/Game/Input/IA_Use.IA_Use", ETriggerEvent.Started, _ =>
+        {
+            if (World.GetPlayerPawn() is { } player && Sensor.IsOverlappingActor(player))
+                Lamp.SetVisibility(!Lamp.IsVisible());
+        });
+    }
+}
+```
+
+**组件**　给碰撞盒配置与 Pawn 的重叠响应，双方启用 Generate Overlap Events。默认组件由 UE 构造，在蓝图中可见。支持 `USceneComponent`、`UBoxComponent`、`UStaticMeshComponent`、`UCameraComponent`、`UChildActorComponent` 和 `UPhysicsHandleComponent`。场景组件默认挂接到根节点，可用 `Parent` 指定同一类中的另一个场景组件。物理手柄没有场景层级。声明用公开的非空自动属性和私有 setter。新增、重命名、改变类型或父级后，重新运行 `prepare` 或 `build`。仅修改处理逻辑时可热更，`OnReload` 执行前已经绑定原来的组件实例。
+
+**动作**　[BindInputAction](Managed/Bindings/EnhancedInput.cs) 支持 `Started`、`Triggered`、`Ongoing`、`Canceled`、`Completed`，每次绑定一个阶段。帧末回调收到 UE 处理后的值，数字键和一维轴读 `X`，移动轴读 `X`、`Y`，三维轴读 `Vector`。玩家控制器或 Pawn 的 Enhanced Input 组件已绑定某个动作时，可用唯一短名，如 `"IA_Move"`。同名动作使用完整路径。路径首次使用可能同步加载资源。
+
+**生命周期**　动作和映射返回 `IDisposable`，脚本结束或 DLL 退役时自动解绑，也可以在游戏线程提前 `Dispose()`。同一玩家可共享相同优先级的映射，优先级冲突会报错。已由蓝图添加的映射可以直接使用。若玩家尚未就绪，可在玩家初始化后再绑定。`TryBindInputAction(..., out var subscription)` 在玩家未就绪或找不到动作时返回 `false`。项目需启用 Enhanced Input，并为玩家使用 Enhanced Player Input 和 Enhanced Input Component。
+
+### 在 C# 里接收触发区进入和离开事件
+
+给蓝图上的碰撞盒添加组件标签 `DoorSensor`，将对 Pawn 的碰撞响应设为 Overlap，再给指示灯网格添加标签 `Indicator`。触发区和玩家的碰撞组件都要启用 Generate Overlap Events，并允许查询。在 C# Actor 里添加以下代码，玩家进入触发区时显示指示灯，完全离开时隐藏。
+
+```csharp
+private IDisposable? _sensor;
+
+public override void BeginPlay() => WatchDoor();
+public override void OnReload() => WatchDoor();
+
+private void WatchDoor()
+{
+    var box = FindComponentByTag<UBoxComponent>("DoorSensor");
+    var light = FindComponentByTag<UStaticMeshComponent>("Indicator");
+    if (box == null || light == null) return;
+    void Refresh()
+    {
+        if (light.IsValid())
+            light.SetVisibility(World.GetPlayerPawn() is { } player && box.IsOverlappingActor(player));
+    }
+    _sensor = box.SubscribeOverlap(_ => Refresh());
+    Refresh();
+}
+
+public override void EndPlay(int reason) => _sensor?.Dispose();
+```
+
+- [SubscribeOverlap](Managed/Bindings/WorldOverlaps.cs) 订阅 UE 的 BeginOverlap 和 EndOverlap。用 `e.IsBegin` 区分进入和离开，用 `OtherComponent`、`OtherBodyIndex` 和 `FromSweep` 区分来源。订阅前已经存在的重叠不会补发，示例调用 `Refresh()` 读取初始状态，并在收到通知时查询整个玩家，避免角色的一个组件离开就熄灯。
+- 通知在世界帧末、`NextFrameAsync()` 恢复前按顺序派发。同一帧内进出会收到两次通知，回调中新产生的重叠留到下一次派发。对端被销毁时，`OtherActor` 或 `OtherComponent` 可能为 `null`。
+- 在游戏线程调用 `Dispose()` 可提前取消，排队中尚未派发的通知也会跳过。源组件销毁、脚本结束和旧 DLL 退役后停止通知。热更时在 `OnReload()` 重新订阅，换版失败会保留原有监听器。
+
 ### 按类型或标签查找组件
 
 在 [ScanScreen.cs](Managed/Game/ScanScreen.cs) 中，`target` 是已登记的 `AActor`。蓝图上有多个同类型组件时，可以按名称或组件标签区分。示例只在创建目标或引用失效时重新查找网格。
@@ -1023,7 +1094,7 @@ public sealed class CounterScript : ActorScript<int>
 
 ### 查看哪些引擎方法可以直接调用
 
-运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 37 个入口用于对象登记、创建、脚本交互、玩家输入和场景查询等固定操作。
+运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 42 个入口用于对象登记、创建、脚本交互、玩家输入、场景查询和重叠订阅等固定操作。
 
 | UE 5.7.4 声明类 | 扫描 | 必选 | 自动 | 跳过 |
 |---|---:|---:|---:|---:|

@@ -97,7 +97,8 @@ internal sealed partial class ScriptSurface
         const BindingFlags flags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
         var members = type.GetProperties(flags).OrderBy(p => p.Name, StringComparer.Ordinal).ToArray();
         if (members.Length == 0 || type.GetFields(flags).Length != members.Length ||
-            type.GetProperties(flags | BindingFlags.Static).Any(p => p.GetMethod?.IsStatic == true && p.IsDefined(typeof(UPropertyAttribute))) ||
+            type.GetProperties(flags | BindingFlags.Static).Any(p => p.IsDefined(typeof(DefaultComponentAttribute)) ||
+                (p.GetMethod?.IsStatic == true && p.IsDefined(typeof(UPropertyAttribute)))) ||
             type.GetMethods(flags | BindingFlags.Static).Any(m => m.IsDefined(typeof(UFunctionAttribute))))
         {
             throw new InvalidDataException($"Expected only [UProperty] instance data on {type.Name}.");

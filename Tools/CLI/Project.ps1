@@ -42,6 +42,15 @@ function New-UnrealNetProject([string] $Path, [string] $EngineRoot) {
                 $text = $text.Replace('"EngineAssociation": "5.7"', '"EngineAssociation": "5.9"')
             } elseif ($relative.EndsWith('.Target.cs')) {
                 $text = $text.Replace('BuildSettingsVersion.V6', 'BuildSettingsVersion.V8').Replace('Unreal5_7', 'Unreal5_9')
+            } elseif ($relative -eq 'Config/DefaultGame.ini') {
+                # UE 5.9 loads BrushBounds and M_BrushSprite_01 at startup even on the empty Entry map.
+                # Both reference editor-only packages. Limit this workaround to newly created blank projects.
+                $text = $text.TrimEnd() + [Environment]::NewLine + (@(
+                    '; UE 5.9 Landmass brush previews reference editor content. Revisit these exclusions if using Landmass.'
+                    '+DirectoriesToNeverCook=(Path="/Landmass/Landscape/BlueprintBrushes/Materials/Internal")'
+                    '+DirectoriesToNeverCook=(Path="/Landmass/Landscape/BlueprintBrushes/Materials/Sprite")'
+                    ''
+                ) -join [Environment]::NewLine)
             } elseif ($relative -eq 'README.md') {
                 $text = $text.Replace('UE 5.7.4', 'UE 5.9').Replace('UE_5.7', 'UE_5.9')
                 $text = $text.Replace('把第一行改为 SDK 中脚本的实际位置。', '把脚本和引擎路径改为本机的实际位置。')

@@ -24,6 +24,7 @@ class ORBITBRIDGE_API AOrbitManagedActor : public AActor
     int32 CallScriptFrame(int32 Index, FOrbitCallFrame& Frame);
     void PreserveScriptFailure(int32 Error);
     int32 ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const;
+    int32 ReadDefaultComponent(UActorComponent* Component, uint64& Out) const;
     virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const;
     virtual int32 WriteScriptValue(int32 Slot, uint32 Bits);
     virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite);

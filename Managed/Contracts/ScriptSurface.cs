@@ -59,7 +59,7 @@ internal sealed partial class ScriptSurface
             "ScriptType", "SendScriptEvent", "ReadScriptValue", "CallScriptFunction", "BeginPlay", "EndPlay",
             "TickComponent", "BindRegisteredActor", "DetachActor", "ReadReference", "SetScriptType", "ScriptBridge",
             "WriteScriptValue", "TransferScriptValue", "InvokeScriptEvent", "DispatchManagedDamage", "CallParentDamage",
-            "CallScriptFrame", "InvokeScriptFrame", "DispatchBlueprintFrame"
+            "CallScriptFrame", "InvokeScriptFrame", "DispatchBlueprintFrame", "ReadDefaultComponent"
         };
         IsActor = type.IsDefined(typeof(UClassAttribute), false);
         bool component = type.IsDefined(typeof(OrbitScriptAttribute), false);
@@ -85,6 +85,12 @@ internal sealed partial class ScriptSurface
         }
         foreach (var member in type.GetMembers(flags).OrderBy(m => m.Name, StringComparer.Ordinal))
         {
+            if (member is PropertyInfo property && property.GetCustomAttribute<DefaultComponentAttribute>() is { } componentAttribute)
+            {
+                CheckName(names, property.Name);
+                AddDefaultComponent(property, componentAttribute);
+                continue;
+            }
             if (member is PropertyInfo p && p.IsDefined(typeof(UPropertyAttribute)))
             {
                 var attributes = p.GetCustomAttributes<UPropertyAttribute>().ToArray();
@@ -162,6 +168,7 @@ internal sealed partial class ScriptSurface
                 AppendStruct(shape, structure);
             }
         }
+        OrderDefaultComponents(shape);
         var nullability = new NullabilityInfoContext();
         foreach (var function in Functions)
         {

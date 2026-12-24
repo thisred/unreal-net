@@ -26,6 +26,7 @@
 #include "OrbitClick.h"
 #include "OrbitHost.h"
 #include "OrbitInput.h"
+#include "OrbitMapping.h"
 #include "OrbitQueries.h"
 #include "OrbitScriptComponent.h"
 #include "OrbitScriptTypes.h"
@@ -133,6 +134,17 @@ static int32 CDECL ReadWorldClock(uint32 Mount, uint64* Frame, double* Seconds)
     return 0;
 }
 
+static int32 CDECL SetOverlapSink(uint64 Key, FOrbitOverlapSink Sink)
+{
+    UPrimitiveComponent* Source = ResolvePrimitiveComponent(Key);
+    UWorld* World = Source ? Source->GetWorld() : nullptr;
+    UOrbitWorldSubsystem* System = World ? World->GetSubsystem<UOrbitWorldSubsystem>() : nullptr;
+    if (!System)
+        return -1;
+    System->ObserveOverlaps(Source, Sink);
+    return 0;
+}
+
 #include "OrbitGenerated.inl"
 
 static void WireButtons(bool Enable)
@@ -154,7 +166,12 @@ static bool Dispatch(int32 Operation, int32 Slot)
     TCHAR Message[512] = {};
     int32 Result = Entry(Operation, WorldId, Slot, OrbitSchema, Functions, UE_ARRAY_COUNT(Functions), Message,
                          UE_ARRAY_COUNT(Message));
-    if (Result != 0)
+    // A failed world callback should be reported without disabling unrelated UMG click handlers.
+    if (Result != 0 && Operation == -5)
+    {
+        UE_LOG(LogTemp, Error, TEXT("Orbit async tick failed: %s"), Message);
+    }
+    else if (Result != 0)
     {
         LastCode = Result;
         Failure = Message;
@@ -203,8 +220,7 @@ void UOrbitWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
     {
         if (World == OrbitNative::BoundWorld.Get() && !World->bIsTearingDown && !OrbitNative::Dispatching)
         {
-            if (!OrbitNative::Dispatch(-5, 0))
-                UE_LOG(LogTemp, Error, TEXT("Orbit async tick failed: %s"), *OrbitNative::Failure);
+            OrbitNative::Dispatch(-5, 0);
         }
     });
 }
@@ -227,11 +243,14 @@ void UOrbitWorldSubsystem::Stop()
     if (!Session || Session != WorldId)
         return;
     Session = 0;
+    OverlapSink = nullptr;
     FWorldDelegates::OnWorldTickEnd.Remove(AsyncTick);
     AsyncTick.Reset();
     FOrbitBridge::Unmount(Active);
     // Managed cancellation must run while native streamable handles still belong to this mount.
     Dispatch(-6, 0);
+    ClearInputActions();
+    ClearInputMappings();
     const int32 Remaining = PendingAssetCount();
     UnmountActors();
     Dispatch(1, Remaining);
