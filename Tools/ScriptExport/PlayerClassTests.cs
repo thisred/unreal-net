@@ -45,7 +45,7 @@ internal static partial class SurfaceTests
             throw new InvalidDataException("Player classes must stay in the static editor schema.");
         }
         Reject("Missing [UClass]", typeof(AUserPawnBase));
-        Reject("derived directly", typeof(AIndirectPawn));
+        Reject("Missing [UClass]", typeof(AIndirectPawn));
         Reject("Duplicate generated UE class", typeof(AOrbitManagedPawn));
         Reject("Duplicate generated UE class", typeof(AOrbitManagedOwner));
         Reject("duplicate UE member", typeof(APawnFieldCollision));
@@ -53,6 +53,7 @@ internal static partial class SurfaceTests
         Reject("duplicate UE member", typeof(AControllerFieldCollision));
         Reject("duplicate UE member", typeof(ABridgeCollision));
         VerifyPlayerGameMode();
+        VerifyActorInheritance();
         VerifyCharacterDefaults();
         VerifyHudCommands();
         Console.WriteLine("PASS  native player bases, schema compatibility, static editor classes and inherited names.");

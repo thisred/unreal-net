@@ -33,7 +33,7 @@ internal static class PreviewExport
                 if (preview.LightScaleProperty is { } property)
                 {
                     if (!type.IsDefined(typeof(UClassAttribute), false) || !type.IsAssignableTo(typeof(AActor)) ||
-                        !type.GetProperties(Declared).Any(p => p.Name == property && p.PropertyType == typeof(float) &&
+                        !type.GetProperties(Declared & ~BindingFlags.DeclaredOnly).Any(p => p.Name == property && p.PropertyType == typeof(float) &&
                             p.IsDefined(typeof(UPropertyAttribute)) && p.GetMethod is { IsStatic: false }))
                         throw new InvalidDataException($"LightScaleProperty must name a float UProperty on {type.FullName}.");
                 }
@@ -42,6 +42,11 @@ internal static class PreviewExport
                     throw new InvalidDataException($"Only one editor preview factory is allowed on {type.FullName}.");
             }
         }
+        // OnConstruction chains through Super. Two factories would build the same actor's preview twice.
+        foreach (var type in factories.Keys.Where(t => t.IsAssignableTo(typeof(AActor))))
+            for (var parent = type.BaseType; parent != null; parent = parent.BaseType)
+                if (factories.ContainsKey(parent))
+                    throw new InvalidDataException($"Only one editor preview factory is allowed in the hierarchy of {type.FullName}.");
         return factories;
     }
 

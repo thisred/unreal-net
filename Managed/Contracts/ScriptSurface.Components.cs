@@ -74,14 +74,15 @@ internal sealed partial class ScriptSurface
         Components.Add(new ScriptComponent(property, attribute.Parent, header));
     }
 
-    private void OrderDefaultComponents(StringBuilder shape)
+    private void OrderDefaultComponents(StringBuilder shape, int inheritedCount)
     {
-        if (Components.Count == 0) return;
-        var declarations = Components.ToArray();
-        var byName = declarations.ToDictionary(c => c.Name, StringComparer.Ordinal);
+        if (Components.Count == inheritedCount) return;
+        var byName = Components.ToDictionary(c => c.Name, StringComparer.Ordinal);
+        var declarations = Components.GetRange(inheritedCount, Components.Count - inheritedCount);
+        Components.RemoveRange(inheritedCount, declarations.Count);
         var visiting = new HashSet<string>();
-        var emitted = new HashSet<string>();
-        Components.Clear();
+        // The parent constructor has already created these attachment targets in its own slot order.
+        var emitted = Components.Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
 
         // Start in ordinal member order and emit parents first, independent of source order.
         foreach (var component in declarations) Visit(component);

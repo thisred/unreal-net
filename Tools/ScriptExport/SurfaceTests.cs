@@ -267,7 +267,7 @@ internal static partial class SurfaceTests
         var child = new ScriptSurface(typeof(UChildProbe));
         if (header != Program.Generate(scripts.Reverse(), report: false) ||
             manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))) ||
-            root.ObjectBase != null || parent.ObjectBase != typeof(UZBaseProbe) || child.ObjectBase != typeof(UOpenProbe) ||
+            root.ManagedBase != null || parent.ManagedBase != typeof(UZBaseProbe) || child.ManagedBase != typeof(UOpenProbe) ||
             child.InheritedPropertyCount != parent.Properties.Count || child.InheritedFunctionCount != parent.Functions.Count ||
             !child.Properties.Select(p => p.Name).SequenceEqual(["Weight", "Title", "Age", "Label"]) ||
             !child.Functions.Select(m => m.Name).SequenceEqual(["Notify", "Score", "Update", "Visit", "Activate", "Format"]) ||

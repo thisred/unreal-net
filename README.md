@@ -65,6 +65,7 @@ public partial int StackCount { get; set; }
 | 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor 上可使用 0 到 16 个参数，包括对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
 | 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
 | 新增 [C# UObject](#用-c-创建有原生属性的-uobject)，修改它的反射声明，或让 Actor 的反射字段、函数和委托引用它 | 关闭编辑器，运行 `prepare -Open`。嵌在容器和结构体里的自定义对象也适用。发布时重新 `build` |
+| 新增或更改 [C# Actor 的继承关系](#让多个-actor-共用业务基类)，修改继承链上的反射声明 | 父类和子类一起生成原生类。关闭编辑器后运行 `prepare -Open`，发布时重新 `build` |
 | 新增或改动 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 的原生声明、默认玩家标记 | 关闭编辑器，运行 `prepare -Open`。只改方法体仍可热更 |
 | 重写原生伤害、组件、Actor 类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
@@ -905,10 +906,63 @@ public sealed partial class AGuard : AActor
 }
 ```
 
-1. 关闭编辑器，在 `Managed/Game` 中写脚本。使用 A 开头的公开类，直接继承 `AActor`、`AActor<TState>`、`APawn`、`ACharacter` 或 `APlayerController`。泛型版本的 `TState` 是共享程序集中的无托管引用值类型。构造函数执行时尚未关联 UE 实例，访问场景请从 `BeginPlay` 开始。
+1. 关闭编辑器，在 `Managed/Game` 中写脚本。使用 A 开头的公开类，继承 `AActor`、`AActor<TState>`、`APawn`、`ACharacter`、`APlayerController` 或[自己的 Actor 基类](#让多个-actor-共用业务基类)。泛型版本的 `TState` 是共享程序集中的无托管引用值类型。构造函数执行时尚未关联 UE 实例，访问场景请从 `BeginPlay` 开始。
 2. 运行 `./Generate.ps1` 并编译 `OrbitEditor Win64 Development`。生成器写出 [OrbitScriptTypes.h](Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h)，UHT 注册可作为蓝图父类的原生 Actor。创建蓝图时搜索 `Monster` 或新生成的 `Guard`。C# 的 sealed 只约束托管子类，生成的原生 Actor 允许蓝图继承。
 3. 在蓝图默认值中配置 `Max Health`，添加模型和碰撞体，从蓝图直接调用 `Hit`。内置 [BP_Monster](Content/Orbit/Blueprints/BP_Monster.uasset) 的父类路径为 `/Script/OrbitBridge.Monster`，默认血量从 100 调为 180。引擎内部使用默认子组件传递生命周期，无需手动挂脚本。
 4. 关卡中可以直接摆放蓝图。C# 代码也可调用 `world.SpawnActor<AMonster>(position)` 创建原生实例。泛型创建返回常驻的 `AActor` 代理，热更时按同一对象句柄重建 C# 行为实例。要使用蓝图中的网格和默认值，请先[加载蓝图类](#从-c-创建-actor-蓝图并访问场景组件)再创建实例。
+
+### 让多个 Actor 共用业务基类
+
+例如所有武器共享威力、挂点和伤害计算入口，步枪增加枪口并调整伤害。下面三层 C# 类会生成对应的 UE 继承关系。把代码放进项目的 `Managed` 目录，运行 `prepare`。可以选择 `Weapon` 或 `Rifle` 作为蓝图父类。
+
+```csharp
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+namespace MyGame;
+
+[UClass]
+public abstract partial class AWeaponBase : AActor
+{
+    [UProperty(10, BlueprintReadWrite = true)]
+    public partial int Power { get; set; }
+
+    [DefaultComponent]
+    public USceneComponent MountPoint { get; private set; } = null!;
+
+    [UFunction]
+    public abstract int ComputeDamage(int bonus);
+}
+
+[UClass]
+public class AWeapon : AWeaponBase
+{
+    public override int ComputeDamage(int bonus) => Power + bonus;
+}
+
+[UClass]
+public sealed class ARifle : AWeapon
+{
+    [DefaultComponent(Parent = nameof(MountPoint))]
+    public USceneComponent Muzzle { get; private set; } = null!;
+
+    public override int ComputeDamage(int bonus) => base.ComputeDamage(bonus) * 2;
+}
+```
+
+在另一个 Actor 的 `BeginPlay` 中创建步枪。绑定后，通过基类取到的脚本会调用步枪的实现，默认结果为 26。跨 DLL 更新保留 `actor` 代理，使用时重新调用 `GetScript` 获取当前版本的脚本。
+
+```csharp
+var actor = World.SpawnActor<ARifle>(new FVector(100, 0, 0));
+if (actor.GetScript<AWeaponBase>() is { } weapon)
+    Console.WriteLine(weapon.ComputeDamage(3));
+```
+
+- 每层都标记 `[UClass]`，使用公开、非泛型的类。抽象类可以声明受保护的无参构造，具体类需要公开无参构造。只用具体类创建实例或指定默认玩家。
+- `[UFunction]` 只标在首次声明的方法上。子类使用 `override`，需要父类逻辑时调用 `base`。蓝图原生事件沿用 [UObject 的覆盖方式](#让多种对象共享基类)，重写 `方法名_Implementation`。生命周期方法同样遵循 C# 的覆盖规则。
+- 父类的属性、组件、类选择器和委托直接复用。子组件可用 `Parent = nameof(父类组件)` 指定挂点。如果需要自定义 `RootName`，在直接继承 `AActor` 或 `AActor<TState>` 的类上设置。
+- 反射属性和蓝图引脚里的 Actor 实例引用仍声明为 `AActor?`。在 C# 中用 `actor?.GetScript<AWeaponBase>()` 获取业务脚本。脚本尚未绑定、类型不匹配或正在恢复时，查询可能返回 `null`。
+- 修改方法体可以热更。加入派生类、更换基类或改变反射成员后，关闭编辑器并重新运行 `prepare`。继承链上包括空基类在内的所有类都由 UHT 注册。
 
 ### 让蓝图和 C# 共用属性、覆盖事件
 

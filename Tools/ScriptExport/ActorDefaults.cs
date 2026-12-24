@@ -9,6 +9,15 @@ internal static class ActorDefaultsEmitter
 {
     internal static void Validate(Type type, ScriptSurface surface)
     {
+        // The root subobject is constructed before any derived constructor can run.
+        if (surface.IsActor && surface.ManagedBase != null)
+        {
+            var root = surface.ManagedBase;
+            while (root.BaseType?.IsDefined(typeof(UClassAttribute), false) == true) root = root.BaseType;
+            var inheritedName = root.GetCustomAttribute<ActorDefaultsAttribute>(false)?.RootName;
+            if (inheritedName != null && surface.Components.Any(c => c.Name.Equals(inheritedName, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException($"Default component conflicts with inherited RootName '{inheritedName}' on {type.FullName}.");
+        }
         if (type.GetCustomAttribute<ActorDefaultsAttribute>(false) is not { } defaults) return;
         if (!surface.IsActor)
             throw new InvalidDataException($"[ActorDefaults] requires a [UClass] actor on {type.FullName}.");
@@ -16,6 +25,8 @@ internal static class ActorDefaultsEmitter
         {
             if (surface.ActorBase != ScriptActorBase.Actor)
                 throw new InvalidDataException($"RootName requires a plain AActor on {type.FullName}.");
+            if (surface.ManagedBase != null)
+                throw new InvalidDataException($"Declare RootName on the first [UClass] in the hierarchy of {type.FullName}.");
             if (!ValidName(name, tag: false) || name.Equals("OrbitActorBridge", StringComparison.OrdinalIgnoreCase) ||
                 surface.Components.Any(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException($"Invalid or conflicting RootName on {type.FullName}.");

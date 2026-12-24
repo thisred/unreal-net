@@ -316,22 +316,108 @@ public sealed partial class UPriorityFriend : UFriendState
 }
 '@.Replace('__GAME__', $name) | Set-Content -LiteralPath "$game/Managed/UFriendState.cs" -Encoding utf8NoBOM
 
+# The same native Beacon keeps both the parent UProperty and its component hierarchy.
+# The separate AActor<int> state must also cross each managed instance replacement.
+@'
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+namespace __GAME__;
+
+[UClass]
+public abstract partial class ABeaconBase : AActor<int>
+{
+    [UProperty(29, BlueprintReadWrite = true)]
+    public partial int VisitStamp { get; set; }
+
+    [DefaultComponent]
+    public USceneComponent BeaconAnchor { get; private set; } = null!;
+
+    [UFunction]
+    public abstract int ReadBeacon(int bonus);
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial string FormatBeacon(string prefix, ref int amount);
+
+    protected virtual string FormatBeacon_Implementation(string prefix, ref int amount)
+    {
+        amount += VisitStamp;
+        return prefix + State;
+    }
+
+    protected void VerifyBaseState(int previous)
+    {
+        if (State != previous || VisitStamp != 29 + previous)
+            throw new InvalidOperationException($"Beacon expected visit {previous}, got state={State}, stamp={VisitStamp}.");
+    }
+}
+
+[UClass]
+public class ABeaconUnit : ABeaconBase
+{
+    public override int ReadBeacon(int bonus) => VisitStamp + bonus;
+}
+'@.Replace('__GAME__', $name) | Set-Content -LiteralPath "$game/Managed/ABeaconBase.cs" -Encoding utf8NoBOM
+
 # Run before the template moves the actor and emits its success row to Beacon.csv.
 $beacon = "$game/Managed/A${name}Beacon.cs"
 $source = [IO.File]::ReadAllText($beacon)
+$declaration = "public sealed partial class A${name}Beacon : AActor"
 $property = '    [UProperty('
 $hook = 'await World.NextFrameAsync();'
-foreach ($anchor in $property, $hook) {
+foreach ($anchor in $declaration, $property, $hook) {
     if ($source.Split($anchor, [StringSplitOptions]::None).Length -ne 2) { throw "Expected one '$anchor' in $beacon." }
 }
+$source = $source.Replace($declaration, "public sealed partial class A${name}Beacon : ABeaconUnit")
 $probe = @'
+    [DefaultComponent(Parent = nameof(BeaconAnchor))]
+    public USceneComponent BeaconMarker { get; private set; } = null!;
+
+    public override int ReadBeacon(int bonus) => base.ReadBeacon(bonus) + 100 * GameEntry.Revision;
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial int AdjustBeacon(int amount);
+
+    private int AdjustBeacon_Implementation(int amount) => amount + 100 * GameEntry.Revision;
+
+    protected override string FormatBeacon_Implementation(string prefix, ref int amount)
+    {
+        string result = base.FormatBeacon_Implementation(prefix, ref amount);
+        amount = AdjustBeacon(amount);
+        return result + "/child";
+    }
+
+    private void VerifyBeacon(int previous)
+    {
+        VerifyBaseState(previous);
+        var actor = World.FindActor(Id);
+        if (actor is null || actor.GetScript<ABeaconBase>() is not { } parent || !ReferenceEquals(parent, this) ||
+            !ReferenceEquals(actor.GetScript<A__GAME__Beacon>(), this))
+            throw new InvalidOperationException("Beacon script lookup lost the current derived instance.");
+        if (parent.BeaconAnchor.GetAttachParent() != GetRootComponent() ||
+            BeaconMarker.GetAttachParent() != parent.BeaconAnchor || BeaconMarker.GetOwner()?.Id != Id)
+            throw new InvalidOperationException("Beacon component hierarchy did not cross the class boundary.");
+        var offset = new FVector(3, 5, 7);
+        if (previous == 0) BeaconMarker.SetRelativeLocation(offset);
+        if (BeaconMarker.GetRelativeTransform().Translation != offset)
+            throw new InvalidOperationException("Beacon component transform was lost on reload.");
+        int amount = 11;
+        if (parent.FormatBeacon("visit/", ref amount) != $"visit/{previous}/child" ||
+            amount != 11 + 29 + previous + 100 * GameEntry.Revision)
+            throw new InvalidOperationException("Inherited Beacon event did not dispatch to the current DLL.");
+    }
+
     [UProperty(VisibleInstanceOnly = true)]
     public partial UFriendState? RetainedState { get; set; }
 
     private void CheckRecovery()
     {
+        int previous = DistanceMoved == 10 ? 1 : 2;
+        VerifyBaseState(previous);
+        ExpectBlocked(() => VisitStamp = 0);
+        ExpectBlocked(() => AdjustBeacon(0));
         var state = RetainedState ?? throw new InvalidOperationException("Missing recovery proxy.");
-        state.VerifyVisit(this, DistanceMoved == 10 ? 1 : 2);
+        state.VerifyVisit(this, previous);
         ExpectBlocked(() => state.Reputation = 0);
         ExpectBlocked(() => state.FriendLabel = "rejected");
         ExpectBlocked(() => state.AdjustBonus(5));
@@ -346,7 +432,7 @@ $probe = @'
         {
             try { operation(); }
             catch (InvalidOperationException) { return; }
-            throw new InvalidOperationException("UObject mutation during recovery.");
+            throw new InvalidOperationException("Mutation during recovery.");
         }
     }
 
@@ -357,10 +443,19 @@ $probe = @'
             0 => 1, 10 => 2, 35 => 3,
             _ => throw new InvalidOperationException("Unexpected Beacon state.")
         };
+        VerifyBeacon(visit - 1);
+        State = visit;
+        VisitStamp++;
         UFriendState state;
         if (visit == 1)
         {
             if (RetainedState != null) throw new InvalidOperationException("New world reused an old friend.");
+            try
+            {
+                World.SpawnActor<ABeaconBase>(default);
+                throw new InvalidOperationException("Spawned an abstract actor.");
+            }
+            catch (ArgumentException) { }
             try
             {
                 World.NewObject<URelationship>();
@@ -387,7 +482,7 @@ $probe = @'
         again.VerifyVisit(this, visit);
         again.VerifyCalls(visit);
     }
-'@
+'@.Replace('__GAME__', $name)
 $check = 'VerifyFriendState();'
 if ($Editor) {
     # Reuse the Actor fixture's actual K2 graph. The override calls its C# parent and
@@ -517,6 +612,7 @@ DistanceMoved += step;
                 while (!File.Exists(marker + ".resume")) await World.NextFrameAsync();
                 if (!original.IsValid() || !ReferenceEquals(original, RetainedState) || original.ProxyVisit != 1 || DistanceMoved != 10)
                     throw new InvalidOperationException("Rollback lost the original V1 proxy or actor state.");
+                VerifyBeacon(1);
                 original.VerifyVisit(this, 1);
                 original.RecordVisit(this, 2);
                 original.VerifyVisit(this, 2);
@@ -532,7 +628,7 @@ if ($InitOnly) { return $game }
 if (!$Editor) {
     & $cli build $game -Engine $Engine
     & $cli verify $game -Engine $Engine
-    Write-Host "PASS Shipping UObject inheritance, polymorphic containers and nested events V1 -> V2 -> V1. Report at $game/out/Verify.json"
+    Write-Host "PASS Shipping Actor and UObject inheritance, default components, polymorphic containers and nested events V1 -> V2 -> V1. Report at $game/out/Verify.json"
     $bin = "$game/out/Package/Windows/$name/Binaries/Win64"
     $marker = "$bin/Managed/Rollback"
     function Wait-ObjectRollback([string] $stage) {
@@ -560,7 +656,7 @@ if (!$Editor) {
     } finally {
         foreach ($suffix in '', '.ready', '.resume', '.passed') { [IO.File]::Delete("$marker$suffix") }
     }
-    Write-Host 'PASS rejected V2 restored the writable V1 UFriendState proxy.'
+    Write-Host 'PASS rejected V2 restored the V1 Beacon and writable UFriendState proxy.'
     return
 }
 
@@ -589,4 +685,4 @@ $rows = @(Get-Content -LiteralPath $trace | ConvertFrom-Csv -Header PID,Phase,Ve
 if ($rows.Count -ne 4 -or ($rows.Distance -join ',') -cne '10,35,45,10' -or ($rows.Version -join ',') -cne '1,2,1,1') {
     throw "Incomplete PIE reload and restart. Inspect $trace."
 }
-Write-Host "PASS PIE UObject calls, typed Blueprint arrays and multicast V1 -> V2 -> V1 and a fresh world. Report at $report/index.json"
+Write-Host "PASS PIE Actor and UObject inheritance, typed Blueprint arrays and multicast V1 -> V2 -> V1 and a fresh world. Report at $report/index.json"

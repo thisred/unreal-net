@@ -637,6 +637,60 @@ try {
   </ItemGroup>
 </Project>
 '@ | Set-Content "$invalid/Invalid.csproj"
+    $inherited = New-Item -ItemType Directory -Force "$base/InheritedBindings"
+    Copy-Item -LiteralPath "$invalid/Invalid.csproj" -Destination "$inherited/Inherited.csproj" -Force
+    @'
+using Orbit.Bindings;
+using Orbit.Contracts;
+namespace Inherited;
+
+[UClass]
+public abstract partial class AUnitBase : AActor<int>
+{
+    protected AUnitBase() { }
+    [UProperty(3, BlueprintReadWrite = true)] public partial int Points { get; set; }
+    [UProperty(VisibleInstanceOnly = true)] public partial AActor?[] Contacts { get; set; }
+    [UFunction] public virtual int Compute(int bonus) => Points + bonus;
+    [UFunction] public abstract string DescribeUnit(string label);
+    [UFunction(BlueprintNativeEvent = true)] public partial string AdjustLabel(string label);
+    protected virtual string AdjustLabel_Implementation(string label) => DescribeUnit(label);
+    [UFunction(BlueprintImplementableEvent = true)] public partial void ShowLabel(string label);
+    [UDelegate] public partial void UnitChanged(int points);
+}
+
+[UClass]
+public partial class AUnit : AUnitBase
+{
+    [UProperty(BlueprintReadWrite = true)] public partial string Prefix { get; set; }
+    public override string DescribeUnit(string label) => Prefix + label;
+    public override int Compute(int bonus) => base.Compute(bonus) + State;
+}
+
+[UClass]
+public sealed partial class AEliteUnit : AUnit
+{
+    protected override string AdjustLabel_Implementation(string label) => base.AdjustLabel_Implementation(label) + "!";
+    [UFunction] public string Announce(string label)
+    {
+        UnitChanged(Compute(ContactsLive.Count));
+        var result = AdjustLabel(label);
+        ShowLabel(result);
+        return result;
+    }
+}
+
+[UClass] public abstract class ABuildingBase : AActor { }
+[UClass] public sealed class ABuilding : ABuildingBase { }
+[UClass] public abstract class APawnBase : APawn { }
+[UClass] public sealed class AUnitPawn : APawnBase { }
+[UClass] public abstract class AHeroBase : ACharacter { }
+[UClass(DefaultPawn = true)] public sealed class AHero : AHeroBase { }
+[UClass] public abstract class AControllerBase : APlayerController { }
+[UClass(DefaultPlayerController = true)] public sealed class AUnitController : AControllerBase { }
+'@ | Set-Content "$inherited/Inherited.cs"
+    $build = & dotnet build "$inherited/Inherited.csproj" -c Release -warnaserror 2>&1 | Out-String
+    if ($LASTEXITCODE) { throw "Inherited Actor bindings did not compile. $build" }
+    Write-Host 'PASS  Roslyn compiled inherited Actor accessors, events, abstract methods and virtual overrides.'
     @'
 using Orbit.Bindings;
 using Orbit.Contracts;
@@ -684,12 +738,38 @@ public partial class UBadChild : UParent
     [UProperty(BlueprintReadWrite = true)] public virtual partial UParent? VirtualLink { get; set; }
     [UFunction(BlueprintNativeEvent = true)] public virtual partial void VirtualEvent();
 }
+
+public abstract class AUnmarked : APawn { }
+[UClass] public sealed class AOrphan : AUnmarked { }
+[UClass(DefaultPawn = true)] public abstract class AAbstractDefault : ACharacter { }
+[UClass]
+public abstract partial class AParent : AActor<int>
+{
+    [UProperty(2)] public int Initial { get; private set; }
+    [UFunction] public virtual int Score(int count) => count;
+    [UFunction] public virtual string NameOf(string label) => label;
+    [UFunction(BlueprintNativeEvent = true)] public partial string Adjust(string label);
+    protected virtual string Adjust_Implementation(string label) => label;
+    [UProperty(1)] public virtual int VirtualSnapshot { get; private set; }
+}
+[UClass] public partial class AMiddle : AParent
+{
+    public override int Score(int count) => count;
+}
+[UClass] public sealed partial class ABadLeaf : AMiddle
+{
+    public new int Initial { get; set; }
+    public new string NameOf(string label) => label;
+    private new string Adjust_Implementation(string label) => label;
+    [UFunction] public override int Score(int count) => count;
+}
 '@ | Set-Content "$invalid/Invalid.cs"
     $diagnostics = & dotnet build "$invalid/Invalid.csproj" -c Release 2>&1 | Out-String
     if (!$LASTEXITCODE) { throw 'Roslyn accepted unsupported live properties or delegates.' }
     $rejected = @('WideArray','RequiredActor','NullableText','Duplicate','ReturnValue','WrongParameter',
         'DelegateByRef','UnsupportedInput','UnsupportedResult','MissingEnum','MissingStruct','RequiredElements',
-        'NullableArray','RequiredResult','MissingClass','ObjectArraySignal','Compute','VirtualLink','VirtualEvent')
+        'NullableArray','RequiredResult','MissingClass','ObjectArraySignal','Compute','VirtualLink','VirtualEvent',
+        'AOrphan','AAbstractDefault','Initial','NameOf','Adjust_Implementation','Score','VirtualSnapshot')
     foreach ($member in $rejected) {
         if ($diagnostics -notmatch "ORBIT001: ${member}:") { throw "Missing diagnostic for $member. $diagnostics" }
     }

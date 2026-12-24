@@ -18,6 +18,10 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
                 (node is MethodDeclarationSyntax || member.Modifiers.Any(SyntaxKind.PartialKeyword)),
             static (source, token) => source.SemanticModel.GetDeclaredSymbol(source.Node, token));
         context.RegisterSourceOutput(declarations, Emit);
+        var classes = context.SyntaxProvider.ForAttributeWithMetadataName("Orbit.Contracts.UClassAttribute",
+            static (node, _) => node is ClassDeclarationSyntax,
+            static (item, _) => (INamedTypeSymbol)item.TargetSymbol);
+        context.RegisterSourceOutput(classes, ValidateInheritance);
         var structures = context.SyntaxProvider.ForAttributeWithMetadataName("Orbit.Contracts.UStructAttribute",
             static (node, _) => node is TypeDeclarationSyntax,
             static (item, _) => (INamedTypeSymbol)item.TargetSymbol);
@@ -43,20 +47,16 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         }
         var attribute = attributes[0];
 
-        if ((member.IsVirtual || member.IsAbstract || member.IsOverride) && IsManagedObject(member.ContainingType))
+        if (member is IMethodSymbol callable && (callable.IsVirtual || callable.IsAbstract || callable.IsOverride) &&
+            HasClassAttribute(member.ContainingType))
         {
-            if (member is IPropertySymbol)
-            {
-                Error(context, member, "Declare the reflected property once on its owning class, without virtual or override.");
-                return;
-            }
-            if (member is IMethodSymbol { IsPartialDefinition: true })
+            if (callable.IsPartialDefinition)
             {
                 Error(context, member, "Keep partial events and delegates non-virtual. Override the _Implementation method of a BlueprintNativeEvent.");
                 return;
             }
             // The original declaration owns the UE slot and the thunk that dispatches virtually.
-            for (var parent = ((IMethodSymbol)member).OverriddenMethod; parent != null; parent = parent.OverriddenMethod)
+            for (var parent = callable.OverriddenMethod; parent != null; parent = parent.OverriddenMethod)
             {
                 if (!parent.GetAttributes().Any(IsFunctionAttribute)) continue;
                 Error(context, member, "The base method already declares [UFunction]. Use override without a binding attribute.");
@@ -150,6 +150,68 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
     private static bool IsFunctionAttribute(AttributeData attribute) => attribute.AttributeClass?.ToDisplayString() is
         "Orbit.Contracts.UFunctionAttribute" or "Orbit.Contracts.OrbitFunctionAttribute" or "Orbit.Contracts.UDelegateAttribute";
 
+    private static bool HasClassAttribute(INamedTypeSymbol type) =>
+        type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UClassAttribute");
+
+    private static bool IsBindingRoot(INamedTypeSymbol type) =>
+        type.ContainingNamespace.ToDisplayString() == "Orbit.Bindings" &&
+        type.MetadataName is "UObject" or "AActor" or "AActor`1" or "APawn" or "ACharacter" or "APlayerController";
+
+    // An unannotated 'new' member can hide an inherited UE slot too. Inspect the class
+    // declarations here, including members that never request generated C# accessors.
+    private static void ValidateInheritance(SourceProductionContext context, INamedTypeSymbol type)
+    {
+        if (type.IsAbstract && type.GetAttributes().Any(a =>
+                a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UClassAttribute" &&
+                (Flag(a, "DefaultPawn") || Flag(a, "DefaultPlayerController"))))
+            Error(context, type, "Select a concrete [UClass] as the default pawn or player controller.");
+        foreach (var property in type.GetMembers().OfType<IPropertySymbol>())
+        {
+            if ((property.IsVirtual || property.IsAbstract || property.IsOverride) && IsReflectedMember(property))
+                Error(context, property, "Declare the reflected property once on its owning class, without virtual or override.");
+        }
+        for (var parent = type.BaseType; parent != null && !IsBindingRoot(parent); parent = parent.BaseType)
+        {
+            if (!HasClassAttribute(parent))
+            {
+                Error(context, type, $"The custom base class {parent} must also declare [UClass].");
+                return;
+            }
+            foreach (var original in parent.GetMembers())
+            {
+                if (original.IsImplicitlyDeclared || original is not (IMethodSymbol or IPropertySymbol)) continue;
+                var declarations = type.GetMembers(original.Name);
+                if (declarations.IsEmpty || !IsReflectedMember(original)) continue;
+                foreach (var member in declarations)
+                {
+                    if (member.IsImplicitlyDeclared || Overrides(member, original)) continue;
+                    Error(context, member, $"This declaration hides the inherited UE member {parent.Name}.{original.Name}.");
+                }
+            }
+        }
+    }
+
+    private static bool IsReflectedMember(ISymbol member)
+    {
+        if (member.GetAttributes().Any(a => IsFunctionAttribute(a) || a.AttributeClass?.ToDisplayString() is
+            "Orbit.Contracts.UPropertyAttribute" or "Orbit.Contracts.OrbitPropertyAttribute" or
+            "Orbit.Contracts.DefaultComponentAttribute" or "Orbit.Bindings.ActorClassPropertyAttribute"))
+            return true;
+        const string suffix = "_Implementation";
+        return member is IMethodSymbol && member.Name.EndsWith(suffix, StringComparison.Ordinal) &&
+            member.ContainingType.GetMembers(member.Name[..^suffix.Length]).Any(eventMethod =>
+                eventMethod.GetAttributes().Any(a => IsFunctionAttribute(a) && Flag(a, "BlueprintNativeEvent")));
+    }
+
+    private static bool Overrides(ISymbol member, ISymbol original)
+    {
+        if (member is not IMethodSymbol method || original is not IMethodSymbol inherited ||
+            !SymbolEqualityComparer.Default.Equals(method.ReturnType, inherited.ReturnType)) return false;
+        for (var parent = method.OverriddenMethod; parent != null; parent = parent.OverriddenMethod)
+            if (SymbolEqualityComparer.Default.Equals(parent, original)) return true;
+        return false;
+    }
+
     private static bool IsManagedObject(ITypeSymbol type)
     {
         // Each reflected class, including an abstract base, must own its [UClass] declaration.
@@ -158,8 +220,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
                  DeclaredAccessibility: Accessibility.Public };
              current = current.BaseType)
         {
-            if (!current.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UClassAttribute"))
-                return false;
+            if (!HasClassAttribute(current)) return false;
             if (current.BaseType?.ToDisplayString() == "Orbit.Bindings.UObject")
                 return true;
         }

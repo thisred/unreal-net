@@ -112,6 +112,8 @@ public sealed unsafe partial class ActorWorld
     /// <summary>Spawn a generated native actor. Keep the stable proxy across reloads, never the versioned behavior.</summary>
     public AActor SpawnActor<TActor>(FVector position) where TActor : AActor
     {
+        if (typeof(TActor).IsAbstract)
+            throw new ArgumentException($"Cannot spawn abstract Actor {typeof(TActor).FullName}. Choose a concrete subclass.", nameof(TActor));
         string name = typeof(TActor).FullName ?? throw new ArgumentException("Unknown actor type.");
         return SpawnActor(ResolveClass("managed:" + name), position);
     }

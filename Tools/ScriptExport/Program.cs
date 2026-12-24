@@ -214,6 +214,7 @@ internal static class Program
         var enums = new Dictionary<Type, ScriptEnum>();
         var structs = new Dictionary<Type, ScriptStruct>();
         var orderedTypes = types.OrderBy(t => t.FullName, StringComparer.Ordinal).ToArray();
+        var baseTypes = orderedTypes.Select(t => t.BaseType).OfType<Type>().ToHashSet();
         var previews = PreviewExport.Collect(orderedTypes);
         foreach (var type in orderedTypes)
         {
@@ -256,8 +257,9 @@ internal static class Program
                     defaultController = SelectDefault(defaultController, type, nameof(UClassAttribute.DefaultPlayerController));
                 }
                 actors.Add(type);
-                // A preview adds a native construction override, like a native default subobject.
-                if (!previews.ContainsKey(type) && !type.IsDefined(typeof(ActorDefaultsAttribute), false) &&
+                // A generated subclass needs its native parent even when the parent has no members.
+                if (!type.IsAbstract && surface.ManagedBase == null && !baseTypes.Contains(type) &&
+                    !previews.ContainsKey(type) && !type.IsDefined(typeof(ActorDefaultsAttribute), false) &&
                     surface.ActorClasses.Count == 0 && !surface.Properties.Any(PropertyOptions.HasMetadata))
                     editor?.IncludeActor(type, surface);
             }
@@ -272,6 +274,12 @@ internal static class Program
             entries.Add((type, name, surface, defaults));
         }
         bool hasGameMode = defaultPawn != null || defaultController != null;
+        var exportedActors = actors.ToHashSet();
+        foreach (var entry in entries)
+        {
+            if (entry.Surface.IsActor && entry.Surface.ManagedBase is { } parent && !exportedActors.Contains(parent))
+                throw new InvalidDataException($"Managed Actor base {parent.FullName} of {entry.Type.FullName} is not included in this export.");
+        }
         if (objects.Count != 0) code.AppendLine("#include \"OrbitManagedObject.h\"");
         if (actors.Any(previews.ContainsKey)) code.AppendLine("#include \"OrbitScenePreview.h\"");
         if (hasGameMode)
@@ -341,7 +349,7 @@ internal static class Program
         }
         // Forward declarations are sufficient for object pointers, but a C++ base
         // must be complete. Keep the existing full-name order within each depth.
-        foreach (var (type, name, surface, defaults) in entries.OrderBy(entry => ObjectDepth(entry.Surface.ObjectBase)))
+        foreach (var (type, name, surface, defaults) in entries.OrderBy(entry => InheritanceDepth(entry.Surface.ManagedBase)))
         {
             foreach (var method in surface.Functions.Skip(surface.InheritedFunctionCount)
                 .Where(m => ScriptSurface.KindOf(m) == FunctionKind.Delegate))
@@ -373,10 +381,10 @@ internal static class Program
         return code.ToString().ReplaceLineEndings("\n");
     }
 
-    private static int ObjectDepth(Type? parent)
+    private static int InheritanceDepth(Type? parent)
     {
         int depth = 0;
-        for (; parent != null && parent != typeof(UObject); parent = parent.BaseType) depth++;
+        for (; parent != null && parent.IsDefined(typeof(UClassAttribute), false); parent = parent.BaseType) depth++;
         return depth;
     }
 
@@ -461,19 +469,15 @@ internal static class Program
     private static void Emit(StringBuilder code, Type type, string name, ScriptSurface surface, string? preview, string defaults)
     {
         code.AppendLine();
-        if (surface.IsObject)
+        if (surface.IsObject || surface.IsActor)
         {
             // A Blueprint cannot supply the managed instance of an abstract C# class.
             // Its concrete C# descendants explicitly re-enable Blueprint derivation.
             code.AppendLine(type.IsAbstract
                 ? "UCLASS(Abstract, NotBlueprintable, BlueprintType)"
                 : "UCLASS(Blueprintable, BlueprintType)");
-            code.AppendLine($"class ORBITBRIDGE_API {name} : public {surface.ObjectBase?.Name ?? "UOrbitManagedObject"}");
-        }
-        else if (surface.IsActor)
-        {
-            code.AppendLine("UCLASS(Blueprintable, BlueprintType)");
-            code.AppendLine($"class ORBITBRIDGE_API {name} : public AOrbitManaged{surface.ActorBase}");
+            var parent = surface.ManagedBase?.Name ?? (surface.IsObject ? "UOrbitManagedObject" : $"AOrbitManaged{surface.ActorBase}");
+            code.AppendLine($"class ORBITBRIDGE_API {name} : public {parent}");
         }
         else
         {
@@ -501,7 +505,7 @@ internal static class Program
         code.AppendLine(surface.IsActor
             ? $"        SetScriptType(TEXT(\"{type.FullName}\"));"
             : $"        ScriptType = TEXT(\"{type.FullName}\");");
-        foreach (var component in surface.Components)
+        foreach (var component in surface.Components.Where(c => c.Property.DeclaringType == type))
         {
             code.AppendLine($"        this->{component.Name} = CreateDefaultSubobject<{component.NativeType}>(TEXT(\"{component.Name}\"));");
             if (component.IsScene)
@@ -528,7 +532,7 @@ internal static class Program
             code.AppendLine("    }");
             code.AppendLine("#endif");
         }
-        foreach (var component in surface.Components)
+        foreach (var component in surface.Components.Where(c => c.Property.DeclaringType == type))
         {
             code.AppendLine();
             code.AppendLine($"    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = \"Orbit|{type.Name}\")");
@@ -536,6 +540,7 @@ internal static class Program
         }
         foreach (var (property, _) in surface.ActorClasses)
         {
+            if (property.DeclaringType != type) continue;
             code.AppendLine();
             code.AppendLine($"    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = \"Orbit|{type.Name}\")");
             code.AppendLine($"    TSubclassOf<AActor> {property.Name};");
@@ -566,10 +571,14 @@ internal static class Program
         }
         if (surface.OverridesDamage)
         {
+            string amount = BindingArgument(surface, "Amount");
+            string damageEvent = BindingArgument(surface, "Event");
+            string controller = BindingArgument(surface, "InstigatorController");
+            string causer = BindingArgument(surface, "Causer");
             code.AppendLine();
-            code.AppendLine("    virtual float TakeDamage(float Amount, const FDamageEvent& Event, AController* InstigatorController, AActor* Causer) override");
+            code.AppendLine($"    virtual float TakeDamage(float {amount}, const FDamageEvent& {damageEvent}, AController* {controller}, AActor* {causer}) override");
             code.AppendLine("    {");
-            code.AppendLine("        return DispatchManagedDamage(Amount, Event, InstigatorController, Causer);");
+            code.AppendLine($"        return DispatchManagedDamage({amount}, {damageEvent}, {controller}, {causer});");
             code.AppendLine("    }");
         }
         EmitLiveBindings(code, surface);
@@ -586,6 +595,10 @@ internal static class Program
             var field = surface.Properties[i];
             if (field.Buffered)
             {
+                // A new buffered field can occupy an old component slot. Never
+                // fall through to the parent's scalar reader for that index.
+                if (i - surface.InheritedPropertyCount < surface.InheritedComponentCount)
+                    code.AppendLine($"        case {i}: return -2;");
                 continue;
             }
             string access = surface.IsObject ? $"this->{field.Name}" : field.Name;
@@ -599,7 +612,8 @@ internal static class Program
             };
             code.AppendLine($"        case {i}: {read}");
         }
-        // Append component slots after properties so their order never changes live field indices.
+        // Component slots follow the full property list, so inherited components
+        // get new read slots when the derived class appends properties.
         for (int i = 0; i < surface.Components.Count; i++)
         {
             string member = surface.Components[i].Name;
@@ -615,7 +629,7 @@ internal static class Program
     // FindDeclaredProperty and event container lookups use the correct StaticClass().
     internal static void EmitFallback(StringBuilder code, ScriptSurface surface, string call)
     {
-        code.AppendLine(surface.ObjectBase == null ? "        default: return -2;" : $"        default: return Super::{call};");
+        code.AppendLine(surface.ManagedBase == null ? "        default: return -2;" : $"        default: return Super::{call};");
     }
 
     // UE treats shadowing a member as a build error. Keep common property names such as Count and Data usable.

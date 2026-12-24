@@ -49,12 +49,14 @@ internal sealed partial class ScriptSurface
     internal ScriptActorBase? ActorBase { get; }
     internal bool IsActor => ActorBase.HasValue;
     internal bool IsObject { get; }
-    internal Type? ObjectBase { get; }
+    internal Type? ManagedBase { get; }
     internal int InheritedPropertyCount { get; }
     internal int InheritedFunctionCount { get; }
+    internal int InheritedComponentCount { get; }
     internal bool DefaultPawn { get; }
     internal bool DefaultPlayerController { get; }
     internal bool OverridesDamage { get; }
+    private bool HasDamageBridge { get; }
     internal Dictionary<string, int> LiveSlots { get; } = new(StringComparer.Ordinal);
     internal Dictionary<string, int> EventSlots { get; } = new(StringComparer.Ordinal);
     internal List<ScriptProperty> Properties { get; } = [];
@@ -101,27 +103,36 @@ internal sealed partial class ScriptSurface
                 "FOrbitCallFrame", "UFunction", "FProperty", "MoveTemp", "FindFProperty"]);
             if (type.BaseType != typeof(UObject))
             {
-                ObjectBase = type.BaseType!;
-                if (!IsManagedObjectType(ObjectBase))
-                    throw new InvalidDataException($"Missing [UClass] on UObject base {ObjectBase.FullName} of {type.FullName}.");
-                parent = new ScriptSurface(ObjectBase);
-                inherited = InheritObject(parent, names);
-                InheritedPropertyCount = Properties.Count;
-                InheritedFunctionCount = Functions.Count;
+                ManagedBase = type.BaseType!;
+                if (!IsManagedObjectType(ManagedBase))
+                    throw new InvalidDataException($"Missing [UClass] on UObject base {ManagedBase.FullName} of {type.FullName}.");
+                parent = new ScriptSurface(ManagedBase);
             }
         }
         else if (declaration is { } actor)
         {
-            ActorBase = ResolveActorBase(type.BaseType);
-            if (component || type.Name.Length < 2 || type.Name[0] != 'A' || !IsActor)
+            if (component || type.Name.Length < 2 || type.Name[0] != 'A' || !type.IsAssignableTo(typeof(AActor)))
             {
-                throw new InvalidDataException($"[UClass] requires an A-prefixed class derived directly from AActor, AActor<TState>, APawn, ACharacter or APlayerController: {type}.");
+                throw new InvalidDataException($"[UClass] requires an A-prefixed class derived from AActor, AActor<TState>, APawn, ACharacter or APlayerController: {type}.");
+            }
+            ActorBase = ResolveActorBase(type.BaseType);
+            if (!IsActor)
+            {
+                ManagedBase = type.BaseType!;
+                if (!ManagedBase.IsDefined(typeof(UClassAttribute), false))
+                    throw new InvalidDataException($"Missing [UClass] on actor base {ManagedBase.FullName} of {type.FullName}.");
+                parent = new ScriptSurface(ManagedBase);
+                ActorBase = parent.ActorBase;
             }
             DefaultPawn = actor.DefaultPawn;
             DefaultPlayerController = actor.DefaultPlayerController;
             if (DefaultPawn && DefaultPlayerController)
             {
                 throw new InvalidDataException($"Cannot select both DefaultPawn and DefaultPlayerController on {type}.");
+            }
+            if (type.IsAbstract && (DefaultPawn || DefaultPlayerController))
+            {
+                throw new InvalidDataException($"DefaultPawn and DefaultPlayerController require a concrete class: {type}.");
             }
             if (DefaultPawn && ActorBase is not (ScriptActorBase.Pawn or ScriptActorBase.Character))
             {
@@ -131,33 +142,52 @@ internal sealed partial class ScriptSurface
             {
                 throw new InvalidDataException($"DefaultPlayerController requires APlayerController: {type}.");
             }
-            foreach (var member in typeof(AActor).GetMembers(flags))
-            {
-                names.Add(member.Name);
-            }
+            names.UnionWith(typeof(AActor).GetMembers(flags).Select(member => member.Name));
             if (ActorBase != ScriptActorBase.Actor)
             {
-                names.UnionWith(type.BaseType!.GetMembers(flags).Select(member => member.Name));
+                var nativeBase = ActorBase switch
+                {
+                    ScriptActorBase.Pawn => typeof(APawn),
+                    ScriptActorBase.Character => typeof(ACharacter),
+                    ScriptActorBase.PlayerController => typeof(APlayerController),
+                    _ => throw new InvalidDataException($"Unsupported actor base on {type}.")
+                };
+                names.UnionWith(nativeBase.GetMembers(flags).Select(member => member.Name));
                 ReservePlayerMembers(names);
             }
             var damage = type.GetMethod(nameof(AActor.TakeDamage), flags, [typeof(float)]);
-            OverridesDamage = damage != null && damage.DeclaringType == type &&
+            // The first native override already dispatches virtually on the current
+            // C# instance. A further C# override must not change the native schema.
+            OverridesDamage = parent?.HasDamageBridge != true && damage?.DeclaringType == type &&
                 damage.GetBaseDefinition().DeclaringType == typeof(AActor);
+            HasDamageBridge = OverridesDamage || parent?.HasDamageBridge == true;
         }
         else if (type.IsAssignableTo(typeof(AActor)))
         {
             throw new InvalidDataException($"Missing [UClass] on {type.FullName}.");
         }
-        var members = type.GetMembers(IsObject ? flags | BindingFlags.DeclaredOnly : flags);
+        if (parent != null)
+        {
+            inherited = InheritMembers(parent, names);
+            InheritedPropertyCount = Properties.Count;
+            InheritedFunctionCount = Functions.Count;
+            InheritedComponentCount = Components.Count;
+        }
+        var members = type.GetMembers(IsObject || IsActor ? flags | BindingFlags.DeclaredOnly : flags);
         foreach (var member in members.OrderBy(m => m.Name, StringComparer.Ordinal))
         {
             if (IsObject && (member.IsDefined(typeof(CameraDefaultsAttribute)) || member.IsDefined(typeof(EditorPreviewAttribute))))
                 throw new InvalidDataException($"Actor settings are not supported on a UObject: {type.Name}.{member.Name}.");
             if (inherited != null && inherited.TryGetValue(member.Name, out var original))
             {
-                ValidateObjectOverride(member, original);
+                ValidateOverride(member, original);
                 continue;
             }
+            if ((IsObject || IsActor) && member is PropertyInfo reflected &&
+                (reflected.GetMethod is { IsVirtual: true, IsFinal: false } || reflected.SetMethod is { IsVirtual: true, IsFinal: false }) &&
+                (reflected.IsDefined(typeof(UPropertyAttribute)) || reflected.IsDefined(typeof(DefaultComponentAttribute)) ||
+                    reflected.IsDefined(typeof(ActorClassPropertyAttribute))))
+                throw new InvalidDataException($"Reflected properties must be non-virtual: {type.Name}.{reflected.Name}.");
             if (member is PropertyInfo selection && selection.GetCustomAttribute<ActorClassPropertyAttribute>() is { } actorClass)
             {
                 CheckName(names, selection.Name);
@@ -207,7 +237,7 @@ internal sealed partial class ScriptSurface
                 var kind = KindOf(method);
                 if (kind != FunctionKind.Callable)
                 {
-                    if (IsObject && method.IsVirtual && !method.IsFinal)
+                    if ((IsObject || IsActor) && method.IsVirtual && !method.IsFinal)
                         throw new InvalidDataException($"Blueprint event and delegate declarations must be non-virtual: {type.Name}.{method.Name}.");
                     if (!method.IsDefined(typeof(GeneratedBindingAttribute)))
                     {
@@ -234,7 +264,7 @@ internal sealed partial class ScriptSurface
         if (!type.IsPublic || type.IsGenericType || (!IsActor && !IsObject && !type.IsAssignableTo(typeof(ActorScript))) ||
             !HasDefaultConstructor(type) || !type.FullName!.Split('.').All(IsIdentifier))
         {
-            string kind = IsObject ? "UObject" : "concrete actor script";
+            string kind = IsObject ? "UObject" : IsActor ? "Actor" : "concrete actor script";
             throw new InvalidDataException($"Expected a public {kind} with a default constructor: {type}.");
         }
 
@@ -242,7 +272,7 @@ internal sealed partial class ScriptSurface
         var shape = new StringBuilder(IsObject ? "orbit-object-v1/" : IsActor ? "orbit-actor-v2/" : "orbit-script-v2/").Append(type.FullName);
         if (type.IsAbstract) shape.Append("|abstract");
         if (parent != null)
-            shape.Append("|base:").Append(ObjectBase!.FullName).Append(':').Append(parent.Schema.ToString("X16", CultureInfo.InvariantCulture));
+            shape.Append("|base:").Append(ManagedBase!.FullName).Append(':').Append(parent.Schema.ToString("X16", CultureInfo.InvariantCulture));
         // Preserve the existing schema for AActor, AActor<TState> and component scripts.
         if (ActorBase is { } actorBase && actorBase != ScriptActorBase.Actor)
         {
@@ -265,8 +295,8 @@ internal sealed partial class ScriptSurface
                 AppendStruct(shape, structure);
             }
         }
-        OrderDefaultComponents(shape);
-        foreach (var selection in ActorClasses)
+        OrderDefaultComponents(shape, InheritedComponentCount);
+        foreach (var selection in ActorClasses.Skip(parent?.ActorClasses.Count ?? 0))
             shape.Append("|actor-class:").Append(selection.Property.Name).Append(':').Append(selection.BaseType);
         var nullability = new NullabilityInfoContext();
         foreach (var function in Functions.Skip(InheritedFunctionCount))
@@ -279,7 +309,7 @@ internal sealed partial class ScriptSurface
     private bool HasDefaultConstructor(Type type)
     {
         if (!type.IsAbstract) return type.GetConstructor(Type.EmptyTypes) != null;
-        if (!IsObject) return false;
+        if (!IsObject && !IsActor) return false;
         var ctor = type.GetConstructor(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance, Type.EmptyTypes);
         return ctor != null && (ctor.IsPublic || ctor.IsFamily || ctor.IsFamilyOrAssembly);
     }
@@ -289,9 +319,9 @@ internal sealed partial class ScriptSurface
 
     // UE invokes the parent's generated methods on child instances. Preserve their original
     // slot indices and MethodInfo rather than sorting inherited and declared members together.
-    private Dictionary<string, MemberInfo> InheritObject(ScriptSurface parent, HashSet<string> names)
+    private Dictionary<string, MemberInfo> InheritMembers(ScriptSurface parent, HashSet<string> names)
     {
-        ObjectReferences.Add(ObjectBase!);
+        if (IsObject) ObjectReferences.Add(ManagedBase!);
         ObjectReferences.UnionWith(parent.ObjectReferences);
         foreach (var entry in parent.Structures) Structures.Add(entry.Key, entry.Value);
         foreach (var entry in parent.Enumerations) Enumerations.Add(entry.Key, entry.Value);
@@ -299,12 +329,24 @@ internal sealed partial class ScriptSurface
         foreach (var entry in parent.EventSlots) EventSlots.Add(entry.Key, entry.Value);
         Properties.AddRange(parent.Properties);
         Functions.AddRange(parent.Functions);
+        Components.AddRange(parent.Components);
+        ActorClasses.AddRange(parent.ActorClasses);
 
         var inherited = new Dictionary<string, MemberInfo>(StringComparer.Ordinal);
         foreach (var field in Properties)
         {
             CheckName(names, field.Name);
             inherited.Add(field.Property.Name, field.Property);
+        }
+        foreach (var component in Components)
+        {
+            CheckName(names, component.Name);
+            inherited.Add(component.Name, component.Property);
+        }
+        foreach (var selection in ActorClasses)
+        {
+            CheckName(names, selection.Property.Name);
+            inherited.Add(selection.Property.Name, selection.Property);
         }
         foreach (var method in Functions)
         {
@@ -320,7 +362,7 @@ internal sealed partial class ScriptSurface
         return inherited;
     }
 
-    private static void ValidateObjectOverride(MemberInfo member, MemberInfo original)
+    private static void ValidateOverride(MemberInfo member, MemberInfo original)
     {
         if (member is not MethodInfo method || original is not MethodInfo parent ||
             method.GetBaseDefinition() != parent.GetBaseDefinition() || method.ReturnType != parent.ReturnType)
@@ -345,8 +387,6 @@ internal sealed partial class ScriptSurface
             throw new InvalidDataException($"UObject properties require BlueprintReadWrite or VisibleInstanceOnly on {member}.");
         if (property.SetMethod!.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit)))
             throw new InvalidDataException($"Expected a public setter on {member}.");
-        if (property.GetMethod is { IsVirtual: true, IsFinal: false } || property.SetMethod is { IsVirtual: true, IsFinal: false })
-            throw new InvalidDataException($"Reflected UObject properties must be non-virtual: {member}.");
         var type = property.PropertyType;
         if (property.Name.Length + (type == typeof(bool) ? 1 : 0) > 1023)
             throw new InvalidDataException($"UObject property name is too long on {member}.");

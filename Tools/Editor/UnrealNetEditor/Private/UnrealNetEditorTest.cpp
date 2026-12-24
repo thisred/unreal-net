@@ -56,6 +56,30 @@ bool CheckUnrealNetMenu(FAutomationTestBase& Test)
 }
 
 // Use reflection only. Ordinary editor projects do not declare the optional test classes.
+FString CheckBeaconInheritance(AActor* Owner, int32 Revision, int32 Visit)
+{
+    UClass* Parent = Owner->GetClass()->GetSuperClass();
+    UClass* Root = Parent ? Parent->GetSuperClass() : nullptr;
+    if (!Root || Root->GetName() != TEXT("BeaconBase") || !Root->HasAnyClassFlags(CLASS_Abstract) ||
+        Parent->GetName() != TEXT("BeaconUnit") || FKismetEditorUtilities::CanCreateBlueprintOfClass(Root) ||
+        !FKismetEditorUtilities::CanCreateBlueprintOfClass(Parent))
+        return TEXT("Expected a Blueprintable BeaconUnit derived from an abstract BeaconBase.");
+
+    UFunction* Read = Owner->FindFunction(TEXT("ReadBeacon"));
+    if (!Read || Read->GetOuter() != Root || Read->NumParms != 2 || !Read->HasAnyFunctionFlags(FUNC_BlueprintCallable))
+        return TEXT("ReadBeacon must be declared only on the abstract C# base.");
+    const auto* Bonus = FindFProperty<FIntProperty>(Read, TEXT("Bonus"));
+    const auto* Value = CastField<FIntProperty>(Read->GetReturnProperty());
+    if (!Bonus || !Value)
+        return TEXT("Incorrect ReadBeacon parameter or return type.");
+    FStructOnScope Args(Read);
+    Bonus->SetPropertyValue_InContainer(Args.GetStructMemory(), 7);
+    Owner->ProcessEvent(Read, Args.GetStructMemory());
+    if (Value->GetPropertyValue_InContainer(Args.GetStructMemory()) != 29 + Visit + 7 + 100 * Revision)
+        return TEXT("ReadBeacon did not dispatch through the derived C# overrides in the active DLL.");
+    return {};
+}
+
 FString CheckFriendCalls(AActor* Owner, int32 Revision, int32 Visit)
 {
     const auto* State = FindFProperty<FObjectProperty>(Owner->GetClass(), TEXT("RetainedState"));
@@ -319,7 +343,9 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
         {
             const int32 Revision = Phase == EPhase::Patch ? 2 : 1;
             const int32 Visit = Phase == EPhase::Patch ? 2 : Phase == EPhase::Restore ? 3 : 1;
-            FString Error = CheckFriendCalls(Current, Revision, Visit);
+            FString Error = CheckBeaconInheritance(Current, Revision, Visit);
+            if (!Error.IsEmpty()) return Fail(Error);
+            Error = CheckFriendCalls(Current, Revision, Visit);
             if (!Error.IsEmpty() || !CheckObjectOverrides(Current, Revision, Visit, Error))
                 return Fail(Error);
             Test.AddInfo(FString::Printf(TEXT("UObject ProcessEvent, typed Blueprint arrays and multicast V%d visit %d"), Revision, Visit));

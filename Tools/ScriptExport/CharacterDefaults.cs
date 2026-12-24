@@ -21,7 +21,7 @@ internal static class CharacterDefaultsEmitter
                 throw new InvalidDataException($"[CharacterDefaults] requires a [UClass] ACharacter on {type.FullName}.");
             headers.Add("Components/CapsuleComponent.h");
             headers.Add("GameFramework/CharacterMovementComponent.h");
-            EmitCharacter(code, new Settings(type.Name, character));
+            EmitCharacter(code, new Settings(type.Name, character), surface.ManagedBase);
         }
         const BindingFlags flags = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.NonPublic |
             BindingFlags.Instance | BindingFlags.Static;
@@ -36,7 +36,7 @@ internal static class CharacterDefaultsEmitter
         return code.ToString();
     }
 
-    private static void EmitCharacter(StringBuilder code, Settings s)
+    private static void EmitCharacter(StringBuilder code, Settings s, Type? parent)
     {
         const string capsule = "this->GetCapsuleComponent()->";
         const string movement = "this->GetCharacterMovement()->";
@@ -45,7 +45,17 @@ internal static class CharacterDefaultsEmitter
         var half = s.Float(nameof(Character.CapsuleHalfHeight), float.Epsilon);
         if (radius != null || half != null)
         {
-            if (radius > half) throw new InvalidDataException($"CapsuleHalfHeight must be at least CapsuleRadius on {s.Owner}.");
+            var effectiveRadius = radius;
+            var effectiveHalf = half;
+            for (; parent != null && (effectiveRadius == null || effectiveHalf == null); parent = parent.BaseType)
+            {
+                if (parent.CustomAttributes.FirstOrDefault(a => a.AttributeType == typeof(Character)) is not { } inherited)
+                    continue;
+                var defaults = new Settings(parent.Name, inherited);
+                effectiveRadius ??= defaults.Float(nameof(Character.CapsuleRadius), float.Epsilon);
+                effectiveHalf ??= defaults.Float(nameof(Character.CapsuleHalfHeight), float.Epsilon);
+            }
+            if (effectiveRadius > effectiveHalf) throw new InvalidDataException($"CapsuleHalfHeight must be at least CapsuleRadius on {s.Owner}.");
             string r = radius.HasValue ? Literal(radius.Value) : capsule + "GetUnscaledCapsuleRadius()";
             string h = half.HasValue ? Literal(half.Value) : capsule + "GetUnscaledCapsuleHalfHeight()";
             code.AppendLine($"        {capsule}InitCapsuleSize({r}, {h});");
