@@ -2,6 +2,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Orbit.Bindings;
 using Orbit.Contracts;
 
@@ -13,8 +14,12 @@ internal static partial class SurfaceTests
     {
         Type[] family = [typeof(ANetScore), typeof(ANetTeam), typeof(ARefTarget), typeof(UNetObserver)];
         Type[] controller = [typeof(ANetController)];
-        VerifyReferenceGroups(family, typeof(ANetScore), typeof(ANetTeam), typeof(ARefTarget));
-        VerifyNativeReferences(controller);
+        VerifyDynamicReferences([.. family, .. controller, typeof(ANetValues)]);
+        // A reserved K2 pin still requires native registration for its entire inheritance
+        // tree and its strong dependencies. A consumer can stay dynamic.
+        VerifyReferenceGroups([.. family, typeof(ANetReservedRpc)], typeof(ANetScore), typeof(ANetTeam),
+            typeof(ANetReservedRpc), typeof(ARefTarget));
+        VerifyEditorNetworking([.. family, .. controller, typeof(ANetValues)]);
         string header = Program.Generate([.. family, .. controller], report: false);
         string[] expected =
         [
@@ -67,7 +72,61 @@ internal static partial class SurfaceTests
         Reject("Unsupported RPC parameter", typeof(ANetOut));
         Reject("Missing or invalid", typeof(ANetMissing));
         Reject("RPC requires a [UClass] Actor", typeof(UNetRpc));
-        Console.WriteLine("PASS  native replicated properties, initial RepNotify, RPC kinds, reliability, slots and dependency closure.");
+        Console.WriteLine("PASS  dynamic and native replication, RepNotify, RPC kinds, reliability, slots and native fallback.");
+    }
+
+    private static void VerifyEditorNetworking(Type[] scripts)
+    {
+        using var manifest = JsonDocument.Parse(Manifest(scripts));
+        var actors = manifest.RootElement.GetProperty("actors").EnumerateArray()
+            .ToDictionary(actor => actor.GetProperty("nativeName").GetString()!, StringComparer.Ordinal);
+        JsonElement Find(JsonElement actor, string key, string name) =>
+            actor.GetProperty(key).EnumerateArray().Single(item => item.GetProperty("name").GetString() == name);
+        var parent = actors[nameof(ANetScore)];
+        var team = actors[nameof(ANetTeam)];
+        var controller = actors[nameof(ANetController)];
+        var values = actors[nameof(ANetValues)];
+        var score = parent.GetProperty("fields")[0];
+        var badge = Find(team, "fields", "bHasBadge");
+        var leader = Find(team, "fields", "Leader");
+        if (!score.GetProperty("live").GetBoolean() || !score.GetProperty("replicated").GetBoolean() ||
+            !score.GetProperty("blueprintReadOnly").GetBoolean() || score.GetProperty("replicatedUsing").GetString() != "OnRep_Score" ||
+            !badge.GetProperty("replicated").GetBoolean() || badge.TryGetProperty("blueprintReadOnly", out _) ||
+            badge.TryGetProperty("replicatedUsing", out _) || leader.GetProperty("kind").GetString() != "TObjectPtr<ARefTarget>" ||
+            !leader.GetProperty("blueprintReadOnly").GetBoolean() ||
+            parent.GetProperty("schema").GetString() != new ScriptSurface(typeof(ANetScore)).Schema.ToString("X16") ||
+            team.GetProperty("fields")[0].GetRawText() != score.GetRawText() ||
+            team.GetProperty("functions").GetRawText() != parent.GetProperty("functions").GetRawText())
+            throw new InvalidDataException("Replicated fields must keep their Blueprint access, notification and inherited slot order.");
+
+        var notify = parent.GetProperty("functions")[0];
+        var server = parent.GetProperty("functions")[1];
+        var client = Find(controller, "functions", "Report");
+        var multicast = Find(controller, "functions", "Announce");
+        if (notify.GetProperty("kind").GetString() != "Callable" || notify.GetProperty("argument").GetString() != "" ||
+            notify.TryGetProperty("reliable", out _) || notify.GetProperty("returnsInt").GetBoolean() ||
+            server.GetProperty("kind").GetString() != "Server" || !server.GetProperty("reliable").GetBoolean() ||
+            server.GetProperty("argument").GetString() != "Points" || server.GetProperty("returnsInt").GetBoolean() ||
+            controller.GetProperty("actorBase").GetString() != "PlayerController" || !controller.GetProperty("defaultPlayer").GetBoolean() ||
+            client.GetProperty("kind").GetString() != "Client" || client.TryGetProperty("reliable", out _) ||
+            multicast.GetProperty("kind").GetString() != "NetMulticast" || !multicast.GetProperty("reliable").GetBoolean() ||
+            multicast.GetProperty("result").GetString() != "void" ||
+            !multicast.GetProperty("parameters").EnumerateArray().Select(p => p.GetProperty("type").GetString())
+                .SequenceEqual(["FString", "int32"]))
+            throw new InvalidDataException("Incorrect scalar or framed RPC roles, reliability or parameter layout.");
+
+        var send = Find(values, "functions", "SyncValues");
+        var pins = send.GetProperty("parameters").EnumerateArray().ToArray();
+        var samples = Find(values, "fields", "Samples");
+        var local = Find(values, "fields", "LocalValue");
+        if (!samples.GetProperty("visibleInstanceOnly").GetBoolean() || !samples.GetProperty("blueprintReadOnly").GetBoolean() ||
+            !samples.GetProperty("replicated").GetBoolean() || send.TryGetProperty("reliable", out _) ||
+            pins.Any(p => p.GetProperty("direction").GetString() != "in") ||
+            !pins.Select(p => p.GetProperty("type").GetString())
+                .SequenceEqual(["float", "FVector", "TArray<int32>", "EProbeMode", "AActor*", "ARefTarget*"]) ||
+            local.TryGetProperty("replicated", out _) || local.TryGetProperty("replicatedUsing", out _) ||
+            local.TryGetProperty("blueprintReadOnly", out _))
+            throw new InvalidDataException("Framed RPC values or optional property metadata changed.");
     }
 }
 
@@ -105,6 +164,24 @@ public sealed class ANetController : APlayerController
 [UClass] public sealed class ANetDuplicate : AActor
 {
     [GeneratedBinding, UProperty(Replicated = true, ReplicatedUsing = "Ping")] public int Score { get; set; }
+}
+
+[UClass] public sealed class ANetValues : AActor
+{
+    [GeneratedBinding, UProperty(Replicated = true, VisibleInstanceOnly = true)] public int[] Samples { get; set; } = [];
+    [GeneratedBinding, UProperty(Replicated = true)] public EProbeMode Mode { get; set; }
+    [GeneratedBinding, UProperty(Replicated = true)] public FVector Position { get; set; }
+    [GeneratedBinding, UProperty(Replicated = true)] public string Label { get; set; } = "";
+    [GeneratedBinding, UProperty(0, BlueprintReadWrite = true)] public int LocalValue { get; set; }
+    [GeneratedBinding, UFunction(Server = true)]
+    public void SyncValues(float fraction, FVector location, int[] data, EProbeMode phase, AActor? source, ARefTarget? target) { }
+    private void SyncValues_Implementation(float fraction, FVector location, int[] data, EProbeMode phase, AActor? source, ARefTarget? target) { }
+}
+
+[UClass] public sealed class ANetReservedRpc : ANetScore
+{
+    [GeneratedBinding, UFunction(Server = true)] public void SendValue(int self) { }
+    private void SendValue_Implementation(int self) { }
 }
 [UClass] public sealed class ANetSnapshot : AActor
 {

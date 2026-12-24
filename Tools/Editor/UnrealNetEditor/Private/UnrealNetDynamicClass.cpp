@@ -74,10 +74,14 @@ bool IsScalar(const FString& Kind)
 EPropertyFlags VariableFlags(const FUnrealNetFieldSpec& Field)
 {
     EPropertyFlags Flags = CPF_Edit | CPF_BlueprintVisible;
-    if (!Field.bLive || Field.bVisibleInstanceOnly)
+    if (!Field.bLive || Field.bVisibleInstanceOnly || Field.bBlueprintReadOnly)
         Flags |= CPF_BlueprintReadOnly;
     if (Field.bVisibleInstanceOnly)
         Flags |= CPF_EditConst | CPF_DisableEditOnTemplate;
+    if (Field.bReplicated)
+        Flags |= CPF_Net;
+    if (!Field.RepNotify.IsNone())
+        Flags |= CPF_RepNotify;
     return Flags;
 }
 
@@ -88,6 +92,7 @@ FBPVariableDescription DescribeVariable(const FUnrealNetFieldSpec& Field, const 
     Variable.FriendlyName = FName::NameToDisplayString(Field.Name.ToString(), Field.Kind == TEXT("bool"));
     Variable.Category = FText::FromString(Field.Category);
     Variable.PropertyFlags = VariableFlags(Field);
+    Variable.RepNotifyFunc = Field.RepNotify;
     // Kismet recreates FProperties on compile. Store metadata on the Blueprint variable
     // itself and rebuild it from the declaration so removed keys cannot outlive an edit.
     const auto Set = [&Variable](FName Key, const FString& Value)
@@ -186,6 +191,8 @@ struct FInstanceValues
     FValues ChildVariables;
     TOptional<UnrealNetDefaults::FActorOverrides> ActorOverrides;
     TOptional<UnrealNetDefaults::FPlayerOverrides> PlayerOverrides;
+    bool bSyncReplication = false;
+    TOptional<bool> ReplicationOverride;
 };
 using FPreviewState = TMap<FString, FInstanceValues>;
 
@@ -347,6 +354,7 @@ bool CaptureInstances(const TArray<UClass*>& Types, const FUnrealNetClassSpec& S
 {
     const bool bActorSettings = Spec.HasActorSettings() || Next.HasActorSettings();
     const bool bPlayerSettings = Spec.HasPlayerSettings() || Next.HasPlayerSettings();
+    const bool bNetworking = Spec.HasNetworking() || Next.HasNetworking();
     for (UClass* Type : Types)
     {
         TArray<UObject*> Objects;
@@ -358,9 +366,17 @@ bool CaptureInstances(const TArray<UClass*>& Types, const FUnrealNetClassSpec& S
                 continue;
             const bool bDefaults = Object->HasAnyFlags(RF_ClassDefaultObject);
             const bool bDeclaringCDO = bDefaults && Type == Types[0];
-            if (bDeclaringCDO && !bActorSettings && !bPlayerSettings)
+            if (bDeclaringCDO && !bActorSettings && !bPlayerSettings && !bNetworking)
                 continue;
             FInstanceValues& Instance = State.Add(Object->GetPathName());
+            if (bNetworking)
+            {
+                Instance.bSyncReplication = true;
+                const auto* Actor = CastChecked<AActor>(Object);
+                const auto* Parent = CastChecked<AActor>((bDefaults ? Type->GetSuperClass() : Type)->GetDefaultObject());
+                if (!bDeclaringCDO && Actor->GetIsReplicated() != Parent->GetIsReplicated())
+                    Instance.ReplicationOverride = Actor->GetIsReplicated();
+            }
             if (bPlayerSettings && !Instance.PlayerOverrides.Emplace().Capture(
                                        *CastChecked<AActor>(Object), Spec, Next, bDeclaringCDO, Error))
                 return false;
@@ -442,6 +458,8 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
         Entry.bEvent = Method.Kind != TEXT("Callable");
         Entry.bDelegate = Method.Kind == TEXT("Delegate");
         Entry.bDispatch = !Entry.bDelegate && Method.Kind != TEXT("BlueprintImplementableEvent");
+        Entry.bRepNotify = Spec.Fields.ContainsByPredicate(
+            [&Method](const auto& Field) { return Field.RepNotify == Method.Name; });
         Entry.Result = FName(*Method.Result);
         Entry.ResultStructure = UnrealNetStructs::Find(UnrealNetStructs::ElementName(Method.Result));
         Entry.ResultReferenceClass = UnrealNetFrames::ReferenceClass(Method.Result);
@@ -472,6 +490,7 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
     // The binding uses the complete slot table, but each declaring class owns the
     // migration of its fields across the entire hierarchy, including CDO overrides.
     const auto LocalFields = Spec.DeclaredVariables();
+    const bool bNetworking = Spec.HasNetworking();
     for (UClass* Type : LoadedHierarchy(Class))
     {
         TArray<UObject*> Objects;
@@ -490,6 +509,22 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
                                           ? Type->GetDefaultObject()
                                           : (Type == Class ? nullptr : Type->GetSuperClass()->GetDefaultObject());
             const FInstanceValues* Instance = State.Find(Object->GetPathName());
+            const bool bNetworkCDO = bNetworking && bDefaults && Type == Class;
+            if (bNetworkCDO || (Instance && Instance->bSyncReplication))
+            {
+                // Apply the generated default first. A user's child Blueprint may explicitly opt out.
+                auto* Actor = CastChecked<AActor>(Object);
+                const auto* Parent = CastChecked<AActor>((bDefaults ? Type->GetSuperClass() : Type)->GetDefaultObject());
+                const bool bInherited = bNetworkCDO || Parent->GetIsReplicated();
+                const bool bEnabled = Instance ? Instance->ReplicationOverride.Get(bInherited) : bInherited;
+                if (Actor->GetIsReplicated() != bEnabled)
+                    Actor->SetReplicates(bEnabled);
+                if (Actor->GetIsReplicated() != bEnabled)
+                {
+                    Error = TEXT("Failed to configure replication on ") + Actor->GetPathName();
+                    return false;
+                }
+            }
             if (Instance && Instance->PlayerOverrides.IsSet() &&
                 !Instance->PlayerOverrides->Apply(*CastChecked<AActor>(Object), Spec, bDefaults && Type == Class, Error))
                 return false;
@@ -623,7 +658,7 @@ bool FUnrealNetClassSpec::MatchesPropertyMetadata(const UBlueprint& Asset) const
 {
     const UClass* Class = Asset.GeneratedClass.Get();
     const EPropertyFlags Mask = CPF_Edit | CPF_BlueprintVisible | CPF_BlueprintReadOnly | CPF_EditConst |
-                                CPF_DisableEditOnTemplate | CPF_DisableEditOnInstance;
+                                CPF_DisableEditOnTemplate | CPF_DisableEditOnInstance | CPF_Net | CPF_RepNotify;
     for (const auto& Field : DeclaredVariables())
     {
         const auto* Variable = Asset.NewVariables.FindByPredicate(
@@ -635,6 +670,7 @@ bool FUnrealNetClassSpec::MatchesPropertyMetadata(const UBlueprint& Asset) const
             (Field.Kind == TEXT("TSubclassOf<AActor>") && !MatchesVariable(Property, Field.Kind)) ||
             (Variable->PropertyFlags & Mask) != VariableFlags(Field) ||
             (Property->GetPropertyFlags() & Mask) != VariableFlags(Field) ||
+            Variable->RepNotifyFunc != Field.RepNotify || Property->RepNotifyFunc != Field.RepNotify ||
             !Variable->Category.ToString().Equals(Field.Category, ESearchCase::CaseSensitive) ||
             !Property->GetMetaData(TEXT("Category")).Equals(Field.Category, ESearchCase::CaseSensitive))
             return false;
@@ -648,6 +684,14 @@ bool FUnrealNetClassSpec::MatchesPropertyMetadata(const UBlueprint& Asset) const
         };
         if (!Matches(TEXT("EditCondition"), Field.EditCondition) || !Matches(TEXT("ToolTip"), Field.ToolTip) ||
             !Matches(TEXT("ClampMin"), Field.ClampMin) || !Matches(TEXT("ClampMax"), Field.ClampMax))
+            return false;
+    }
+    for (const auto& Method : Functions)
+    {
+        if (Method.Kind == TEXT("Delegate"))
+            continue;
+        const UFunction* Function = Class->FindFunctionByName(Method.Name);
+        if (!Function || (Function->FunctionFlags & FUNC_NetFuncFlags) != Method.NetFlags())
             return false;
     }
     return true;

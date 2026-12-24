@@ -36,7 +36,7 @@ internal sealed class EditorSchema
         }
         _classes.Add(type, surface);
         if (surface.NativeObjectHeader != null || surface.NativeActorHeader != null ||
-            surface.OverridesDamage || surface.DeclaresNetworking || surface.InterfaceReferences.Count != 0 ||
+            surface.OverridesDamage || surface.InterfaceReferences.Count != 0 ||
             surface.Structures.Values.Any(row => row.IsTableRow) || !CanDescribe(type, surface))
             _nativeClasses.Add(type);
     }
@@ -101,14 +101,17 @@ internal sealed class EditorSchema
     private static object DescribeFunction(MethodInfo method, Func<string, string> editorType)
     {
         string name = method.Name;
-        string kind = ScriptSurface.KindOf(method).ToString();
+        var role = ScriptSurface.KindOf(method);
+        string kind = role.ToString();
+        bool? reliable = ScriptSurface.IsRpc(role) && ScriptSurface.IsReliable(method) ? true : null;
         var parameters = method.GetParameters();
-        if (ScriptSurface.KindOf(method) != FunctionKind.Delegate && !ScriptSurface.UsesFrame(method))
+        if (role != FunctionKind.Delegate && !ScriptSurface.UsesFrame(method))
         {
             return new
             {
                 name,
                 kind,
+                reliable,
                 argument = parameters is [var parameter] ? ScriptSurface.ParameterName(parameter) : "",
                 returnsInt = method.ReturnType == typeof(int)
             };
@@ -118,6 +121,7 @@ internal sealed class EditorSchema
         {
             name,
             kind,
+            reliable,
             result = editorType(ScriptSurface.NativeType(method.ReturnType)),
             parameters = parameters.Select(parameter => new
             {
@@ -206,6 +210,10 @@ internal sealed class EditorSchema
                 kind = EditorType(property.NativeType),
                 defaultValue = property.NativeType == "float" ? property.Default.TrimEnd('f', 'F') : property.Default,
                 live = property.Live,
+                replicated = property.Replicated ? true : (bool?)null,
+                replicatedUsing = property.ReplicatedUsing,
+                // C# must still be able to write replicated values exposed read-only to Blueprint.
+                blueprintReadOnly = property.Replicated && !property.BlueprintReadWrite ? true : (bool?)null,
                 formerName = property.NativeFormerName,
                 category = property.Metadata?.Category,
                 toolTip = property.Metadata?.ToolTip,

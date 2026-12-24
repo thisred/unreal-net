@@ -408,6 +408,45 @@ bool IsPropertyType(const FUnrealNetFieldSpec& Field, const FUnrealNetClassSpec&
     return Field.bLive && (Type == TEXT("FString") || Type == TEXT("FVector") || IsManagedType(Type, Spec, false));
 }
 
+bool NetworkType(const FString& Type, const FUnrealNetClassSpec& Spec, bool bFunction)
+{
+    if (Type == TEXT("int32") || Type == TEXT("bool") || Type == TEXT("float") || Type == TEXT("FString") ||
+        Type == TEXT("FVector") || Type == TEXT("TArray<int32>"))
+        return true;
+    return Spec.Enums.ContainsByPredicate([&](const auto& Enum)
+               { return Enum.Name.Equals(Type, ESearchCase::CaseSensitive); }) ||
+           (Spec.IsReference(Type, bFunction) &&
+            FUnrealNetClassSpec::ReferenceName(Type, bFunction).StartsWith(TEXT("A"), ESearchCase::CaseSensitive));
+}
+
+bool OptionalNetworkFlag(const FJsonObject& Data, FStringView Key, bool& Flag)
+{
+    return !Data.HasField(Key) ||
+           (Data.HasTypedField<EJson::Boolean>(Key) && Data.TryGetBoolField(Key, Flag) && Flag);
+}
+
+bool ReadReplication(const FJsonObject& Data, const FUnrealNetClassSpec& Spec, FUnrealNetFieldSpec& Field)
+{
+    if (!OptionalNetworkFlag(Data, TEXT("replicated"), Field.bReplicated) ||
+        !OptionalNetworkFlag(Data, TEXT("blueprintReadOnly"), Field.bBlueprintReadOnly))
+        return false;
+    if (!Field.bReplicated)
+        return !Field.bBlueprintReadOnly && !Data.HasField(TEXT("replicatedUsing"));
+    if (Spec.Kind != EUnrealNetClassKind::Actor || !Field.bLive || !NetworkType(Field.Kind, Spec, false))
+        return false;
+    if (Data.HasField(TEXT("replicatedUsing")))
+    {
+        FString Method;
+        if (!Data.HasTypedField<EJson::String>(TEXT("replicatedUsing")) ||
+            !Data.TryGetStringField(TEXT("replicatedUsing"), Method) || Method.Len() >= NAME_SIZE)
+            return false;
+        Field.RepNotify = FName(*Method);
+        if (Field.RepNotify.IsNone())
+            return false;
+    }
+    return true;
+}
+
 bool ReadPropertyMetadata(const FJsonObject& Data, FUnrealNetFieldSpec& Field)
 {
     const auto Text = [&Data](FStringView Key, FString& Value)
@@ -509,6 +548,22 @@ bool ReadSignature(const FJsonObject& Method, FUnrealNetFunctionSpec& Entry, con
     return true;
 }
 
+bool ReadFunctionKind(const FJsonObject& Method, const FUnrealNetClassSpec& Spec, FUnrealNetFunctionSpec& Entry)
+{
+    if (Entry.NetFlags() == FUNC_None)
+        return !Method.HasField(TEXT("reliable")) &&
+               (Entry.Kind == TEXT("Callable") || Entry.Kind == TEXT("Delegate") ||
+                Entry.Kind == TEXT("BlueprintNativeEvent") || Entry.Kind == TEXT("BlueprintImplementableEvent"));
+    if (Spec.Kind != EUnrealNetClassKind::Actor || Entry.bReturnsInt ||
+        (!Entry.Result.IsEmpty() && Entry.Result != TEXT("void")) ||
+        !OptionalNetworkFlag(Method, TEXT("reliable"), Entry.bReliable))
+        return false;
+    for (const auto& Pin : Entry.Parameters)
+        if (Pin.Direction != TEXT("in") || !NetworkType(Pin.Type, Spec, true))
+            return false;
+    return true;
+}
+
 bool ReadFunctions(const FJsonObject& Actor, FUnrealNetClassSpec& Spec, TSet<FName>& Names, FString& Error)
 {
     if (!Actor.HasField(TEXT("functions")))
@@ -526,8 +581,7 @@ bool ReadFunctions(const FJsonObject& Actor, FUnrealNetClassSpec& Spec, TSet<FNa
         FString Name;
         if (!Method.IsValid() || !Method->TryGetStringField(TEXT("name"), Name) || Name.Len() >= NAME_SIZE ||
             !Method->TryGetStringField(TEXT("kind"), Entry.Kind) || !ReadSignature(*Method, Entry, Spec) ||
-            (Entry.Kind != TEXT("Callable") && Entry.Kind != TEXT("Delegate") &&
-             Entry.Kind != TEXT("BlueprintNativeEvent") && Entry.Kind != TEXT("BlueprintImplementableEvent")))
+            !ReadFunctionKind(*Method, Spec, Entry))
         {
             Error = TEXT("Unsupported C# function or pin on ") + Spec.ManagedName + TEXT(".") + Name;
             return false;
@@ -661,7 +715,7 @@ bool ReadClassGroup(const FJsonObject& Data, const FString& Group, TSet<FName>& 
                 Member.FormerName = FName(*Former);
                 FieldNames.Add(Member.FormerName);
             }
-            if (!ReadPropertyMetadata(*Field, Member))
+            if (!ReadPropertyMetadata(*Field, Member) || !ReadReplication(*Field, Spec, Member))
             {
                 Error = TEXT("Invalid C# property metadata: ") + Spec.ManagedName + TEXT(".") + Name;
                 return false;
@@ -757,10 +811,32 @@ bool HasPrefix(const TArray<T>& Members, const TArray<T>& Base)
     return true;
 }
 
+bool ValidateRepNotifies(const FUnrealNetClassSpec& Spec, FString& Error)
+{
+    // The inherited prefix was validated when its declaring class was linked.
+    for (const auto& Field : MakeArrayView(Spec.Fields).RightChop(Spec.InheritedFieldCount))
+    {
+        if (Field.RepNotify.IsNone())
+            continue;
+        const int32 Index = Spec.Functions.IndexOfByPredicate([&](const FUnrealNetFunctionSpec& Method)
+        {
+            return Method.Name.IsEqual(Field.RepNotify, ENameCase::CaseSensitive) && Method.Kind == TEXT("Callable") &&
+                   !Method.bReturnsInt && Method.Argument.IsNone() && Method.Result.IsEmpty();
+        });
+        if (Index < Spec.InheritedFunctionCount)
+        {
+            Error = TEXT("Expected a parameterless void RepNotify on the declaring C# Actor: ") +
+                    Spec.ManagedName + TEXT(".") + Field.RepNotify.ToString();
+            return false;
+        }
+    }
+    return true;
+}
+
 bool LinkLayout(FUnrealNetClassSpec& Spec, const FLayoutMap& Parents, FString& Error)
 {
     if (Spec.ManagedParent.IsEmpty())
-        return true;
+        return ValidateRepNotifies(Spec, Error);
     const auto* Parent = Parents.Find(Spec.ManagedParent);
     if (!Parent || Parent->Kind != Spec.Kind || Parent->ActorBase != Spec.ActorBase ||
         !HasPrefix(Spec.Fields, Parent->Fields) ||
@@ -778,7 +854,7 @@ bool LinkLayout(FUnrealNetClassSpec& Spec, const FLayoutMap& Parents, FString& E
     Spec.InheritedActorClassCount = Parent->ActorClasses.Num();
     Spec.InheritedFunctionCount = Parent->Functions.Num();
     Spec.InheritedComponentCount = Parent->Components.Num();
-    return true;
+    return ValidateRepNotifies(Spec, Error);
 }
 
 bool ValidateTargets(const FUnrealNetClassSpec& Spec, const FLayoutMap& Layouts, const TSet<FName>& DynamicNames,

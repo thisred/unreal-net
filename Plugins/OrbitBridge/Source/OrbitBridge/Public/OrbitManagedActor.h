@@ -150,6 +150,9 @@ struct ORBITBRIDGE_API FOrbitBlueprintFunction
     bool bDispatch = false;
 
     UPROPERTY()
+    bool bRepNotify = false;
+
+    UPROPERTY()
     FName Result;
 
     UPROPERTY()

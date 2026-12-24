@@ -276,10 +276,11 @@ int32 Transfer(const FProperty* Property, void* Value, void* Data, int32 Count, 
 {
     if (!IsInGameThread() || !Property || Property->ArrayDim != 1 || !Value || !Data || Count != MaxBytes)
         return -2;
-    // A generated VisibleInstanceOnly slot has a C# setter but no Blueprint setter.
+    // A generated VisibleInstanceOnly or replicated slot can have only a C# setter.
     // Only that root can opt in. ResolvePath still enforces nested member permissions.
     if (bWrite && Property->HasAnyPropertyFlags(CPF_BlueprintReadOnly) &&
-        !(bInstanceOnly && Property->HasAllPropertyFlags(CPF_DisableEditOnTemplate | CPF_EditConst)))
+        !(bInstanceOnly && (Property->HasAllPropertyFlags(CPF_DisableEditOnTemplate | CPF_EditConst) ||
+                            Property->HasAnyPropertyFlags(CPF_Net))))
         return -2;
     int32 Header[2];
     FMemory::Memcpy(Header, Data, HeaderSize);

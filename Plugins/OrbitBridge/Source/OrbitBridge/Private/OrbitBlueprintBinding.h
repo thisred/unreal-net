@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Components/ActorComponent.h"
+#include "Net/NetPushModelHelpers.h"
 #include "OrbitManagedActor.h"
 #include "OrbitScriptBuffer.h"
 #include "UObject/UnrealType.h"
@@ -86,7 +87,11 @@ struct FOrbitBlueprintBinding
 
     template <typename T> static int32 Write(T* Instance, int32 Slot, uint32 Bits)
     {
-        return WriteProperty(Instance, FindProperty(FindDefaults(Instance), Slot), Bits);
+        const FProperty* Field = FindProperty(FindDefaults(Instance), Slot);
+        const int32 Result = WriteProperty(Instance, Field, Bits);
+        if (Result == 0)
+            MarkReplicationDirty(Instance, Field);
+        return Result;
     }
 
     template <typename T> static int32 Transfer(T* Instance, int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite)
@@ -97,10 +102,15 @@ struct FOrbitBlueprintBinding
         const FProperty* Field = FindProperty(Defaults, Slot);
         if (!Field || (bWrite && !CanWrite(Field)))
             return -2;
-        if ((Kind == 15 || Kind == 16) && IsVisibleInstanceOnly(Field))
-            return FOrbitScriptBuffer::TransferInstanceElement(Field, Field->ContainerPtrToValuePtr<void>(Instance),
-                                                               Kind, Data, Count, bWrite);
-        return TransferProperty(Instance, Field, Layout(Defaults).ManagedPropertyEnums, Kind, Data, Count, bWrite);
+        int32 Result;
+        if ((Kind == 15 || Kind == 16) && (IsVisibleInstanceOnly(Field) || Field->HasAnyPropertyFlags(CPF_Net)))
+            Result = FOrbitScriptBuffer::TransferInstanceElement(Field, Field->ContainerPtrToValuePtr<void>(Instance),
+                                                                 Kind, Data, Count, bWrite);
+        else
+            Result = TransferProperty(Instance, Field, Layout(Defaults).ManagedPropertyEnums, Kind, Data, Count, bWrite);
+        if (bWrite && Result >= 0)
+            MarkReplicationDirty(Instance, Field);
+        return Result;
     }
 
     template <typename T> static int32 DispatchFunction(T* Instance, FName Method, int32 Argument)
@@ -114,7 +124,18 @@ struct FOrbitBlueprintBinding
         const int32 Slot = Layout(Defaults).ManagedFunctionSlots.IndexOfByPredicate(
             [Method](const FOrbitBlueprintFunction& Entry)
             { return Entry.Name == Method && Entry.bDispatch && Entry.Result.IsNone(); });
-        return Slot == INDEX_NONE ? -1 : Instance->CallScriptFunction(Slot, Argument);
+        if (Slot == INDEX_NONE)
+            return -1;
+        if constexpr (std::is_base_of_v<AActor, T>)
+        {
+            if (Layout(Defaults).ManagedFunctionSlots[Slot].bRepNotify)
+            {
+                // Initial replication can precede BeginPlay. Use the same queue as a UHT OnRep thunk.
+                Instance->NotifyScriptReplication(Slot);
+                return 0;
+            }
+        }
+        return Instance->CallScriptFunction(Slot, Argument);
     }
 
     template <typename T>
@@ -232,11 +253,19 @@ struct FOrbitBlueprintBinding
                !Field->HasAnyPropertyFlags(CPF_DisableEditOnInstance);
     }
 
+    static void MarkReplicationDirty(UObject* Instance, const FProperty* Field)
+    {
+        // Direct reflection writes bypass the K2 assignment node, including its push-model notification.
+        if (Field->HasAnyPropertyFlags(CPF_Net))
+            UNetPushModelHelpers::MarkPropertyDirtyFromRepIndex(Instance, Field->RepIndex, Field->GetFName());
+    }
+
     static bool CanWrite(const FProperty* Field)
     {
-        // VisibleInstanceOnly has a live managed setter. Ordinary BlueprintReadOnly
-        // settings are initialization snapshots and must remain immutable in C#.
-        return !Field->HasAnyPropertyFlags(CPF_BlueprintReadOnly) || IsVisibleInstanceOnly(Field);
+        // Replicated and VisibleInstanceOnly managed slots always have live C# setters.
+        // Other BlueprintReadOnly settings are immutable initialization snapshots.
+        return !Field->HasAnyPropertyFlags(CPF_BlueprintReadOnly) || IsVisibleInstanceOnly(Field) ||
+               Field->HasAnyPropertyFlags(CPF_Net);
     }
 
     static int32 ReadProperty(const UObject* Instance, const FProperty* Property, uint64& Out);

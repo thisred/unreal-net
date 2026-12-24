@@ -67,6 +67,8 @@ FGuid GraphId(const FUnrealNetClassSpec& Owner, const FUnrealNetFunctionSpec& Fn
     {
         FString Signature = FString::Printf(TEXT("UnrealNet/Function/v2/%s/%s/%s/%s"), *Owner.ManagedName,
                                             *Fn.Name.ToString().ToLower(), *Fn.Kind, *Fn.Result);
+        if (Fn.bReliable)
+            Signature += TEXT("/Reliable");
         for (const FUnrealNetParameterSpec& Param : Fn.Parameters)
             Signature +=
                 FString::Printf(TEXT("/%s/%s/%s"), *Param.Name.ToString().ToLower(), *Param.Type, *Param.Direction);
@@ -75,7 +77,7 @@ FGuid GraphId(const FUnrealNetClassSpec& Owner, const FUnrealNetFunctionSpec& Fn
     const FString Identity =
         FString::Printf(TEXT("UnrealNet/Function/v1/%s/%s/%s/%s/%d"), *Owner.ManagedName, *Fn.Name.ToString().ToLower(),
                         *Fn.Kind, *Fn.Argument.ToString().ToLower(), Fn.bReturnsInt ? 1 : 0);
-    return FGuid::NewDeterministicGuid(Identity);
+    return FGuid::NewDeterministicGuid(Fn.bReliable ? Identity + TEXT("/Reliable") : Identity);
 }
 
 UEdGraph* OwnedGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const FUnrealNetFunctionSpec& Fn)
@@ -210,6 +212,9 @@ bool BuildGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const F
     Entry->MetaData.Category = FText::FromString(TEXT("C#"));
     if (Fn.Kind == TEXT("Callable"))
         Entry->AddExtraFlags(FUNC_Final);
+    else if (Fn.NetFlags() != FUNC_None)
+        // Persist the flags on the function entry, not on the disposable generated UFunction.
+        Entry->AddExtraFlags(FUNC_Final | Fn.NetFlags());
     bool bBuilt;
     if (bDelegate)
         bBuilt = UnrealNetDelegates::Build(*Blueprint, Entry, Fn);

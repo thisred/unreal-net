@@ -24,7 +24,7 @@ $files = [ordered]@{
         'Test-ShiftWeak.ps1','Test-ShiftInterfaces.ps1','Test-ShiftBases.ps1',
         'Test-ShiftActorBases.ps1','Test-ShiftSubsystems.ps1','Test-ShiftFramework.ps1',
         'Test-ShiftWidgets.ps1','Test-ShiftProxies.ps1','Test-ShiftData.ps1',
-        'Test-ShiftModules.ps1','Test-ShiftWorlds.ps1',
+        'Test-ShiftModules.ps1','Test-ShiftWorlds.ps1','Test-ShiftNet.ps1',
         'WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
     'Tools/Tests/Gameplay' = @('Test-Graph.ps1')
     'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1','Features.ps1','Chunks.ps1')
@@ -53,6 +53,7 @@ $files = [ordered]@{
         'Private/UnrealNetShiftDataTest.cpp',
         'Private/UnrealNetShiftModulesTest.cpp',
         'Private/UnrealNetShiftWorldsTest.cpp',
+        'Private/UnrealNetShiftNetTest.cpp',
         'Private/UnrealNetShiftMethodsTest.cpp',
         'Private/UnrealNetReflection.h','Private/UnrealNetReflection.cpp','Private/UnrealNetPersistenceTest.cpp',
         'Private/UnrealNetFunctionGraphs.h','Private/UnrealNetFunctionGraphs.cpp',

@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Engine/EngineBaseTypes.h"
+#include "UObject/Script.h"
 #include "UnrealNetPlayerDefaults.h"
 
 class UBlueprint;
@@ -18,12 +19,17 @@ struct FUnrealNetFieldSpec
     FString ClampMax = {};
     bool bVisibleInstanceOnly = false;
     FName FormerName = NAME_None;
+    bool bReplicated = false;
+    bool bBlueprintReadOnly = false;
+    FName RepNotify = NAME_None;
 
     // A child's inherited prefix must mirror its declaring class, including text casing.
     bool operator==(const FUnrealNetFieldSpec& Other) const
     {
         return Name.IsEqual(Other.Name, ENameCase::CaseSensitive) && bLive == Other.bLive &&
                bVisibleInstanceOnly == Other.bVisibleInstanceOnly &&
+               bReplicated == Other.bReplicated && bBlueprintReadOnly == Other.bBlueprintReadOnly &&
+               RepNotify.IsEqual(Other.RepNotify, ENameCase::CaseSensitive) &&
                FormerName.IsEqual(Other.FormerName, ENameCase::CaseSensitive) &&
                Kind.Equals(Other.Kind, ESearchCase::CaseSensitive) &&
                DefaultValue.Equals(Other.DefaultValue, ESearchCase::CaseSensitive) &&
@@ -52,6 +58,21 @@ struct FUnrealNetFunctionSpec
     bool bReturnsInt = false;
     FString Result = {};
     TArray<FUnrealNetParameterSpec> Parameters = {};
+    bool bReliable = false;
+
+    EFunctionFlags NetFlags() const
+    {
+        EFunctionFlags Flags = FUNC_Net;
+        if (Kind == TEXT("Server"))
+            Flags |= FUNC_NetServer;
+        else if (Kind == TEXT("Client"))
+            Flags |= FUNC_NetClient;
+        else if (Kind == TEXT("NetMulticast"))
+            Flags |= FUNC_NetMulticast;
+        else
+            return FUNC_None;
+        return bReliable ? Flags | FUNC_NetReliable : Flags;
+    }
 
     bool operator==(const FUnrealNetFunctionSpec&) const = default;
 };
@@ -166,6 +187,11 @@ struct FUnrealNetClassSpec
     bool HasNamedRoot() const { return !RootName.IsNone() && RootName != TEXT("OrbitRoot"); }
     bool HasConstructionNodes() const { return !Components.IsEmpty() || HasNamedRoot(); }
     bool HasActorSettings() const { return !ActorTags.IsEmpty() || TickGroup != TG_MAX; }
+    bool HasNetworking() const
+    {
+        return Fields.ContainsByPredicate([](const auto& Field) { return Field.bReplicated; }) ||
+               Functions.ContainsByPredicate([](const auto& Method) { return Method.NetFlags() != FUNC_None; });
+    }
     bool HasPlayerSettings() const
     {
         return CharacterDefaults.IsSet() ||
