@@ -273,13 +273,10 @@ internal sealed partial class ScriptSurface
         var type = property.PropertyType;
         if (property.Name.Length + (type == typeof(bool) ? 1 : 0) > 1023)
             throw new InvalidDataException($"UObject property name is too long on {member}.");
-        bool reference = IsReference(type);
-        if (!reference && !UsesContainer(type) && type != typeof(int) && type != typeof(float) && type != typeof(bool) &&
-            type != typeof(string) && type != typeof(FVector) && type != typeof(int[]) &&
-            type != typeof(Dictionary<int, int>) && type != typeof(HashSet<int>))
-            throw new InvalidDataException($"Unsupported UObject property type on {member}.");
+        // Describe checks the same set of live value types for objects, Actors and components.
         if (type.IsClass)
         {
+            bool reference = IsReference(type);
             var info = new NullabilityInfoContext().Create(property);
             var expected = reference ? NullabilityState.Nullable : NullabilityState.NotNull;
             if (info.ReadState != expected || info.WriteState != expected)

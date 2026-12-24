@@ -118,7 +118,7 @@ internal static partial class SurfaceTests
         Reject("[EditorPreview]", typeof(UPreviewObjectProbe));
         Reject("BlueprintReadWrite or VisibleInstanceOnly", typeof(USnapshotProbe));
         Reject("generated public partial", typeof(UAutomaticProbe));
-        Reject("Unsupported UObject property", typeof(UEnumProbe));
+        Reject("must define a zero value", typeof(UBadEnumProbe));
         Reject("AActor?", typeof(UNonNullableActorProbe));
         Reject("duplicate UE member", typeof(UReservedProbe));
         Reject("Duplicate generated UE class", typeof(UOrbitManagedObject));
@@ -232,6 +232,10 @@ internal static partial class SurfaceTests
             !header.Contains("DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOrbitLinkDirectory_Updated, UFirstLink*, Value)") ||
             !header.Contains("TArray<TObjectPtr<UFirstLink>> Links;") ||
             !header.Contains("TMap<FString,TObjectPtr<UFirstLink>> ByName;") ||
+            !header.Contains("EProbeMode Mode = EProbeMode::Idle;") ||
+            !header.Contains("TransferStruct(FLinkBundle::StaticStruct(), &this->Current,") ||
+            !header.Contains("TransferStructArray(FLinkBundle::StaticStruct(), &this->Bundles,") ||
+            !header.Contains("if (Kind == 15 || Kind == 16) return FOrbitScriptBuffer::TransferInstanceElement(FOrbitScriptBuffer::FindDeclaredProperty(StaticClass(), TEXT(\"Bundles\"))") ||
             !header.Contains("TSet<TObjectPtr<USecondLink>> Seen;") ||
             !header.Contains("TObjectPtr<UFirstLink> Primary = nullptr;") ||
             !header.Contains("TArray<UFirstLink*> Resolve(const TMap<int32,UFirstLink*>& Inputs, TSet<USecondLink*>& Others)") ||
@@ -982,9 +986,9 @@ public sealed class UAutomaticProbe : UObject
 }
 
 [UClass]
-public sealed class UEnumProbe : UObject
+public sealed class UBadEnumProbe : UObject
 {
-    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public EProbeMode Mode { get; set; }
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public ENoZero Mode { get; set; }
 }
 
 [UClass]
@@ -1082,6 +1086,10 @@ public sealed class ALinkBundleOwner : AActor
 [UClass]
 public sealed class ULinkDirectory : UObject
 {
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public EProbeMode Mode { get; set; }
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public FLinkBundle Current { get; set; }
+    [GeneratedBinding, UProperty(VisibleInstanceOnly = true)] public FLinkBundle[] Bundles { get; set; } = [];
+
     [GeneratedBinding, UProperty(BlueprintReadWrite = true)]
     public Dictionary<string, UFirstLink?> ByName { get; set; } = [];
 

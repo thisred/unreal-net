@@ -27,11 +27,20 @@ using System.Collections.Generic;
 
 namespace __GAME__;
 
+[UEnum]
+public enum EFriendRank : byte
+{
+    Unknown = 0,
+    Regular = 7,
+    Favorite = 42
+}
+
 [UStruct]
 public struct FFriendGroup
 {
     [UProperty] public UFriendState? Leader { get; set; }
     [UProperty] public UFriendState?[] Members { get; set; }
+    [UProperty] public EFriendRank Rank { get; set; }
 }
 
 [UClass]
@@ -100,6 +109,15 @@ public sealed partial class UFriendState : UObject
     [UProperty(BlueprintReadWrite = true)]
     public partial HashSet<UFriendState?> Party { get; set; }
 
+    [UProperty(BlueprintReadWrite = true)]
+    public partial EFriendRank Rank { get; set; }
+
+    [UProperty(BlueprintReadWrite = true)]
+    public partial FFriendGroup Squad { get; set; }
+
+    [UProperty(VisibleInstanceOnly = true)]
+    public partial FFriendGroup[] Groups { get; set; }
+
     [UProperty(0, VisibleInstanceOnly = true)]
     public partial int LastSignal { get; set; }
 
@@ -150,7 +168,8 @@ public sealed partial class UFriendState : UObject
     private UFriendState?[] GatherFriends_Implementation(Dictionary<string, UFriendState?> known, ref UFriendProfile?[] pending,
         out HashSet<UFriendState?> found, FFriendGroup group)
     {
-        if (pending.Length != 2 || pending[1] != Profile || group.Leader != this || group.Members.Length != 2)
+        if (pending.Length != 2 || pending[1] != Profile || group.Leader != this ||
+            group.Rank != Rank || group.Members.Length != 2)
             throw new InvalidOperationException("Typed container inputs did not reach the native event.");
         pending = [pending[1], null];
         found = [known["Main"], known["Empty"]];
@@ -173,8 +192,7 @@ public sealed partial class UFriendState : UObject
             profile.SelectContact(null, ref selected, out owner) != this || selected != null || owner != null)
             throw new InvalidOperationException("Object input, result, ref or out lost its type or identity.");
         var pending = Profiles;
-        var group = new FFriendGroup { Leader = this, Members = [this, null] };
-        var results = GatherFriends(Contacts, ref pending, out var found, group);
+        var results = GatherFriends(Contacts, ref pending, out var found, Squad);
         if (results.Length != 3 || results[0] != this || results[1] != null || results[2] != this ||
             pending.Length != 2 || pending[0] != profile || pending[1] != null || !found.SetEquals(Party))
             throw new InvalidOperationException("Typed object array, map, struct or set round trip failed.");
@@ -183,7 +201,8 @@ public sealed partial class UFriendState : UObject
     internal void VerifyDefaults()
     {
         if (Reputation != 17 || Affinity != 0.25f || !Online || FriendLabel != string.Empty ||
-            FriendIds.Length != 0 || MeetingPoint != default || Requester != null || RelatedState != null || Profile != null)
+            FriendIds.Length != 0 || MeetingPoint != default || Requester != null || RelatedState != null || Profile != null ||
+            Rank != EFriendRank.Unknown || Squad.Leader != null || Squad.Members.Length != 0 || Groups.Length != 0)
             throw new InvalidOperationException("Unexpected UFriendState defaults.");
         var profile = World.NewObject<UFriendProfile>();
         profile.Contact = this;
@@ -221,6 +240,12 @@ public sealed partial class UFriendState : UObject
         MeetingPoint = new FVector(visit, -2.5, 3.75);
         Requester = actor;
         RelatedState = this;
+        Rank = visit == 2 ? EFriendRank.Regular : EFriendRank.Favorite;
+        Squad = new FFriendGroup { Leader = this, Rank = Rank, Members = [this] };
+        Groups = [];
+        GroupsLive.Add(Squad);
+        SquadLive.Members.Add(null);
+        GroupsLive.At(0).Members.Add(this);
     }
 
     internal void VerifyVisit(AActor actor, int visit)
@@ -234,6 +259,13 @@ public sealed partial class UFriendState : UObject
             ContactsLive.Count != 2 || ContactsLive["main"] != this || ContactsLive["Empty"] != null ||
             PartyLive.Count != 2 || !PartyLive.Contains(this) || !PartyLive.Contains(null))
             throw new InvalidOperationException("Lost live object collection after reload, rollback or GC.");
+        var group = Squad;
+        var groups = Groups;
+        if (Rank != (visit == 2 ? EFriendRank.Regular : EFriendRank.Favorite) || group.Rank != Rank ||
+            group.Leader != this || group.Members.Length != 2 || group.Members[0] != this || group.Members[1] != null ||
+            groups.Length != 1 || groups[0].Leader != this || groups[0].Rank != Rank ||
+            groups[0].Members.Length != 2 || groups[0].Members[1] != this || GroupsLive.At(0).Members[1] != this)
+            throw new InvalidOperationException("Lost UObject enum, struct or nested typed array contents.");
     }
 }
 '@.Replace('__GAME__', $name) | Set-Content -LiteralPath "$game/Managed/UFriendState.cs" -Encoding utf8NoBOM
@@ -260,6 +292,8 @@ $probe = @'
         ExpectBlocked(() => state.FriendScored(5, state));
         ExpectBlocked(() => state.ProfilesLive.Add(null));
         ExpectBlocked(() => state.Contacts = []);
+        ExpectBlocked(() => state.GroupsLive.At(0).Members.Add(null));
+        ExpectBlocked(() => state.Rank = EFriendRank.Unknown);
         ExpectBlocked(() => World.NewObject<UFriendState>());
 
         static void ExpectBlocked(Action operation)

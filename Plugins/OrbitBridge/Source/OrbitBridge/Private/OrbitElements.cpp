@@ -222,10 +222,15 @@ int32 ResolvePath(const FProperty*& Field, void*& Value, TConstArrayView<uint8>&
     return 0;
 }
 
-int32 Transfer(const FProperty* Property, void* Value, void* Data, int32 Count, bool bWrite, bool bNested)
+int32 Transfer(const FProperty* Property, void* Value, void* Data, int32 Count, bool bWrite, bool bNested,
+               bool bInstanceOnly = false)
 {
-    if (!IsInGameThread() || !Property || Property->ArrayDim != 1 || !Value || !Data || Count != MaxBytes ||
-        (bWrite && Property->HasAnyPropertyFlags(CPF_BlueprintReadOnly)))
+    if (!IsInGameThread() || !Property || Property->ArrayDim != 1 || !Value || !Data || Count != MaxBytes)
+        return -2;
+    // A generated VisibleInstanceOnly slot has a C# setter but no Blueprint setter.
+    // Only that root can opt in. ResolvePath still enforces nested member permissions.
+    if (bWrite && Property->HasAnyPropertyFlags(CPF_BlueprintReadOnly) &&
+        !(bInstanceOnly && Property->HasAllPropertyFlags(CPF_DisableEditOnTemplate | CPF_EditConst)))
         return -2;
     int32 Header[2];
     FMemory::Memcpy(Header, Data, HeaderSize);
@@ -260,4 +265,12 @@ int32 FOrbitScriptBuffer::TransferNestedElement(const FProperty* Property, void*
                                                 bool bWrite)
 {
     return OrbitElements::Transfer(Property, Value, Data, Count, bWrite, true);
+}
+
+int32 FOrbitScriptBuffer::TransferInstanceElement(const FProperty* Property, void* Value, int32 Kind, void* Data,
+                                                  int32 Count, bool bWrite)
+{
+    if (Kind != 15 && Kind != 16)
+        return -2;
+    return OrbitElements::Transfer(Property, Value, Data, Count, bWrite, Kind == 16, true);
 }

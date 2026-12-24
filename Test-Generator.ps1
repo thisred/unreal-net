@@ -654,14 +654,32 @@ public sealed partial class ARejected : AActor
     [UFunction] public string UnsupportedInput(in int count) { return ""; }
     [UFunction] public string UnsupportedResult(string? label) { return ""; }
 }
+
+public sealed class UUnmarked : UObject { }
+public enum EUnmarked : byte { None }
+public struct FUnmarked { }
+
+[UClass]
+public sealed partial class URejected : UObject
+{
+    [UProperty(BlueprintReadWrite = true)] public partial EUnmarked MissingEnum { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial FUnmarked MissingStruct { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial URejected[] RequiredElements { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial URejected?[]? NullableArray { get; set; }
+    [UFunction] public URejected RequiredResult() => this;
+    [UFunction] public void MissingClass(UUnmarked? value) { }
+    [UDelegate] public partial void ObjectArraySignal(URejected?[] values);
+}
 '@ | Set-Content "$invalid/Invalid.cs"
     $diagnostics = & dotnet build "$invalid/Invalid.csproj" -c Release 2>&1 | Out-String
     if (!$LASTEXITCODE) { throw 'Roslyn accepted unsupported live properties or delegates.' }
-    foreach ($member in 'WideArray','RequiredActor','NullableText','Duplicate','ReturnValue','WrongParameter',
-        'DelegateByRef','UnsupportedInput','UnsupportedResult') {
+    $rejected = @('WideArray','RequiredActor','NullableText','Duplicate','ReturnValue','WrongParameter',
+        'DelegateByRef','UnsupportedInput','UnsupportedResult','MissingEnum','MissingStruct','RequiredElements',
+        'NullableArray','RequiredResult','MissingClass','ObjectArraySignal')
+    foreach ($member in $rejected) {
         if ($diagnostics -notmatch "ORBIT001: ${member}:") { throw "Missing diagnostic for $member. $diagnostics" }
     }
-    Write-Host 'PASS  Roslyn rejected nine unsupported declarations before UHT.'
+    Write-Host "PASS  Roslyn rejected $($rejected.Count) unsupported declarations before UHT."
     & dotnet $exporter $base
     if ($LASTEXITCODE) { throw 'Could not regenerate script components.' }
     $expected = [IO.File]::ReadAllText("$PSScriptRoot/$header").ReplaceLineEndings("`n")

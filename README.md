@@ -243,7 +243,7 @@ public Dictionary<EItemGrade, FItemStack> IndexLoot(int itemId, FItemStack item,
 | `HashSet<T>` | `int`、`string`、上述枚举或可空对象引用 |
 | `T[]` | `int`、自定义 `[UStruct]` 或可空对象引用 |
 
-可空对象引用包括 `AActor?`、`UObject?` 和用 `[UClass]` 声明的 [自定义 UObject](#用-c-创建有原生属性的-uobject)，例如 `UFriendState?`。在 UObject 自身的实时属性上，数组元素支持整数和可空对象引用。
+可空对象引用包括 `AActor?`、`UObject?` 和用 `[UClass]` 声明的 [自定义 UObject](#用-c-创建有原生属性的-uobject)，例如 `UFriendState?`。
 
 这些组合可以用作结构体成员、实时属性、函数和蓝图事件的输入、返回值及 `ref/out`。蓝图使用对应的 Map、Set 和 Array 引脚。集合本身用非空类型声明，清空时赋 `[]`。直接嵌套容器、结构体键和对象键尚未支持。多播委托需要传递字典、集合或对象数组时，用带 `[UStruct]` 的类型包装。
 
@@ -734,7 +734,7 @@ public sealed partial class AFriendOwner : AActor
 
 在游戏线程上通过 `World.NewObject<T>()` 创建对象。构造函数执行时还没有绑定 UE，初始化属性请放在创建之后。对象以当前世界为 Outer，标记为临时对象。要让它跨过 UE 垃圾回收，需像例子中的 `Friend` 一样用存活实例的 `UPROPERTY` 持有。单独保留 C# 引用无法保活 UE 对象，也不会跨地图存档。
 
-声明使用带 `[UClass]` 的公开、密封、直接继承 `UObject` 的类，类名以 U 开头，提供公开无参构造。实时属性使用 `public partial` 和 `BlueprintReadWrite` 或 `VisibleInstanceOnly`，支持 `int`、`float`、`bool`、`string`、`FVector`、可空对象引用，以及[数组、字典和集合](#按-id名称或品质查道具)。数值和布尔属性要显式给出默认值。Actor 的生命周期和默认组件设置不适用于 UObject。
+声明使用带 `[UClass]` 的公开、密封、直接继承 `UObject` 的类，类名以 U 开头，提供公开无参构造。实时属性使用 `public partial` 和 `BlueprintReadWrite` 或 `VisibleInstanceOnly`，支持 `int`、`float`、`bool`、`string`、`FVector`、可空对象引用、`[UEnum]` 字节枚举、`[UStruct]` 结构体，以及[数组、字典和集合](#按-id名称或品质查道具)。数值和布尔属性要显式给出默认值。Actor 的生命周期和默认组件设置不适用于 UObject。
 
 Actor、脚本组件、UObject 和 `[UStruct]` 可以直接引用 `UFriendState?`。两个类可以互相引用，也可以用 `null` 断开引用。函数参数、返回值、事件和委托会生成具体的蓝图引脚。使用这些类型的 Actor 需要生成原生类，包括通过结构体或容器间接引用的情况。调整反射声明后关闭编辑器再运行 `prepare`。传递材质等引擎资产时仍使用 `UObject?`。
 
@@ -754,6 +754,40 @@ public UFriendState? FindContact(int id) =>
 ```
 
 `Contacts` 读取整个字典的快照，`ContactsLive` 直接读写单个 UE 条目。也可以声明 `UFriendState?[]` 或 `HashSet<UFriendState?>`。对象元素可以为空，集合本身不能为 `null`。同一实例在集合中按对象身份去重。
+
+### 用结构体保存好友分组
+
+在同一个命名空间中声明分组和好友列表。下面的 `Members` 保存具体对象引用，`Rank` 使用不连续的枚举值。
+
+```csharp
+[UEnum]
+public enum EFriendRank : byte { Unknown = 0, Regular = 7, Favorite = 42 }
+
+[UStruct]
+public struct FFriendGroup
+{
+    [UProperty] public EFriendRank Rank { get; set; }
+    [UProperty] public UFriendState?[] Members { get; set; }
+}
+
+[UClass]
+public sealed partial class UFriendList : UObject
+{
+    [UProperty(BlueprintReadWrite = true)]
+    public partial FFriendGroup[] Groups { get; set; }
+
+    [UFunction]
+    public void AddToFirstGroup(UFriendState? contact)
+    {
+        if (contact == null) return;
+        if (GroupsLive.Count == 0)
+            GroupsLive.Add(new FFriendGroup { Rank = EFriendRank.Favorite, Members = [] });
+        GroupsLive.At(0).Members.Add(contact);
+    }
+}
+```
+
+`GroupsLive.At(0).Members.Add(contact)` 只修改第一组的成员数组。读取 `Groups` 后修改快照时，需要把整个数组赋回属性才会更新 UE。换版后从新代理获取实时视图，恢复阶段只读。
 
 ### 让蓝图调用 C# 对象并接收通知
 

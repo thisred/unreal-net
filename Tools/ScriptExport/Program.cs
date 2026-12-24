@@ -669,13 +669,19 @@ internal static class Program
                     argument = $"{structure.Type.Name}::StaticStruct(), &{argument}";
                 }
                 code.AppendLine($"        case {index}:");
-                if (typed || type.IsArray || type == typeof(Dictionary<int, int>) || type == typeof(HashSet<int>))
+                bool elements = typed || type.IsArray || type == typeof(Dictionary<int, int>) || type == typeof(HashSet<int>);
+                bool nested = field.Structure != null;
+                if ((elements || nested) && field.Property.GetCustomAttribute<UPropertyAttribute>()!.VisibleInstanceOnly)
                 {
-                    code.AppendLine($"            if ({kind} == 15) return FOrbitScriptBuffer::TransferElement({reflected}, {buffer});");
+                    string condition = elements && nested ? $"{kind} == 15 || {kind} == 16" : $"{kind} == {(elements ? 15 : 16)}";
+                    code.AppendLine($"            if ({condition}) return FOrbitScriptBuffer::TransferInstanceElement({reflected}, {kind}, {buffer});");
                 }
-                if (field.Structure != null)
+                else
                 {
-                    code.AppendLine($"            if ({kind} == 16) return FOrbitScriptBuffer::TransferNestedElement({reflected}, {buffer});");
+                    if (elements)
+                        code.AppendLine($"            if ({kind} == 15) return FOrbitScriptBuffer::TransferElement({reflected}, {buffer});");
+                    if (nested)
+                        code.AppendLine($"            if ({kind} == 16) return FOrbitScriptBuffer::TransferNestedElement({reflected}, {buffer});");
                 }
                 code.AppendLine($"            return FOrbitScriptBuffer::{method}({argument}, {kind}, {buffer});");
             }

@@ -63,14 +63,6 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         if (member is IPropertySymbol property)
         {
             string? accessor = Accessor(property.Type);
-            bool isObject = type.BaseType?.ToDisplayString() == "Orbit.Bindings.UObject";
-            if (isObject && accessor is not ("Int32" or "Single" or "Boolean" or "String" or "IntArray" or
-                "IntMap" or "IntSet" or "LiveVector" or "ActorReference" or "ObjectReference") &&
-                ContainerAccessor(property.Type) == null)
-            {
-                Error(context, member, "UObject properties support int, float, bool, string, int[], FVector, nullable actor or object references, reference arrays and supported maps or sets.");
-                return;
-            }
             if ((!Flag(attribute, "BlueprintReadWrite") && !Flag(attribute, "VisibleInstanceOnly")) || accessor == null ||
                 property.GetMethod?.DeclaredAccessibility != Accessibility.Public ||
                 property.SetMethod is not { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false })
