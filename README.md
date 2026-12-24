@@ -2387,6 +2387,7 @@ if (target.FindSceneComponent("SignalMesh") is UStaticMeshComponent mesh)
 | `./Verify-Monster.ps1` | 验证无 UI 换版、复杂函数调用、实时属性、掉落多播、蓝图覆盖、父调用、重建 UI 和单独销毁 |
 | `./Verify-Monster.ps1 -TestCallFailure` | 验证嵌套回调失败时的参数保护，报告目录见 `out/CallFailureRun.path` |
 | `dotnet build UnrealBindings.slnx -c Release` | 编译 C# 解决方案，默认使用已生成的绑定 |
+| `./Tools/Tests/Test-SdkCompatibility.ps1` | Windows 上无需安装 UE。重复打包并比较源码 SDK，核对文件、引擎配置、.NET 11、C# 和 C++ 调用表，执行宿主、方法更新、分包下载与导出测试。GitHub Actions 的 Managed SDK 工作流在推送和 PR 时运行同一脚本。 |
 | `./Test-Generator.ps1` | 先运行 `./Generate.ps1` 或 `./Build.ps1`。检查 Roslyn 诊断、脚本导出、枚举值和指纹、双端槽位、报告完整性、重排一致性、UIKit 表隔离和错误签名 |
 | `./Build.ps1 -SkipTest` | 生成、打包并附带 V2，跳过扫描和怪物的自动运行测试 |
 | `./Build.ps1 -SkipUE` | 复用已有的 Shipping 包，仍执行 UHT 和代码生成。检查原生绑定、生成的脚本头文件和 EXE 哈希后，更新托管端并复验。改动原生实现或资产时请完整构建 |

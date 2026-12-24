@@ -1,0 +1,24 @@
+name: Managed SDK
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sdk:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+      - name: Verify Win64 source SDK and managed compatibility
+        shell: pwsh
+        run: ./Tools/Tests/Test-SdkCompatibility.ps1
