@@ -20,7 +20,8 @@ internal sealed record ComponentDefinition(string Name, string Parent)
         "UCameraComponent" => "Camera/CameraComponent.h",
         "UChildActorComponent" => "Components/ChildActorComponent.h",
         "UPhysicsHandleComponent" => "PhysicsEngine/PhysicsHandleComponent.h",
-        "UCapsuleComponent" or "USphereComponent" or "UPointLightComponent" or "USpringArmComponent" => Header,
+        "UCapsuleComponent" or "USphereComponent" or "UPointLightComponent" or "USpringArmComponent" or
+        "UInstancedStaticMeshComponent" or "UHierarchicalInstancedStaticMeshComponent" or "UTextRenderComponent" => Header,
         _ => null
     };
 }

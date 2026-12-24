@@ -21,6 +21,9 @@ internal static class ActorEmitter
         "CharacterMaxWalkSpeed", "CharacterJumpZVelocity"
     ];
 
+    // Append new adapters after reflected members so their existing slot numbers stay stable.
+    internal static readonly string[] TrailingAdapters = ["UpdateComponentTag"];
+
     internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body,
         string? GenericDeclaration = null, string? GenericBody = null);
 
@@ -33,6 +36,24 @@ internal static class ActorEmitter
                 UStaticMeshComponent* Target = Cast<UStaticMeshComponent>(ResolveActorComponent(Key));
                 if (!Target) return -1;
                 return TrackObject(Target->GetStaticMesh().Get(), Out);
+            }
+            static int32 CDECL UpdateComponentTag(uint64 Key, const TCHAR* Text, int32 Length, uint8 Add, uint8* Changed)
+            {
+                UActorComponent* Target = ResolveActorComponent(Key);
+                if (!Target) return -1;
+                if (!Text || Length <= 0 || Length >= NAME_SIZE || Add > 1 || !Changed) return -2;
+                const FStringView Value(Text, Length);
+                int32 NullIndex;
+                if (Value.FindChar(0, NullIndex) || Value.Equals(TEXT("None"), ESearchCase::IgnoreCase) ||
+                    !FName::IsValidXName(Value, INVALID_NAME_CHARACTERS)) return -2;
+                // An unsuccessful removal must not intern a name or remove a NAME_None placeholder.
+                const FName Tag(Length, Text, Add ? FNAME_Add : FNAME_Find);
+                auto& Tags = Target->ComponentTags;
+                const int32 Before = Tags.Num();
+                if (Add) Tags.AddUnique(Tag);
+                else if (!Tag.IsNone()) Tags.Remove(Tag);
+                *Changed = Tags.Num() != Before ? 1 : 0;
+                return 0;
             }
             """);
         foreach (var binding in methods)
@@ -67,10 +88,15 @@ internal static class ActorEmitter
     internal static void EmitManaged(StringBuilder code, WorldBinding[] methods)
     {
         code.AppendLine("\npublic sealed partial class ActorWorld\n{");
-        code.AppendLine($"    internal const int FunctionCount = {Adapters.Length + methods.Length};");
+        int tail = Adapters.Length + methods.Length;
+        code.AppendLine($"    internal const int FunctionCount = {tail + TrailingAdapters.Length};");
         for (int i = 0; i < Adapters.Length; i++)
         {
             code.AppendLine($"    internal const int {Adapters[i]}Slot = {i};");
+        }
+        for (int i = 0; i < TrailingAdapters.Length; i++)
+        {
+            code.AppendLine($"    internal const int {TrailingAdapters[i]}Slot = {tail + i};");
         }
         code.AppendLine("}");
         foreach (var group in methods.GroupBy(m => m.Proxy))

@@ -51,6 +51,7 @@ internal static class WorldPlanner
             "AActor.FindSceneComponent", "AActor.TakeDamage", "AActor.Id", "AActor.AddComponent", "AActor.FindComponent",
             "UActorComponent.IsValid", "UActorComponent.NativeKey", "UActorComponent.GetNativeKey",
             "UActorComponent.GetName", "UActorComponent.Id", "UActorComponent.Check", "UActorComponent.CreateProxy",
+            "UActorComponent.AddComponentTag", "UActorComponent.RemoveComponentTag", "UActorComponent.UpdateComponentTag",
             "UActorComponent.ReadBool", "UActorComponent.ReadVector", "UActorComponent.WriteVector", "USceneComponent.WriteVisibility",
             "UActorComponent.DestroyComponent", "USceneComponent.AttachTo", "UStaticMeshComponent.GetStaticMesh",
             "UPrimitiveComponent.SubscribeOverlap"

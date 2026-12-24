@@ -967,7 +967,7 @@ public sealed partial class ALampSwitch : AActor
 }
 ```
 
-**组件**　给碰撞盒配置与 Pawn 的重叠响应，双方启用 Generate Overlap Events。默认组件由 UE 构造，在蓝图中可见。默认支持 `USceneComponent`、`UBoxComponent`、`UStaticMeshComponent`、`UCameraComponent`、`UChildActorComponent` 和 `UPhysicsHandleComponent`。[独立项目](#直接用-c-调用引擎组件)默认还可创建胶囊体、球体、弹簧臂和点光源。场景组件默认挂接到根节点，可用 `Parent` 指定同一类中的另一个场景组件。物理手柄没有场景层级。声明用公开的非空自动属性和私有 setter。新增、重命名、改变类型或父级后，重新运行 `prepare` 或 `build`。仅修改处理逻辑时可热更，`OnReload` 执行前已经绑定原来的组件实例。
+**组件**　给碰撞盒配置与 Pawn 的重叠响应，双方启用 Generate Overlap Events。默认组件由 UE 构造，在蓝图中可见。默认支持 `USceneComponent`、`UBoxComponent`、`UStaticMeshComponent`、`UCameraComponent`、`UChildActorComponent` 和 `UPhysicsHandleComponent`。[独立项目](#直接用-c-调用引擎组件)默认还可创建胶囊体、球体、弹簧臂、点光源、[实例化网格和文字组件](#批量生成场景和文字标牌)。场景组件默认挂接到根节点，可用 `Parent` 指定同一类中的另一个场景组件。物理手柄没有场景层级。声明用公开的非空自动属性和私有 setter。新增、重命名、改变类型或父级后，重新运行 `prepare` 或 `build`。仅修改处理逻辑时可热更，`OnReload` 执行前已经绑定原来的组件实例。
 
 **动作**　[BindInputAction](Managed/Bindings/EnhancedInput.cs) 支持 `Started`、`Triggered`、`Ongoing`、`Canceled`、`Completed`，每次绑定一个阶段。帧末回调收到 UE 处理后的值，数字键和一维轴读 `X`，移动轴读 `X`、`Y`，三维轴读 `Vector`。玩家控制器或 Pawn 的 Enhanced Input 组件已绑定某个动作时，可用唯一短名，如 `"IA_Move"`。同名动作使用完整路径。路径首次使用可能同步加载资源。
 
@@ -1176,9 +1176,50 @@ public sealed partial class ARunnerCharacter : ACharacter
 
 已有 `Managed/Api.json` 的项目继续使用原清单。要切换为自动发现，将该文件移到项目外备份，关闭编辑器后运行 `./unreal-net.ps1 prepare <游戏目录>`。发布 Shipping 包时重新运行 `build`。升级引擎、增加原生类或改变默认组件声明时也需要重新构建。
 
+### 批量生成场景和文字标牌
+
+在独立项目的 `Managed` 目录添加一个 C# Actor。下例用同一个立方体网格摆放一排路标，并给它们添加一块文字标牌。首次添加类和默认组件后运行 `prepare`，把该类拖入关卡即可。Shipping 包需要包含示例网格，可以在项目的 `DefaultGame.ini` 的 `[/Script/UnrealEd.ProjectPackagingSettings]` 下添加 `+DirectoriesToAlwaysCook=(Path="/Engine/BasicShapes")`。
+
+```csharp
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+[UClass]
+public sealed partial class AGuidePosts : AActor
+{
+    [DefaultComponent]
+    public UInstancedStaticMeshComponent Posts { get; private set; } = null!;
+
+    [DefaultComponent]
+    public UTextRenderComponent Sign { get; private set; } = null!;
+
+    public override void BeginPlay()
+    {
+        Posts.SetStaticMesh(World.Load<UStaticMesh>("/Engine/BasicShapes/Cube"));
+        Posts.AddComponentTag("Scene.Posts");
+        var transforms = new FTransform[12];
+        for (int i = 0; i < transforms.Length; ++i)
+        {
+            transforms[i] = new FTransform(new FVector(0, i * 120, 50),
+                FQuat.Identity, new FVector(0.12, 0.12, 1));
+        }
+        Posts.AddInstances(transforms, shouldReturnIndices: false);
+        Sign.SetRelativeLocation(new FVector(0, 0, 150));
+        Sign.SetText("EXIT 03");
+        Sign.SetWorldSize(32);
+        Sign.SetTextRenderColor(new FColor(255, 180, 64));
+    }
+}
+```
+
+- `UInstancedStaticMeshComponent`、`UHierarchicalInstancedStaticMeshComponent` 和 `UTextRenderComponent` 可声明为默认组件，也可用 `AddComponent<T>()` 动态创建。组件标签用 `AddComponentTag`、`RemoveComponentTag` 修改，返回值表示是否发生变化。可通过 `FindComponentByTag<T>` 找回实例。
+- `AddInstance`、`AddInstances`、`GetInstanceTransform` 和更新方法默认使用组件本地坐标。传入 `worldSpace: true` 切换到世界坐标。`GetInstancesOverlappingSphere` 和 `GetInstancesOverlappingBox` 默认使用世界坐标，返回相交实例的索引。
+- 用 `BatchUpdateInstancesTransforms` 写入连续的一组变换，用 `BatchUpdateInstancesTransform` 给若干实例写入同一个变换。最后一次更新传 `markRenderStateDirty: true` 刷新显示。批量数组和查询结果上限为 65,536 项。删除后索引可能变化。`RemoveInstances` 遇到重复或越界索引时返回 `false`，整批保留。
+- `SetText` 接受普通字符串，字形显示取决于组件字体。`FColor` 使用 RGBA 字节顺序，线性颜色可用 `ToFColor(sRGB: true)` 转换。已有项目升级此次 SDK 后请重新运行 `prepare` 或 `build`。
+
 ### 查看哪些引擎方法可以直接调用
 
-运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 58 个入口用于对象登记、创建、脚本交互、玩家控制、角色移动、场景查询和重叠订阅等固定操作。
+运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 58 个入口用于对象登记、创建、脚本交互、玩家控制、角色移动、场景查询和重叠订阅等固定操作。组件标签写入使用反射成员之后的一个独立入口。
 
 | Orbit 示例 · UE 5.9 声明类 | 扫描 | 必选 | 自动 | 跳过 |
 |---|---:|---:|---:|---:|

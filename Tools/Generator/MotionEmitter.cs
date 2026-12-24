@@ -4,16 +4,20 @@ namespace Orbit.Generator;
 
 internal static class MotionEmitter
 {
-    internal static string ReadTransform(string call)
+    internal static string MakeTransform(string data) =>
+        $"FTransform(FQuat({data}[3], {data}[4], {data}[5], {data}[6]), " +
+        $"FVector({data}[0], {data}[1], {data}[2]), FVector({data}[7], {data}[8], {data}[9]))";
+
+    internal static string ReadTransform(string call, string destination = "Out")
     {
         // UE may use SIMD padding. Marshal translation, XYZW quaternion and scale as ten doubles.
         return $"const FTransform& Transform = {call};\n" +
             "    const FVector T = Transform.GetTranslation();\n" +
             "    const FQuat Q = Transform.GetRotation();\n" +
             "    const FVector S = Transform.GetScale3D();\n" +
-            "    Out[0] = T.X; Out[1] = T.Y; Out[2] = T.Z;\n" +
-            "    Out[3] = Q.X; Out[4] = Q.Y; Out[5] = Q.Z; Out[6] = Q.W;\n" +
-            "    Out[7] = S.X; Out[8] = S.Y; Out[9] = S.Z;";
+            $"    {destination}[0] = T.X; {destination}[1] = T.Y; {destination}[2] = T.Z;\n" +
+            $"    {destination}[3] = Q.X; {destination}[4] = Q.Y; {destination}[5] = Q.Z; {destination}[6] = Q.W;\n" +
+            $"    {destination}[7] = S.X; {destination}[8] = S.Y; {destination}[9] = S.Z;";
     }
 
     internal static Conversion? TryConvert(Method method, int slot)
@@ -71,8 +75,7 @@ internal static class MotionEmitter
                 "ToVector(*Location), FRotator(Rotation[0], Rotation[1], Rotation[2])"),
             "FVector" => ("const FOrbitVector* Value", "ToVector(*Value)"),
             "FRotator" => ("const double* Value", "FRotator(Value[0], Value[1], Value[2])"),
-            "FTransform" => ("const double* Value", "FTransform(FQuat(Value[3], Value[4], Value[5], Value[6]), " +
-                "FVector(Value[0], Value[1], Value[2]), FVector(Value[7], Value[8], Value[9]))"),
+            "FTransform" => ("const double* Value", MakeTransform("Value")),
             _ => throw new InvalidDataException(type)
         };
         // Preserve names for existing named arguments on the original two movement APIs.

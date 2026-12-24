@@ -138,7 +138,8 @@ internal static class Program
             model.Enums,
             model.Components,
             world = world.Select(b => new { signature = b.Property ?? Signature(b.Method), b.Code.Parameters }),
-            ActorEmitter.Adapters
+            ActorEmitter.Adapters,
+            ActorEmitter.TrailingAdapters
         });
         string protocol = standalone ? "orbit-v8/world/" : "orbit-v8/";
         byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(protocol + specification));
@@ -154,7 +155,7 @@ internal static class Program
         CoverageReport.Write(root, schema, plan.Coverage);
         Console.WriteLine($"Orbit {schema} | {model.Methods.Length} UMG calls | {actors} actor calls | " +
             $"{components} component calls | " + (propertyCount == 0 ? "" : $"{propertyCount} component properties | ") +
-            $"{materials} material calls | {ActorEmitter.Adapters.Length} world adapters | " +
+            $"{materials} material calls | {ActorEmitter.Adapters.Length + ActorEmitter.TrailingAdapters.Length} world adapters | " +
             $"{model.Events.Length} events | {model.Widgets.Length} widgets");
     }
 

@@ -2,6 +2,8 @@ namespace Orbit.Generator;
 
 internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> components)
 {
+    private const int MaxTextLength = 65536;
+
     private static readonly HashSet<string> Keywords = new((
         "abstract as base bool break byte case catch char checked class const continue decimal default delegate do " +
         "double else enum event explicit extern false finally fixed float for foreach goto if implicit in int " +
@@ -38,12 +40,14 @@ internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> comp
             }
             string parameter = raw.Length > 0 ? char.ToLowerInvariant(raw[0]) + raw[1..] : $"arg{i}";
             if (parameter.StartsWith("__", StringComparison.Ordinal) || !used.Add(parameter) ||
-                !emitter.AddArgument(method.Args[i], i, parameter, dimension))
+                !emitter.AddArgument(method.Args[i], i, parameter, dimension, InstanceEmitter.HasDefault(method, i)))
             {
                 return null;
             }
         }
         string call = $"Target->{method.Name}({string.Join(", ", emitter._arguments)})";
+        if (method.Owner == "UInstancedStaticMeshComponent")
+            call = InstanceEmitter.Guard(method, call, emitter._native);
         string? result = emitter.AddResult(method.Result, call);
         if (result == null)
         {
@@ -86,10 +90,12 @@ internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> comp
             "out double&" => "double",
             "bool" or "float" or "double" => type,
             "FName" or "const FName" or "FName const&" => "string",
+            "FText" or "const FText" or "FText const&" => "string",
+            "FColor" or "const FColor" or "FColor const&" => "FColor",
             "FVector2D" or "FVector4" or "FLinearColor" => type,
             "FVector" or "FVector const&" or "out FVector&" => "FVector",
             "FRotator" or "out FRotator&" => "FRotator",
-            "FTransform" => "FTransform",
+            "FTransform" or "FTransform const&" or "out FTransform&" => "FTransform",
             "AActor*" or "const AActor*" => "AActor",
             "const UPrimitiveComponent*" => "UPrimitiveComponent",
             _ when type.EndsWith('*') && components.Contains(type[..^1]) => type[..^1],
@@ -105,7 +111,7 @@ internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> comp
         _values.Add(value);
     }
 
-    private bool AddArgument(string type, int i, string name, bool dimension)
+    private bool AddArgument(string type, int i, string name, bool dimension, bool instanceOption)
     {
         string? managed = ManagedType(type, enums, components);
         if (managed == null || managed == "void")
@@ -117,7 +123,8 @@ internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> comp
         string direction = type.StartsWith("out ", StringComparison.Ordinal) ? "out " : "";
         name = EscapeName(name);
         string nullable = IsObjectPointer(type) ? "?" : "";
-        string defaultValue = dimension && type == "bool" && name == "updateOverlaps" ? " = true" : "";
+        string defaultValue = dimension && type == "bool" && name == "updateOverlaps" ? " = true" :
+            instanceOption ? " = false" : "";
         _declarations.Add($"{direction}{managed}{nullable} {name}{defaultValue}");
         switch (type)
         {
@@ -148,6 +155,26 @@ internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> comp
                 _native.Add($"if ({arg}Length < 0 || {arg}Length >= NAME_SIZE || ({arg}Length && !{arg})) return -2;");
                 _arguments.Add($"{arg}Length ? FName({arg}Length, {arg}) : NAME_None");
                 break;
+            case "FText":
+            case "const FText":
+            case "FText const&":
+                _before.Add($"ArgumentNullException.ThrowIfNull({name});");
+                _before.Add($"if ({name}.Length > {MaxTextLength} || {name}.Contains('\\0')) throw new ArgumentException(\"Invalid UE text.\", nameof({name}));");
+                _pins.Add($"fixed (char* {local} = {name})");
+                Wire("const TCHAR* " + arg, "char*", local);
+                Wire("int32 " + arg + "Length", "int", name + ".Length");
+                _native.Add($"if ({arg}Length < 0 || {arg}Length > {MaxTextLength} || ({arg}Length && !{arg})) return -2;");
+                _native.Add($"for (int32 Index = 0; Index < {arg}Length; ++Index) if (!{arg}[Index]) return -2;");
+                _arguments.Add($"{arg}Length ? FText::FromString(FString({arg}Length, {arg})) : FText::GetEmpty()");
+                break;
+            case "FColor":
+            case "const FColor":
+            case "FColor const&":
+                // FColor's in-memory channel order depends on the platform.
+                foreach (char channel in "RGBA")
+                    Wire($"uint8 {arg}{channel}", "byte", $"{name}.{channel}");
+                _arguments.Add($"FColor({arg}R, {arg}G, {arg}B, {arg}A)");
+                break;
             case "FLinearColor":
             case "FVector2D":
             case "FVector4":
@@ -163,6 +190,22 @@ internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> comp
                 _before.Add($"{name}.Validate();");
                 Wire((type == "FRotator" ? "const double* " : "const FOrbitVector* ") + arg, managed + "*", "&" + name);
                 _arguments.Add(type == "FRotator" ? $"FRotator({arg}[0], {arg}[1], {arg}[2])" : $"ToVector(*{arg})");
+                break;
+            case "FTransform":
+            case "FTransform const&":
+                _before.Add($"{name}.Validate();");
+                Wire("const double* " + arg, "FTransform*", "&" + name);
+                _native.Add($"if (!{arg}) return -2;");
+                _arguments.Add(MotionEmitter.MakeTransform(arg));
+                break;
+            case "out FTransform&":
+                _before.Add($"FTransform {local};");
+                _after.Add($"{name} = {local};");
+                Wire("double* " + arg, "FTransform*", "&" + local);
+                _native.Add($"if (!{arg}) return -2;");
+                _native.Add($"FTransform Value{i} = FTransform::Identity;");
+                _arguments.Add($"Value{i}");
+                _outputs.Add("{\n    " + MotionEmitter.ReadTransform($"Value{i}", arg) + "\n    }");
                 break;
             case "out FVector&":
             case "out FRotator&":

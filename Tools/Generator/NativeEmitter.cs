@@ -24,7 +24,8 @@ internal static class NativeEmitter
         {
             code.AppendLine($"    reinterpret_cast<FOrbitFunction>(&{method.Owner}_{method.Name}),");
         }
-        foreach (string name in ActorEmitter.Adapters.Concat(world.Select(b => $"{b.Method.Owner}_{b.Method.Name}")))
+        foreach (string name in ActorEmitter.Adapters.Concat(world.Select(b => $"{b.Method.Owner}_{b.Method.Name}"))
+            .Concat(ActorEmitter.TrailingAdapters))
         {
             code.AppendLine($"    reinterpret_cast<FOrbitFunction>(&{name}),");
         }

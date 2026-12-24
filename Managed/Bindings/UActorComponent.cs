@@ -36,6 +36,28 @@ public unsafe partial class UActorComponent
         return _world.IsComponentValid(_key);
     }
 
+    /// <summary>Add a UE component tag. Returns false if the tag already exists.</summary>
+    public bool AddComponentTag(string tag) => UpdateComponentTag(tag, true);
+
+    /// <summary>Remove all occurrences of a UE component tag. Returns false if it was absent.</summary>
+    public bool RemoveComponentTag(string tag) => UpdateComponentTag(tag, false);
+
+    private bool UpdateComponentTag(string tag, bool add)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tag);
+        if (tag.Length > 1023 || tag.Contains('\0') || tag.Equals("None", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Expected a non-empty UE component tag other than None.", nameof(tag));
+        var update = (delegate* unmanaged[Cdecl]<ulong, char*, int, byte, byte*, int>)_world.Function(ActorWorld.UpdateComponentTagSlot);
+        byte changed;
+        fixed (char* text = tag)
+        {
+            int status = update(_key, text, tag.Length, add ? (byte)1 : (byte)0, &changed);
+            if (status == -2) throw new ArgumentException("Invalid UE component tag.", nameof(tag));
+            Check(status);
+        }
+        return changed != 0;
+    }
+
     public string GetName()
     {
         var call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int>)_world.Function(ActorWorld.GetComponentNameSlot);

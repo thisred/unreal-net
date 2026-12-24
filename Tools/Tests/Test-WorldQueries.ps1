@@ -14,6 +14,8 @@ $game = Join-Path $root "out/Queries-$([guid]::NewGuid().ToString('N').Substring
 # Exercise the same automatic bindings as a new standalone game.
 $projectApi = "$game/Managed/Api.json"
 if (Test-Path -LiteralPath $projectApi) { throw "Expected a new game without $projectApi." }
+# The scene fixture loads the engine cube at runtime. Keep it in the Shipping package.
+Add-Content -LiteralPath "$game/Config/DefaultGame.ini" -Value '+DirectoriesToAlwaysCook=(Path="/Engine/BasicShapes")'
 
 # The disposable game drives real Enhanced Input events. No test assets, bindings or
 # input settings are installed in the SDK, the FirstGame template or the user's game.
@@ -57,6 +59,9 @@ $components = @'
 
     [DefaultComponent]
     public UPhysicsHandleComponent Grabber { get; private set; } = null!;
+
+    [DefaultComponent(Parent = nameof(Marker))]
+    public UInstancedStaticMeshComponent DisplayBatch { get; private set; } = null!;
 '@
 $source = $source.Replace($property, "$components`n`n$property")
 $hook = 'await World.NextFrameAsync();'
@@ -72,7 +77,11 @@ $automatic = foreach ($row in $coverage.methods) {
     if ($row.status -eq 'automatic' -and $null -ne $row.slot) { "$($row.owner).$($row.name)" }
 }
 foreach ($member in 'UMovementComponent.StopMovementImmediately', 'UCharacterMovementComponent.MaxAcceleration',
-                    'UCapsuleComponent.SetCapsuleSize', 'USphereComponent.SetSphereRadius', 'USpringArmComponent.TargetArmLength') {
+                    'UCapsuleComponent.SetCapsuleSize', 'USphereComponent.SetSphereRadius', 'USpringArmComponent.TargetArmLength',
+                    'UInstancedStaticMeshComponent.AddInstance', 'UInstancedStaticMeshComponent.AddInstances',
+                    'UInstancedStaticMeshComponent.GetInstanceTransform', 'UInstancedStaticMeshComponent.RemoveInstances',
+                    'UInstancedStaticMeshComponent.BatchUpdateInstancesTransforms', 'UInstancedStaticMeshComponent.GetInstancesOverlappingBox',
+                    'UTextRenderComponent.K2_SetText', 'UTextRenderComponent.SetTextRenderColor') {
     if ($member -cnotin $automatic) { throw "Missing automatic binding for $member in the coverage report." }
 }
 & $cli verify $game -Engine $Engine

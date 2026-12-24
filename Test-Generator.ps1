@@ -66,7 +66,8 @@ function Assert-ComponentBindings($Model, $Managed, $Native, $Probe, $Report) {
         }
         $previous = $name
         $creatable = $name -cin 'USceneComponent','UStaticMeshComponent','UBoxComponent','UCameraComponent',
-            'UChildActorComponent','UPhysicsHandleComponent','UCapsuleComponent','USphereComponent','UPointLightComponent','USpringArmComponent'
+            'UChildActorComponent','UPhysicsHandleComponent','UCapsuleComponent','USphereComponent','UPointLightComponent','USpringArmComponent',
+            'UInstancedStaticMeshComponent','UHierarchicalInstancedStaticMeshComponent','UTextRenderComponent'
         if ($headers.Contains("[typeof($name)]") -ne $creatable -or $creation.Contains("case ${kind}:") -ne $creatable) {
             throw "Unexpected managed or native creation permission for component $name."
         }
@@ -158,7 +159,9 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         ($ui -cnotmatch '^(UWidget|UButton|UTextBlock|UProgressBar)_')) {
         throw 'UIKit must contain only the UI prefix of the UE function table.'
     }
-    $next = $adapters
+    $trailingAdapters = @('UpdateComponentTag')
+    $next = $adapters - $trailingAdapters.Count
+    if ($next -ne 58) { throw 'The original world adapter prefix must retain its 58 slots.' }
     foreach ($row in $report.methods | Sort-Object slot) {
         $key = "$($row.owner)_$($row.name)"
         if ($row.status -ceq 'skipped') {
@@ -204,7 +207,19 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         }
         $next++
     }
+    foreach ($name in $trailingAdapters) {
+        if (!$managed.Contains("internal const int ${name}Slot = $next;") -or
+            $slots[$ui.Count + $next] -cne $name -or $name -cin $ui) {
+            throw "Missing or misplaced trailing world adapter $name."
+        }
+        $next++
+    }
     if ($next -ne $slots.Count - $ui.Count) { throw 'Unreported native slots.' }
+    if (!$native.Contains('UpdateComponentTag(uint64 Key, const TCHAR* Text, int32 Length, uint8 Add, uint8* Changed)') -or
+        !$native.Contains('Add ? FNAME_Add : FNAME_Find') -or !$native.Contains('Tags.AddUnique(Tag)') -or
+        !$native.Contains('if (!Tag.IsNone()) Tags.Remove(Tag)')) {
+        throw 'Expected one component tag adapter for unique insertion and lookup-only removal.'
+    }
     $automatic = @($report.methods | Where-Object status -CEQ 'automatic' | ForEach-Object { "$($_.owner) $($_.declaration)" })
     foreach ($expected in 'AActor FTransform GetTransform()', 'USceneComponent FTransform GetRelativeTransform()',
         'UActorComponent void SetComponentTickEnabled(bool enabled)', 'UPrimitiveComponent float GetMass()',
@@ -366,6 +381,23 @@ function Assert-AutomaticComponents($Root, $Tool, $Api, $Surface) {
     $model.components += @{ name = 'USyntheticProbeComponent'; parent = 'UPrimitiveComponent'; header = 'Components/Probe.h' }
     $model.methods += @{ owner = 'USyntheticProbeComponent'; name = 'GetProbeValue'; result = 'float'
         args = @(); parameterNames = @(); exposed = $true; blueprintCallable = $true }
+    # Include real signature shapes AND an unrelated array method that cannot use the insertion contract.
+    $model.components += @(
+        @{ name = 'UInstancedStaticMeshComponent'; parent = 'UStaticMeshComponent'; header = 'Components/InstancedStaticMeshComponent.h' }
+        @{ name = 'UTextRenderComponent'; parent = 'UPrimitiveComponent'; header = 'Components/TextRenderComponent.h' }
+    )
+    $model.methods += @(
+        @{ owner = 'UInstancedStaticMeshComponent'; name = 'AddInstances'; result = 'TArray<int32>'
+           args = @('TArray<FTransform> const&','bool','bool','bool'); parameterNames = @('Values','Return','World','Nav'); exposed = $true; blueprintCallable = $true }
+        @{ owner = 'UInstancedStaticMeshComponent'; name = 'OtherArray'; result = 'TArray<int32>'
+           args = @('TArray<FTransform> const&','bool','bool','bool'); parameterNames = @('Values','Return','World','Nav'); exposed = $true; blueprintCallable = $true }
+        @{ owner = 'UInstancedStaticMeshComponent'; name = 'GetInstanceTransform'; result = 'bool'
+           args = @('int32','out FTransform&','bool'); parameterNames = @('Index','Pose','bWorldSpace'); exposed = $true; blueprintCallable = $true }
+        @{ owner = 'UTextRenderComponent'; name = 'K2_SetText'; result = 'void'
+           args = @('FText const&'); parameterNames = @('Value'); exposed = $true; blueprintCallable = $true }
+        @{ owner = 'UTextRenderComponent'; name = 'SetTextRenderColor'; result = 'void'
+           args = @('FColor'); parameterNames = @('Value'); exposed = $true; blueprintCallable = $true }
+    )
     $fields = @(
         @{ owner = 'USyntheticProbeComponent'; name = 'ProbeWeight'; type = 'float'; writable = $true }
         @{ owner = 'USyntheticProbeComponent'; name = 'GetMass'; type = 'float'; writable = $false }
@@ -386,6 +418,15 @@ function Assert-AutomaticComponents($Root, $Tool, $Api, $Surface) {
         ($report.methods | Where-Object { $_.owner -ceq 'AActor' -and $_.name -ceq 'K2_GetActorLocation' }).status -cne 'required') {
         throw 'Expected default SDK methods, automatic component bindings and a reported inherited name conflict.'
     }
+
+    $native = Get-Content -Raw -LiteralPath "$game/Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitGenerated.inl"
+    foreach ($fragment in 'int[] AddInstances(ReadOnlySpan<FTransform>', 'bool GetInstanceTransform(int index, out FTransform pose, bool worldSpace = false)',
+             'void SetText(string value)', 'void SetTextRenderColor(FColor value)', '[typeof(UInstancedStaticMeshComponent)]', '[typeof(UTextRenderComponent)]') {
+        if (!$managed.Contains($fragment)) { throw "Missing generated scene member $fragment" }
+    }
+    if ([regex]::Matches($native, 'Target->AddInstances\(').Count -ne 1 -or $native.Contains('Target->OtherArray(') -or
+        !$native.Contains('FTransform::Identity') -or !$native.Contains('FColor(Arg0R, Arg0G, Arg0B, Arg0A)') -or
+        !$native.Contains('FText::GetEmpty()')) { throw 'Invalid instance, transform, text or color conversion.' }
 
     # The same conflict is fatal when the game explicitly requires the property.
     $model.PSObject.Properties.Remove('automaticComponents')

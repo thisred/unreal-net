@@ -17,6 +17,7 @@ internal static class WorldQueries
         Reject<NotSupportedException>(beacon.Grabber.DestroyComponent);
         if (beacon.DistanceMoved == 0) beacon.Marker.SetRelativeLocation(markerOffset);
         Require(beacon.Marker.GetRelativeTransform().Translation == markerOffset, "default component survives reload");
+        VerifySceneInstances(beacon);
         VerifySphere(beacon);
         var start = new FVector(0, 10000, 2000);
         var end = start with { X = 400 };
@@ -29,6 +30,7 @@ internal static class WorldQueries
             near.SetLifeSpan(30);
             Require(near.GetLifeSpan() > 0, "owned actor lifetime");
             near.SetLifeSpan(0);
+            VerifySceneLabels(near);
             var first = AddBox(near);
             var second = AddBox(far);
             await world.NextFrameAsync();
@@ -90,6 +92,116 @@ internal static class WorldQueries
         await VerifyOverlapsAsync(beacon);
         await VerifyEnhancedInputAsync(world);
         await QueryLab.PlayerProbes.VerifyAsync(beacon);
+    }
+
+    private static void VerifySceneInstances(QueryLab.AQueryLabBeacon beacon)
+    {
+        var batch = beacon.DisplayBatch;
+        var origin = batch.GetComponentLocation();
+        var first = new FTransform(new FVector(0, 0, 500), new FQuat(0, 0, 1, 0), new FVector(2, 1, 1));
+        var second = FTransform.Identity with { Translation = new FVector(400, 0, 500) };
+        var third = second with { Translation = new FVector(800, 0, 500) };
+        if (beacon.DistanceMoved == 0)
+        {
+            Require(batch.GetAttachParent() == beacon.Marker && batch.AddComponentTag("Scene.Batches"), "default mesh batch");
+            batch.SetCollisionEnabled(ECollisionEnabled.NoCollision);
+            Require(batch.SetStaticMesh(beacon.World.Load<UStaticMesh>("/Engine/BasicShapes/Cube")), "assign engine cube");
+            Require(batch.AddInstance(first) == 0, "single instance index");
+        }
+        Require(beacon.FindComponentByTag<UInstancedStaticMeshComponent>("scene.batches") == batch &&
+            batch.GetInstanceCount() == 1 && batch.GetInstanceTransform(0, out var pose) && pose == first,
+            "instance, rotation, scale and tag preserved across reload");
+        Require(batch.GetInstanceTransform(0, out var absolute, true) &&
+            (absolute.Translation - (origin + first.Translation)).Size() < .01, "instance world coordinates");
+        Require(!batch.GetInstanceTransform(-1, out var missing) && missing == FTransform.Identity &&
+            !batch.RemoveInstance(4) && !batch.UpdateInstanceTransform(5, third), "invalid single instance index");
+        Require(batch.AddInstances([]).Length == 0 && batch.AddInstances([second, third]) is [1, 2] &&
+            batch.GetInstanceCount() == 3, "one batch call returns one index per transform");
+        Require(batch.GetInstancesOverlappingSphere(origin + second.Translation, 10) is [1] &&
+            batch.GetInstancesOverlappingBox(new FVector(790, -10, 490), new FVector(810, 10, 510), false) is [2],
+            "instance queries in world and local space");
+        Reject<ArgumentOutOfRangeException>(() => batch.AddInstances([second, default]));
+        Reject<ArgumentOutOfRangeException>(() => batch.BatchUpdateInstancesTransforms(1, [third, default]));
+        Require(!batch.BatchUpdateInstancesTransforms(2, [second, first]) &&
+            !batch.BatchUpdateInstancesTransform(1, int.MaxValue, third) &&
+            !batch.RemoveInstances([1, 1]) && !batch.RemoveInstances([-1, 2]) &&
+            batch.GetInstanceCount() == 3 && batch.GetInstanceTransform(1, out pose) && pose == second &&
+            batch.GetInstanceTransform(2, out pose) && pose == third, "batch validation before mutation");
+        Require(batch.UpdateInstanceTransform(1, third with { Translation = origin + third.Translation }, worldSpace: true) &&
+            batch.GetInstanceTransform(1, out pose) && pose == third &&
+            batch.BatchUpdateInstancesTransform(1, 2, first) && batch.GetInstanceTransform(2, out pose) && pose == first &&
+            batch.BatchUpdateInstancesTransforms(1, [third, second], markRenderStateDirty: true) &&
+            batch.GetInstanceTransform(2, out pose) && pose == second, "single and batch instance updates");
+        Require(batch.RemoveInstances([1, 2]) && batch.GetInstanceCount() == 1, "remove unsorted indices");
+        var repeated = Enumerable.Repeat(second, 256).ToArray();
+        Require(batch.AddInstances(repeated, shouldReturnIndices: false).Length == 0 &&
+            batch.GetInstancesOverlappingSphere(second.Translation, 10, false).Length == repeated.Length &&
+            batch.GetInstanceCount() == repeated.Length + 1, "large batch and index query");
+        Require(batch.RemoveInstances(Enumerable.Range(1, repeated.Length).ToArray()) &&
+            batch.GetInstanceCount() == 1, "leave the original instance for the next DLL");
+#if GAME_PATCH
+        // V2 introduces a different native subclass without changing the original scene or bindings.
+        var hierarchy = beacon.AddComponent<UHierarchicalInstancedStaticMeshComponent>();
+        try
+        {
+            Require(hierarchy.SetStaticMesh(batch.GetStaticMesh()) && hierarchy.AddInstances([first, second]) is [0, 1],
+                "create a hierarchical mesh using the original mesh asset");
+            Require(!hierarchy.BatchUpdateInstancesTransforms(1, [third, first]) &&
+                hierarchy.GetInstanceTransform(1, out pose) && pose == second, "no partial hierarchical update");
+            Reject<ArgumentOutOfRangeException>(() => hierarchy.GetInstancesOverlappingSphere(default, -1));
+            Reject<ArgumentOutOfRangeException>(() => hierarchy.GetInstancesOverlappingBox(new FVector(1, 1, 1), default));
+            Reject<ArgumentOutOfRangeException>(() => hierarchy.AddInstance(first with { Translation = new FVector(double.NaN, 0, 0) }));
+            Reject<ArgumentOutOfRangeException>(() => hierarchy.RemoveInstances(new int[65537]));
+            Require(hierarchy.GetInstanceCount() == 2 && hierarchy.RemoveInstance(1) && hierarchy.GetInstanceCount() == 1,
+                "hierarchical removal");
+            hierarchy.ClearInstances();
+            Require(hierarchy.GetInstanceCount() == 0, "hierarchical clear");
+        }
+        finally
+        {
+            if (hierarchy.IsValid()) hierarchy.DestroyComponent();
+        }
+#endif
+    }
+
+    private static void VerifySceneLabels(AActor actor)
+    {
+        const string tag = "Orbit.SceneLabel";
+        var label = actor.AddComponent<UTextRenderComponent>();
+        try
+        {
+            Reject<ArgumentException>(() => label.AddComponentTag("None"));
+            Reject<ArgumentException>(() => label.RemoveComponentTag(" "));
+            Reject<ArgumentException>(() => label.AddComponentTag("invalid\0name"));
+            Require(label.AddComponentTag(tag) && !label.AddComponentTag(tag) && label.ComponentHasTag(tag) &&
+                actor.FindComponentByTag<UTextRenderComponent>(tag) == label &&
+                actor.FindComponentByTag<UPrimitiveComponent>(tag) == label, "unique tag and typed label lookup");
+            Require(label.RemoveComponentTag(tag) && !label.RemoveComponentTag(tag) &&
+                actor.FindComponentByTag<UTextRenderComponent>(tag) == null, "remove component tag");
+            Require(label.AddComponentTag(tag), "restore component tag");
+
+            var tint = new FLinearColor(.5f, 0, 1, .5f);
+            Require(tint.ToFColor(true) == new FColor(188, 0, 255, 128) &&
+                tint.ToFColor(false) == new FColor(128, 0, 255, 128), "sRGB conversion and linear alpha");
+            label.SetTextRenderColor(tint.ToFColor(true));
+            label.SetText("");
+            Require(label.GetTextLocalSize() == default && label.GetTextWorldSize() == default, "empty label");
+            // Keep Latin characters for the built-in distance field font's limited glyph coverage.
+            label.SetText("LAB 03 · 出口");
+            label.SetWorldScale3D(new FVector(2, 2, 2));
+            var size = label.GetTextLocalSize();
+            Require(size.Size() > 0 && (label.GetTextWorldSize() - size * 2).Size() < 0.01, "label bounds and scale");
+            Reject<ArgumentNullException>(() => label.SetText(null!));
+            Reject<ArgumentException>(() => label.SetText("LAB\0EXIT"));
+            Reject<ArgumentException>(() => label.SetText(new string('x', 65537)));
+            Require(label.GetTextLocalSize() == size, "invalid label text preserves prior value");
+        }
+        finally
+        {
+            if (label.IsValid()) label.DestroyComponent();
+        }
+        Require(!label.IsValid() && actor.FindComponentByTag<UTextRenderComponent>(tag) == null, "destroy tagged label");
+        Reject<ObjectDisposedException>(() => label.SetText("retired"));
     }
 
     internal static void VerifyProperties(QueryLab.AQueryLabPawn pawn, UCharacterMovementComponent movement, int visit)

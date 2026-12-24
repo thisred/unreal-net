@@ -5,6 +5,8 @@ internal static class ArrayEmitter
     internal static ActorEmitter.Conversion? TryConvert(Method method, int slot)
     {
         var (owner, name, result, args) = method;
+        if (owner == "UInstancedStaticMeshComponent")
+            return InstanceEmitter.TryBatch(method, slot);
         string managed = name.StartsWith("K2_", StringComparison.Ordinal) ? name[3..] : name;
         string key = owner == "AActor" ? "Id.Key" : "_key";
         if (owner == "UPrimitiveComponent" && result == "void" && args is ["int32", "TArray<float> const&"] &&
