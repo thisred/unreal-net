@@ -68,6 +68,7 @@ public partial int StackCount { get; set; }
 | 已由原生头生成的简单 Actor、组件或 UObject | 原生类型没有关卡实例、已加载的组件模板或仍存活的 UObject 实例时，可以用「编译 C#」更新。`SpawnActor<T>`、`AddComponent<T>` 和 `World.NewObject<T>` 在 PIE 中优先使用动态类 |
 | 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor、组件和 UObject 上可使用 0 到 16 个参数，包括对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
 | 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
+| [增删自定义结构体成员](#修改已有结构体) | 动态注册的结构体停止 PIE 后点「编译 C#」。同名同类型的成员保留原值。仅调整源码中的声明顺序不改变布局 |
 | 新增直接继承 [UObject](#不重启编辑器添加-uobject) 的简单类或修改其反射属性 | 停止 PIE，点「编译 C#」。用 `World.NewObject<T>()` 创建，使用 `T?` 或 `UObject?` 反射属性持有 |
 | 新建 [C# 继承链](#在编辑器里添加子类)、扩展已有基类，或给父类增加属性、函数、事件和委托 | 支持以 `AActor`、`AActor<TState>`、`UObject`、`UActorComponent` 和 `USceneComponent` 为根的简单类。停止 PIE，点「编译 C#」 |
 | 新增直接继承 [UActorComponent 或 USceneComponent](#用-c-定义-actorcomponent-和-scenecomponent) 的简单组件，修改其反射属性 | 停止 PIE，点「编译 C#」。需要在「添加组件」里使用时，再点「创建 C# 派生蓝图…」 |
@@ -217,7 +218,20 @@ public FItemStack[] SwapItems(FItemStack[] incoming, ref FItemStack equipped, ou
 
 `FItemStack` 和 `FItemStack[]` 都可以作为普通函数、蓝图原生事件和蓝图实现事件的输入、返回值、`ref` 和 `out`。蓝图里的 `ref` 需要连接可写变量，`out` 是独立输出引脚。数组对应 `TArray<FItemStack>`，清空请赋 `[]`，不要传 `null`。单个结构体或整个结构体数组编码后最多 65,536 字节，包含数组长度和每项的长度。
 
-创建派生蓝图时，将生成的 `Content/UnrealNet/Generated/Structs/UE_FItemStack.uasset` 一起提交。已经持久化的结构体如需改变成员，请使用新的结构体名并迁移数据。
+创建派生蓝图时，将生成的 `Content/UnrealNet/Generated/Structs/UE_FItemStack.uasset` 一起提交。
+
+### 修改已有结构体
+
+例如给上面的 `FItemStack` 增加 `[UProperty] public int Bonus { get; set; }`。停止 PIE，点 **编译 C#**。即使 `Bonus` 排在 `Count` 前面，子蓝图默认值和关卡里各个实例原有的 `Count` 也会保留。新成员使用 UE 默认值，此处为 `0`。旧实例不会执行 C# 构造函数来填充新字段。
+
+| 修改 | 迁移结果 |
+| --- | --- |
+| 新增或删除成员 | 同名同类型成员保留原值，包括嵌套结构体、数组和字典中的值。删除的成员不再可用 |
+| 仅调整源码声明顺序 | 导出器按成员名排序，反射布局不变 |
+| 重命名 | 按删除旧成员、增加新成员处理。需要保留数据时，先并存两个字段，转移旧值并保存相关资产后再删旧字段 |
+| 同名改类型、仅改变名称大小写 | 编译拒绝并指出冲突成员。改用新的字段名，显式转换旧值 |
+
+插件会更新受影响的生成结构体、父蓝图和类描述。请一起提交这些文件。用户子蓝图和关卡不会自动写回，旧资产在加载时按原字段标识读取。删除成员前检查蓝图里拆分的引脚和读写节点。修改 UE 原生声明仍需 `prepare`，Shipping 变更布局需重新 `build`。已运行的游戏不能靠更换 DLL 迁移反射布局。
 
 ### 背包中的嵌套结构体和集合
 
@@ -905,7 +919,7 @@ public sealed partial class UFriendList : UObject
 
 - **保存**　为 `UFriendList` 创建派生蓝图，插件会一并保存 `CS_FriendState`、`CS_FriendList`、`Generated/Structs/UE_FFriendGroup` 和枚举资产。把这些文件及自动生成的类描述一起提交。Win64 Shipping 中可以直接把 `World.NewObject<UFriendState>()` 的结果加入分组。
 - **引用范围**　结构体成员、数组元素、字典的值、集合元素都可以指向自定义类。嵌套结构体也会收集这些依赖。类可以通过结构体引用自身，结构体之间按值递归仍会被拒绝。
-- **修改已发布的布局**　需要改动已发布结构体的成员时，先用新名字声明结构体并迁移使用方。若引用目标或所属类使用默认组件等原生声明，关闭编辑器运行 `prepare -Open`。只改方法体仍可热更。
+- **修改已有分组**　[增删成员](#修改已有结构体)时，类型不变的 `Members` 数组保留原有引用。若引用目标或所属类使用默认组件等原生声明，关闭编辑器运行 `prepare -Open`。只改方法体仍可热更。
 
 ### 让蓝图调用 C# 对象并接收通知
 
