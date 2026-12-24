@@ -16,6 +16,7 @@ internal sealed partial class WorldSession
         if (_world != null)
         {
             Scripts = new ActorScripts(_module, _world);
+            _world.ActorScripts = Scripts.Actors;
             _module.Game.StartWorld(_world);
         }
         Started();
@@ -58,6 +59,7 @@ internal sealed partial class WorldSession
             {
                 CandidateLoaded(candidate.Game);
                 nextScripts = new ActorScripts(candidate, _world);
+                _world.ActorScripts = nextScripts.Actors;
                 nextScripts.Restore(oldScripts);
                 // New game code can synchronously spawn actors that call back into this session.
                 Scripts = nextScripts;
@@ -69,6 +71,7 @@ internal sealed partial class WorldSession
         {
             nextScripts?.Revoke();
             Scripts = oldScripts;
+            if (_world != null) _world.ActorScripts = oldScripts?.Actors;
             if (started)
             {
                 _world?.EndReload(commit: false);
@@ -110,6 +113,7 @@ internal sealed partial class WorldSession
         finally
         {
             Scripts = null;
+            if (_world != null) _world.ActorScripts = null;
             _module.Retire();
         }
     }

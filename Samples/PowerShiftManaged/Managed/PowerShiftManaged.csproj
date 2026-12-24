@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>Orbit.Game</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <BindingDir>$(MSBuildThisFileDirectory)../Intermediate/UnrealNet/References</BindingDir>
+    <DefineConstants Condition="'$(PatchVersion)' == '2'">$(DefineConstants);GAME_PATCH</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Orbit.Bindings" HintPath="$(BindingDir)/Orbit.Bindings.dll" Private="false" />
+    <Reference Include="Orbit.Contracts" HintPath="$(BindingDir)/Orbit.Contracts.dll" Private="false" />
+    <Analyzer Include="$(BindingDir)/Orbit.BehaviorGenerator.dll" />
+  </ItemGroup>
+</Project>

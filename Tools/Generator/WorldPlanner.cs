@@ -54,7 +54,8 @@ internal static class WorldPlanner
             "UActorComponent.AddComponentTag", "UActorComponent.RemoveComponentTag", "UActorComponent.UpdateComponentTag",
             "UActorComponent.ReadBool", "UActorComponent.ReadVector", "UActorComponent.WriteVector", "USceneComponent.WriteVisibility",
             "UActorComponent.DestroyComponent", "USceneComponent.AttachTo", "UStaticMeshComponent.GetStaticMesh",
-            "UPrimitiveComponent.SubscribeOverlap"
+            "UPrimitiveComponent.SubscribeOverlap", "UPrimitiveComponent.SetPhysicsAxisLocks",
+            "UActorComponent.SetCanEverAffectNavigation"
         };
         // A pinned derived method can precede its base. Siblings may still declare the same name.
         var related = ancestry.ToDictionary(pair => pair.Key, pair => pair.Value.ToHashSet(StringComparer.Ordinal));

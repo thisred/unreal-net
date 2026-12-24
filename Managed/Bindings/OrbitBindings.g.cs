@@ -4,7 +4,7 @@ namespace Orbit.Bindings;
 
 public sealed class OrbitPanel
 {
-    public const ulong Schema = 0x8B3D411D0DE40940UL;
+    public const ulong Schema = 0x0D6CE3D023EE3373UL;
     internal const int FunctionCount = 13;
     public ActorWorld? World { get; }
     public UButton Scan { get; }
@@ -397,7 +397,7 @@ internal static class ComponentTypes
 
 public sealed partial class ActorWorld
 {
-    internal const int FunctionCount = 437;
+    internal const int FunctionCount = 449;
     internal const int SpawnTargetPointSlot = 0;
     internal const int ActorIsValidSlot = 1;
     internal const int DestroyActorSlot = 2;
@@ -457,6 +457,18 @@ public sealed partial class ActorWorld
     internal const int CharacterMaxWalkSpeedSlot = 56;
     internal const int CharacterJumpZVelocitySlot = 57;
     internal const int UpdateComponentTagSlot = 436;
+    internal const int ReadHudSizeSlot = 437;
+    internal const int SubmitHudSlot = 438;
+    internal const int SetPhysicsAxisLocksSlot = 439;
+    internal const int SetNavigationRelevanceSlot = 440;
+    internal const int PlaySound2DSlot = 441;
+    internal const int AddRuntimeInputMappingSlot = 442;
+    internal const int SetControllerInputSlot = 443;
+    internal const int HasLaunchFlagSlot = 444;
+    internal const int GetSavedDirectorySlot = 445;
+    internal const int RequestGameScreenshotSlot = 446;
+    internal const int SendPlayerKeySlot = 447;
+    internal const int RequestGameExitSlot = 448;
 }
 
 public unsafe partial class AActor

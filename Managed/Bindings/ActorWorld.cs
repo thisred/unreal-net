@@ -25,6 +25,7 @@ public sealed unsafe partial class ActorWorld
     private readonly ProxyCache<ulong, UActorComponent> _components = new(UActorComponent.CreateProxy);
     private readonly ProxyCache<ulong, UObject> _objects = new(UObject.CreateProxy);
     private readonly Dictionary<ulong, ActorClass> _classes = [];
+    internal IReadOnlyDictionary<ulong, AActor>? ActorScripts { get; set; }
     private nint[] _functions;
 
     internal bool IsConnected
@@ -42,6 +43,7 @@ public sealed unsafe partial class ActorWorld
     {
         CancelPendingWork();
         _functions = [];
+        ActorScripts = null;
         _actors.Clear();
         _components.Clear();
         _objects.Clear();
@@ -174,7 +176,7 @@ public sealed unsafe partial class ActorWorld
         return Load<UMaterialInterface>(path);
     }
 
-    /// <summary>Synchronously load a cooked mesh, texture or material by package or object path.
+    /// <summary>Synchronously load a cooked mesh, texture, material or sound by package or object path.
     /// The proxy is borrowed. Assign the asset to a UE owner to retain it across native GC.</summary>
     public T Load<T>(string path) where T : UObject
     {

@@ -53,7 +53,53 @@ internal static partial class SurfaceTests
         Reject("duplicate UE member", typeof(AControllerFieldCollision));
         Reject("duplicate UE member", typeof(ABridgeCollision));
         VerifyPlayerGameMode();
+        VerifyCharacterDefaults();
+        VerifyHudCommands();
         Console.WriteLine("PASS  native player bases, schema compatibility, static editor classes and inherited names.");
+    }
+
+    private static void VerifyCharacterDefaults()
+    {
+        var header = Program.Generate([typeof(AConfiguredRunner)], report: false);
+        if (!header.Contains("InitCapsuleSize(36.0f, 88.0f)") ||
+            !header.Contains("MaxWalkSpeed = 510.0f;") ||
+            !header.Contains("GetNavAgentPropertiesRef().bCanJump = false;") ||
+            !header.Contains("this->View->SetRelativeLocation(FVector(0.0f, 0.0f, 64.0f))") ||
+            !header.Contains("this->View->PostProcessSettings.bOverride_MotionBlurAmount = true;") ||
+            !header.Contains("this->View->PostProcessSettings.MotionBlurAmount = 0.0f;") ||
+            header.Contains("bOverride_BloomIntensity") || header.Contains("MaxAcceleration =") ||
+            header.IndexOf("this->View = CreateDefaultSubobject", StringComparison.Ordinal) >
+                header.IndexOf("this->View->SetRelativeLocation", StringComparison.Ordinal))
+            throw new InvalidDataException("Character and camera defaults were not correctly applied.");
+        Reject("[CharacterDefaults] requires", typeof(AWrongCharacterDefaults));
+        Reject("[CameraDefaults] requires", typeof(AWrongCameraDefaults));
+        Reject("CapsuleHalfHeight", typeof(AInvalidCapsule));
+        Reject("FieldOfView", typeof(AInvalidCamera));
+        Console.WriteLine("PASS  generated character and camera defaults, omitted fields and invalid values.");
+    }
+
+    private static void VerifyHudCommands()
+    {
+        static void Expect<T>(Action draw) where T : Exception
+        {
+            try { draw(); }
+            catch (T) { return; }
+            throw new InvalidDataException($"Expected {typeof(T).Name} for invalid HUD input.");
+        }
+
+        var hud = new HudCanvas();
+        var color = new FLinearColor(1, 1, 1);
+        Expect<ArgumentOutOfRangeException>(() => hud.DrawRect(float.NaN, 0, 1, 1, color));
+        Expect<ArgumentOutOfRangeException>(() => hud.DrawText("A", 0, 0, 0, color));
+        Expect<ArgumentException>(() => hud.DrawText("a\0b", 0, 0, 16, color));
+        hud.DrawText(new string('a', 65536), 0, 0, 16, color);
+        Expect<ArgumentException>(() => hud.DrawText("b", 0, 0, 16, color));
+        hud.Clear();
+        for (int i = 0; i < 2048; i++) hud.DrawRect(i, 0, 1, 1, color);
+        Expect<InvalidOperationException>(() => hud.DrawRect(0, 0, 1, 1, color));
+        hud.Clear();
+        hud.DrawText("HUD", 0, 0, 16, color, centerX: true, bold: true);
+        Console.WriteLine("PASS  HUD command and UTF-16 limits, invalid inputs and buffer reuse.");
     }
 
     private static void VerifyPlayerGameMode()
@@ -70,6 +116,7 @@ internal static partial class SurfaceTests
             mode <= header.IndexOf("ADefaultCommander : public AOrbitManagedPlayerController", StringComparison.Ordinal) ||
             !header.Contains("DefaultPawnClass = ADefaultHero::StaticClass();") ||
             !header.Contains("PlayerControllerClass = ADefaultCommander::StaticClass();") ||
+            !header.Contains("#include \"OrbitHUD.h\"") || !header.Contains("HUDClass = AOrbitHUD::StaticClass();") ||
             header.Contains("return AOrbitPlayerGameMode::StaticClass();"))
         {
             throw new InvalidDataException("Expected the optional native game mode after the selected player classes.");
@@ -77,7 +124,7 @@ internal static partial class SurfaceTests
         string normal = Program.Generate([typeof(AScoutCharacter), typeof(AScoutController)], report: false);
         string pawnOnly = Program.Generate([typeof(ADefaultDrone)], report: false);
         string controllerOnly = Program.Generate([typeof(ADefaultCommander)], report: false);
-        if (normal.Contains("GameModeBase.h") || normal.Contains("AOrbitPlayerGameMode") ||
+        if (normal.Contains("GameModeBase.h") || normal.Contains("AOrbitPlayerGameMode") || normal.Contains("OrbitHUD.h") ||
             !pawnOnly.Contains("DefaultPawnClass = ADefaultDrone::StaticClass();") || pawnOnly.Contains("PlayerControllerClass =") ||
             !controllerOnly.Contains("PlayerControllerClass = ADefaultCommander::StaticClass();") || controllerOnly.Contains("DefaultPawnClass ="))
         {
@@ -96,8 +143,31 @@ internal static partial class SurfaceTests
         Reject("Duplicate DefaultPawn", typeof(ADefaultDrone), typeof(ADefaultHero));
         Reject("Duplicate DefaultPlayerController", typeof(ADefaultCommander), typeof(ASecondCommander));
         Reject("Duplicate generated UE class", typeof(AOrbitPlayerGameMode));
+        Reject("Duplicate generated UE class", typeof(AOrbitHUD));
         Console.WriteLine("PASS  optional player game mode, independent defaults, editor hash and invalid selections.");
     }
+}
+
+[UClass, CharacterDefaults(CapsuleRadius = 36, CapsuleHalfHeight = 88, MaxWalkSpeed = 510, CanJump = false)]
+public sealed class AConfiguredRunner : ACharacter
+{
+    [DefaultComponent, CameraDefaults(Z = 64, MotionBlurAmount = 0)]
+    public UCameraComponent View { get; private set; } = null!;
+}
+
+[UClass, CharacterDefaults(MaxWalkSpeed = 123)] public sealed class AWrongCharacterDefaults : APawn { }
+[UClass, CharacterDefaults(CapsuleRadius = 62, CapsuleHalfHeight = 12)] public sealed class AInvalidCapsule : ACharacter { }
+[UClass]
+public sealed class AWrongCameraDefaults : AActor
+{
+    [DefaultComponent, CameraDefaults(Z = 70)]
+    public USceneComponent View { get; private set; } = null!;
+}
+[UClass]
+public sealed class AInvalidCamera : AActor
+{
+    [DefaultComponent, CameraDefaults(FieldOfView = float.NaN)]
+    public UCameraComponent View { get; private set; } = null!;
 }
 
 [UClass] public sealed class AScoutPawn : APawn { }
@@ -112,6 +182,7 @@ internal static partial class SurfaceTests
 [UClass(DefaultPlayerController = true)] public sealed class AInvalidDefaultController : APawn { }
 [UClass(DefaultPawn = true, DefaultPlayerController = true)] public sealed class ADoubleSelection : APawn { }
 [UClass] public sealed class AOrbitPlayerGameMode : AActor { }
+[UClass] public sealed class AOrbitHUD : AActor { }
 
 [UClass]
 public sealed class APlayerWithCamera : ACharacter

@@ -40,6 +40,7 @@ if (![IO.File]::Exists($api)) { throw "Missing API specification: $api" }
 $target = [IO.Path]::GetFileNameWithoutExtension($Project)
 $output = "$root\Intermediate\Bindings"
 $exporter = "$PSScriptRoot\Tools\UhtExport"
+$exportBuild = & "$PSScriptRoot/Tools/CLI/BuildCache.ps1" "$output\UhtExport"
 $manifestDir = "$root\Intermediate\Build\Win64\$target"
 $engineVersion = Get-Content -LiteralPath "$Engine\Build\Build.version" -Raw | ConvertFrom-Json
 $sharedManifest = [version]"$($engineVersion.MajorVersion).$($engineVersion.MinorVersion)" -ge [version]'5.9'
@@ -66,7 +67,7 @@ try {
         [Environment]::SetEnvironmentVariable($key, $environment[$key])
     }
     & $sdk build "$exporter\UhtExport.csproj" -c Release "-p:EngineDir=$Engine" -p:UseSharedCompilation=false `
-        "-p:UhtTargetFramework=$tfm" --artifacts-path "$output\UhtExport"
+        "-p:UhtTargetFramework=$tfm" --artifacts-path $exportBuild
     if ($LASTEXITCODE) { throw "Failed to compile the UHT exporter for $tfm." }
 
     $options = @('-Mode=UnrealHeaderTool', '-WaitMutex', '-NoDefaultExporters', '-NoCodeGen', '-NoOutput', '-NoLog', "-Project=$Project")
@@ -77,7 +78,7 @@ try {
 
     # Scope the exporter to this invocation. A normal UE build keeps its original manifest.
     $copy = Get-Content -Raw -LiteralPath $manifest | ConvertFrom-Json
-    $copy.UhtPlugins = @("$output\UhtExport\bin\UhtExport\release\UhtExport.dll")
+    $copy.UhtPlugins = @("$exportBuild\bin\UhtExport\release\UhtExport.dll")
     $copy.ExternalDependenciesFile = "$output\$target.deps"
     $copy | ConvertTo-Json -Depth 32 -Compress | Set-Content -LiteralPath "$output\$target.uhtmanifest" -Encoding utf8NoBOM
     & $sdk $ubt @options $Project "$output\$target.uhtmanifest" -OrbitSurface

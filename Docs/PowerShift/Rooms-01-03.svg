@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1500" height="884" viewBox="0 0 1500 884" role="img" aria-labelledby="title description">
+  <title id="title">Power Shift · 01 转角、02 常亮、03 替身</title>
+  <desc id="description">三间房同一比例，每格一米。入口均在下。第一间从右侧绕墙靠近自动门，第二间按左侧按钮开门，第三间先踩板、按右侧按钮开箱柜、搬箱回板再走到出口。</desc>
+  <defs>
+    <pattern id="grid" patternUnits="userSpaceOnUse" width="36" height="36">
+      <rect width="36" height="36" fill="#fffefa"/>
+      <path d="M0 36V0H36" fill="none" stroke="#cdd9d7" stroke-width="1.5"/>
+    </pattern>
+    <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="8" height="8" fill="#cdd9df"/>
+      <path d="M0 0V8" stroke="#92a7af" stroke-width="2"/>
+    </pattern>
+    <marker id="walk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M0 0L10 5 0 10Z" fill="#1368ad"/>
+    </marker>
+    <marker id="carry" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+      <path d="M0 0L10 5 0 10Z" fill="#bf560f"/>
+    </marker>
+    <g id="door">
+      <path d="M-43.2 0H43.2" stroke="#fffefa" stroke-width="12"/>
+      <path d="M-43.2 0H43.2" stroke="#152d38" stroke-width="8"/>
+      <path d="M-39 0H39" stroke="#42d1b5" stroke-width="3"/>
+      <path d="M-47 -8V8M47 -8V8" stroke="#152d38" stroke-width="8"/>
+    </g>
+    <g id="player">
+      <circle r="13" fill="#1368ad" stroke="#fff" stroke-width="2"/>
+      <path d="M0 -8L6 6 0 3 -6 6Z" fill="white"/>
+    </g>
+    <g id="button">
+      <circle r="13" fill="#fff9ec" stroke="#823d14" stroke-width="3"/>
+      <circle r="7" fill="#e98224"/>
+    </g>
+    <g id="box">
+      <rect x="-14.4" y="-14.4" width="28.8" height="28.8" rx="3" fill="#ffb75b" stroke="#79390f" stroke-width="2.5"/>
+      <path d="M-9 -9L9 9M9 -9L-9 9" stroke="#79390f" stroke-width="2.5"/>
+    </g>
+    <style>
+      text {font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;fill:#17333e;font-size:20px}
+      .head {font-size:29px;font-weight:bold}
+      .code {font-family:Consolas,monospace;letter-spacing:1px;font-weight:bold;font-size:22px;fill:#067969}
+      .dim {fill:#46606d;font-size:19px;text-anchor:end}
+      .room {fill:url(#grid);stroke:#1b3948;stroke-width:7}
+      .label {font-size:18px;font-weight:bold;paint-order:stroke;stroke:#fffefa;stroke-width:5;stroke-linejoin:round}
+      .route {fill:none;stroke:#1368ad;stroke-width:4;stroke-dasharray:9 6;stroke-linejoin:round;marker-end:url(#walk)}
+      .signal {fill:none;stroke:#078673;stroke-width:5;stroke-linejoin:round}
+      .return {fill:none;stroke:#bf560f;stroke-width:4;marker-end:url(#carry)}
+      .note {font-size:19px;fill:#395364}
+      .end {text-anchor:middle;font-weight:bold;font-size:18px}
+    </style>
+  </defs>
+  <rect width="1500" height="884" fill="#f2f5f2"/>
+  <path d="M0 0H1500V79H0Z" fill="#17333e"/>
+  <text x="36" y="51" style="fill:#8ce3c9;letter-spacing:3px;font:bold 27px Consolas,monospace">POWER SHIFT</text>
+  <text x="278" y="51" style="fill:white;font-size:24px">教学区平面图</text>
+  <text x="1463" y="49" text-anchor="end" style="fill:#ecf5f2">每格 1 m　 /　下进上出　 /　独立房间，省略连接廊</text>
+  <path d="M500 106V780M1000 106V780M32 797H1468" stroke="#bacdcf" stroke-width="2"/>
+  <text x="36" y="132" class="code">01</text><text x="89" y="135" class="head">转角</text><text x="463" y="132" class="dim">10 × 12 m</text>
+  <text x="536" y="132" class="code">02</text><text x="589" y="135" class="head">常亮</text><text x="963" y="132" class="dim">10 × 10 m</text>
+  <text x="1036" y="132" class="code">03</text><text x="1089" y="135" class="head">替身</text><text x="1463" y="132" class="dim">12 × 14 m</text>
+  <!-- 36 units per metre, measured from the north-west interior corner. -->
+  <g transform="translate(70 222)">
+    <rect class="room" width="360" height="432"/>
+    <rect x="108" y="3.5" width="144" height="104.5" fill="#d1f0e7" fill-opacity=".8"/>
+    <path d="M108 4V108H252V4" stroke="#078673" stroke-width="2" stroke-dasharray="6 4" fill="none"/>
+    <use xlink:href="#door" x="180"/>
+    <text class="end" x="180" y="-19">D1　感应门</text>
+    <path d="M137 432H223" stroke="#fffefa" stroke-width="10"/>
+    <rect x="0" y="243" width="234" height="9" fill="#1b3948"/>
+    <path class="route" d="M180 389V318Q180 297 201 297H273Q294 297 294 276V177Q294 154 271 154H203Q180 154 180 131V20"/>
+    <use xlink:href="#player" x="180" y="389"/>
+    <text class="label" x="195" y="78">感应区</text>
+    <text class="label" x="24" y="231">遮挡墙</text>
+    <path d="M234 246H360" stroke="#708595" stroke-dasharray="3 4" stroke-width="2"/>
+    <text class="label" x="299" y="233" text-anchor="middle">3.5 m</text>
+    <path d="M180 282L191 289 180 296M197 282L208 289 197 296" fill="none" stroke="#078673" stroke-width="4"/>
+    <text class="label" x="199" y="395">起点</text>
+  </g>
+  <g transform="translate(570 258)">
+    <rect class="room" width="360" height="360"/>
+    <path d="M137 360H223" stroke="#fffefa" stroke-width="10"/>
+    <path class="signal" d="M90 144H144V0"/>
+    <use xlink:href="#door" x="180"/>
+    <text class="end" x="180" y="-19">D2　按钮门</text>
+    <use xlink:href="#button" x="90" y="144"/>
+    <text class="label" x="27" y="121">B2 按钮</text>
+    <path class="route" d="M180 317L98 210"/>
+    <path class="route" d="M106 192L170 134Q180 125 180 110V20"/>
+    <circle cx="90" cy="198" r="6" stroke="#1368ad" stroke-width="3" fill="#fff"/>
+    <text class="label" x="115" y="206">按 E</text>
+    <text class="label" x="196" y="83">按一次常亮</text>
+    <use xlink:href="#player" x="180" y="317"/>
+  </g>
+  <g transform="translate(1034 186)">
+    <rect class="room" width="432" height="504"/>
+    <path d="M173 504H259" stroke="#fffefa" stroke-width="10"/>
+    <path class="signal" d="M174 324V0"/>
+    <use xlink:href="#door" x="216"/>
+    <text class="end" x="216" y="-19">D3　压板门</text>
+    <path d="M0 324H162V396H0ZM432 324H270V396H432Z" fill="url(#hatch)" stroke="#587282" stroke-width="2"/>
+    <rect x="162" y="324" width="108" height="72" fill="#fff0c8" stroke="#9d4a13" stroke-width="3"/>
+    <rect x="201.6" y="345.6" width="28.8" height="28.8" fill="none" stroke="#9d4a13" stroke-width="2" stroke-dasharray="5 3"/>
+    <path d="M324 126V90H432M324 198V234H432" stroke="#1b3948" stroke-width="8" fill="none"/>
+    <path d="M324 126V198" stroke="#1b3948" stroke-width="8" stroke-dasharray="8 4"/>
+    <path class="signal" d="M319 216H335V190H324"/>
+    <use xlink:href="#box" x="378" y="162"/>
+    <use xlink:href="#button" x="319" y="216"/>
+    <path class="route" d="M216 461V282Q216 263 234 247L264 222"/>
+    <path class="route" d="M270 214V175Q270 162 283 162H353"/>
+    <path class="return" d="M364 182H307Q288 182 288 201V241L216 312V341"/>
+    <path class="route" d="M239 302Q248 298 248 285V63L227 21"/>
+    <use xlink:href="#player" x="216" y="461"/>
+    <text class="label" x="22" y="356">P3 压力板</text>
+    <path d="M127 350H160" stroke="#9d4a13" stroke-width="2"/>
+    <text class="label" x="23" y="173">松开即关</text>
+    <path d="M112 166H174" stroke="#078673" stroke-width="2"/>
+    <text class="label" x="378" y="130" text-anchor="middle">箱子</text>
+    <text class="label" x="379" y="73" text-anchor="middle">G3 栅门</text>
+    <text class="label" x="316" y="261">B3 按钮</text>
+    <text class="label" x="231" y="468">必经</text>
+  </g>
+  <g transform="translate(0 733)">
+    <text x="36" y="0" font-weight="bold">跟着箭头绕过墙，门会自己开。</text>
+    <text x="36" y="31" class="note">第一次转向后才看见出口。</text>
+    <text x="536" y="0" font-weight="bold">沿着地面线路，找到左边的圆钮。</text>
+    <text x="536" y="31" class="note">松开按键再离开，门仍然敞开。</text>
+    <text x="1036" y="0" font-weight="bold">踩板试门，按圆钮打开侧柜。</text>
+    <text x="1036" y="31" class="note">搬回箱子替自己压板，空手通过。</text>
+  </g>
+  <g transform="translate(0 840)">
+    <use xlink:href="#player" x="46"/><text x="72" y="7">起始视角</text>
+    <path class="route" d="M219 0H281"/><text x="302" y="7">步行</text>
+    <path class="return" d="M413 0H475"/><text x="495" y="7">搬运</text>
+    <path class="signal" d="M600 0H656"/><text x="676" y="7">设备连线</text>
+    <use xlink:href="#button" x="859"/><text x="885" y="7">按一次常亮</text>
+    <use xlink:href="#box" x="1057"/><text x="1084" y="7">配重箱</text>
+    <rect x="1255" y="-11" width="46" height="22" fill="url(#hatch)" stroke="#587282"/><text x="1320" y="7">不可跨越矮墙</text>
+  </g>
+</svg>

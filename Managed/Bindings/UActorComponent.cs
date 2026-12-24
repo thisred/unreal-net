@@ -42,6 +42,13 @@ public unsafe partial class UActorComponent
     /// <summary>Remove all occurrences of a UE component tag. Returns false if it was absent.</summary>
     public bool RemoveComponentTag(string tag) => UpdateComponentTag(tag, false);
 
+    /// <summary>Disable navigation updates before assigning geometry to a decorative component.</summary>
+    public void SetCanEverAffectNavigation(bool enabled)
+    {
+        var set = (delegate* unmanaged[Cdecl]<ulong, byte, int>)_world.Function(ActorWorld.SetNavigationRelevanceSlot);
+        Check(set(_key, enabled ? (byte)1 : (byte)0));
+    }
+
     private bool UpdateComponentTag(string tag, bool add)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tag);

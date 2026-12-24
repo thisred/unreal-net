@@ -1,0 +1,6 @@
+Running PowerShiftManaged (PID 40100).
+Box is on the pressure pad. Testing V1 -> V2 -> V1.
+Applied V2 in PID 40100.
+Applied V1 in PID 40100.
+C:\Users\K\AppData\Local\PowerShiftManaged\Saved\ShiftTest\Result.txt
+PASS step=44 seconds=37.24 state=0 player=V(X=120.00, Z=92.00) crate=V(X=3749.99, Y=449.98, Z=40.00) sounds=8 rules=BP_Rules_C_2147482044

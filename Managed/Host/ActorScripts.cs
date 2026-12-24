@@ -8,6 +8,8 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
     private readonly record struct Key(ulong Actor, uint Component);
 
     private readonly Dictionary<Key, ActorBehavior> _active = [];
+    // Only the generated actor class owns this slot. Arbitrary attached components are separate.
+    internal Dictionary<ulong, AActor> Actors { get; } = [];
     private readonly ScriptBinder _binder = new(world);
     private int _callbackDepth;
 
@@ -49,6 +51,7 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
         {
             var next = Create(old.GetType().FullName!, old.NativeActor, key.Component);
             _active.Add(key, next);
+            if (next is AActor actor) Actors.Add(key.Actor, actor);
             next.RestoreState(old.CaptureState());
             TrackRestored(key);
         }
@@ -73,6 +76,7 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
 
     private void Retire(Key key, ActorBehavior script)
     {
+        if (script is AActor) Actors.Remove(key.Actor);
         try
         {
             script.Retire();
@@ -111,6 +115,7 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
             _active.Add(key, script);
             try
             {
+                if (script is AActor instance) Actors.Add(owner, instance);
                 using var scope = world.EnterCallback(script);
                 script.BeginPlay();
                 if (!_active.ContainsKey(key))

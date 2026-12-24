@@ -1,5 +1,7 @@
 # unreal-net · 在 Unreal Engine 中用 C# 写游戏逻辑
 
+**[Power Shift · UE 5.9 双工程对照](Docs/PowerShift/README.md)**　用同一套资源分别运行 [原生 C++](Samples/PowerShiftNative) 和 [C#](Samples/PowerShiftManaged) 三间机关解谜。可以对照门的运动、压力板逻辑和同一局游戏中的 DLL 热更新。
+
 新项目从 [FirstGame](Samples/FirstGame) 开始。它只有一个 UE C++ 游戏模块、一个 C# 入口和一个 C# Actor。想先看 UMG、蓝图和怪物战斗，可以直接[运行 Orbit 示例](#快速开始)。
 
 ## 空白工程接入
@@ -889,7 +891,7 @@ private void UpdateCarry()
 - [本地玩家](Managed/Bindings/WorldInput.cs) 支持按键按下、刚按下、刚松开和模拟量，也可通过 `AddMovementInput` 和 `AddLookInput` 提交输入。`GetInputKey` 读取原始 UE 键名，不解析 Enhanced Input 的动作映射。控制器未就绪时读取返回默认值。`GetPlayerPawn(out bool grounded)` 同时查询移动组件的着地状态。
 - [场景查询](Managed/Bindings/WorldQueries.cs) 默认使用 Visibility 通道。射线、盒体扫掠和盒体阻挡检测均可同时忽略一个 Actor 和一个图元组件。盒体传正的半尺寸，单位为厘米。`hit.Location` 是扫掠形状接触时的中心，`hit.ImpactPoint` 是表面接触点。查询未命中时返回 `false`。移动重载 `SetActorLocation(position, out var hit)` 的返回值仍表示移动结果，用 `hit.BlockingHit` 判断阻挡。
 - `World.FindActorByTag("Lab")` 按 Actor 标签查找第一个匹配对象，建议用唯一标签并缓存结果。玩家、场景命中和标签查询可以取得 UE 已有对象的代理。借用的 Actor 由 UE 管理，调用 `Destroy()` 或 `SetLifeSpan()` 会抛出 `NotSupportedException`。跨帧缓存时检查 `IsValid()`，热更后用 `GetComponent<T>()` 找回已有手柄。
-- 使用自定义 `Managed/Api.json` 时，请将 `UPhysicsHandleComponent` 加入 `$auto`。升级 SDK 后先重新运行 `prepare`，Shipping 需要重新 `build`。独立回归可运行 [Test-WorldQueries.ps1](Tools/Tests/Test-WorldQueries.ps1)。
+- 查看 [Power Shift 的交互实现](Samples/PowerShiftManaged/Managed/APowerRules.Interaction.cs) 学习如何避开墙体、判断落点。使用自定义 `Managed/Api.json` 时，请将 `UPhysicsHandleComponent` 加入 `$auto`。升级 SDK 后先重新运行 `prepare`，Shipping 需要重新 `build`。独立回归可运行 [Test-WorldQueries.ps1](Tools/Tests/Test-WorldQueries.ps1)。
 
 ### 用 C# 指定玩家角色和控制器
 
@@ -972,6 +974,41 @@ public sealed partial class ALampSwitch : AActor
 **动作**　[BindInputAction](Managed/Bindings/EnhancedInput.cs) 支持 `Started`、`Triggered`、`Ongoing`、`Canceled`、`Completed`，每次绑定一个阶段。帧末回调收到 UE 处理后的值，数字键和一维轴读 `X`，移动轴读 `X`、`Y`，三维轴读 `Vector`。玩家控制器或 Pawn 的 Enhanced Input 组件已绑定某个动作时，可用唯一短名，如 `"IA_Move"`。同名动作使用完整路径。路径首次使用可能同步加载资源。
 
 **生命周期**　动作和映射返回 `IDisposable`，脚本结束或 DLL 退役时自动解绑，也可以在游戏线程提前 `Dispose()`。同一玩家可共享相同优先级的映射，优先级冲突会报错。已由蓝图添加的映射可以直接使用。若玩家尚未就绪，可在玩家初始化后再绑定。`TryBindInputAction(..., out var subscription)` 在玩家未就绪或找不到动作时返回 `false`。项目需启用 Enhanced Input，并为玩家使用 Enhanced Player Input 和 Enhanced Input Component。
+
+### 直接用 C# 配置角色、相机和按键
+
+可以在 `[UClass]` 角色上声明碰撞体和移动参数，在相机属性上声明视野、位置和后处理设置。插件把这些设置写入 UE 构造函数。省略的设置沿用引擎默认值，显式的 `false` 和 `0` 也会生效。修改后重新运行 `prepare` 或 `build`。
+
+```csharp
+[UClass(DefaultPawn = true)]
+[CharacterDefaults(CapsuleRadius = 40, CapsuleHalfHeight = 90, MaxWalkSpeed = 400)]
+public sealed partial class AWalker : ACharacter
+{
+    [DefaultComponent, CameraDefaults(Z = 70, UsePawnControlRotation = true,
+        FieldOfView = 90, ManualExposure = true, MotionBlurAmount = 0)]
+    public UCameraComponent Camera { get; private set; } = null!;
+}
+```
+
+如果项目没有现成的输入资产，在本地玩家和 Enhanced Input 组件就绪后调用下面的代码。每次安装返回一个可释放的映射，在当前脚本结束或被替换时自动移除。每个版本安装一次。完整的初始化时机见 [AShiftController](Samples/PowerShiftManaged/Managed/AShiftPlayer.cs)。
+
+```csharp
+World.AddRuntimeInputMapping("IA_Move", EInputActionValueType.Axis2D,
+    [new("D"), new("A", Negate: true), new("W", Swizzle: true), new("S", Negate: true, Swizzle: true)],
+    InputForward.Move, cumulative: true);
+World.AddRuntimeInputMapping("IA_Look", EInputActionValueType.Axis2D,
+    [new("Mouse2D")], InputForward.Look, scale: 1.4f);
+```
+
+`InputForward.Move` 使用当前 Pawn 的前向和右向，`Look` 转发偏航和俯仰，两者都在输入帧内生效。`Quit` 只响应按下动作，在 PIE 中跳过。其他行为可省略 `forward`，再用 `BindInputAction` 按唯一动作名订阅。控制器支持 `SetInputModeGameOnly()`、`SetIgnoreMoveInput` 和 `SetIgnoreLookInput`。后两项遵循 UE 的计数规则，每次传入 `true` 都要配对一次 `false`。
+
+### 跨 Actor 调用、音效和自动回放
+
+从关卡或蓝图生成的 Actor 上调用 `actor.GetScript<APowerGate>()`，可以拿到绑定到该对象的当前 C# 类。脚本尚未绑定、类型不符或已结束时返回 `null`。热更期间保留 Actor 引用，换版后再次查询脚本。参见 [PowerShift 的门控和音效](Samples/PowerShiftManaged/Managed/APowerRules.Devices.cs)。
+
+用 `World.Load<USoundBase>("/Game/PowerShift/Audio/GateUp")` 加载已有声音资源，再调用 `World.PlaySound2D(clip, volume: .63f, pitch: 1f)`。长期使用的声音需要保存在 UE 的引用属性中，确保打包时也包含对应资产。
+
+[C# 回放](Samples/PowerShiftManaged/Managed/APowerRules.Walkthrough.cs) 用 `World.HasLaunchFlag("ShiftTest")` 启用测试，用 `controller.SendInputKey("W", true)` 和 `false` 向本地 UE 控制器送入按下和释放。`World.RequestScreenshot("Tests/Arrival")` 在下一帧保存 `Saved/Tests/Arrival.png`，截图忙时返回 `false`。测试结果可写入 `World.GetSavedDirectory()`，最后用 `World.RequestGameExit(status)` 请求退出。编辑器和 PIE 中的退出请求返回 `false`。
 
 ### 在 C# 里接收触发区进入和离开事件
 
@@ -1064,6 +1101,60 @@ finally
 - 新的图元默认禁用碰撞和重叠事件，相机默认不自动激活。示例只演示组件参数和层级，未切换玩家视角。创建静态网格组件或子 Actor 组件本身不会指定网格资产或子 Actor 类。
 - `ComponentId` 仅在当前世界会话中有效。组件已销毁、所属 Actor 不符或类型不匹配时，按 ID 查找返回 `null`。禁止直接销毁预置件。销毁父节点前先移走或销毁它的子节点。卸载时，UE 创建的 Actor 会保留原组件，由桥创建的动态组件会清理。
 - 新版插件改变了原生函数表。首次使用要重新生成绑定并构建游戏，之后改已有组件的创建逻辑和参数只需替换业务 DLL。已有目标换版时执行 `OnReload`，不会重新执行 `BeginPlay`。
+
+物理组件可以用 `crate.SetPhysicsAxisLocks(PhysicsAxes.None, PhysicsAxes.All)` 保留平移、锁住全部旋转。两个参数都传 `PhysicsAxes.None` 可解除锁定，焊接到其他刚体的组件不支持独立设置。纯装饰组件可以用 `component.SetCanEverAffectNavigation(false)` 关闭对导航网格的影响。
+
+### 从 C# 绘制玩家 HUD
+
+上面的 `OrbitPlayerGameMode` 已使用插件的 `AOrbitHUD`。如果沿用自己的 GameMode，在蓝图中把 HUD Class 设成 OrbitHUD 或其子类。以下示例可作为项目的默认控制器，也可以把绘制代码放进现有控制器。每个项目只声明一个默认控制器。
+
+```csharp
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+[UClass(DefaultPlayerController = true)]
+public sealed partial class AExampleController : APlayerController
+{
+    private readonly HudCanvas hud = new();
+
+    public override void Tick(float deltaSeconds)
+    {
+        if (!TryGetHudSize(out int width, out int height)) return;
+        hud.Clear();
+        hud.DrawRect(0, 0, width, 48, new FLinearColor(0, 0, 0, 0.7f));
+        hud.DrawText("Ready", width * 0.5f, 24, 20, new FLinearColor(1, 1, 1),
+            centerX: true, centerY: true);
+        SubmitHud(hud);
+    }
+}
+```
+
+`TryGetHudSize` 在首次绘制前返回 `false`，尺寸和坐标使用本地玩家画布的像素。`hud.Clear()` 复用 C# 缓冲区，`SubmitHud` 将这一帧完整复制给 UE。停止更新后，最后一帧仍会显示，调用控制器的 `ClearHud()` 即可移除。每帧最多 2048 条命令和 65536 个 UTF-16 代码单元。
+
+### 用 C# 给关卡中的 Actor 添加编辑器预览
+
+在 `[UClass]` Actor 上标记一个无参数的静态工厂方法，插件会生成构造和清理预览的代码。运行 `prepare` 后将这个 Actor 拖入关卡即可看到文字。
+
+```csharp
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+[UClass]
+public sealed partial class ASignExample : AActor
+{
+    [EditorPreview("Example")]
+    internal static ScenePreview BuildSign()
+    {
+        var scene = new ScenePreview("Example");
+        scene.AddText(FTransform.Identity, "Hello", 24, new FLinearColor(1, 1, 1));
+        return scene;
+    }
+}
+```
+
+`generate`、`prepare`、`build` 和编辑器的「编译 C#」会在独立的 .NET 进程中执行标记的方法，将数据写到项目的 `Intermediate/UnrealNet/Example.preview`。工厂只构造数据，不能读取正在运行的世界。每个类型限一个工厂，预览名在项目内唯一。首次添加、改名和移除 Actor 的预览标记时需要关闭编辑器并重新 `prepare`。只改预览内容时重新编译 C#，再让关卡中的 Actor 重新执行构造即可。V2 热更不会运行工厂。
+
+预览组件在进入游戏时清理。运行时可用同一份布局数据创建真实组件。网格和材质使用完整的对象路径，例如 `/Engine/BasicShapes/Cube.Cube`。已有蓝图或原生宿主的项目，也可以在独立的 C# 类型上标记工厂，在宿主的构造脚本中调用 `Build Scene Preview`，进入游戏时调用 `Clear Scene Preview`。示例见 [PowerShift 编辑器预览](Samples/PowerShiftManaged/Managed/FacilityPreview.cs) 和 [运行时场景](Samples/PowerShiftManaged/Managed/APowerRules.Facility.cs)。
 
 ### 接入自己的蓝图
 
@@ -1352,7 +1443,7 @@ if (target.FindSceneComponent("SignalMesh") is UStaticMeshComponent mesh)
 ```
 
 - [UObject 代理](Managed/Bindings/UObject.cs) 覆盖关卡、静态网格、纹理、材质、动态材质和物理材质。`GetMaterial` 可以返回 `UMaterialInstanceDynamic`，空对象读为 `null`。同一世界中同一原生对象复用仍存活的代理。托管引用不会阻止 UE 回收对象，跨世界或失效句柄不能继续传给 UE。
-- [ActorWorld.Load<T>](Managed/Bindings/ActorWorld.cs) 在游戏线程同步加载已烘焙的 `UStaticMesh`、`UMaterial`、`UMaterialInterface`、`UTexture` 和 `UTexture2D`。可用包名或同名完整路径，例如 `/Game/Orbit/Signals/T_SignalB` 和 `/Game/Orbit/Signals/T_SignalB.T_SignalB`。`LoadMaterial` 仍可使用。错误路径格式抛出 `ArgumentException`，缺失或类型不匹配抛出 `TypeLoadException`，不支持的代理类型抛出 `NotSupportedException`。
+- [ActorWorld.Load<T>](Managed/Bindings/ActorWorld.cs) 在游戏线程同步加载已烘焙的 `UStaticMesh`、`UMaterial`、`UMaterialInterface`、`UTexture`、`UTexture2D` 和 `USoundBase`。可用包名或同名完整路径，例如 `/Game/Orbit/Signals/T_SignalB` 和 `/Game/Orbit/Signals/T_SignalB.T_SignalB`。`LoadMaterial` 仍可使用。错误路径格式抛出 `ArgumentException`，缺失或类型不匹配抛出 `TypeLoadException`，不支持的代理类型抛出 `NotSupportedException`。
 - [资源探针](Managed/Host/AssetProbe.cs) 在原生目标点上添加网格组件，设置模型、材质和两张纹理，读回后清空模型。结果在 `asset-loads.txt`。`GetStaticMesh()` 通过 UE 属性的 C++ getter 适配，计入固定入口。
 - [示例资产](Content/Orbit/Signals) 已随仓库提供。[打包设置](Config/DefaultGame.ini) 包含静态网格和演示材质目录。需要重建时在 Windows 运行 `./Tools/Assets/New-SignalAssets.ps1 -Replace`，再重新烘焙。切换 DLL 只能选用客户端已有的资产。
 - [数组](Managed/Bindings/WorldArrays.cs) 支持 Actor、场景组件、图元组件的对象数组和名称数组返回。独立的 `out` 数组直接映射为返回值。每次返回快照，栈缓冲不足时至多重取一次，最多 65,536 个句柄或含长度前缀的 UTF-16 单元。自定义图元数据支持有限的 `float[]`，超出 UE 容量时整次拒绝。

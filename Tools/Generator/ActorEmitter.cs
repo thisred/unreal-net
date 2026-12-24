@@ -22,7 +22,10 @@ internal static class ActorEmitter
     ];
 
     // Append new adapters after reflected members so their existing slot numbers stay stable.
-    internal static readonly string[] TrailingAdapters = ["UpdateComponentTag"];
+    internal static readonly string[] TrailingAdapters =
+        ["UpdateComponentTag", "ReadHudSize", "SubmitHud", "SetPhysicsAxisLocks", "SetNavigationRelevance",
+         "PlaySound2D", "AddRuntimeInputMapping", "SetControllerInput",
+         "HasLaunchFlag", "GetSavedDirectory", "RequestGameScreenshot", "SendPlayerKey", "RequestGameExit"];
 
     internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body,
         string? GenericDeclaration = null, string? GenericBody = null);
@@ -36,6 +39,30 @@ internal static class ActorEmitter
                 UStaticMeshComponent* Target = Cast<UStaticMeshComponent>(ResolveActorComponent(Key));
                 if (!Target) return -1;
                 return TrackObject(Target->GetStaticMesh().Get(), Out);
+            }
+            static int32 CDECL SetPhysicsAxisLocks(uint64 Key, uint8 Translation, uint8 Rotation)
+            {
+                UPrimitiveComponent* Target = ResolvePrimitiveComponent(Key);
+                if (!Target) return -1;
+                if (Translation > 7 || Rotation > 7) return -2;
+                FBodyInstance* Body = Target->GetBodyInstance(NAME_None, false);
+                if (!Body || Body->WeldParent) return -3;
+                Body->bLockXTranslation = (Translation & 1) != 0;
+                Body->bLockYTranslation = (Translation & 2) != 0;
+                Body->bLockZTranslation = (Translation & 4) != 0;
+                Body->bLockXRotation = (Rotation & 1) != 0;
+                Body->bLockYRotation = (Rotation & 2) != 0;
+                Body->bLockZRotation = (Rotation & 4) != 0;
+                Body->SetDOFLock(EDOFMode::SixDOF);
+                return 0;
+            }
+            static int32 CDECL SetNavigationRelevance(uint64 Key, uint8 Enabled)
+            {
+                UActorComponent* Target = ResolveActorComponent(Key);
+                if (!Target) return -1;
+                if (Enabled > 1) return -2;
+                Target->SetCanEverAffectNavigation(Enabled != 0);
+                return 0;
             }
             static int32 CDECL UpdateComponentTag(uint64 Key, const TCHAR* Text, int32 Length, uint8 Add, uint8* Changed)
             {

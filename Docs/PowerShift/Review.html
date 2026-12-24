@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Power Shift · 双版本实机对照</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;font-family:"Segoe UI","Microsoft YaHei",sans-serif;color:#f1f8fa;background:#0c151b}
+body{max-width:1400px;margin:0 auto;padding:clamp(14px,2.4vw,38px)}
+h1,h2,p,figure{margin:0} h1{letter-spacing:.09em;font-size:clamp(22px,2.4vw,37px);font-weight:700}
+header,main,nav,footer,.row{display:flex;align-items:center;gap:12px}
+header,.row,footer{justify-content:space-between;flex-wrap:wrap}
+header{margin-bottom:22px}
+main{align-items:flex-start;gap:24px}
+aside{width:230px;flex-shrink:0}
+figure{flex:1;min-width:0}
+img{display:block;aspect-ratio:16/9;width:100%;background:#19262f;border-radius:6px;object-fit:cover}
+button{cursor:pointer;background:none;color:#c2d4dd;border:1px solid #30434e;padding:10px 14px;border-radius:6px;font:inherit;font-size:14px}
+button:hover,button:focus-visible{border-color:#53e5c5;color:#fff}
+button[aria-pressed=true]{background:#a5f5db;color:#102c28;border-color:#a5f5db;font-weight:600}
+nav{gap:5px}
+#scene{display:flex;flex-direction:column;gap:6px;margin-top:12px}
+#scene button{text-align:left;border-color:transparent;font-size:15px}
+#scene button span{font-size:12px;font-family:Consolas,monospace;margin-right:14px;opacity:.8}
+#scene button:not([aria-pressed=true]):hover{background:#192c37}
+small,.quiet{font-size:13px;color:#a5bcc9;line-height:1.8}
+.tag{font-size:12px;letter-spacing:.13em;color:#89eace;font-family:Consolas,monospace;line-height:2}
+h2{font-size:20px;font-weight:600}
+p{line-height:1.8;font-size:15px;color:#c6d6dc;margin-top:7px}
+figcaption{padding:15px 0 4px}
+footer{margin-top:22px;padding-top:16px;border-top:1px solid #28404a;gap:15px}
+a{color:#94f0d3;text-decoration:none;font-size:14px}a:hover{text-decoration:underline}
+aside section{margin-top:20px;border-top:1px solid #28404a;padding-top:15px}
+kbd{font:13px Consolas,monospace;color:#e8f4fc}
+@media(max-width:840px){main{flex-direction:column;gap:12px}aside{width:100%}#scene{flex-direction:row;flex-wrap:wrap;gap:3px}#scene button{padding:7px 10px;font-size:13px}#scene button span{margin-right:6px}aside section{display:none}figure{width:100%}}
+</style>
+<header>
+  <div><div class="tag">UE 5.9.0　/　WIN64 SHIPPING</div><h1>POWER SHIFT</h1></div>
+  <nav aria-label="工程"><button data-game="Native" aria-pressed="true">原生 C++</button><button data-game="Managed" aria-pressed="false">UnrealBindings · C#</button></nav>
+</header>
+<main>
+  <aside>
+    <small>实机截图　 /　 7 个视角</small>
+    <div id="scene"></div>
+    <section class="quiet"><kbd>← →</kbd>　切换画面<br><kbd>Tab</kbd>　选择按钮<br><kbd>空格</kbd>　切换工程</section>
+    <section><div class="tag">PLAY</div><div class="quiet"><kbd>WASD</kbd>　移动<br><kbd>鼠标</kbd>　观察<br><kbd>E</kbd>　操作、拿起或放下<br><kbd>长按 R</kbd>　重置本间或重玩<br><kbd>Esc</kbd>　退出</div></section>
+  </aside>
+  <figure>
+    <a id="full" href="PowerShiftNative/01-Arrival.png" target="_blank"><img id="photo" alt="转角入口" src="PowerShiftNative/01-Arrival.png" width="1440" style="height:auto"></a>
+    <figcaption aria-live="polite">
+      <div class="row"><h2 id="title">转角</h2><small id="index"></small></div>
+      <p id="desc"></p><p id="focus" class="quiet"></p>
+    </figcaption>
+  </figure>
+</main>
+<footer>
+  <small>两个版本分别运行录制，物理步长和视角可能略有差异。点击画面可查看原图。</small>
+  <nav><a href="Rooms-01-03.svg">关卡平面图</a><a id="proof" href="PowerShiftNative/Walkthrough.txt">通关测试记录</a></nav>
+</footer>
+<script>
+const frames=[
+["01-Arrival","01","转角","跟随路标绕过隔墙，走近第一道门。两版共用角色尺寸、相机和移动参数。","输入由 Enhanced Input 采集。第一扇门在角色进入感应区时自动打开。"],
+["02-Circuit","02","寻找开关","第二道门没有感应区。顺着地面的线，可以找到控制它的圆钮。","对准 2.8 米内的按钮才可以按 E。墙体、门板和柜门都会挡住射线。"],
+["02-Activated","02","接通线路","按钮按下后，信号沿地板传到门框。即使玩家松手走开，门仍保持开启。","比较 NativeGate.cpp 与 APowerGate.cs。两者都移动真实门板，并在门洞被挡时重新打开。"],
+["03-Arrival","03","压力板","玩家进门后必经压力板。踩上去，出口打开。离开压力板，门又关上。","脚底中心、是否着地、箱子是否被拿起，以及放下后是否稳定，分别参与判断。"],
+["03-Weight","03","侧柜取箱","按下侧柜旁的按钮，打开栅门。对准箱子按 E，再转身搬回入口的压力板。","C++ 负责物理抓取。是否允许拿起、放下、计入配重，由各版本自己的规则类决定。"],
+["03-Seated","03","代替玩家","箱子落稳后，玩家可以离开压力板。青色的线路指向已经打开的出口。","托管版在这个位置完成了 V1 → V2 → V1 热更新，随后继续通关。"],
+["04-Complete","03","校准完成","带电出口后方的终点区只结算一次。长按 R 回到第一间，或按 Esc 退出。","自动回放在结算后再次验证玩家、箱子和机关已重置。"]
+]
+let current=0, edition="Native"
+const byId=id=>document.getElementById(id)
+const versions=[...document.querySelectorAll("[data-game]")]
+const tabs=frames.map((f,i)=>{
+ const b=document.createElement("button")
+ const code=document.createElement("span")
+ code.textContent=f[1]
+ b.append(code,f[2])
+ b.onclick=()=>{current=i;render()}
+ byId("scene").append(b)
+ return b
+})
+versions.forEach(b=>b.onclick=()=>{edition=b.dataset.game;render()})
+function render(){
+ const [file,room,title,desc,focus]=frames[current]
+ const base="PowerShift"+edition+"/"
+ byId("photo").src=base+file+".png"
+ byId("photo").alt=room+" "+title+" "+edition
+ byId("full").href=base+file+".png"
+ byId("proof").href=base+"Walkthrough.txt"
+ byId("title").textContent=title
+ byId("index").textContent=(edition==="Native"?"C++":"C#")+"　 /　 "+(current+1)+" / "+frames.length
+ byId("desc").textContent=desc
+ byId("focus").textContent=focus
+ versions.forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.game===edition)))
+ tabs.forEach((b,i)=>b.setAttribute("aria-pressed",String(current===i)))
+}
+document.addEventListener("keydown",e=>{
+ if(e.key==="ArrowRight") current=(current+1)%frames.length
+ else if(e.key==="ArrowLeft") current=(current+frames.length-1)%frames.length
+ else if(e.code==="Space") edition=edition==="Native"?"Managed":"Native"
+ else return
+ e.preventDefault()
+ render()
+})
+render()
+</script>
+</html>

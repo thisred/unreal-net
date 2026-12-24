@@ -48,7 +48,7 @@ if ($editorMode) {
     $stateFile = "$work/Shipping.json"
 }
 $managed = "$bin/Managed"
-$artifacts = "$work/Build"
+$artifacts = & "$sdkRoot/Tools/CLI/BuildCache.ps1" "$work/Build"
 $exporter = "$artifacts/bin/Orbit.ScriptExport/release/Orbit.ScriptExport.dll"
 $properties = @('-p:OrbitStandalone=true', "-p:OrbitBindingsFile=$bindings")
 if (!(Test-Path -LiteralPath $gameProject -PathType Leaf)) { throw "Missing $gameProject. Use init to create a project." }

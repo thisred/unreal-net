@@ -11,7 +11,8 @@ internal enum NativeObjectKind : byte
     Texture = 6,
     Texture2D = 7,
     Material = 8,
-    Object = 9
+    Object = 9,
+    SoundBase = 10
 }
 
 /// <summary>A borrowed UE object. Keeping this proxy alive does not prevent native garbage collection.</summary>
@@ -40,6 +41,7 @@ public abstract unsafe partial class UObject
             NativeObjectKind.Texture => new UTexture(world, key),
             NativeObjectKind.Texture2D => new UTexture2D(world, key),
             NativeObjectKind.Material => new UMaterial(world, key),
+            NativeObjectKind.SoundBase => new USoundBase(world, key),
             NativeObjectKind.Object => new ObjectProxy(world, key),
             NativeObjectKind.Invalid => throw new ObjectDisposedException(nameof(UObject)),
             _ => throw new NotSupportedException("UE returned an unsupported object type.")
@@ -53,6 +55,7 @@ public abstract unsafe partial class UObject
         if (typeof(T) == typeof(UTexture2D)) return NativeObjectKind.Texture2D;
         if (typeof(T) == typeof(UMaterialInterface)) return NativeObjectKind.MaterialInterface;
         if (typeof(T) == typeof(UMaterial)) return NativeObjectKind.Material;
+        if (typeof(T) == typeof(USoundBase)) return NativeObjectKind.SoundBase;
         throw new NotSupportedException($"Asset loading is not supported for {typeof(T).Name}.");
     }
 
@@ -138,6 +141,14 @@ public sealed partial class UPhysicalMaterial : UObject
 public sealed partial class UStaticMesh : UObject
 {
     internal UStaticMesh(ActorWorld world, ulong key) : base(world, key)
+    {
+    }
+}
+
+/// <summary>A borrowed sound asset, including UE Sound Waves and Sound Cues.</summary>
+public sealed partial class USoundBase : UObject
+{
+    internal USoundBase(ActorWorld world, ulong key) : base(world, key)
     {
     }
 }

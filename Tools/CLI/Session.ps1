@@ -119,6 +119,7 @@ function Publish-UnrealNetModule([int] $Version, [string] $Destination) {
         } elseif ((Get-FileHash -LiteralPath $types).Hash -ne (Get-FileHash -LiteralPath "$managed/EditorTypes.json").Hash) {
             throw 'UE reflection types changed. Stop PIE and use Compile C# in the editor.'
         }
+        if ($Version -eq 1) { Export-UnrealNetPreviews }
     } elseif ((Get-FileHash -LiteralPath "$work/Check/$header").Hash -ne (Get-FileHash -LiteralPath "$root/$header").Hash) {
         throw 'UE reflection types changed. Stop and rebuild the game.'
     }

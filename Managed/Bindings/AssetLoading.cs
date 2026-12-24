@@ -4,6 +4,24 @@ namespace Orbit.Bindings;
 
 public sealed partial class ActorWorld
 {
+    /// <summary>Request local, non-spatialized playback of a loaded sound. Start time is in seconds.
+    /// The optional owner participates in sound concurrency. UE skips playback when audio is disabled.</summary>
+    public unsafe void PlaySound2D(USoundBase sound, float volume = 1f, float pitch = 1f,
+        float startTime = 0f, bool isUiSound = true, AActor? owner = null)
+    {
+        ArgumentNullException.ThrowIfNull(sound);
+        if (!float.IsFinite(volume) || volume < 0) throw new ArgumentOutOfRangeException(nameof(volume));
+        if (!float.IsFinite(pitch) || pitch <= 0) throw new ArgumentOutOfRangeException(nameof(pitch));
+        if (!float.IsFinite(startTime) || startTime < 0) throw new ArgumentOutOfRangeException(nameof(startTime));
+        if (owner != null && !ReferenceEquals(owner.World, this))
+            throw new ArgumentException("The actor belongs to a different world.", nameof(owner));
+        ulong key = sound.GetNativeKey(this);
+        var play = (delegate* unmanaged[Cdecl]<uint, ulong, float, float, float, byte, ulong, int>)Function(PlaySound2DSlot);
+        int result = play(_mount, key, volume, pitch, startTime, isUiSound ? (byte)1 : (byte)0, owner?.Id.Key ?? 0);
+        if (result == -1) throw new ObjectDisposedException(nameof(sound), "The sound, owner or world is no longer valid.");
+        AActor.Check(result);
+    }
+
     internal bool HasPendingAssets
     {
         get { return _schedule.Assets.Count != 0; }

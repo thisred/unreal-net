@@ -159,7 +159,9 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         ($ui -cnotmatch '^(UWidget|UButton|UTextBlock|UProgressBar)_')) {
         throw 'UIKit must contain only the UI prefix of the UE function table.'
     }
-    $trailingAdapters = @('UpdateComponentTag')
+    $trailingAdapters = @('UpdateComponentTag', 'ReadHudSize', 'SubmitHud', 'SetPhysicsAxisLocks', 'SetNavigationRelevance',
+        'PlaySound2D', 'AddRuntimeInputMapping', 'SetControllerInput',
+        'HasLaunchFlag', 'GetSavedDirectory', 'RequestGameScreenshot', 'SendPlayerKey', 'RequestGameExit')
     $next = $adapters - $trailingAdapters.Count
     if ($next -ne 58) { throw 'The original world adapter prefix must retain its 58 slots.' }
     foreach ($row in $report.methods | Sort-Object slot) {

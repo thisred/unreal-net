@@ -1,0 +1,12 @@
+Binaries/
+Build/
+DerivedDataCache/
+Intermediate/
+Plugins/OrbitBridge/
+Saved/
+bin/
+obj/
+out/
+.vs/
+.idea/
+*.sln

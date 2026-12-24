@@ -24,6 +24,7 @@
 #include "OrbitScriptComponent.h"
 #include "OrbitScriptTypes.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
+#include "Sound/SoundBase.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -138,7 +139,8 @@ enum class EOrbitObjectKind : uint8
     Texture = 6,
     Texture2D = 7,
     Material = 8,
-    Object = 9
+    Object = 9,
+    SoundBase = 10
 };
 
 EOrbitObjectKind GetTrackedObjectKind(const UObject* Object)
@@ -159,6 +161,8 @@ EOrbitObjectKind GetTrackedObjectKind(const UObject* Object)
         return EOrbitObjectKind::Texture2D;
     if (Object->IsA<UTexture>())
         return EOrbitObjectKind::Texture;
+    if (Object->IsA<USoundBase>())
+        return EOrbitObjectKind::SoundBase;
     return EOrbitObjectKind::Object;
 }
 
@@ -176,6 +180,8 @@ UClass* ResolveAssetClass(EOrbitObjectKind Kind)
         return UMaterialInterface::StaticClass();
     case EOrbitObjectKind::Material:
         return UMaterial::StaticClass();
+    case EOrbitObjectKind::SoundBase:
+        return USoundBase::StaticClass();
     default:
         return nullptr;
     }

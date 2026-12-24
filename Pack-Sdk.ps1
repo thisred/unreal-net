@@ -16,7 +16,7 @@ $files = [ordered]@{
     '' = @('unreal-net.ps1','Export-Uht.ps1','Test-Editor.ps1')
     'Tools/Benchmarks' = @('ActorBenchmark.cs','ContainerBenchmark.cs','ElementBenchmark.cs','NestedBenchmark.cs','OperationTiming.cs')
     'Tools/Tests' = @('Test-WorldQueries.ps1','WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
-    'Tools/CLI' = @('DefaultEngine.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','Actor.ps1')
+    'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','Actor.ps1')
     'Tools/Editor/UnrealNetEditor' = @(
         'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
         'Private/UnrealNetClassSpec.h','Private/UnrealNetDynamicActor.h','Private/UnrealNetDynamicActor.cpp',
@@ -42,11 +42,12 @@ $files = [ordered]@{
         'ManagedEmitter.cs','MotionEmitter.cs','NativeEmitter.cs','WorldPlanner.cs','ComponentProperty.cs',
         'InstanceEmitter.cs','InstanceQueries.cs'
     )
-    'Tools/ScriptExport' = @('Orbit.ScriptExport.csproj','Program.cs','FunctionEmitter.cs','EditorSchema.cs')
+    'Tools/ScriptExport' = @('Orbit.ScriptExport.csproj','Program.cs','FunctionEmitter.cs','EditorSchema.cs','PreviewExport.cs','CharacterDefaults.cs')
     'Managed' = @('Directory.Build.props')
     'Managed/Bindings' = @(
         'Orbit.Bindings.csproj','AActor.cs','ActorBehavior.cs','ActorClass.cs','ActorWorld.cs','AssetLoading.cs',
         'ComponentLifetime.cs','ComponentQuery.cs','FRotator.cs','FTransform.cs','FVector.cs','MaterialValues.cs',
+        'HudCanvas.cs','ScenePreview.cs','CharacterDefaults.cs','RuntimeInput.cs','GameAutomation.cs',
         'ScriptContainers.cs','ScriptElements.cs',
         'ScriptAccess.cs','ScriptBuffer.cs','ScriptCollections.cs','ScriptFrame.cs','ScriptStruct.cs','ScriptValue.cs','StatefulActor.cs','UActorComponent.cs',
         'UObject.cs','UPrimitiveComponent.cs','USceneComponent.cs','WidgetHandle.cs','WorldArrays.cs','WorldTime.cs',
@@ -63,12 +64,15 @@ $files = [ordered]@{
     $runtime = @('OrbitBridge.Build.cs')
     "$runtime/Private" = @(
         'OrbitActors.cpp','OrbitActors.h','OrbitBridge.cpp','OrbitClick.h','OrbitHost.cpp','OrbitHost.h',
+        'OrbitHUD.cpp','OrbitScenePreview.cpp',
         'OrbitElementCodec.h','OrbitElements.cpp','OrbitInput.cpp','OrbitInput.h','OrbitMapping.cpp','OrbitMapping.h',
-        'OrbitQueries.cpp','OrbitQueries.h','OrbitOverlaps.cpp','OrbitPlayers.cpp','OrbitPlayers.h',
+        'OrbitQueries.cpp','OrbitQueries.h','OrbitOverlaps.cpp','OrbitPlayers.cpp','OrbitPlayers.h','OrbitAudio.cpp','OrbitAudio.h',
+        'OrbitAutomation.cpp','OrbitAutomation.h',
         'OrbitManagedActor.cpp','OrbitScriptComponent.cpp','OrbitWorldArrays.h','OrbitBlueprintCalls.cpp','OrbitStructBuffer.cpp'
     )
     "$runtime/Public" = @(
         'OrbitBridge.h','OrbitCallFrame.h','OrbitComponentReference.h','OrbitManagedActor.h','OrbitBlueprintCalls.h',
+        'OrbitHUD.h','OrbitScenePreview.h',
         'OrbitScriptBuffer.h','OrbitScriptComponent.h','OrbitWorldSubsystem.h'
     )
     $sample = @(
@@ -82,6 +86,7 @@ if ([IO.Path]::GetExtension($destination) -ne '.zip') { throw 'Output must be a 
 $folder = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))
 $temporary = Join-Path $folder.FullName ([IO.Path]::GetRandomFileName())
 $stamp = [DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
+$buildInputs = [Collections.Generic.List[string]]::new()
 $count = 0
 try {
     $zip = [IO.Compression.ZipFile]::Open($temporary, [IO.Compression.ZipArchiveMode]::Create)
@@ -95,6 +100,9 @@ try {
                     if ([IO.File]::GetAttributes($source) -band [IO.FileAttributes]::ReparsePoint) {
                         throw "Refusing to package a link: $source"
                     }
+                }
+                if ($relative -cmatch '^(Managed|Tools)/.+\.(cs|csproj|props|targets)$') {
+                    $buildInputs.Add("$relative " + (Get-FileHash -LiteralPath $source).Hash)
                 }
                 $entry = $zip.CreateEntry($relative)
                 $entry.LastWriteTime = $stamp
@@ -116,6 +124,14 @@ try {
                 $count++
             }
         }
+        # Reproducible timestamps cannot tell MSBuild that an extracted SDK changed.
+        $inputBytes = [Text.Encoding]::UTF8.GetBytes(($buildInputs -join "`n"))
+        $id = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($inputBytes)).Substring(0,16)
+        $entry = $zip.CreateEntry('Tools/BuildId.txt')
+        $entry.LastWriteTime = $stamp
+        $writer = [IO.StreamWriter]::new($entry.Open())
+        try { $writer.Write($id) } finally { $writer.Dispose() }
+        $count++
     } finally { $zip.Dispose() }
     [IO.File]::Move($temporary, $destination, $true)
 } finally {

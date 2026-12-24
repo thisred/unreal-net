@@ -35,6 +35,15 @@ public unsafe partial class AActor : ActorBehavior
         return _world.IsValid(Id);
     }
 
+    /// <summary>Resolve this UE actor's current managed class, including a Blueprint subclass.
+    /// Returns null before binding or after EndPlay. Retain the actor proxy across reloads, not this result.</summary>
+    public TActor? GetScript<TActor>() where TActor : AActor
+    {
+        if (!IsValid()) return null;
+        return _world.ActorScripts?.GetValueOrDefault(Id.Key) is TActor { Access.Enabled: true } script
+            ? script : null;
+    }
+
     /// <summary>UE invokes this override. The base call forwards the active event, instigator and causer to AActor.</summary>
     public virtual float TakeDamage(float damage)
     {

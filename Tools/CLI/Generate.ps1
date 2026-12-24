@@ -9,6 +9,11 @@ function Export-UnrealNetScripts([int] $Version, [string] $Destination) {
     if ($LASTEXITCODE) { throw "Could not export the project's C# types." }
 }
 
+function Export-UnrealNetPreviews {
+    & dotnet $exporter --previews "$work/Game1/bin/$name/release/Orbit.Game.dll" $work
+    if ($LASTEXITCODE) { throw 'Could not generate editor previews.' }
+}
+
 function New-UnrealNetBindings {
     Install-UnrealNetBridge
     & dotnet build "$sdkRoot/Tools/Generator" -c Release --artifacts-path $artifacts --nologo -v:q
@@ -29,6 +34,7 @@ function New-UnrealNetBindings {
         Build-UnrealNetModule 1
         Export-UnrealNetScripts 1 $root
         if ((Get-FileHash -LiteralPath "$root/$header").Hash -eq $before) {
+            Export-UnrealNetPreviews
             Write-Host "Generated $name bindings at $bindings"
             return
         }

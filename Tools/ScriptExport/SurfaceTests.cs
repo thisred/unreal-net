@@ -58,6 +58,7 @@ internal static partial class SurfaceTests
         VerifyStructProperties();
         VerifyDefaultComponents();
         VerifyPlayerClasses();
+        VerifyScenePreview();
         Console.WriteLine("PASS  deterministic Actor and component export, invalid properties, signatures, duplicates and missing markers.");
     }
 

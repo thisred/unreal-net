@@ -20,7 +20,7 @@ internal static class Program
                     root = project;
                     types = [];
                     break;
-                case ["--assembly", var file, var project]:
+                case ["--assembly" or "--previews", var file, var project]:
                     root = project;
                     string path = Path.GetFullPath(file);
                     if (!File.Exists(path))
@@ -28,6 +28,11 @@ internal static class Program
                         throw new FileNotFoundException($"Missing game assembly '{path}'.");
                     }
                     types = new GameAssemblyContext(path).LoadFromAssemblyPath(path).GetTypes();
+                    if (args[0] == "--previews")
+                    {
+                        PreviewExport.Write(types, root);
+                        return 0;
+                    }
                     break;
 #if !ORBIT_STANDALONE
                 case ["--test"]:
@@ -104,12 +109,16 @@ internal static class Program
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "OrbitManagedActor", "OrbitManagedOwner", "OrbitScriptComponent", "OrbitManagedPawn", "OrbitManagedCharacter",
-            "OrbitManagedPlayerController", "OrbitPlayerGameMode", "Actor", "Pawn", "Character", "Controller", "PlayerController"
+            "OrbitManagedPlayerController", "OrbitPlayerGameMode", "OrbitHUD", "OrbitScenePreview",
+            "Actor", "Pawn", "Character", "Controller", "PlayerController"
         };
-        var entries = new List<(Type Type, string Name, ScriptSurface Surface)>();
+        var entries = new List<(Type Type, string Name, ScriptSurface Surface, string Defaults)>();
+        var extraHeaders = new HashSet<string>(StringComparer.Ordinal);
         var enums = new Dictionary<Type, ScriptEnum>();
         var structs = new Dictionary<Type, ScriptStruct>();
-        foreach (var type in types.OrderBy(t => t.FullName, StringComparer.Ordinal))
+        var orderedTypes = types.OrderBy(t => t.FullName, StringComparer.Ordinal).ToArray();
+        var previews = PreviewExport.Collect(orderedTypes);
+        foreach (var type in orderedTypes)
         {
             if (type.IsEnum)
             {
@@ -122,6 +131,7 @@ internal static class Program
                 continue;
             }
             var surface = new ScriptSurface(type);
+            string defaults = CharacterDefaultsEmitter.Generate(type, surface, extraHeaders);
             if (surface.Schema == 0)
             {
                 continue;
@@ -143,7 +153,8 @@ internal static class Program
                     defaultController = SelectDefault(defaultController, type, nameof(UClassAttribute.DefaultPlayerController));
                 }
                 actors.Add(type);
-                editor?.IncludeActor(type, surface);
+                // A preview adds a native construction override, like a native default subobject.
+                if (!previews.ContainsKey(type)) editor?.IncludeActor(type, surface);
             }
             foreach (var enumeration in surface.Enumerations.Values)
             {
@@ -153,19 +164,21 @@ internal static class Program
             {
                 structs.TryAdd(structure.Type, structure);
             }
-            entries.Add((type, name, surface));
+            entries.Add((type, name, surface, defaults));
         }
         bool hasGameMode = defaultPawn != null || defaultController != null;
+        if (actors.Any(previews.ContainsKey)) code.AppendLine("#include \"OrbitScenePreview.h\"");
         if (hasGameMode)
         {
             code.AppendLine("#include \"GameFramework/GameModeBase.h\"");
+            code.AppendLine("#include \"OrbitHUD.h\"");
         }
         if (entries.Any(entry => entry.Surface.Functions.Any(FunctionEmitter.UsesContainers) ||
             entry.Surface.Properties.Any(p => p.Structure != null || ScriptSurface.UsesContainer(p.Property.PropertyType))))
         {
             code.AppendLine("#include \"UObject/UnrealType.h\"");
         }
-        foreach (string header in entries.SelectMany(e => e.Surface.Components).Select(c => c.Header)
+        foreach (string header in entries.SelectMany(e => e.Surface.Components).Select(c => c.Header).Concat(extraHeaders)
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
             code.AppendLine($"#include \"{header}\"");
@@ -206,7 +219,7 @@ internal static class Program
             }
             EmitStruct(code, structure);
         }
-        foreach (var (type, name, surface) in entries)
+        foreach (var (type, name, surface, defaults) in entries)
         {
             foreach (var method in surface.Functions.Where(m => ScriptSurface.KindOf(m) == FunctionKind.Delegate))
             {
@@ -218,7 +231,7 @@ internal static class Program
                 code.AppendLine();
                 FunctionEmitter.EmitDelegate(code, method, signature);
             }
-            Emit(code, type, name, surface);
+            Emit(code, type, name, surface, previews.GetValueOrDefault(type).Name, defaults);
             if (report)
             {
                 string components = surface.Components.Count == 0 ? "" : $" | {surface.Components.Count} default components";
@@ -262,6 +275,7 @@ internal static class Program
         code.AppendLine("  public:");
         code.AppendLine("    AOrbitPlayerGameMode(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)");
         code.AppendLine("    {");
+        code.AppendLine("        HUDClass = AOrbitHUD::StaticClass();");
         if (pawn != null)
         {
             code.AppendLine($"        DefaultPawnClass = {pawn.Name}::StaticClass();");
@@ -305,7 +319,7 @@ internal static class Program
         code.AppendLine("};");
     }
 
-    private static void Emit(StringBuilder code, Type type, string name, ScriptSurface surface)
+    private static void Emit(StringBuilder code, Type type, string name, ScriptSurface surface, string? preview, string defaults)
     {
         code.AppendLine();
         if (surface.IsActor)
@@ -335,7 +349,23 @@ internal static class Program
                 code.AppendLine($"        this->{component.Name}->SetupAttachment({parent});");
             }
         }
+        code.Append(defaults);
         code.AppendLine("    }");
+        if (surface.IsActor && preview != null)
+        {
+            code.AppendLine("#if WITH_EDITOR");
+            code.AppendLine("    virtual void OnConstruction(const FTransform& Transform) override");
+            code.AppendLine("    {");
+            code.AppendLine("        Super::OnConstruction(Transform);");
+            code.AppendLine($"        UOrbitScenePreview::BuildScenePreview(this, TEXT(\"{preview}\"));");
+            code.AppendLine("    }");
+            code.AppendLine("    virtual void BeginPlay() override");
+            code.AppendLine("    {");
+            code.AppendLine("        UOrbitScenePreview::ClearScenePreview(this);");
+            code.AppendLine("        Super::BeginPlay();");
+            code.AppendLine("    }");
+            code.AppendLine("#endif");
+        }
         foreach (var component in surface.Components)
         {
             code.AppendLine();

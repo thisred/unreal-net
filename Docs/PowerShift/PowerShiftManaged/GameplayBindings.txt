@@ -1,0 +1,5 @@
+Running PowerShiftManaged (PID 73712).
+Box is on the pressure pad. Testing V1 -> V2 -> V1.
+Applied V2 in PID 73712.
+Applied V1 in PID 73712.
+PASS step=44 seconds=36.83 state=0 player=V(X=120.00, Z=92.00) crate=V(X=3749.98, Y=449.97, Z=40.00) sounds=8 rules=BP_Rules_C_2147482044
