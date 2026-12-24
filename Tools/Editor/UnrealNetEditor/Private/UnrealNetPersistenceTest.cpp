@@ -14,6 +14,8 @@
 #include "EngineUtils.h"
 #include "FileHelpers.h"
 #include "HAL/FileManager.h"
+#include "HAL/PlatformFile.h"
+#include "HAL/PlatformFileManager.h"
 #include "HAL/PlatformProcess.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
@@ -26,6 +28,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "OrbitManagedActor.h"
 #include "OrbitScriptBuffer.h"
 #include "StructUtils/UserDefinedStruct.h"
@@ -141,6 +144,7 @@ class FCheckPersistence final : public IAutomationLatentCommand
         Compile,
         InsertMethod,
         Reload,
+        Migrate,
         BeginPlay,
         Patch,
         Restore,
@@ -149,6 +153,8 @@ class FCheckPersistence final : public IAutomationLatentCommand
 
     FAutomationTestBase& Test;
     FString Source;
+    FString RejectedCandidate;
+    bool bMigrated;
     EStage Stage;
     TWeakObjectPtr<AActor> PlayingBase;
     TWeakObjectPtr<AActor> PlayingChild;
@@ -488,13 +494,59 @@ class FCheckPersistence final : public IAutomationLatentCommand
                                                          : Fail(TEXT("Could not start second C# compile."));
     }
 
+    FString CheckMigrationRollback(UWorld* World)
+    {
+        FString Candidate;
+        FGuid Id;
+        if (!FParse::Value(FCommandLine::Get(), TEXT("UnrealNetRollbackCandidate="), Candidate) ||
+            !FGuid::ParseExact(Candidate, EGuidFormats::Digits, Id))
+            return TEXT("Missing the compatible rollback candidate.");
+
+        TMap<FString, TArray<uint8>> Originals;
+        for (const TCHAR* Name : {TEXT("UE_FItemStack"), TEXT("UE_FInventoryState"), TEXT("UE_FLootPage")})
+        {
+            const FString Package = FString(TEXT("/Game/UnrealNet/Generated/Structs/")) + Name;
+            const FString File =
+                FPackageName::LongPackageNameToFilename(Package, FPackageName::GetAssetPackageExtension());
+            if (!FFileHelper::LoadFileToArray(Originals.Add(File), *File))
+                return TEXT("Cannot snapshot the original struct asset: ") + File;
+        }
+
+        // Struct assets are written first. Force the later generated parent save to fail.
+        const FString Json = FPackageName::LongPackageNameToFilename(ParentPath, TEXT(".json"));
+        IPlatformFile& Files = FPlatformFileManager::Get().GetPlatformFile();
+        if (!Files.FileExists(*Json) || Files.IsReadOnly(*Json) || !Files.SetReadOnly(*Json, true))
+            return TEXT("Expected a writable test description: ") + Json;
+        {
+            ON_SCOPE_EXIT { Files.SetReadOnly(*Json, false); };
+            FString Reason;
+            if (FUnrealNetReflection::Publish(Candidate, Reason) || !Reason.Contains(TEXT("Cannot update generated file")) ||
+                !Reason.EndsWith(TEXT("CS_PersistentPickup.json")))
+                return TEXT("Expected the read-only parent description to block migration. ") + Reason;
+        }
+        if (Files.IsReadOnly(*Json))
+            return TEXT("Could not restore write access to the test description.");
+        for (const auto& Pair : Originals)
+        {
+            TArray<uint8> Current;
+            if (!FFileHelper::LoadFileToArray(Current, *Pair.Key) || Current != Pair.Value)
+                return TEXT("Rollback changed the saved struct: ") + Pair.Key;
+        }
+        FPickupPair Restored;
+        FString Error;
+        if (!Restored.ResolveActors(World) || Restored.Child->Status == BS_Error ||
+            !UnrealNetPropertyTest::Verify(Restored.BaseActor, Restored.DerivedActor, 0, false, Error))
+            return TEXT("Rollback did not recover the original Blueprint and instances. ") + Error;
+        return {};
+    }
+
     bool VerifyMap(UWorld* World)
     {
         FPickupPair Pair;
         if (!Pair.ResolveActors(World))
             return Fail(TEXT("Missing class, mismatched inheritance or missing/duplicate level Actors."));
         FString Error;
-        if (!UnrealNetPropertyTest::Verify(Pair.BaseActor, Pair.DerivedActor, 0, Error))
+        if (!UnrealNetPropertyTest::Verify(Pair.BaseActor, Pair.DerivedActor, 0, bMigrated, Error))
             return Fail(Error);
         Test.AddInfo(
             TEXT("FItemStack defaults 0/5, instance overrides 11/37 and editable pickup properties verified."));
@@ -519,8 +571,24 @@ class FCheckPersistence final : public IAutomationLatentCommand
                                         Pair.Parent->FindPropertyByName(TEXT("DisplayTier")) != nullptr));
         Test.AddInfo(TEXT(
             "Persistent parent/child defaults 0/17, level instances 11/37, StackCount=12, child DisplayTier=9/42."));
-        if (Stage == EStage::Reload)
+        if (Stage == EStage::Reload && !RejectedCandidate.IsEmpty())
         {
+            // The editor has the original map loaded. A same-name type change must not publish.
+            if (FUnrealNetReflection::Publish(RejectedCandidate, Error) || !Error.Contains(TEXT("FItemStack.Legacy")))
+                return Fail(TEXT("Expected rejection of the changed FItemStack.Legacy type. ") + Error);
+            Test.AddInfo(TEXT("Rejected the incompatible FItemStack.Legacy candidate."));
+            const FString Failure = CheckMigrationRollback(World);
+            if (!Failure.IsEmpty())
+                return Fail(Failure);
+            Test.AddInfo(TEXT("Restored original struct assets and overrides after a failed parent save."));
+            bMigrated = true;
+            return FUnrealNetActions::Start(TEXT("compile")) ? Advance(EStage::Migrate)
+                                                             : Fail(TEXT("Cannot start FItemStack migration."));
+        }
+        if (Stage == EStage::Reload || Stage == EStage::Migrate)
+        {
+            // Leave the original child and map on disk. Reload must also read old, unloaded overrides.
+            Test.AddInfo(TEXT("Verified migrated FItemStack defaults, overrides, nested arrays and maps."));
             FStartPIECommand(false).Update();
             return Advance(EStage::BeginPlay);
         }
@@ -607,7 +675,7 @@ class FCheckPersistence final : public IAutomationLatentCommand
         if (!UnrealNetSignalTest::Verify(Pair.BaseActor, Pair.DerivedActor, Revision, Error))
             return Fail(Error);
         Test.AddInfo(SignalSummary);
-        if (!UnrealNetPropertyTest::Verify(Pair.BaseActor, Pair.DerivedActor, Step, Error))
+        if (!UnrealNetPropertyTest::Verify(Pair.BaseActor, Pair.DerivedActor, Step, bMigrated, Error))
             return Fail(Error);
         Test.AddInfo(FString::Printf(TEXT("Properties V%d Reward=%d/%d."), Revision,
                                      ReadInt(Pair.BaseActor, TEXT("PropertyResult")),
@@ -653,8 +721,9 @@ class FCheckPersistence final : public IAutomationLatentCommand
     }
 
   public:
-    FCheckPersistence(FAutomationTestBase& InTest, FString InSource, bool bCreate)
-        : Test(InTest), Source(MoveTemp(InSource)), Stage(bCreate ? EStage::Create : EStage::Reload)
+    FCheckPersistence(FAutomationTestBase& InTest, FString InSource, bool bCreate, FString InRejectedCandidate)
+        : Test(InTest), Source(MoveTemp(InSource)), RejectedCandidate(MoveTemp(InRejectedCandidate)),
+          bMigrated(!bCreate && RejectedCandidate.IsEmpty()), Stage(bCreate ? EStage::Create : EStage::Reload)
     {
     }
 
@@ -670,7 +739,7 @@ class FCheckPersistence final : public IAutomationLatentCommand
             return CreateAssets(GEditor->GetEditorWorldContext().World());
         if (Stage == EStage::Compile)
             return OverrideAndInsert();
-        if (Stage == EStage::InsertMethod)
+        if (Stage == EStage::InsertMethod || Stage == EStage::Migrate)
             return VerifyMap(GEditor->GetEditorWorldContext().World());
         if (Stage == EStage::Reload)
         {
@@ -701,19 +770,24 @@ bool FUnrealNetPersistentActorTest::RunTest(const FString&)
     FString Mode;
     if (!FParse::Value(FCommandLine::Get(), TEXT("UnrealNetPersistence="), Mode))
     {
-        AddInfo(TEXT("Skipped. Supply -UnrealNetPersistence=Create or Reload on a disposable PlayLab project."));
+        AddInfo(TEXT("Skipped. Run Test-Editor.ps1 on a disposable PlayLab project."));
         return true;
     }
     const bool bCreate = Mode == TEXT("Create");
+    FString Candidate;
+    FGuid Id;
+    const bool bMigrate = Mode == TEXT("Migrate") &&
+                          FParse::Value(FCommandLine::Get(), TEXT("UnrealNetGuardCandidate="), Candidate) &&
+                          FGuid::ParseExact(Candidate, EGuidFormats::Digits, Id);
     FString Folder = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
     const FString Source = Folder / TEXT("Managed/APersistentPickup.cs");
     TArray<UPackage*> Dirty;
     FEditorFileUtils::GetDirtyWorldPackages(Dirty);
-    if ((!bCreate && Mode != TEXT("Reload")) || !Folder.Contains(TEXT("/out/")) ||
+    if ((!bCreate && !bMigrate && Mode != TEXT("Reload")) || !Folder.Contains(TEXT("/out/")) ||
         FCString::Strcmp(FApp::GetProjectName(), TEXT("PlayLab")) != 0 || !GEditor ||
         GEditor->IsPlaySessionInProgress() || FUnrealNetActions::IsBusy() || !Dirty.IsEmpty())
     {
-        AddError(TEXT("Use a clean temporary out/.../PlayLab editor and Create or Reload."));
+        AddError(TEXT("Use a clean temporary out/.../PlayLab editor and Create, Migrate with a candidate, or Reload."));
         return false;
     }
     if (!CheckRecompiledStruct())
@@ -738,7 +812,7 @@ bool FUnrealNetPersistentActorTest::RunTest(const FString&)
             return false;
         }
     }
-    AddCommand(new FCheckPersistence(*this, Source, bCreate));
+    AddCommand(new FCheckPersistence(*this, Source, bCreate, MoveTemp(Candidate)));
     return true;
 }
 

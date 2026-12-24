@@ -55,6 +55,17 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
         if ($Phase -eq 'SaveMap' -and !($messages -match 'Compiled K2 overrides and inserted a new function')) {
             throw 'The editor did not compile the new UFunctions and override graphs.'
         }
+        if ($Phase -eq 'MigrateMap' -and $messages -notcontains 'Rejected the incompatible FItemStack.Legacy candidate.') {
+            throw 'Changing the type of a published member must be rejected.'
+        }
+        if ($Phase -eq 'MigrateMap' -and
+            $messages -notcontains 'Restored original struct assets and overrides after a failed parent save.') {
+            throw 'Missing migration rollback coverage.'
+        }
+        if ($Phase -in 'MigrateMap','ReopenMap' -and
+            $messages -notcontains 'Verified migrated FItemStack defaults, overrides, nested arrays and maps.') {
+            throw "Missing FItemStack migration coverage in $Phase."
+        }
         $calls = @($messages -match '^UFunction V[12] Grant=')
         if ($calls.Count -ne 3 -or $calls[0] -notlike 'UFunction V1 Grant=7/12 LastReward=112.*' -or
             $calls[1] -notlike 'UFunction V2 Grant=14/19 LastReward=219.*' -or $calls[2] -ne $calls[0]) {
@@ -138,8 +149,47 @@ $assets = @("$game/Content/UnrealNet/Generated/CS_PersistentPickup.uasset",
     "$game/Content/UnrealNet/Generated/Enums/UE_ELootTier.uasset",
     "$game/Content/UnrealNet/Generated/Structs/UE_FItemStack.uasset",
     "$game/Content/UnrealNet/Generated/Structs/UE_FInventoryState.uasset",
-    "$game/Content/UnrealNet/Generated/Structs/UE_FLootPage.uasset",
-    "$game/Content/UnrealNet/BP_PersistentPickup.uasset","$game/Content/UnrealNet/Tests/PersistenceMap.umap")
+    "$game/Content/UnrealNet/Generated/Structs/UE_FLootPage.uasset")
+$userAssets = @("$game/Content/UnrealNet/BP_PersistentPickup.uasset","$game/Content/UnrealNet/Tests/PersistenceMap.umap")
+$original = (Get-FileHash -LiteralPath $userAssets).Hash
+$stack = "$game/Content/UnrealNet/Generated/Structs/UE_FItemStack.uasset"
+$oldStack = (Get-FileHash -LiteralPath $stack).Hash
+
+# Stage an incompatible candidate, then compile a compatible edit with the original level loaded.
+# Both new fields sort before Ids, so a positional copy would corrupt existing overrides.
+$source = "$game/Managed/APersistentPickup.cs"
+$code = [IO.File]::ReadAllText($source)
+$legacy = 'public int Legacy { get; set; }'
+if (!$code.Contains($legacy)) { throw 'Missing the original FItemStack member.' }
+$candidate = [guid]::NewGuid().ToString('N')
+try {
+    [IO.File]::WriteAllText($source, $code.Replace($legacy, 'public float Legacy { get; set; }'))
+    & $cli compile $game -Engine $Engine -Candidate $candidate
+} finally {
+    [IO.File]::WriteAllText($source, $code)
+}
+$added = @'
+public int Bonus { get; set; }
+
+    [UProperty]
+    public int[] History { get; set; } = [];
+'@
+[IO.File]::WriteAllText($source, $code.Replace($legacy, $added))
+$rollback = [guid]::NewGuid().ToString('N')
+& $cli compile $game -Engine $Engine -Candidate $rollback
+$description = "$game/Content/UnrealNet/Generated/CS_PersistentPickup.json"
+if ((Get-Item -LiteralPath $description).IsReadOnly) { throw 'Expected a writable generated parent description.' }
+try {
+    Invoke-EditorTest 'MigrateMap' @('-UnrealNetPersistence=Migrate',"-UnrealNetGuardCandidate=$candidate",
+        "-UnrealNetRollbackCandidate=$rollback") $persistent
+} finally {
+    # The automation test restores the temporary flag itself. Also handle an interrupted editor process.
+    $file = Get-Item -LiteralPath $description
+    if ($file.IsReadOnly) { $file.IsReadOnly = $false }
+}
+if ((Get-FileHash -LiteralPath $stack).Hash -eq $oldStack) { throw 'The generated FItemStack was not updated.' }
+if (Compare-Object $original (Get-FileHash -LiteralPath $userAssets).Hash) { throw 'Migration rewrote the user Blueprint or map.' }
+$assets += $userAssets
 $before = (Get-FileHash -LiteralPath $assets).Hash
 Invoke-EditorTest 'ReopenMap' '-UnrealNetPersistence=Reload' $persistent
 if (Compare-Object $before (Get-FileHash -LiteralPath $assets).Hash) { throw 'Reopening modified saved assets.' }
@@ -149,7 +199,6 @@ Write-Host "PASS: Dynamic classes, saved Blueprint inheritance, property migrati
 if ($VerifyShipping) {
     # Only instrument the disposable test project. Use the saved map as the packaged startup world.
     $ini = "$game/Config/DefaultEngine.ini"
-    $source = "$game/Managed/APersistentPickup.cs"
     $map = '/Game/UnrealNet/Tests/PersistenceMap'
     $settings = [IO.File]::ReadAllText($ini).Replace('GameDefaultMap=/Engine/Maps/Entry',"GameDefaultMap=$map")
     [IO.File]::WriteAllText($ini,$settings)

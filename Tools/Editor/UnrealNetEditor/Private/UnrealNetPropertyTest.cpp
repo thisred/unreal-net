@@ -32,6 +32,9 @@ public struct FItemStack
     public int Count { get; set; }
 
     [UProperty]
+    public int Legacy { get; set; }
+
+    [UProperty]
     public float Weight { get; set; }
 
     [UProperty]
@@ -311,6 +314,9 @@ struct FProperties
     const FByteProperty* PickupTier;
     const FIntProperty* Result;
     const FIntProperty* Count;
+    const FIntProperty* Legacy;
+    const FIntProperty* Bonus;
+    const FArrayProperty* History;
     const FFloatProperty* Weight;
     const FBoolProperty* IsRare;
     const FStrProperty* Label;
@@ -355,7 +361,7 @@ struct FProperties
                Links->KeyProp->IsA<FStrProperty>() && LinkType && LinkType->PropertyClass == UObject::StaticClass();
     }
 
-    bool Resolve(UClass* Parent, FString& Error)
+    bool Resolve(UClass* Parent, bool bMigrated, FString& Error)
     {
         Reward = FindFProperty<FStructProperty>(Parent, TEXT("Reward"));
         if (!Reward || !Reward->Struct || !Reward->Struct->IsA<UUserDefinedStruct>() ||
@@ -372,6 +378,16 @@ struct FProperties
             return false;
         }
         Count = Member<FIntProperty>(Struct, TEXT("Count"));
+        Legacy = Member<FIntProperty>(Struct, TEXT("Legacy"));
+        Bonus = Member<FIntProperty>(Struct, TEXT("Bonus"));
+        History = Member<FArrayProperty>(Struct, TEXT("History"));
+        if (bMigrated ? (Member<FProperty>(Struct, TEXT("Legacy")) || !Editable(Bonus) || !Editable(History) ||
+                         !History->Inner->IsA<FIntProperty>())
+                      : (!Editable(Legacy) || Bonus || History))
+        {
+            Error = TEXT("Unexpected FItemStack layout before or after migration.");
+            return false;
+        }
         Weight = Member<FFloatProperty>(Struct, TEXT("Weight"));
         IsRare = Member<FBoolProperty>(Struct, TEXT("IsRare"));
         Label = Member<FStrProperty>(Struct, TEXT("Label"));
@@ -431,6 +447,8 @@ struct FProperties
     void SetStack(uint8* Stack, int32 Seed) const
     {
         Count->SetPropertyValue_InContainer(Stack, Seed);
+        if (Legacy)
+            Legacy->SetPropertyValue_InContainer(Stack, 10000 + Seed);
         Weight->SetPropertyValue_InContainer(Stack, Seed + 0.25f);
         IsRare->SetPropertyValue_InContainer(Stack, Seed % 2 != 0);
         Label->SetPropertyValue_InContainer(Stack, FString::Printf(TEXT("战利品✓%d"), Seed));
@@ -441,6 +459,8 @@ struct FProperties
     bool MatchesStack(const uint8* Stack, int32 Expected) const
     {
         return Count->GetPropertyValue_InContainer(Stack) == Expected &&
+               (!Bonus || Bonus->GetPropertyValue_InContainer(Stack) == 0) &&
+               (!History || History->ContainerPtrToValuePtr<TArray<int32>>(Stack)->IsEmpty()) &&
                Weight->GetPropertyValue_InContainer(Stack) == Expected + 0.25f &&
                IsRare->GetPropertyValue_InContainer(Stack) == (Expected % 2 != 0) &&
                Label->GetPropertyValue_InContainer(Stack) == FString::Printf(TEXT("战利品✓%d"), Expected) &&
@@ -683,27 +703,35 @@ bool AddStackEvent(UClass* Parent, UBlueprint* Child, FString& Error)
 bool SetOverrides(UBlueprint* Child, AActor* BaseActor, AActor* ChildActor, FString& Error)
 {
     FProperties Fields;
-    if (!Fields.Resolve(BaseActor->GetClass(), Error))
+    if (!Fields.Resolve(BaseActor->GetClass(), false, Error))
         return false;
     Fields.Set(Child->GeneratedClass->GetDefaultObject<AActor>(), 5);
     FBlueprintEditorUtils::MarkBlueprintAsModified(Child);
     Fields.Set(BaseActor, 11);
     Fields.Set(ChildActor, 37);
     return UnrealNetStructArrayTest::Check(BaseActor, Error) &&
-           UnrealNetLootPageTest::CheckInvalidMaps(BaseActor, Error) && Verify(BaseActor, ChildActor, 0, Error);
+           UnrealNetLootPageTest::CheckInvalidMaps(BaseActor, Error) && Verify(BaseActor, ChildActor, 0, false, Error);
 }
 
-bool Verify(AActor* BaseActor, AActor* ChildActor, int32 Step, FString& Error)
+bool Verify(AActor* BaseActor, AActor* ChildActor, int32 Step, bool bMigrated, FString& Error)
 {
     FProperties Fields;
-    if (!Fields.Resolve(BaseActor->GetClass(), Error))
+    if (!Fields.Resolve(BaseActor->GetClass(), bMigrated, Error))
         return false;
     AActor* Defaults = BaseActor->GetClass()->GetDefaultObject<AActor>();
     const auto* Stack = Fields.Reward->ContainerPtrToValuePtr<uint8>(Defaults);
     if (Fields.Count->GetPropertyValue_InContainer(Stack) != 0 ||
+        (Fields.Bonus && Fields.Bonus->GetPropertyValue_InContainer(Stack) != 0) ||
+        (Fields.History && !Fields.History->ContainerPtrToValuePtr<TArray<int32>>(Stack)->IsEmpty()) ||
         FScriptArrayHelper(Fields.Backpack, Fields.Backpack->ContainerPtrToValuePtr<void>(Defaults)).Num() != 0)
     {
         Error = TEXT("The child default changed the parent Reward.");
+        return false;
+    }
+    if (!Step && Fields.Legacy &&
+        Fields.Legacy->GetPropertyValue_InContainer(Fields.Reward->ContainerPtrToValuePtr<uint8>(ChildActor)) != 10037)
+    {
+        Error = TEXT("Expected a nonzero Legacy value before removing the member.");
         return false;
     }
     constexpr int32 Increments[] = {0, 1, 3, 4};
