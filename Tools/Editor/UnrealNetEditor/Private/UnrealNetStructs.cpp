@@ -51,13 +51,42 @@ bool IsIdentifier(const FString& Name)
     return true;
 }
 
+const FString& DisplayName(const FUnrealNetStructSpec& Spec)
+{
+    return Spec.DisplayName.IsEmpty() ? Spec.Name : Spec.DisplayName;
+}
+
+const FString& SerializedName(const FUnrealNetStructSpec& Spec, const FString& Name)
+{
+    const auto* Former = Spec.FormerNames.Find(Name);
+    return Former ? *Former : Name;
+}
+
 bool Describe(const FUnrealNetStructSpec& Spec, FString& Signature)
 {
-    if (!IsIdentifier(Spec.Name) || Spec.Name.Len() < 2 || Spec.Name[0] != TEXT('F') || Spec.Fields.IsEmpty() ||
-        Spec.Name == TEXT("FVector") || Spec.Name == TEXT("FString"))
+    const auto ValidName = [](const FString& Name)
+    {
+        return IsIdentifier(Name) && Name.Len() >= 2 && Name[0] == TEXT('F') &&
+               Name != TEXT("FVector") && Name != TEXT("FString");
+    };
+    if (!ValidName(Spec.Name) || Spec.Fields.IsEmpty() ||
+        (!Spec.DisplayName.IsEmpty() && (!ValidName(Spec.DisplayName) || Spec.Name == Spec.DisplayName)))
         return false;
     Signature = TEXT("UnrealNet/Struct/v1/") + Spec.Name;
+    if (!Spec.DisplayName.IsEmpty())
+        Signature += TEXT(":") + Spec.DisplayName;
     TSet<FName> Names;
+    // Reserve all old names first. A rename cannot absorb another live field,
+    // swap two names or claim one serialized identity twice.
+    for (const auto& Alias : Spec.FormerNames)
+    {
+        if (!IsIdentifier(Alias.Value) || Names.Contains(FName(*Alias.Value)) ||
+            !Spec.Fields.ContainsByPredicate([&Alias](const auto& Member) {
+                return Member.Key.Equals(Alias.Key, ESearchCase::CaseSensitive);
+            }))
+            return false;
+        Names.Add(FName(*Alias.Value));
+    }
     FString Previous;
     for (const auto& Field : Spec.Fields)
     {
@@ -67,7 +96,10 @@ bool Describe(const FUnrealNetStructSpec& Spec, FString& Signature)
             return false;
         Names.Add(FName(*Field.Key));
         Previous = Field.Key;
-        Signature += TEXT("/") + Field.Key + TEXT("=") + Type;
+        Signature += TEXT("/") + Field.Key;
+        if (const auto* Former = Spec.FormerNames.Find(Field.Key))
+            Signature += TEXT(":") + *Former;
+        Signature += TEXT("=") + Type;
     }
     return true;
 }
@@ -83,15 +115,19 @@ bool BuildOrder(const FUnrealNetClassSpec& Spec, TArray<int32>& Order, TBitArray
     Remaining.Init(0, Count);
     Depth.Init(1, Count);
     Users.SetNum(Count);
+    TSet<FName> Names;
     for (int32 Index = 0; Index < Count; ++Index)
     {
         const auto& Struct = Spec.Structs[Index];
         FString Signature;
-        if (!Describe(Struct, Signature))
+        if (!Describe(Struct, Signature) || Names.Contains(FName(*Struct.Name)) ||
+            Names.Contains(FName(*DisplayName(Struct))))
         {
             Error = TEXT("Invalid C# struct description: ") + Struct.Name;
             return false;
         }
+        Names.Add(FName(*Struct.Name));
+        Names.Add(FName(*DisplayName(Struct)));
         for (const auto& Member : Struct.Fields)
         {
             const FString& Type = Member.Value;
@@ -162,8 +198,24 @@ bool BuildOrder(const FUnrealNetClassSpec& Spec, TArray<int32>& Order, TBitArray
 FGuid MemberId(const FUnrealNetStructSpec& Spec, int32 Index)
 {
     const auto& Field = Spec.Fields[Index];
-    return FGuid::NewDeterministicGuid(TEXT("UnrealNet/Member/v1/") + Spec.Name + TEXT("/") + Field.Key + TEXT("/") +
-                                       Field.Value);
+    return FGuid::NewDeterministicGuid(TEXT("UnrealNet/Member/v1/") + Spec.Name + TEXT("/") +
+                                       SerializedName(Spec, Field.Key) + TEXT("/") + Field.Value);
+}
+
+FGuid InitialGuid(const FUnrealNetStructSpec& Spec, const FString& Signature)
+{
+    // Recreating an aliased layout from source should yield the same v1 identity
+    // as creating the original declaration first and then renaming it in place.
+    if (Spec.DisplayName.IsEmpty() && Spec.FormerNames.IsEmpty())
+        return FGuid::NewDeterministicGuid(Signature);
+    FUnrealNetStructSpec Original{Spec.Name, Spec.Fields};
+    for (auto& Field : Original.Fields)
+        Field.Key = SerializedName(Spec, Field.Key);
+    Original.Fields.Sort([](const auto& A, const auto& B) {
+        return A.Key.Compare(B.Key, ESearchCase::CaseSensitive) < 0;
+    });
+    FString Identity;
+    return Describe(Original, Identity) ? FGuid::NewDeterministicGuid(Identity) : FGuid{};
 }
 
 FString MemberName(const FString& Name, uint32 Index, const FGuid& Id)
@@ -208,7 +260,7 @@ bool Matches(const UUserDefinedStruct* Struct, const FUnrealNetStructSpec& Spec,
         (Struct->HasMetaData(IdentityKey) ? Struct->GetMetaData(IdentityKey) != Struct->Guid.ToString()
                                           : Struct->Guid != FGuid::NewDeterministicGuid(Signature)) ||
         !Struct->GetMetaData(SignatureKey).Equals(Signature, ESearchCase::CaseSensitive) ||
-        !Struct->GetMetaData(TEXT("DisplayName")).Equals(Spec.Name, ESearchCase::CaseSensitive) ||
+        !Struct->GetMetaData(TEXT("DisplayName")).Equals(DisplayName(Spec), ESearchCase::CaseSensitive) ||
         !Struct->HasMetaData(TEXT("BlueprintType")) || !Struct->GetDefaultInstance())
         return false;
     const auto* Data = Cast<UUserDefinedStructEditorData>(Struct->EditorData);
@@ -225,7 +277,8 @@ bool Matches(const UUserDefinedStruct* Struct, const FUnrealNetStructSpec& Spec,
         if (!It || !UnrealNetFrames::PinType(Field.Value, false, Pin) || Var.ToPinType() != Pin || Var.bInvalidMember ||
             Var.bDontEditOnInstance || Var.VarGuid != Id ||
             !Var.FriendlyName.Equals(Field.Key, ESearchCase::CaseSensitive) ||
-            !MatchesMemberName(Var) ||
+            !MatchesMemberName(Var) || Struct->FindPropertyNameFromGuid(Id) != Var.VarName ||
+            Struct->FindPropertyGuidFromName(Var.VarName) != Id ||
             It->GetFName() != Var.VarName || !MatchesProperty(*It, Field.Value) ||
             !It->HasAllPropertyFlags(CPF_Edit | CPF_BlueprintVisible) ||
             It->HasAnyPropertyFlags(CPF_BlueprintReadOnly | CPF_EditConst | CPF_DisableEditOnInstance | CPF_Transient))
@@ -250,8 +303,14 @@ bool DescribeMembers(UUserDefinedStructEditorData* Data, const FUnrealNetStructS
         Var.FriendlyName = Field.Key;
         const auto* Old = Data->VariablesDescriptions.FindByPredicate(
             [&Var](const auto& Item) { return Item.VarGuid == Var.VarGuid; });
-        Var.VarName = Old ? Old->VarName :
-            FName(*MemberName(Field.Key, Data->GenerateUniqueNameIdForMemberVariable(), Var.VarGuid));
+        // Keep the numeric suffix and GUID stable for tagged archives and K2 pins. The
+        // cooked struct derives its authored name from the prefix, so this must change too.
+        if (!Old)
+            Var.VarName = FName(*MemberName(Field.Key, Data->GenerateUniqueNameIdForMemberVariable(), Var.VarGuid));
+        else if (Old->FriendlyName.Equals(Field.Key, ESearchCase::CaseSensitive))
+            Var.VarName = Old->VarName;
+        else
+            Var.VarName = FName(*(Field.Key + Old->VarName.ToString().Mid(Old->FriendlyName.Len())));
         FEdGraphPinType Pin;
         if (!UnrealNetFrames::PinType(Field.Value, false, Pin) || !Var.SetPinType(Pin))
             return false;
@@ -262,7 +321,7 @@ bool DescribeMembers(UUserDefinedStructEditorData* Data, const FUnrealNetStructS
 bool Migrate(UUserDefinedStruct* Struct, const FUnrealNetStructSpec& Spec, const FString& Signature,
              FUnrealNetAssetWrites& Writes, FString& Error)
 {
-    if (!Writes.CanMigrate(Struct) || Struct->GetMetaData(SignatureKey) == Signature)
+    if (!Writes.CanMigrate(Struct) || Struct->GetMetaData(SignatureKey).Equals(Signature, ESearchCase::CaseSensitive))
         return true;
     auto* Data = CastChecked<UUserDefinedStructEditorData>(Struct->EditorData);
     TArray<FStructVariableDescription> Members;
@@ -271,17 +330,16 @@ bool Migrate(UUserDefinedStruct* Struct, const FUnrealNetStructSpec& Spec, const
         Error = TEXT("Cannot resolve new C# struct fields: ") + Spec.Name;
         return false;
     }
-    Writes.OnRestoreStruct([Struct, &Writes, Name = Spec.Name, Old = Struct->GetMetaData(SignatureKey),
+    Writes.OnRestoreStruct([Struct, Name = Struct->GetMetaData(TEXT("DisplayName")),
+                            Old = Struct->GetMetaData(SignatureKey),
                             Variables = MoveTemp(Data->VariablesDescriptions)]() mutable
     {
         CastChecked<UUserDefinedStructEditorData>(Struct->EditorData)->VariablesDescriptions = MoveTemp(Variables);
         Stamp(Struct, Name, Old);
-        FString Reason;
-        if (!Writes.RebuildStruct(Struct, Reason))
-            UE_LOG(LogTemp, Error, TEXT("C# struct recovery failed: %s"), *Reason);
+        return Struct;
     });
     Data->VariablesDescriptions = MoveTemp(Members);
-    Stamp(Struct, Spec.Name, Signature);
+    Stamp(Struct, DisplayName(Spec), Signature);
     // UE duplicates the old fields, relinks enclosing structs and reconstructs
     // Blueprint nodes. Keep the original struct GUID for unloaded assets.
     return Writes.RebuildStruct(Struct, Error);
@@ -297,8 +355,8 @@ UUserDefinedStruct* CreateStruct(UPackage* Outer, const FString& AssetName, cons
     auto* Struct = NewObject<UUserDefinedStruct>(Outer, FName(*AssetName), Flags | RF_Transactional);
     auto* Data = NewObject<UUserDefinedStructEditorData>(Struct, NAME_None, RF_Transactional);
     Struct->EditorData = Data;
-    Struct->Guid = FGuid::NewDeterministicGuid(Signature);
-    Stamp(Struct, Spec.Name, Signature);
+    Struct->Guid = InitialGuid(Spec, Signature);
+    Stamp(Struct, DisplayName(Spec), Signature);
     Struct->Bind();
     Struct->StaticLink(true);
     Struct->Status = UDSS_Dirty;
@@ -404,7 +462,7 @@ bool EnsureOne(const FUnrealNetStructSpec& Spec, bool bPersistent, bool bHasClas
     auto* Data = CastChecked<UUserDefinedStructEditorData>(Struct->EditorData);
     Data->ClearFlags(RF_Transient);
     Data->ReinitializeDefaultInstance();
-    Stamp(Struct, Spec.Name, Signature);
+    Stamp(Struct, DisplayName(Spec), Signature);
     return Writes.Save(Struct, nullptr, Error);
 }
 } // namespace
@@ -437,6 +495,56 @@ bool Validate(const FUnrealNetClassSpec& Spec, FString& Error)
     TArray<int32> Order;
     TBitArray<> HasClassPins;
     return BuildOrder(Spec, Order, HasClassPins, Error);
+}
+
+bool ValidateRenames(const FUnrealNetClassSpec& Previous, const FUnrealNetClassSpec& Next, FString& Error)
+{
+    // Validate by serialized identity, not sorted position. A subsequent edit may keep
+    // the same former name while changing the current C# spelling a second time.
+    for (const auto& Updated : Next.Structs)
+    {
+        const auto* Old = Previous.Structs.FindByPredicate([&Updated](const auto& S) { return S.Name == Updated.Name; });
+        if (Previous.Structs.ContainsByPredicate([&](const auto& S) {
+                return &S != Old && (S.Name == DisplayName(Updated) || DisplayName(S) == DisplayName(Updated) ||
+                                     DisplayName(S) == Updated.Name);
+            }))
+        {
+            Error = TEXT("Cannot reassign the serialized name of C# struct ") + DisplayName(Updated);
+            return false;
+        }
+        if (!Old || *Old == Updated)
+            continue;
+        if (!Updated.Name.Equals(Old->Name, ESearchCase::CaseSensitive) ||
+            (DisplayName(Updated) == DisplayName(*Old) &&
+             !DisplayName(Updated).Equals(DisplayName(*Old), ESearchCase::CaseSensitive)))
+        {
+            Error = TEXT("Cannot change only the case of C# struct ") + Old->Name;
+            return false;
+        }
+        for (const auto& Field : Updated.Fields)
+        {
+            const FString& Key = SerializedName(Updated, Field.Key);
+            const auto* Source = Old->Fields.FindByPredicate([&](const auto& Item) {
+                return SerializedName(*Old, Item.Key) == Key;
+            });
+            const auto* Existing = Old->Fields.FindByPredicate([&](const auto& Item) { return Item.Key == Field.Key; });
+            if ((Existing && Existing != Source) || (!Source && Updated.FormerNames.Contains(Field.Key)))
+            {
+                Error = TEXT("Missing or conflicting FormerlySerializedAs mapping on ") +
+                        DisplayName(Updated) + TEXT(".") + Field.Key;
+                return false;
+            }
+            if (Source && (!Key.Equals(SerializedName(*Old, Source->Key), ESearchCase::CaseSensitive) ||
+                           (Existing && !Existing->Key.Equals(Field.Key, ESearchCase::CaseSensitive)) ||
+                           !Source->Value.Equals(Field.Value, ESearchCase::CaseSensitive)))
+            {
+                Error = FString::Printf(TEXT("Cannot change the type or case of C# struct member %s.%s (%s -> %s). Use a new field name."),
+                                        *Old->Name, *Source->Key, *Source->Value, *Field.Value);
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 bool PrepareChanges(const FUnrealNetClassSpec& Previous, const FUnrealNetClassSpec& Next,

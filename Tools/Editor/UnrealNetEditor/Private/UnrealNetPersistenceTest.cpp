@@ -494,6 +494,27 @@ class FCheckPersistence final : public IAutomationLatentCommand
                                                          : Fail(TEXT("Could not start second C# compile."));
     }
 
+    bool RecordRenameGuids(UClass* Parent) const
+    {
+        const auto* Blueprint = Cast<UBlueprint>(Parent->ClassGeneratedBy);
+        const auto* Inventory = FindFProperty<FStructProperty>(Parent, TEXT("StoredInventory"));
+        auto* Type = Inventory ? Cast<UUserDefinedStruct>(Inventory->Struct) : nullptr;
+        if (!Blueprint || !Type || !Type->Guid.IsValid())
+            return false;
+        const TCHAR* Field = bMigrated ? TEXT("ValueTier") : TEXT("Tier");
+        const auto* Member = FStructureEditorUtils::GetVarDesc(Type).FindByPredicate(
+            [Field](const auto& Var) { return Var.FriendlyName.Equals(Field, ESearchCase::CaseSensitive); });
+        const FName ArrayName(bMigrated ? TEXT("PickupEntryIds") : TEXT("PickupIds"));
+        const auto* Array = Blueprint->NewVariables.FindByPredicate(
+            [ArrayName](const auto& Var) { return Var.VarName == ArrayName; });
+        if (!Member || !Member->VarGuid.IsValid() || !Array || !Array->VarGuid.IsValid())
+            return false;
+        // Compare these across separate editor processes, including the cold load of the untouched map.
+        Test.AddInfo(FString::Printf(TEXT("Rename GUIDs %s %s %s"), *Type->Guid.ToString(),
+                                     *Member->VarGuid.ToString(), *Array->VarGuid.ToString()));
+        return true;
+    }
+
     FString CheckMigrationRollback(UWorld* World)
     {
         FString Candidate;
@@ -534,7 +555,7 @@ class FCheckPersistence final : public IAutomationLatentCommand
         }
         FPickupPair Restored;
         FString Error;
-        if (!Restored.ResolveActors(World) || Restored.Child->Status == BS_Error ||
+        if (!Restored.ResolveActors(World) || Restored.Child->Status == BS_Error || !RecordRenameGuids(Restored.Parent) ||
             !UnrealNetPropertyTest::Verify(Restored.BaseActor, Restored.DerivedActor, 0, false, Error))
             return TEXT("Rollback did not recover the original Blueprint and instances. ") + Error;
         return {};
@@ -548,6 +569,8 @@ class FCheckPersistence final : public IAutomationLatentCommand
         FString Error;
         if (!UnrealNetPropertyTest::Verify(Pair.BaseActor, Pair.DerivedActor, 0, bMigrated, Error))
             return Fail(Error);
+        if (!RecordRenameGuids(Pair.Parent))
+            return Fail(TEXT("Missing inventory struct, member or pickup array GUID."));
         Test.AddInfo(
             TEXT("FItemStack defaults 0/5, instance overrides 11/37 and editable pickup properties verified."));
         UObject* Objects[] = {Pair.Parent->GetDefaultObject(), Pair.Child->GeneratedClass->GetDefaultObject(),

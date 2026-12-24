@@ -339,8 +339,7 @@ struct FProperties
         Entries = Member<FArrayProperty>(Page->Struct, TEXT("Entries"));
         Indexed = Member<FMapProperty>(Page->Struct, TEXT("Indexed"));
         Stocks = Member<FMapProperty>(Page->Struct, TEXT("Stocks"));
-        // FInventoryState changes size when its nested FItemStack grows, even though
-        // neither FInventoryState nor the map itself has a new member declaration.
+        // The inventory type keeps its package as its C# name and nested FItemStack size change.
         const auto* Stock = Stocks ? CastField<FStructProperty>(Stocks->ValueProp) : nullptr;
         if (!Editable(Stocks) || !Stocks->KeyProp->IsA<FIntProperty>() || !Stock ||
             Stock->Struct != Inventory->Struct || Stock->GetSize() != Inventory->Struct->GetStructureSize())
@@ -403,7 +402,7 @@ struct FProperties
         Ids = Member<FArrayProperty>(Struct, TEXT("Ids"));
         PickupLabel = FindFProperty<FStrProperty>(Parent, TEXT("PickupLabel"));
         PickupOffset = FindFProperty<FStructProperty>(Parent, TEXT("PickupOffset"));
-        PickupIds = FindFProperty<FArrayProperty>(Parent, TEXT("PickupIds"));
+        PickupIds = FindFProperty<FArrayProperty>(Parent, bMigrated ? TEXT("PickupEntryIds") : TEXT("PickupIds"));
         PickupSource = FindFProperty<FObjectProperty>(Parent, TEXT("PickupSource"));
         PickupAsset = FindFProperty<FObjectProperty>(Parent, TEXT("PickupAsset"));
         PickupTier = FindFProperty<FByteProperty>(Parent, TEXT("PickupTier"));
@@ -416,8 +415,16 @@ struct FProperties
             return false;
         }
         const UScriptStruct* State = Inventory->Struct;
+        const TCHAR* DisplayName = bMigrated ? TEXT("FStoredBag") : TEXT("FInventoryState");
+        if (!State->GetMetaData(TEXT("DisplayName")).Equals(DisplayName, ESearchCase::CaseSensitive) ||
+            Member<FProperty>(State, bMigrated ? TEXT("Tier") : TEXT("ValueTier")) ||
+            Parent->FindPropertyByName(bMigrated ? TEXT("PickupIds") : TEXT("PickupEntryIds")))
+        {
+            Error = TEXT("Unexpected inventory display name or stale property after a rename or rollback.");
+            return false;
+        }
         Current = Member<FStructProperty>(State, TEXT("Current"));
-        TierField = Member<FByteProperty>(State, TEXT("Tier"));
+        TierField = Member<FByteProperty>(State, bMigrated ? TEXT("ValueTier") : TEXT("Tier"));
         Source = Member<FObjectProperty>(State, TEXT("Source"));
         Asset = Member<FObjectProperty>(State, TEXT("Asset"));
         Nested = {Member<FMapProperty>(State, TEXT("Counts")), Member<FSetProperty>(State, TEXT("Flags"))};

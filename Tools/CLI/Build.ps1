@@ -51,6 +51,27 @@ function Assert-UnrealNetSlots([string] $Kind, $Saved, $Expected, [switch] $Pref
     }
 }
 
+function Assert-UnrealNetSerializedNames([string] $Owner, $Entries, [switch] $Structs) {
+    # UE compares identifiers as FNames. A current spelling cannot take over an alias,
+    # even if the saved JSON and the freshly exported one contain the same bad pair.
+    if ($Entries -isnot [array]) { throw "Invalid declarations on $Owner." }
+    $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $alias = if ($Structs) { 'displayName' } else { 'formerName' }
+    foreach ($entry in $Entries) {
+        foreach ($key in 'name', $alias) {
+            $property = $entry.PSObject.Properties[$key]
+            if (!$property -and $key -ceq $alias) { continue }
+            if (!$property -or $property.Name -cne $key -or $property.Value -isnot [string] -or
+                $property.Value -cnotmatch '\A[A-Za-z][A-Za-z0-9_]*\z' -or
+                ($Structs -and $property.Value -cnotmatch '\AF[A-Za-z0-9_]+\z') -or
+                !$names.Add($property.Value)) {
+                throw "Invalid or conflicting $key on $Owner."
+            }
+        }
+        if ($Structs) { Assert-UnrealNetSerializedNames $entry.name $entry.fields }
+    }
+}
+
 function Get-UnrealNetBlueprintLayouts($Manifest) {
     # Actors predate the optional components and objects sections and have no kind field.
     foreach ($section in 'actors','components','objects') {
@@ -61,6 +82,10 @@ function Get-UnrealNetBlueprintLayouts($Manifest) {
             if ($layout.nativeName -isnot [string] -or $layout.nativeName.Length -lt 2 -or
                 !$layout.nativeName.StartsWith($prefix, [StringComparison]::Ordinal)) {
                 throw "Invalid native name in $section."
+            }
+            Assert-UnrealNetSerializedNames $layout.nativeName $layout.fields
+            if ($layout.PSObject.Properties['structs']) {
+                Assert-UnrealNetSerializedNames $layout.nativeName $layout.structs -Structs
             }
             if ($section -eq 'actors') {
                 if ($layout.PSObject.Properties['kind']) { throw 'An Actor cannot declare a component or object kind.' }
@@ -216,6 +241,7 @@ function Assert-UnrealNetBlueprints {
                 }
                 Assert-UnrealNetSlots Struct $layout.structs $expected.structs
                 foreach ($struct in $expected.structs) {
+                    # displayName changes in the editor. The original asset path remains stable.
                     if (![IO.File]::Exists("$folder/Structs/UE_$($struct.name).uasset")) {
                         throw "Missing generated Blueprint struct $($struct.name)."
                     }

@@ -28,7 +28,7 @@ class FUnrealNetAssetWrites
     bool CanMigrate(const UUserDefinedStruct* Struct) const;
     bool RebuildStruct(UUserDefinedStruct* Struct, FString& Error);
     bool HasMigrations() const { return !Structures.IsEmpty(); }
-    void OnRestoreStruct(TFunction<void()> Restore) { RestoreStructures.Add(MoveTemp(Restore)); }
+    void OnRestoreStruct(TFunction<UUserDefinedStruct*()> Restore) { RestoreStructures.Add(MoveTemp(Restore)); }
     void RollbackStructs();
     bool SaveStructs(FString& Error);
     bool Save(UObject* Asset, const FUnrealNetClassSpec* Spec, FString& Error);
@@ -41,7 +41,7 @@ class FUnrealNetAssetWrites
     TArray<TWeakObjectPtr<UPackage>> CleanPackages;
     TArray<TWeakObjectPtr<UPackage>> NewPackages;
     TArray<TWeakObjectPtr<UUserDefinedStruct>> Structures;
-    TArray<TFunction<void()>> RestoreStructures;
+    TArray<TFunction<UUserDefinedStruct*()>> RestoreStructures;
     TArray<TFunction<void(bool)>> Completion;
     TArray<TWeakObjectPtr<UObject>> NewAssets;
 };

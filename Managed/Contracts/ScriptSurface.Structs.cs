@@ -6,12 +6,35 @@ using Orbit.Bindings;
 namespace Orbit.Contracts;
 
 internal sealed record ScriptStructField(string Name, string Type, ScriptStruct? Structure, ScriptEnum? Enumeration,
-    Type? ManagedObjectType);
+    Type? ManagedObjectType, string? FormerName);
 
-internal sealed record ScriptStruct(Type Type, ScriptStructField[] Fields, int Depth);
+internal sealed record ScriptStruct(Type Type, ScriptStructField[] Fields, int Depth, string? FormerName)
+{
+    internal string EditorName => FormerName ?? Type.Name;
+}
 
 internal sealed partial class ScriptSurface
 {
+    private static readonly HashSet<string> ReservedStructNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "FVector", "FString", "FName", "FText", "FOrbitComponentReference"
+    };
+
+    private static string? ReadFormerName(MemberInfo member)
+    {
+        if (member.GetCustomAttribute<FormerlySerializedAsAttribute>(false) is not { } marker) return null;
+        string name = marker.Name;
+        if (string.IsNullOrEmpty(name) || name.Length >= 1024 - 128 || !IsEnumIdentifier(name) ||
+            name.Equals("None", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals(member.Name, StringComparison.OrdinalIgnoreCase) ||
+            member is Type && (name.Length < 2 || name[0] != 'F' || ReservedStructNames.Contains(name)))
+        {
+            string target = member is Type type ? type.Name : $"{member.DeclaringType!.Name}.{member.Name}";
+            throw new InvalidDataException($"Invalid [FormerlySerializedAs] name on {target}. Use a distinct, valid old C# identifier.");
+        }
+        return name;
+    }
+
     internal static Type? StructElement(Type type)
     {
         if (type.IsByRef)
@@ -25,9 +48,11 @@ internal sealed partial class ScriptSurface
     private void AppendStruct(StringBuilder shape, ScriptStruct structure)
     {
         Structures.TryAdd(structure.Type, structure);
+        if (structure.FormerName != null) shape.Append("|formerStruct:").Append(structure.FormerName);
         foreach (var member in structure.Fields)
         {
             shape.Append(':').Append(member.Name).Append('=').Append(member.Type);
+            if (member.FormerName != null) shape.Append("|formerName:").Append(member.FormerName);
             AppendObjectReference(shape, member.ManagedObjectType);
             if (member.Structure is { } nested)
             {
@@ -45,11 +70,11 @@ internal sealed partial class ScriptSurface
         }
     }
 
-    internal static List<ScriptStruct> OrderedStructures(IEnumerable<ScriptStruct> structures)
+    internal static List<ScriptStruct> OrderedStructures(IEnumerable<ScriptStruct> structures, bool editor = false)
     {
         var ordered = new List<ScriptStruct>();
         var visited = new HashSet<Type>();
-        foreach (var structure in structures.OrderBy(s => s.Type.Name, StringComparer.Ordinal))
+        foreach (var structure in structures.OrderBy(s => editor ? s.EditorName : s.Type.Name, StringComparer.Ordinal))
         {
             Visit(structure);
         }
@@ -91,7 +116,7 @@ internal sealed partial class ScriptSurface
         if (!type.IsDefined(typeof(UStructAttribute), false) || !type.IsValueType || type.IsEnum ||
             !type.IsPublic || type.IsGenericType || type.IsByRefLike || type.IsExplicitLayout ||
             type.Name.Length < 2 || type.Name[0] != 'F' || !IsEnumIdentifier(type.Name) ||
-            type.Name is "FVector" or "FString" or "FName" or "FText" or "FOrbitComponentReference")
+            ReservedStructNames.Contains(type.Name))
         {
             throw new InvalidDataException($"Expected a public, non-generic [UStruct] with an F-prefixed name: {type}.");
         }
@@ -100,12 +125,14 @@ internal sealed partial class ScriptSurface
         var members = type.GetProperties(flags).OrderBy(p => p.Name, StringComparer.Ordinal).ToArray();
         if (members.Length == 0 || type.GetFields(flags).Length != members.Length ||
             type.GetProperties(flags | BindingFlags.Static).Any(p => p.IsDefined(typeof(DefaultComponentAttribute)) ||
-                (p.GetMethod?.IsStatic == true && p.IsDefined(typeof(UPropertyAttribute)))) ||
+                p.GetMethod?.IsStatic == true && (p.IsDefined(typeof(FormerlySerializedAsAttribute)) ||
+                    p.IsDefined(typeof(UPropertyAttribute)))) ||
             type.GetMethods(flags | BindingFlags.Static).Any(m => m.IsDefined(typeof(UFunctionAttribute))))
         {
             throw new InvalidDataException($"Expected only [UProperty] instance data on {type.Name}.");
         }
 
+        string? formerName = ReadFormerName(type);
         var fields = new ScriptStructField[members.Length];
         int depth = 1;
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "StaticStruct", "GENERATED_BODY", type.Name };
@@ -152,10 +179,13 @@ internal sealed partial class ScriptSurface
             string nativeType = reference ? $"TObjectPtr<{value.Name}>" : container?.NativeType ?? NativeType(value);
             fields[i] = new ScriptStructField(member.Name, nativeType, nested,
                 enumeration == null ? null : DescribeEnum(enumeration),
-                IsManagedObjectType(value) ? value : container?.ManagedObjectType);
+                IsManagedObjectType(value) ? value : container?.ManagedObjectType, ReadFormerName(member));
         }
+        foreach (var field in fields)
+            if (field.FormerName != null && !names.Add(field.FormerName))
+                throw new InvalidDataException($"Conflicting former struct member '{field.FormerName}' on {type.Name}.{field.Name}.");
         ancestors.Remove(type);
-        var result = new ScriptStruct(type, fields, depth);
+        var result = new ScriptStruct(type, fields, depth, formerName);
         cache.Add(type, result);
         return result;
     }

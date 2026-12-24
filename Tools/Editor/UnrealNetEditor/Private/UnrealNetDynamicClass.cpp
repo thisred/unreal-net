@@ -445,6 +445,8 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
             {
                 FProperty* Property = Class->FindPropertyByName(Field.Name);
                 const auto* Entry = Saved ? Saved->Find(Field.Name) : nullptr;
+                if (Saved && !Entry && !Field.FormerName.IsNone())
+                    Entry = Saved->Find(Field.FormerName);
                 const bool bRestore = Entry && Entry->Kind == FName(*Field.Kind);
                 if (!UnrealNetStructs::MatchesProperty(Property, Field.Kind) || Property->GetOwnerClass() != Class ||
                     (bRestore && (!Entry->Matches(Property) || !Entry->Restore(Property, Object))) ||
@@ -522,6 +524,9 @@ bool ApplyLayout(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, const T
     {
         const auto* Previous = Identity.FindByPredicate(
             [&Field](const FBPVariableDescription& Item) { return Item.VarName == Field.Name; });
+        if (!Previous && !Field.FormerName.IsNone())
+            Previous = Identity.FindByPredicate(
+                [&Field](const FBPVariableDescription& Item) { return Item.VarName == Field.FormerName; });
         auto Variable = DescribeVariable(Field, Previous);
         if (Variable.VarType.PinCategory.IsNone())
         {

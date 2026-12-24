@@ -119,7 +119,7 @@ function Get-UnrealNetChangedDeclaration($Before, $After, [switch] $Native) {
             foreach ($type in $Manifest.$section) {
                 $items[$type.nativeName] = $type.schema
                 if ($Native) { continue }
-                foreach ($kind in 'fields','functions') {
+                foreach ($kind in 'fields','functions','defaultComponents') {
                     if (!$type.PSObject.Properties[$kind]) { continue }
                     foreach ($slot in $type.$kind) {
                         $items["$($type.nativeName).$($slot.name)"] = ConvertTo-Json $slot -Compress -Depth 32
@@ -129,6 +129,9 @@ function Get-UnrealNetChangedDeclaration($Before, $After, [switch] $Native) {
                 # Nested structs are listed once per owner. Fields sort by name, so
                 # identify the edit without reporting neighbors whose slots shifted.
                 foreach ($struct in $type.structs) {
+                    if ($struct.PSObject.Properties['displayName']) {
+                        $items["$($struct.name).<type>"] = $struct.displayName
+                    }
                     foreach ($field in $struct.fields) {
                         $items["$($struct.name).$($field.name)"] = ConvertTo-Json $field -Compress
                     }

@@ -15,12 +15,14 @@ struct FUnrealNetFieldSpec
     FString ClampMin = {};
     FString ClampMax = {};
     bool bVisibleInstanceOnly = false;
+    FName FormerName = NAME_None;
 
     // A child's inherited prefix must mirror its declaring class, including text casing.
     bool operator==(const FUnrealNetFieldSpec& Other) const
     {
         return Name.IsEqual(Other.Name, ENameCase::CaseSensitive) && bLive == Other.bLive &&
                bVisibleInstanceOnly == Other.bVisibleInstanceOnly &&
+               FormerName.IsEqual(Other.FormerName, ENameCase::CaseSensitive) &&
                Kind.Equals(Other.Kind, ESearchCase::CaseSensitive) &&
                DefaultValue.Equals(Other.DefaultValue, ESearchCase::CaseSensitive) &&
                Category.Equals(Other.Category, ESearchCase::CaseSensitive) &&
@@ -64,8 +66,25 @@ struct FUnrealNetStructSpec
 {
     FString Name;
     TArray<TPair<FString, FString>> Fields;
+    FString DisplayName = {};
+    TMap<FString, FString> FormerNames = {};
 
-    bool operator==(const FUnrealNetStructSpec&) const = default;
+    bool operator==(const FUnrealNetStructSpec& Other) const
+    {
+        if (!Name.Equals(Other.Name, ESearchCase::CaseSensitive) ||
+            !DisplayName.Equals(Other.DisplayName, ESearchCase::CaseSensitive) ||
+            Fields.Num() != Other.Fields.Num() || FormerNames.Num() != Other.FormerNames.Num())
+            return false;
+        for (int32 Index = 0; Index < Fields.Num(); ++Index)
+        {
+            const auto& Field = Fields[Index];
+            if (!Field.Key.Equals(Other.Fields[Index].Key, ESearchCase::CaseSensitive) ||
+                !Field.Value.Equals(Other.Fields[Index].Value, ESearchCase::CaseSensitive) ||
+                !FormerNames.FindRef(Field.Key).Equals(Other.FormerNames.FindRef(Field.Key), ESearchCase::CaseSensitive))
+                return false;
+        }
+        return true;
+    }
 };
 
 struct FUnrealNetComponentSpec

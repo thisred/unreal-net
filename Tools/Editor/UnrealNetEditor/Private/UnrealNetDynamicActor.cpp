@@ -267,10 +267,20 @@ bool FUnrealNetAssetWrites::RebuildStruct(UUserDefinedStruct* Struct, FString& E
 
 void FUnrealNetAssetWrites::RollbackStructs()
 {
-    // Rebuild the old property graph before restoring Blueprint defaults and instances.
-    for (int32 Index = RestoreStructures.Num() - 1; Index >= 0; --Index)
-        RestoreStructures[Index]();
+    // Restore every description before Kismet starts duplicating dependent layouts.
+    // Rebuild leaves first, just like the forward pass. UE excludes STRUCT_REINST_
+    // duplicates from later fixups, so an outer duplicate must never refer to an
+    // inner type that is about to shrink back to its previous layout.
+    TArray<UUserDefinedStruct*> Changed;
+    for (auto& Restore : RestoreStructures)
+        Changed.Add(Restore());
     RestoreStructures.Reset();
+    for (UUserDefinedStruct* Struct : Changed)
+    {
+        FString Reason;
+        if (!RebuildStruct(Struct, Reason))
+            UE_LOG(LogTemp, Error, TEXT("C# struct recovery failed: %s"), *Reason);
+    }
 }
 
 bool FUnrealNetAssetWrites::SaveStructs(FString& Error)

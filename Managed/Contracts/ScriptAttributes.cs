@@ -20,6 +20,16 @@ public sealed class UStructAttribute : Attribute
 {
 }
 
+/// <summary>
+/// Keep the previous serialized identity when renaming a [UStruct] or [UProperty] in the editor.
+/// Supply the old C# identifier, including the F prefix on structs, and retain the marker after saving.
+/// </summary>
+[AttributeUsage(AttributeTargets.Struct | AttributeTargets.Property, Inherited = false)]
+public sealed class FormerlySerializedAsAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+}
+
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class OrbitScriptAttribute : Attribute
 {

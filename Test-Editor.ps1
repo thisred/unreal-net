@@ -66,6 +66,12 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
             $messages -notcontains 'Verified migrated FItemStack defaults, overrides, nested arrays and maps.') {
             throw "Missing FItemStack migration coverage in $Phase."
         }
+        # MigrateMap records the original, rolled-back and successfully renamed layouts.
+        $ids = @($messages -cmatch '^Rename GUIDs [A-F0-9]{32} [A-F0-9]{32} [A-F0-9]{32}$')
+        $expected = if ($Phase -eq 'MigrateMap') { 3 } else { 1 }
+        if ($ids.Count -ne $expected) { throw "Missing rename identities in $Phase." }
+        if ($Phase -eq 'SaveMap') { $script:originalIds = $ids[0] }
+        if ($ids -cne $script:originalIds) { throw "Struct, member or Blueprint variable GUID changed in $Phase." }
         $calls = @($messages -match '^UFunction V[12] Grant=')
         if ($calls.Count -ne 3 -or $calls[0] -notlike 'UFunction V1 Grant=7/12 LastReward=112.*' -or
             $calls[1] -notlike 'UFunction V2 Grant=14/19 LastReward=219.*' -or $calls[2] -ne $calls[0]) {
@@ -177,7 +183,18 @@ public int Bonus { get; set; }
     [UProperty]
     public int[] History { get; set; } = [];
 '@
-[IO.File]::WriteAllText($source, $code.Replace($legacy, $added))
+# Keep the original package and GUIDs while changing the managed type, a nested member and a live array.
+$next = $code.Replace($legacy, $added).Replace('FInventoryState', 'FStoredBag').Replace('PickupIds', 'PickupEntryIds')
+$next = [regex]::Replace($next, '\bTier\b', 'ValueTier')
+foreach ($rename in @{
+    FInventoryState = 'public struct FStoredBag'
+    Tier = 'public ELootTier ValueTier'
+    PickupIds = 'public partial int[] PickupEntryIds'
+}.GetEnumerator()) {
+    if (!$next.Contains($rename.Value)) { throw "Missing rename target for $($rename.Key)." }
+    $next = $next.Replace($rename.Value, ('[FormerlySerializedAs("{0}")] {1}' -f $rename.Key, $rename.Value))
+}
+[IO.File]::WriteAllText($source, $next)
 $rollback = [guid]::NewGuid().ToString('N')
 & $cli compile $game -Engine $Engine -Candidate $rollback
 $description = "$game/Content/UnrealNet/Generated/CS_PersistentPickup.json"
@@ -191,6 +208,9 @@ try {
     if ($file.IsReadOnly) { $file.IsReadOnly = $false }
 }
 if ((Get-FileHash -LiteralPath $stack).Hash -eq $oldStack) { throw 'The generated FItemStack was not updated.' }
+if (Test-Path -LiteralPath "$game/Content/UnrealNet/Generated/Structs/UE_FStoredBag.uasset") {
+    throw 'Renaming a managed struct created a duplicate asset.'
+}
 if (Compare-Object $original (Get-FileHash -LiteralPath $userAssets).Hash) { throw 'Migration rewrote the user Blueprint or map.' }
 $assets += $userAssets
 $before = (Get-FileHash -LiteralPath $assets).Hash
@@ -251,7 +271,8 @@ Granted = Grant();
     }
     foreach ($suite in $operationSuites.Keys) {
         $file = if ($suite -eq 'Elements') { 'ElementBenchmark.cs' } else { 'NestedBenchmark.cs' }
-        Copy-Item -LiteralPath "$PSScriptRoot/Tools/Benchmarks/$file" -Destination "$game/Managed"
+        $benchmark = [IO.File]::ReadAllText("$PSScriptRoot/Tools/Benchmarks/$file")
+        [IO.File]::WriteAllText("$game/Managed/$file", $benchmark.Replace('FInventoryState', 'FStoredBag'))
         $hook = @"
 Granted = Grant();
 #if GAME_PATCH

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Orbit.Bindings;
 using Orbit.Contracts;
 
@@ -88,7 +89,7 @@ internal sealed class EditorSchema
         return native;
     }
 
-    private static object DescribeFunction(MethodInfo method)
+    private static object DescribeFunction(MethodInfo method, Func<string, string> editorType)
     {
         string name = method.Name;
         string kind = ScriptSurface.KindOf(method).ToString();
@@ -108,11 +109,11 @@ internal sealed class EditorSchema
         {
             name,
             kind,
-            result = ScriptSurface.NativeType(method.ReturnType),
+            result = editorType(ScriptSurface.NativeType(method.ReturnType)),
             parameters = parameters.Select(parameter => new
             {
                 name = ScriptSurface.ParameterName(parameter),
-                type = ScriptSurface.NativeType(parameter.ParameterType),
+                type = editorType(ScriptSurface.NativeType(parameter.ParameterType)),
                 direction = parameter.IsOut ? "out" : parameter.ParameterType.IsByRef ? "ref" : "in"
             })
         };
@@ -127,6 +128,14 @@ internal sealed class EditorSchema
         string header = Program.Generate(scripts.Where(type =>
             !type.IsEnum && !type.IsDefined(typeof(UStructAttribute), false) && !dynamicClasses.ContainsKey(type)), report: false);
         string staticHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header)));
+        // Blueprint pins, struct members and containers must reference the same persistent
+        // asset. Match complete tokens so renaming FItem never rewrites FItemStack.
+        var aliases = dynamicClasses.Values.SelectMany(surface => surface.Structures.Values)
+            .Where(s => s.FormerName != null).DistinctBy(s => s.Type)
+            .ToDictionary(s => s.Type.Name, s => s.EditorName, StringComparer.Ordinal);
+        string EditorType(string type) => aliases.Count == 0 ? type :
+            Regex.Replace(type, @"[A-Za-z_][A-Za-z0-9_]*", match => aliases.GetValueOrDefault(match.Value, match.Value));
+
         var classes = dynamicClasses.OrderBy(pair => pair.Key.FullName, StringComparer.Ordinal).Select(pair => new
         {
             managedName = pair.Key.FullName,
@@ -147,18 +156,25 @@ internal sealed class EditorSchema
                     entries = e.Entries.Select(item => new { name = item.Name, value = item.Value })
                 }),
             structs = pair.Value.Structures.Count == 0 ? null :
-                ScriptSurface.OrderedStructures(pair.Value.Structures.Values).Select(s => new
+                ScriptSurface.OrderedStructures(pair.Value.Structures.Values, editor: true).Select(s => new
                 {
-                    name = s.Type.Name,
-                    fields = s.Fields.Select(field => new { name = field.Name, type = field.Type })
+                    name = s.EditorName,
+                    displayName = s.FormerName == null ? null : s.Type.Name,
+                    fields = s.Fields.Select(field => new
+                    {
+                        name = field.Name,
+                        type = EditorType(field.Type),
+                        formerName = field.FormerName
+                    })
                 }),
             // ScriptBinder uses these sequences as ABI slots, including read-only properties and events.
             fields = pair.Value.Properties.Select(property => new
             {
                 name = property.Name,
-                kind = property.NativeType,
+                kind = EditorType(property.NativeType),
                 defaultValue = property.NativeType == "float" ? property.Default.TrimEnd('f', 'F') : property.Default,
                 live = property.Live,
+                formerName = property.NativeFormerName,
                 category = property.Metadata?.Category,
                 toolTip = property.Metadata?.ToolTip,
                 editCondition = property.Metadata?.EditCondition,
@@ -176,7 +192,7 @@ internal sealed class EditorSchema
                 scene = component.IsScene
             }),
             // Omitting empty arrays preserves the original manifest bytes for property-only Actors.
-            functions = pair.Value.Functions.Count == 0 ? null : pair.Value.Functions.Select(DescribeFunction)
+            functions = pair.Value.Functions.Count == 0 ? null : pair.Value.Functions.Select(method => DescribeFunction(method, EditorType))
         }).ToArray();
         var actors = classes.Where(c => c.kind == null);
         var components = classes.Where(c => c.kind is "ActorComponent" or "SceneComponent").ToArray();

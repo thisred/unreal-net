@@ -13,6 +13,7 @@ namespace UnrealNetStructs
 FString ElementName(const FString& Type);
 UScriptStruct* Find(const FString& Name);
 bool Validate(const FUnrealNetClassSpec& Spec, FString& Error);
+bool ValidateRenames(const FUnrealNetClassSpec& Previous, const FUnrealNetClassSpec& Next, FString& Error);
 bool PrepareChanges(const FUnrealNetClassSpec& Previous, const FUnrealNetClassSpec& Next,
                     FUnrealNetAssetWrites& Writes, FString& Error);
 bool MatchesProperty(const FProperty* Property, const FString& Type);

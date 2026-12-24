@@ -169,12 +169,28 @@ bool ReadStructs(const FJsonObject& Actor, FUnrealNetClassSpec& Spec)
             Fields->IsEmpty())
             return false;
         Names.Add(FName(*Struct.Name));
+        if ((*Object)->HasField(TEXT("displayName")))
+        {
+            if (!(*Object)->TryGetStringField(TEXT("displayName"), Struct.DisplayName) ||
+                Struct.DisplayName.Len() < 2 || Struct.DisplayName.Len() >= NAME_SIZE - 128 ||
+                Struct.DisplayName[0] != 'F' || Names.Contains(FName(*Struct.DisplayName)))
+                return false;
+            Names.Add(FName(*Struct.DisplayName));
+        }
         for (const auto& Field : *Fields)
         {
             FString Name, Type;
             if (!Field->TryGetObject(Object) || !(*Object)->TryGetStringField(TEXT("name"), Name) ||
                 Name.Len() >= NAME_SIZE - 128 || !(*Object)->TryGetStringField(TEXT("type"), Type))
                 return false;
+            if ((*Object)->HasField(TEXT("formerName")))
+            {
+                FString Former;
+                if (!(*Object)->TryGetStringField(TEXT("formerName"), Former) ||
+                    Former.IsEmpty() || Former.Len() >= NAME_SIZE - 128)
+                    return false;
+                Struct.FormerNames.Add(Name, Former);
+            }
             Struct.Fields.Emplace(Name, Type);
         }
     }
@@ -460,6 +476,20 @@ bool ReadClassGroup(const FJsonObject& Data, const FString& Group, TSet<FName>& 
                 return false;
             }
             Member.Name = FName(*Name);
+            if (Field->HasField(TEXT("formerName")))
+            {
+                FString Former;
+                if (!Field->TryGetStringField(TEXT("formerName"), Former) || Former.Len() >= NAME_SIZE ||
+                    FName(*Former).IsNone() || FieldNames.Contains(FName(*Former)) ||
+                    Spec.NativeRoot()->FindPropertyByName(FName(*Former)) ||
+                    Spec.NativeRoot()->FindFunctionByName(FName(*Former)))
+                {
+                    Error = TEXT("Invalid or ambiguous former property on ") + Spec.ManagedName + TEXT(".") + Name;
+                    return false;
+                }
+                Member.FormerName = FName(*Former);
+                FieldNames.Add(Member.FormerName);
+            }
             if (!ReadPropertyMetadata(*Field, Member))
             {
                 Error = TEXT("Invalid C# property metadata: ") + Spec.ManagedName + TEXT(".") + Name;
@@ -684,29 +714,28 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
                 return false;
             }
         }
-        for (const auto& Struct : Pair.Value.Structs)
+        if (!UnrealNetStructs::ValidateRenames(Pair.Value, Next, Error))
+            return false;
+        for (const auto& Field : Next.Fields)
         {
-            const auto* Updated = Next.Structs.FindByPredicate([&Struct](const auto& S) { return S.Name == Struct.Name; });
-            if (!Updated)
+            if (Field.FormerName.IsNone())
                 continue;
-            // FString's default equality folds case. Check the exact CLR names
-            // even if this class still uses its original native layout.
-            if (!Updated->Name.Equals(Struct.Name, ESearchCase::CaseSensitive))
+            const auto* Source = Pair.Value.Fields.FindByPredicate(
+                [&Field](const auto& Old) { return Old.Name == Field.FormerName; });
+            const auto* Target = Pair.Value.Fields.FindByPredicate(
+                [&Field](const auto& Old) { return Old.Name == Field.Name; });
+            // Keep the declaring class and UE property type stable. Two existing
+            // values cannot both migrate into the same destination.
+            if ((Source && (Target || !Source->FormerName.IsNone() ||
+                            !Source->Name.IsEqual(Field.FormerName, ENameCase::CaseSensitive) ||
+                            !Source->Kind.Equals(Field.Kind, ESearchCase::CaseSensitive) ||
+                            (Source - Pair.Value.Fields.GetData() < Pair.Value.InheritedFieldCount) !=
+                                (&Field - Next.Fields.GetData() < Next.InheritedFieldCount))) ||
+                (Target && !Target->FormerName.IsNone() && Target->FormerName != Field.FormerName))
             {
-                Error = TEXT("Cannot change only the case of C# struct ") + Struct.Name;
+                Error = TEXT("Ambiguous or incompatible C# property rename: ") + Pair.Key + TEXT(".") +
+                        Field.FormerName.ToString() + TEXT(" -> ") + Field.Name.ToString();
                 return false;
-            }
-            for (const auto& Field : Struct.Fields)
-            {
-                const auto* Member = Updated->Fields.FindByPredicate([&Field](const auto& Item)
-                    { return Item.Key.Equals(Field.Key, ESearchCase::IgnoreCase); });
-                if (Member && (!Member->Key.Equals(Field.Key, ESearchCase::CaseSensitive) ||
-                               !Member->Value.Equals(Field.Value, ESearchCase::CaseSensitive)))
-                {
-                    Error = FString::Printf(TEXT("Cannot change the type or case of C# struct member %s.%s (%s -> %s). Use a new field name."),
-                                            *Struct.Name, *Field.Key, *Field.Value, *Member->Value);
-                    return false;
-                }
             }
         }
         for (const auto& Old : Pair.Value.Functions)

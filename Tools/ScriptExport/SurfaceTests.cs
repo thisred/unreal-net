@@ -59,6 +59,7 @@ internal static partial class SurfaceTests
         VerifyEditorFunctions();
         VerifyEditorComponents();
         VerifyPropertyMetadata();
+        VerifyFormerNames();
         VerifyStructProperties();
         VerifyDefaultComponents();
         VerifyManagedComponents();

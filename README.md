@@ -58,7 +58,7 @@ public partial int StackCount { get; set; }
 
 3. 重新选中原实例，检查 `ActivationCount` 仍是 37，`StackCount` 为 12。播放、热更、回退时，计数依次为 38、39、40。也可以在 `StartWorld` 中调用 `world.SpawnActor<AMyPickup>(new FVector(100, 0, 0))` 创建另一个实例。
 
-编辑器通过 [动态类型模块](Tools/Editor/UnrealNetEditor/Private/UnrealNetDynamicClass.cpp) 在内存中编译 UE 蓝图类，生成真实反射属性。重建属性时 UE 可以替换实例，旧对象指针和字段偏移不能复用。按名字和类型保留原值，新增或改类型的字段使用 C# 声明的默认值。删除和改名会丢弃原字段的值。已有对象上的普通 C# 字段仍需自行迁移。
+编辑器通过 [动态类型模块](Tools/Editor/UnrealNetEditor/Private/UnrealNetDynamicClass.cpp) 在内存中编译 UE 蓝图类，生成真实反射属性。重建属性时 UE 可以替换实例，旧对象指针和字段偏移不能复用。按名字和类型保留原值，新增或改类型的字段使用 C# 声明的默认值。删除会丢弃原值。改名时可用 `[FormerlySerializedAs]` 保留原值。已有对象上的普通 C# 字段仍需自行迁移。
 
 | 改动 | 所需操作 |
 |---|---|
@@ -68,7 +68,7 @@ public partial int StackCount { get; set; }
 | 已由原生头生成的简单 Actor、组件或 UObject | 原生类型没有关卡实例、已加载的组件模板或仍存活的 UObject 实例时，可以用「编译 C#」更新。`SpawnActor<T>`、`AddComponent<T>` 和 `World.NewObject<T>` 在 PIE 中优先使用动态类 |
 | 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor、组件和 UObject 上可使用 0 到 16 个参数，包括对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
 | 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
-| [增删自定义结构体成员](#修改已有结构体) | 动态注册的结构体停止 PIE 后点「编译 C#」。同名同类型的成员保留原值。仅调整源码中的声明顺序不改变布局 |
+| [结构体增删成员、结构体或属性改名](#修改已有结构体) | 动态注册的结构体停止 PIE 后点「编译 C#」。同名同类型的成员保留原值。仅调整源码中的声明顺序不改变布局 |
 | 新增直接继承 [UObject](#不重启编辑器添加-uobject) 的简单类或修改其反射属性 | 停止 PIE，点「编译 C#」。用 `World.NewObject<T>()` 创建，使用 `T?` 或 `UObject?` 反射属性持有 |
 | 新建 [C# 继承链](#在编辑器里添加子类)、扩展已有基类，或给父类增加属性、函数、事件和委托 | 支持以 `AActor`、`AActor<TState>`、`UObject`、`UActorComponent` 和 `USceneComponent` 为根的简单类。停止 PIE，点「编译 C#」 |
 | 新增直接继承 [UActorComponent 或 USceneComponent](#用-c-定义-actorcomponent-和-scenecomponent) 的简单组件，修改其反射属性 | 停止 PIE，点「编译 C#」。需要在「添加组件」里使用时，再点「创建 C# 派生蓝图…」 |
@@ -230,10 +230,30 @@ public FItemStack[] SwapItems(FItemStack[] incoming, ref FItemStack equipped, ou
 | --- | --- |
 | 新增或删除成员 | 同名同类型成员保留原值，包括嵌套结构体、数组和字典中的值。删除的成员不再可用 |
 | 仅调整源码声明顺序 | 导出器按成员名排序，反射布局不变 |
-| 重命名 | 按删除旧成员、增加新成员处理。需要保留数据时，先并存两个字段，转移旧值并保存相关资产后再删旧字段 |
+| 结构体、结构体成员或类属性改名 | 用 `[FormerlySerializedAs("旧名")]` 标注新声明，保留原标识和旧值。不加标记时按删除旧成员、增加新成员处理 |
 | 同名改类型、仅改变名称大小写 | 编译拒绝并指出冲突成员。改用新的字段名，显式转换旧值 |
 
 插件会更新受影响的生成结构体、父蓝图和类描述。请一起提交这些文件。用户子蓝图和关卡不会自动写回，旧资产在加载时按原字段标识读取。删除成员前检查蓝图里拆分的引脚和读写节点。修改 UE 原生声明仍需 `prepare`，Shipping 变更布局需重新 `build`。已运行的游戏不能靠更换 DLL 迁移反射布局。
+
+例如把原来的 `FInventoryState` 改为 `FStoredBag`，其中的整数字段 `Count` 改为 `Amount`。在类属性上也可用相同标记。标记里写原 C# 名称，包括布尔属性在内都不需要手写 UE 前缀。
+
+```csharp
+[UStruct, FormerlySerializedAs("FInventoryState")]
+public struct FStoredBag
+{
+    [UProperty, FormerlySerializedAs("Count")]
+    public int Amount { get; set; }
+}
+
+[UClass]
+public partial class ACarrier : AActor
+{
+    [UProperty(BlueprintReadWrite = true), FormerlySerializedAs("Inventory")]
+    public partial FStoredBag Bag { get; set; }
+}
+```
+
+保留这个标记。每个声明只能指定一个旧名，不能同时改类型、复用另一个现有字段名或串联多个旧名。生成的结构体资产仍保存在原来的 `UE_FInventoryState` 路径，详情面板使用新名字。此功能用于动态蓝图和结构体，原生 UHT 资产改名仍需单独安排迁移。
 
 ### 背包中的嵌套结构体和集合
 

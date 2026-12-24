@@ -13,6 +13,8 @@ internal sealed record ScriptProperty(PropertyInfo Property, string Name, string
     internal bool Live { get; init; }
     internal bool Buffered { get; init; }
     internal ScriptPropertyMetadata? Metadata { get; init; }
+    internal string? FormerName { get; init; }
+    internal string? NativeFormerName => NativeType == "bool" && FormerName != null ? "b" + FormerName : FormerName;
     internal Type? ManagedObjectType { get; init; }
     internal ScriptEnum? Enumeration { get; init; }
     internal ScriptStruct? Structure { get; init; }
@@ -199,6 +201,9 @@ internal sealed partial class ScriptSurface
                 (reflected.IsDefined(typeof(UPropertyAttribute)) || reflected.IsDefined(typeof(DefaultComponentAttribute)) ||
                     reflected.IsDefined(typeof(ActorClassPropertyAttribute))))
                 throw new InvalidDataException($"Reflected properties must be non-virtual: {type.Name}.{reflected.Name}.");
+            string? formerName = member is PropertyInfo previous ? ReadFormerName(previous) : null;
+            if (formerName != null && (!IsUClass || !member.IsDefined(typeof(UPropertyAttribute))))
+                throw new InvalidDataException($"[FormerlySerializedAs] requires a [UProperty] on a [UClass] or [UStruct]: {type.Name}.{member.Name}.");
             if (member is PropertyInfo selection && selection.GetCustomAttribute<ActorClassPropertyAttribute>() is { } actorClass)
             {
                 CheckName(names, selection.Name);
@@ -240,6 +245,7 @@ internal sealed partial class ScriptSurface
                     LiveSlots.Add(p.Name, Properties.Count);
                 }
                 CheckName(names, field.Name);
+                if (formerName != null) field = field with { FormerName = formerName };
                 if (attr.HasMetadata) (metadata ??= []).Add((Properties.Count, attr));
                 Properties.Add(field);
             }
@@ -280,6 +286,17 @@ internal sealed partial class ScriptSurface
             throw new InvalidDataException($"Expected a public {kind} with a default constructor: {type}.");
         }
 
+        // Check both CLR and reflected names, including inherited aliases and UE's bool prefix.
+        if (Properties.Any(field => field.FormerName != null))
+        {
+            var declared = Properties.Select(field => field.Property.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var field in Properties)
+            {
+                if (field.FormerName is { } previous && (!declared.Add(previous) || !names.Add(field.NativeFormerName!)))
+                    throw new InvalidDataException($"Conflicting former property name '{previous}' on {type.Name}.{field.Property.Name}.");
+            }
+        }
+
         // Resolve conditions after collecting every property so declaration order is immaterial.
         if (metadata != null) ApplyMetadata(metadata);
 
@@ -301,6 +318,7 @@ internal sealed partial class ScriptSurface
         foreach (var field in Properties.Skip(InheritedPropertyCount))
         {
             shape.Append(field.Live ? "|live:" : "|read:").Append(field.NativeType).Append(':').Append(field.Name).Append('=').Append(field.Default);
+            if (field.NativeFormerName is { } former) shape.Append("|formerName:").Append(former);
             field.Metadata?.AppendTo(shape);
             AppendObjectReference(shape, field.ManagedObjectType);
             if (field.Enumeration is { } enumeration)

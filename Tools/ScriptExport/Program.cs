@@ -67,7 +67,8 @@ internal static class Program
             t.IsDefined(typeof(OrbitScriptAttribute), false) || t.IsAssignableTo(typeof(ActorScript)) ||
             t.IsDefined(typeof(UClassAttribute), false) || t.IsAssignableTo(typeof(AActor)) || t.IsAssignableTo(typeof(UObject)) ||
             t.IsAssignableTo(typeof(UActorComponent)) ||
-            t.IsDefined(typeof(UEnumAttribute), false) || t.IsDefined(typeof(UStructAttribute), false)).ToArray();
+            t.IsDefined(typeof(UEnumAttribute), false) || t.IsDefined(typeof(UStructAttribute), false) ||
+            t.IsDefined(typeof(FormerlySerializedAsAttribute), false)).ToArray();
         // Native routes have no assembly qualifier. Even a non-script type could shadow a script.
         var routes = scripts.Select(t => t.FullName).ToHashSet(StringComparer.Ordinal);
         foreach (var group in types.Where(t => routes.Contains(t.FullName)).GroupBy(t => t.FullName))
@@ -233,6 +234,8 @@ internal static class Program
                 structs.TryAdd(type, ScriptSurface.DescribeStruct(type));
                 continue;
             }
+            if (type.IsDefined(typeof(FormerlySerializedAsAttribute), false))
+                throw new InvalidDataException($"[FormerlySerializedAs] requires a [UStruct] on {type.FullName}.");
             var surface = new ScriptSurface(type);
             ActorDefaultsEmitter.Validate(type, surface);
             string defaults = CharacterDefaultsEmitter.Generate(type, surface, extraHeaders);
@@ -358,6 +361,11 @@ internal static class Program
             }
             EmitStruct(code, structure);
         }
+        // An editor asset keeps the original UE name even when its C# declaration changes.
+        // Reserve aliases only after all current names so swaps and rename chains cannot overlap.
+        foreach (var structure in ordered)
+            if (structure.FormerName is { } old && !names.Add(old[1..]))
+                throw new InvalidDataException($"Conflicting former struct name '{old}' on {structure.Type.FullName}.");
         // Inheritance and CreateDefaultSubobject<T> require complete classes.
         // Emit components first, then keep the existing full-name order within each depth.
         foreach (var (type, name, surface, defaults) in entries.OrderByDescending(entry => entry.Surface.IsComponent)
