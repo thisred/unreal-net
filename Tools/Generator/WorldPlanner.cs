@@ -170,6 +170,15 @@ internal static class WorldPlanner
             return "组件池回收需要同步对象注册表";
         if (method is { Owner: "UDecalComponent", Name: "SetFadeOut" })
             return "淡出后销毁所属 Actor 需要所有权检查";
+        if (method is { Owner: "USynthComponentMonoWaveTable",
+                Name: "RefreshWaveTable" or "RefreshAllWaveTables" or "SetCurveValue" or "SetCurveTangent" })
+            return "波表操作需要校验预设、曲线和关键帧索引";
+        if (method is { Owner: "UPaperTileMapComponent", Name: "CreateNewTileMap" or "ResizeMap" })
+            return "瓦片地图分配需要校验尺寸和单元格总数";
+        if (method is { Owner: "UWaterBodyComponent" or "UWaterBodyRiverComponent",
+                Name: "SetAudioIntensityAtSplineInputKey" or "SetWaterVelocityAtSplineInputKey" or
+                      "SetRiverDepthAtSplineInputKey" or "SetRiverWidthAtSplineInputKey" })
+            return "写入水体样条需要验证曲线非空且输入键对应有效控制点";
         if (method.Name == "K2_GetRootComponent") return "已有手写代理 GetRootComponent";
         return null;
     }

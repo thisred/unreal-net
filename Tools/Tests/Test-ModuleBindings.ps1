@@ -189,6 +189,17 @@ if ($CreateOnly) { return $game }
 
 & $cli prepare $game -Engine $Engine
 if (Test-Path -LiteralPath "$game/Managed/Api.json") { throw 'Expected automatic bindings without Managed/Api.json.' }
+$coverage = (Get-Content -LiteralPath "$game/out/Bindings/coverage.json" -Raw | ConvertFrom-Json).methods
+foreach ($row in $coverage) {
+    if (($row.owner -eq 'USynthComponentMonoWaveTable' -and
+         $row.name -in 'RefreshWaveTable','RefreshAllWaveTables','SetCurveTangent','SetCurveValue') -or
+        ($row.owner -eq 'UPaperTileMapComponent' -and $row.name -in 'ResizeMap','CreateNewTileMap') -or
+        ($row.owner -in 'UWaterBodyComponent','UWaterBodyRiverComponent' -and $row.name -like 'Set*AtSplineInputKey')) {
+        if ($row.status -ne 'skipped' -or !$row.reason -or $null -ne $row.slot) {
+            throw "Missing precondition guard on $($row.owner).$($row.name)."
+        }
+    }
+}
 $test = 'UnrealNet.Editor.PlayReload'
 $report = "$game/out/ModuleBindings"
 $log = "$report.log"
