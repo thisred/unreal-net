@@ -10,6 +10,7 @@
 #include "OrbitBlueprintComponent.h"
 #include "OrbitBlueprintObject.h"
 #include "OrbitManagedActor.h"
+#include "StructUtils/UserDefinedStruct.h"
 #include "UObject/ObjectRename.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
@@ -105,13 +106,14 @@ UBlueprint* FUnrealNetAssetWrites::Create(const FString& Package, UClass* Parent
 
 FUnrealNetAssetWrites::~FUnrealNetAssetWrites()
 {
-    for (const auto& Entry : Originals)
+    // A read-only description can abort a save after the .uasset was
+    // snapshotted. Do not rewrite untouched packages still open in UE.
+    for (const FString& Path : Written)
     {
-        if (!FFileHelper::SaveArrayToFile(Entry.Value, *Entry.Key))
-            UE_LOG(LogTemp, Error, TEXT("Failed to recover generated Blueprint file %s"), *Entry.Key);
+        const auto* Previous = Originals.Find(Path);
+        if (Previous ? !FFileHelper::SaveArrayToFile(*Previous, *Path) : !IFileManager::Get().Delete(*Path))
+            UE_LOG(LogTemp, Error, TEXT("Failed to recover generated file %s"), *Path);
     }
-    for (const FString& Path : NewFiles)
-        IFileManager::Get().Delete(*Path);
     for (const auto& Package : CleanPackages)
         if (Package.IsValid())
             Package->SetDirtyFlag(false);
@@ -160,12 +162,11 @@ bool FUnrealNetAssetWrites::Prepare(UBlueprint* Blueprint, const FUnrealNetClass
 
 bool FUnrealNetAssetWrites::Snapshot(const FString& Path, FString& Error)
 {
+    if (Written.Contains(Path))
+        return true;
     auto& Files = IFileManager::Get();
     if (!Files.FileExists(*Path))
-    {
-        NewFiles.Add(Path);
         return true;
-    }
     TArray<uint8> Bytes;
     if (Files.IsReadOnly(*Path) || !FFileHelper::LoadFileToArray(Bytes, *Path))
     {
@@ -176,13 +177,62 @@ bool FUnrealNetAssetWrites::Snapshot(const FString& Path, FString& Error)
     return true;
 }
 
+bool FUnrealNetAssetWrites::CanMigrate(const UUserDefinedStruct* Struct) const
+{
+    return Struct && Structures.ContainsByPredicate([Struct](const auto& Item) { return Item.Get() == Struct; });
+}
+
+bool FUnrealNetAssetWrites::PrepareStruct(UUserDefinedStruct* Struct, FString& Error)
+{
+    if (CanMigrate(Struct))
+        return true;
+    UPackage* Package = Struct->GetOutermost();
+    if (!Package->HasAnyFlags(RF_Transient))
+    {
+        const FString File = FPackageName::LongPackageNameToFilename(
+            Package->GetName(), FPackageName::GetAssetPackageExtension());
+        if (Package->IsDirty() || !FPaths::FileExists(File))
+        {
+            Error = TEXT("Restore the edited or missing generated C# struct before compiling: ") + File;
+            return false;
+        }
+        CleanPackages.Add(Package);
+    }
+    Structures.Add(Struct);
+    return true;
+}
+
+void FUnrealNetAssetWrites::RollbackStructs()
+{
+    // Rebuild the old property graph before restoring Blueprint defaults and instances.
+    for (int32 Index = RestoreStructures.Num() - 1; Index >= 0; --Index)
+        RestoreStructures[Index]();
+    RestoreStructures.Reset();
+}
+
+bool FUnrealNetAssetWrites::SaveStructs(FString& Error)
+{
+    for (const auto& Item : Structures)
+    {
+        UUserDefinedStruct* Struct = Item.Get();
+        if (!Struct || Struct->Status != UDSS_UpToDate)
+        {
+            Error = TEXT("Could not rebuild dependent C# struct: ") + GetNameSafe(Struct);
+            return false;
+        }
+        if (!Struct->GetOutermost()->HasAnyFlags(RF_Transient) && !Save(Struct, nullptr, Error))
+            return false;
+    }
+    return true;
+}
+
 bool FUnrealNetAssetWrites::Save(UObject* Asset, const FUnrealNetClassSpec* Spec, FString& Error)
 {
     UPackage* Package = Asset->GetOutermost();
     const FString File =
         FPackageName::LongPackageNameToFilename(Package->GetName(), FPackageName::GetAssetPackageExtension());
     const bool bNew = !FPaths::FileExists(File);
-    if (!Spec && !bNew)
+    if (!Spec && !bNew && !CanMigrate(Cast<UUserDefinedStruct>(Asset)))
     {
         Error = TEXT("Cannot overwrite a user asset: ") + File;
         return false;
@@ -195,9 +245,14 @@ bool FUnrealNetAssetWrites::Save(UObject* Asset, const FUnrealNetClassSpec* Spec
     Args.TopLevelFlags = RF_Public | RF_Standalone;
     Package->FullyLoad();
     Asset->MarkPackageDirty();
-    if (!UPackage::SavePackage(Package, Asset, *File, Args) ||
-        (Spec &&
-         !FFileHelper::SaveStringToFile(Spec->Description, *Json, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)))
+    Written.Add(File);
+    bool bSaved = UPackage::SavePackage(Package, Asset, *File, Args);
+    if (bSaved && Spec)
+    {
+        Written.Add(Json);
+        bSaved = FFileHelper::SaveStringToFile(Spec->Description, *Json, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+    }
+    if (!bSaved)
     {
         Error = TEXT("Could not save asset or C# description for ") + File;
         return false;
@@ -209,6 +264,7 @@ bool FUnrealNetAssetWrites::Save(UObject* Asset, const FUnrealNetClassSpec* Spec
 
 void FUnrealNetAssetWrites::Commit()
 {
+    RestoreStructures.Reset();
     for (auto& Finish : Completion)
         Finish(true);
     Completion.Reset();
@@ -217,7 +273,7 @@ void FUnrealNetAssetWrites::Commit()
             FAssetRegistryModule::AssetCreated(Asset.Get());
     NewAssets.Reset();
     NewPackages.Reset();
-    NewFiles.Reset();
+    Written.Reset();
     Originals.Reset();
     CleanPackages.Reset();
 }

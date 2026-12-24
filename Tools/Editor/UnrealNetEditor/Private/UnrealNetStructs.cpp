@@ -20,7 +20,21 @@ namespace UnrealNetStructs
 namespace
 {
 constexpr TCHAR SignatureKey[] = TEXT("UnrealNetStructSignature");
+constexpr TCHAR IdentityKey[] = TEXT("UnrealNetStructGuid");
 TMap<FString, TStrongObjectPtr<UUserDefinedStruct>> CreatedStructs;
+
+UPackage* PreviewPackage()
+{
+    // Kismet excludes structs in GetTransientPackage() from its search for
+    // enclosing structs to recompile. Keep the package transient instead.
+    static TWeakObjectPtr<UPackage> Package;
+    if (!Package.IsValid())
+    {
+        Package = CreatePackage(TEXT("/Temp/UnrealNetStructs"));
+        Package->SetFlags(RF_Transient);
+    }
+    return Package.Get();
+}
 
 FString PackagePath(const FString& AssetName)
 {
@@ -171,11 +185,28 @@ void Stamp(UUserDefinedStruct* Struct, const FString& Name, const FString& Signa
     Set(TEXT("BlueprintType"), TEXT("true"));
     Set(TEXT("DisplayName"), Name);
     Set(SignatureKey, Signature);
+    Set(IdentityKey, Struct->Guid.ToString());
+}
+
+bool MatchesMemberName(const FStructVariableDescription& Var)
+{
+    // The numeric suffix is allocated once. Sorting new fields ahead of an
+    // existing one must not change the name serialized in maps and child BPs.
+    FString Number = Var.VarName.ToString();
+    if (!Number.RemoveFromStart(Var.FriendlyName + TEXT("_"), ESearchCase::CaseSensitive) ||
+        !Number.RemoveFromEnd(TEXT("_") + Var.VarGuid.ToString(EGuidFormats::Digits), ESearchCase::CaseSensitive))
+        return false;
+    for (const TCHAR Ch : Number)
+        if (!FChar::IsDigit(Ch))
+            return false;
+    return !Number.IsEmpty();
 }
 
 bool Matches(const UUserDefinedStruct* Struct, const FUnrealNetStructSpec& Spec, const FString& Signature)
 {
-    if (!IsValid(Struct) || Struct->Status != UDSS_UpToDate || Struct->Guid != FGuid::NewDeterministicGuid(Signature) ||
+    if (!IsValid(Struct) || Struct->Status != UDSS_UpToDate || !Struct->Guid.IsValid() ||
+        (Struct->HasMetaData(IdentityKey) ? Struct->GetMetaData(IdentityKey) != Struct->Guid.ToString()
+                                          : Struct->Guid != FGuid::NewDeterministicGuid(Signature)) ||
         !Struct->GetMetaData(SignatureKey).Equals(Signature, ESearchCase::CaseSensitive) ||
         !Struct->GetMetaData(TEXT("DisplayName")).Equals(Spec.Name, ESearchCase::CaseSensitive) ||
         !Struct->HasMetaData(TEXT("BlueprintType")) || !Struct->GetDefaultInstance())
@@ -194,7 +225,7 @@ bool Matches(const UUserDefinedStruct* Struct, const FUnrealNetStructSpec& Spec,
         if (!It || !UnrealNetFrames::PinType(Field.Value, false, Pin) || Var.ToPinType() != Pin || Var.bInvalidMember ||
             Var.bDontEditOnInstance || Var.VarGuid != Id ||
             !Var.FriendlyName.Equals(Field.Key, ESearchCase::CaseSensitive) ||
-            !Var.VarName.ToString().Equals(MemberName(Field.Key, Index, Id), ESearchCase::CaseSensitive) ||
+            !MatchesMemberName(Var) ||
             It->GetFName() != Var.VarName || !MatchesProperty(*It, Field.Value) ||
             !It->HasAllPropertyFlags(CPF_Edit | CPF_BlueprintVisible) ||
             It->HasAnyPropertyFlags(CPF_BlueprintReadOnly | CPF_EditConst | CPF_DisableEditOnInstance | CPF_Transient))
@@ -208,13 +239,60 @@ bool Matches(const UUserDefinedStruct* Struct, const FUnrealNetStructSpec& Spec,
     return Struct->CompareScriptStruct(Struct->GetDefaultInstance(), Defaults.GetStructMemory(), PPF_None);
 }
 
+bool DescribeMembers(UUserDefinedStructEditorData* Data, const FUnrealNetStructSpec& Spec,
+                     TArray<FStructVariableDescription>& Members)
+{
+    for (int32 Index = 0; Index < Spec.Fields.Num(); ++Index)
+    {
+        const auto& Field = Spec.Fields[Index];
+        auto& Var = Members.AddDefaulted_GetRef();
+        Var.VarGuid = MemberId(Spec, Index);
+        Var.FriendlyName = Field.Key;
+        const auto* Old = Data->VariablesDescriptions.FindByPredicate(
+            [&Var](const auto& Item) { return Item.VarGuid == Var.VarGuid; });
+        Var.VarName = Old ? Old->VarName :
+            FName(*MemberName(Field.Key, Data->GenerateUniqueNameIdForMemberVariable(), Var.VarGuid));
+        FEdGraphPinType Pin;
+        if (!UnrealNetFrames::PinType(Field.Value, false, Pin) || !Var.SetPinType(Pin))
+            return false;
+    }
+    return true;
+}
+
+bool Migrate(UUserDefinedStruct* Struct, const FUnrealNetStructSpec& Spec, const FString& Signature,
+             FUnrealNetAssetWrites& Writes, FString& Error)
+{
+    if (!Writes.CanMigrate(Struct) || Struct->GetMetaData(SignatureKey) == Signature)
+        return true;
+    auto* Data = CastChecked<UUserDefinedStructEditorData>(Struct->EditorData);
+    TArray<FStructVariableDescription> Members;
+    if (!DescribeMembers(Data, Spec, Members))
+    {
+        Error = TEXT("Cannot resolve new C# struct fields: ") + Spec.Name;
+        return false;
+    }
+    Writes.OnRestoreStruct([Struct, Name = Spec.Name, Old = Struct->GetMetaData(SignatureKey),
+                            Variables = MoveTemp(Data->VariablesDescriptions)]() mutable
+    {
+        CastChecked<UUserDefinedStructEditorData>(Struct->EditorData)->VariablesDescriptions = MoveTemp(Variables);
+        Stamp(Struct, Name, Old);
+        FStructureEditorUtils::OnStructureChanged(Struct);
+    });
+    Data->VariablesDescriptions = MoveTemp(Members);
+    Stamp(Struct, Spec.Name, Signature);
+    // UE duplicates the old fields, relinks enclosing structs and reconstructs
+    // Blueprint nodes. Keep the original struct GUID for unloaded assets.
+    FStructureEditorUtils::OnStructureChanged(Struct);
+    return true;
+}
+
 UUserDefinedStruct* CreateStruct(UPackage* Outer, const FString& AssetName, const FUnrealNetStructSpec& Spec,
                                  const FString& Signature)
 {
     // Mirror FStructureEditorUtils::CreateUserDefinedStruct, but compile all member descriptions in one pass.
     // UE 5.9 removes non-native RF_Transient struct variables when compiling
     // a Blueprint. Keep previews in the transient package without that flag.
-    const EObjectFlags Flags = Outer == GetTransientPackage() ? RF_NoFlags : (RF_Public | RF_Standalone);
+    const EObjectFlags Flags = Outer->HasAnyFlags(RF_Transient) ? RF_NoFlags : (RF_Public | RF_Standalone);
     auto* Struct = NewObject<UUserDefinedStruct>(Outer, FName(*AssetName), Flags | RF_Transactional);
     auto* Data = NewObject<UUserDefinedStructEditorData>(Struct, NAME_None, RF_Transactional);
     Struct->EditorData = Data;
@@ -223,21 +301,13 @@ UUserDefinedStruct* CreateStruct(UPackage* Outer, const FString& AssetName, cons
     Struct->Bind();
     Struct->StaticLink(true);
     Struct->Status = UDSS_Dirty;
-    for (int32 Index = 0; Index < Spec.Fields.Num(); ++Index)
+    TArray<FStructVariableDescription> Members;
+    if (!DescribeMembers(Data, Spec, Members))
     {
-        const auto& Field = Spec.Fields[Index];
-        auto& Var = Data->VariablesDescriptions.AddDefaulted_GetRef();
-        Var.VarGuid = MemberId(Spec, Index);
-        Var.FriendlyName = Field.Key;
-        Var.VarName = FName(*MemberName(Field.Key, Data->GenerateUniqueNameIdForMemberVariable(), Var.VarGuid));
-        FEdGraphPinType Pin;
-        if (!UnrealNetFrames::PinType(Field.Value, false, Pin) || !Var.SetPinType(Pin))
-        {
-            // Return the incomplete object for rollback. Matches rejects it.
-            Struct->Status = UDSS_Error;
-            return Struct;
-        }
+        Struct->Status = UDSS_Error;
+        return Struct;
     }
+    Data->VariablesDescriptions = MoveTemp(Members);
     FStructureEditorUtils::CompileStructure(Struct);
     return Struct;
 }
@@ -261,6 +331,8 @@ bool EnsureOne(const FUnrealNetStructSpec& Spec, bool bPersistent, bool bHasClas
     auto* Struct = Cast<UUserDefinedStruct>(Existing);
     if (Existing || bOnDisk || FindPackage(nullptr, *Package))
     {
+        if (!Migrate(Struct, Spec, Signature, Writes, Error))
+            return false;
         if (!Matches(Struct, Spec, Signature) || !Struct->GetPathName().Equals(Path, ESearchCase::CaseSensitive) ||
             (!bOnDisk && CreatedStructs.FindRef(AssetName).Get() != Struct))
         {
@@ -288,9 +360,9 @@ bool EnsureOne(const FUnrealNetStructSpec& Spec, bool bPersistent, bool bHasClas
         });
         return Writes.Save(Struct, nullptr, Error);
     }
-    UObject* Temporary = FindObjectFast<UObject>(GetTransientPackage(), FName(*AssetName));
+    UObject* Temporary = FindObjectFast<UObject>(PreviewPackage(), FName(*AssetName));
     Struct = Temporary ? Cast<UUserDefinedStruct>(Temporary) :
-                         CreateStruct(GetTransientPackage(), AssetName, Spec, Signature);
+                         CreateStruct(PreviewPackage(), AssetName, Spec, Signature);
     if (!Temporary && bHasClassPins)
     {
         // A rejected candidate may discard all its class shells. Do not let a
@@ -305,7 +377,9 @@ bool EnsureOne(const FUnrealNetStructSpec& Spec, bool bPersistent, bool bHasClas
             }
         });
     }
-    if (!Matches(Struct, Spec, Signature) || Struct->GetOutermost() != GetTransientPackage() ||
+    if (!Migrate(Struct, Spec, Signature, Writes, Error))
+        return false;
+    if (!Matches(Struct, Spec, Signature) || Struct->GetOutermost() != PreviewPackage() ||
         !Struct->GetName().Equals(AssetName, ESearchCase::CaseSensitive))
     {
         Error = TEXT("Conflicting or invalid preview struct: ") + AssetName;
@@ -350,7 +424,7 @@ UScriptStruct* Find(const FString& Name)
     const FString Path = PackagePath(AssetName) + TEXT(".") + AssetName;
     auto* Struct = FindObject<UUserDefinedStruct>(nullptr, *Path);
     if (!Struct)
-        Struct = FindObjectFast<UUserDefinedStruct>(GetTransientPackage(), FName(*AssetName));
+        Struct = CreatedStructs.FindRef(AssetName).Get();
     return IsValid(Struct) && Struct->Status == UDSS_UpToDate && Struct->HasMetaData(SignatureKey) &&
                    Struct->GetName().Equals(AssetName, ESearchCase::CaseSensitive)
                ? Struct
@@ -362,6 +436,44 @@ bool Validate(const FUnrealNetClassSpec& Spec, FString& Error)
     TArray<int32> Order;
     TBitArray<> HasClassPins;
     return BuildOrder(Spec, Order, HasClassPins, Error);
+}
+
+bool PrepareChanges(const FUnrealNetClassSpec& Previous, const FUnrealNetClassSpec& Next,
+                    FUnrealNetAssetWrites& Writes, FString& Error)
+{
+    if (Previous.Structs.IsEmpty() || Previous.Structs == Next.Structs)
+        return true;
+    TArray<int32> Order;
+    TBitArray<> HasClassPins;
+    if (!BuildOrder(Previous, Order, HasClassPins, Error))
+        return false;
+    // Validate the old graph before Kismet touches any asset. Enclosing
+    // structs recompile even if their own member list is unchanged.
+    TSet<FString> Affected;
+    for (int32 Index : Order)
+    {
+        const auto& Old = Previous.Structs[Index];
+        const auto* New = Next.Structs.FindByPredicate([&Old](const auto& S) { return S.Name == Old.Name; });
+        if (!New || (*New == Old && !Old.Fields.ContainsByPredicate([&Affected](const auto& Field)
+        {
+            UnrealNetContainers::FType Container;
+            if (!Container.Parse(Field.Value))
+                return Affected.Contains(Field.Value);
+            return Affected.Contains(Container.Kind == EPinContainerType::Map ? Container.Value : Container.Element);
+        })))
+            continue;
+        Affected.Add(Old.Name);
+        auto* Struct = Cast<UUserDefinedStruct>(Find(Old.Name));
+        FString Signature;
+        if (!Describe(Old, Signature) || !Matches(Struct, Old, Signature))
+        {
+            Error = TEXT("Generated struct no longer matches the active C# declaration: ") + Old.Name;
+            return false;
+        }
+        if (!Writes.PrepareStruct(Struct, Error))
+            return false;
+    }
+    return true;
 }
 
 bool MatchesProperty(const FProperty* Property, const FString& Type)
@@ -390,7 +502,7 @@ void RefreshPreviewReferences(const FSoftObjectPath& Previous, UObject* Asset)
     for (const auto& Pair : CreatedStructs)
     {
         UUserDefinedStruct* Struct = Pair.Value.Get();
-        if (!IsValid(Struct) || Struct->GetOutermost() != GetTransientPackage())
+        if (!IsValid(Struct) || Struct->GetOutermost() != PreviewPackage())
             continue;
         auto* Data = CastChecked<UUserDefinedStructEditorData>(Struct->EditorData);
         for (auto& Var : Data->VariablesDescriptions)

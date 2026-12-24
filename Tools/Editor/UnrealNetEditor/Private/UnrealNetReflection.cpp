@@ -521,10 +521,20 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
         }
         for (const auto& Struct : Pair.Value.Structs)
         {
-            if (!Next.Structs.Contains(Struct))
+            const auto* Updated = Next.Structs.FindByPredicate([&Struct](const auto& S) { return S.Name == Struct.Name; });
+            if (!Updated || *Updated == Struct)
+                continue;
+            for (const auto& Field : Struct.Fields)
             {
-                Error = TEXT("Cannot change a published C# struct. Introduce a new name: ") + Struct.Name;
-                return false;
+                const auto* Member = Updated->Fields.FindByPredicate([&Field](const auto& Item)
+                    { return Item.Key.Equals(Field.Key, ESearchCase::IgnoreCase); });
+                if (Member && (!Member->Key.Equals(Field.Key, ESearchCase::CaseSensitive) ||
+                               !Member->Value.Equals(Field.Value, ESearchCase::CaseSensitive)))
+                {
+                    Error = FString::Printf(TEXT("Cannot change the type or case of C# struct member %s.%s (%s -> %s). Use a new field name."),
+                                            *Struct.Name, *Field.Key, *Field.Value, *Member->Value);
+                    return false;
+                }
             }
         }
         for (const auto& Old : Pair.Value.Functions)
@@ -761,16 +771,39 @@ bool ApplyLayouts(FLayoutMap& Proposed, FClassMap& Replaced, FUnrealNetAssetWrit
                 return false;
         }
     }
+    // An inner struct change can reinstance every enclosing Blueprint. Capture
+    // all users before rebuilding the first struct, including child overrides.
+    for (const auto& Pair : Proposed)
+    {
+        if (!Changed.Contains(Pair.Key) || Replaced.Contains(Pair.Key))
+            continue;
+        const auto* Previous = ActiveLayouts.Find(Pair.Key);
+        if (Previous && !UnrealNetStructs::PrepareChanges(*Previous, Pair.Value, Writes, Error))
+            return false;
+    }
+    if (Writes.HasMigrations())
+        for (const auto& Pair : Proposed)
+            if (Changed.Contains(Pair.Key) && !DynamicClasses.FindChecked(Pair.Key)->PrepareUpdate(Pair.Value, Error))
+                return false;
     for (const auto& Pair : Proposed)
     {
         if (!Dynamic.Contains(Pair.Key))
             continue;
         // Cold-loaded struct properties also need the full class index above.
         const bool bChanged = Changed.Contains(Pair.Key);
-        if (!EnsureTypes(Pair.Value, bChanged && Saved.Contains(Pair.Key), Writes, Error) ||
-            (bChanged && !DynamicClasses.FindChecked(Pair.Key)->Update(Pair.Value, Error)))
+        if (!EnsureTypes(Pair.Value, bChanged && Saved.Contains(Pair.Key), Writes, Error))
             return false;
     }
+    for (const auto& Pair : Proposed)
+    {
+        if (!Changed.Contains(Pair.Key))
+            continue;
+        auto& Class = *DynamicClasses.FindChecked(Pair.Key);
+        if (!(Writes.HasMigrations() ? Class.ApplyUpdate(Error) : Class.Update(Pair.Value, Error)))
+            return false;
+    }
+    if (!Writes.SaveStructs(Error))
+        return false;
     for (const auto& Pair : Proposed)
     {
         if (!Changed.Contains(Pair.Key) || !Saved.Contains(Pair.Key))
@@ -788,7 +821,7 @@ void CommitLayouts(FLayoutMap&& Proposed)
     ActiveLayouts = MoveTemp(Proposed);
 }
 
-void RestoreLayouts(FClassMap& Replaced)
+void RestoreLayouts(FClassMap& Replaced, FUnrealNetAssetWrites& Writes)
 {
     IndexReferences(ActiveLayouts);
     for (auto& Pair : Replaced)
@@ -798,6 +831,7 @@ void RestoreLayouts(FClassMap& Replaced)
         else
             DynamicClasses.Remove(Pair.Key);
     }
+    Writes.RollbackStructs();
     for (const auto& Pair : ActiveLayouts)
     {
         if (auto* Dynamic = DynamicClasses.Find(Pair.Key))
@@ -836,7 +870,7 @@ void FUnrealNetReflection::Initialize()
         CommitLayouts(MoveTemp(Saved));
         return;
     }
-    RestoreLayouts(Replaced);
+    RestoreLayouts(Replaced, Writes);
     DynamicClasses.Empty();
     ActiveLayouts = NativeLayouts;
     UE_LOG(LogTemp, Error, TEXT("C# editor layout initialization failed: %s"), *Error);
@@ -899,7 +933,7 @@ bool FUnrealNetReflection::Publish(const FString& Candidate, FString& Error)
     FUnrealNetAssetWrites Writes;
     if (!ApplyLayouts(Proposed, Replaced, Writes, Error))
     {
-        RestoreLayouts(Replaced);
+        RestoreLayouts(Replaced, Writes);
         return false;
     }
     // Each catalog references a complete, immutable build. Publish its pointer alongside the lobby.
@@ -909,7 +943,7 @@ bool FUnrealNetReflection::Publish(const FString& Candidate, FString& Error)
     {
         if (bFeatures) Files.Move(*(Root / Catalog), *(Stage / TEXT("PreviousFeatures.json")), true);
         Files.Move(*(Root / Types), *(Stage / TEXT("Previous.json")), true);
-        RestoreLayouts(Replaced);
+        RestoreLayouts(Replaced, Writes);
         Error = TEXT("Could not activate the C# module. Check write access.");
         return false;
     }
@@ -957,13 +991,13 @@ UClass* FUnrealNetReflection::Persist(const FString& ClassName, FString& Error)
     FLayoutMap Proposed = ActiveLayouts;
     if (!ApplyLayouts(Proposed, Replaced, Writes, Error, Target->ManagedName))
     {
-        RestoreLayouts(Replaced);
+        RestoreLayouts(Replaced, Writes);
         return nullptr;
     }
     UBlueprint* Child = Writes.Create(ChildPath, Find(Target->ManagedName), Error);
     if (!Child || !Writes.Save(Child, nullptr, Error))
     {
-        RestoreLayouts(Replaced);
+        RestoreLayouts(Replaced, Writes);
         return nullptr;
     }
     Writes.Commit();

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 
 class UBlueprint;
+class UUserDefinedStruct;
 struct FUnrealNetClassSpec;
 
 namespace UnrealNetAssets
@@ -23,15 +24,23 @@ class FUnrealNetAssetWrites
     void OnFinish(TFunction<void(bool)> Callback) { Completion.Add(MoveTemp(Callback)); }
     UBlueprint* Create(const FString& Package, UClass* Parent, FString& Error);
     bool Prepare(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, FString& Error);
+    bool PrepareStruct(UUserDefinedStruct* Struct, FString& Error);
+    bool CanMigrate(const UUserDefinedStruct* Struct) const;
+    bool HasMigrations() const { return !Structures.IsEmpty(); }
+    void OnRestoreStruct(TFunction<void()> Restore) { RestoreStructures.Add(MoveTemp(Restore)); }
+    void RollbackStructs();
+    bool SaveStructs(FString& Error);
     bool Save(UObject* Asset, const FUnrealNetClassSpec* Spec, FString& Error);
     void Commit();
 
   private:
     bool Snapshot(const FString& Path, FString& Error);
     TMap<FString, TArray<uint8>> Originals;
-    TArray<FString> NewFiles;
+    TSet<FString> Written;
     TArray<TWeakObjectPtr<UPackage>> CleanPackages;
     TArray<TWeakObjectPtr<UPackage>> NewPackages;
+    TArray<TWeakObjectPtr<UUserDefinedStruct>> Structures;
+    TArray<TFunction<void()>> RestoreStructures;
     TArray<TFunction<void(bool)>> Completion;
     TArray<TWeakObjectPtr<UObject>> NewAssets;
 };

@@ -59,13 +59,13 @@ FBPVariableDescription DescribeVariable(const FUnrealNetFieldSpec& Field, const 
     return Variable;
 }
 
-// Only the same reflected type may read a snapshot. UE rebuilds array storage and rehashes object sets after
-// resolving their references, including when Kismet replaced a Blueprint instance at the same path.
+// Use UE property tags inside structs. A UDS keeps its object identity across a
+// recompile, but its old binary layout may no longer match the new fields.
 struct FSnapshotArchive final : FObjectAndNameAsStringProxyArchive
 {
     explicit FSnapshotArchive(FArchive& Inner) : FObjectAndNameAsStringProxyArchive(Inner, false)
     {
-        SetWantBinaryPropertySerialization(true);
+        SetWantBinaryPropertySerialization(false);
         ArNoDelta = true;
         ArNoIntraPropertyDelta = true;
     }
@@ -572,7 +572,7 @@ bool FUnrealNetDynamicClass::EnsureClass(const FUnrealNetClassSpec& Spec, FStrin
     return true;
 }
 
-bool FUnrealNetDynamicClass::Update(const FUnrealNetClassSpec& Spec, FString& Error)
+bool FUnrealNetDynamicClass::PrepareUpdate(const FUnrealNetClassSpec& Spec, FString& Error)
 {
     if (!EnsureClass(Spec, Error))
         return false;
@@ -594,7 +594,14 @@ bool FUnrealNetDynamicClass::Update(const FUnrealNetClassSpec& Spec, FString& Er
         Pending.Reset();
         return false;
     }
-    return UnrealNetFunctions::Sync(Blueprint.Get(), Previous, Declared, Error) &&
+    return true;
+}
+
+bool FUnrealNetDynamicClass::ApplyUpdate(FString& Error)
+{
+    check(Pending);
+    const auto& Spec = Pending->Candidate;
+    return UnrealNetFunctions::Sync(Blueprint.Get(), Active.Declared(), Spec.Declared(), Error) &&
            ApplyLayout(Blueprint.Get(), Spec, Pending->OriginalVariables, Pending->OriginalInstances, Error);
 }
 
