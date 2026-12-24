@@ -345,7 +345,8 @@ int32 FOrbitBlueprintBinding::TransferProperty(UObject* Instance, const FPropert
             return Result;
         }
         if (Object->PropertyClass != UObject::StaticClass())
-            return -2;
+            return FOrbitScriptBuffer::TransferTypedObject(Field, Field->ContainerPtrToValuePtr<void>(Instance),
+                                                            Kind, Data, Count, bWrite);
         TObjectPtr<UObject> Value = Current;
         const int32 Result = FOrbitScriptBuffer::Transfer(Value, Kind, Data, Count, bWrite);
         if (!Result && bWrite)

@@ -41,6 +41,11 @@ struct ORBITBRIDGE_API FOrbitBlueprintParameter
 
     UPROPERTY()
     TObjectPtr<UScriptStruct> Structure;
+
+    // Concrete pin type (or collection element type). A display name cannot
+    // distinguish a temporary generated class from the persisted replacement.
+    UPROPERTY()
+    TObjectPtr<UClass> ReferenceClass;
 };
 
 USTRUCT(BlueprintType)
@@ -71,6 +76,9 @@ struct ORBITBRIDGE_API FOrbitBlueprintValue
 
     UPROPERTY()
     TObjectPtr<UObject> Object;
+
+    UPROPERTY()
+    TObjectPtr<UClass> ReferenceClass;
 
     UPROPERTY()
     TArray<int32> Array;

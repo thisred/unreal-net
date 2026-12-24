@@ -1,9 +1,11 @@
 #include "OrbitBlueprintCalls.h"
 
+#include "Components/ActorComponent.h"
 #include "Misc/EngineVersionComparison.h"
 #include "OrbitBlueprintBinding.h"
 #include "OrbitCallFrame.h"
 #include "OrbitManagedActor.h"
+#include "OrbitManagedObject.h"
 #include "OrbitScriptBuffer.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
@@ -29,6 +31,7 @@ const FName Ref(TEXT("ref"));
 
 const FName StructKind(TEXT("Struct"));
 const FName StructArrayKind(TEXT("StructArray"));
+const FName ReferenceKind(TEXT("ManagedReference"));
 
 bool UsesContainer(FName Type)
 {
@@ -44,6 +47,77 @@ bool IsStructArray(FName Type)
     return Type.ToString().StartsWith(TEXT("TArray<"));
 }
 
+// A Blueprint's generated name may change between previews and cooked assets.
+// Match the exact class first, then build the same local tag as the container codec.
+UClass* ManagedReference(const FProperty* Property)
+{
+    if (const auto* Array = CastField<FArrayProperty>(Property))
+        Property = Array->Inner;
+    else if (const auto* Map = CastField<FMapProperty>(Property))
+        Property = Map->ValueProp;
+    else if (const auto* Set = CastField<FSetProperty>(Property))
+        Property = Set->ElementProp;
+    const auto* Field = CastField<FObjectProperty>(Property);
+    UClass* Type = Field ? Field->PropertyClass.Get() : nullptr;
+    if (!Type || Type == AActor::StaticClass() || Type == UObject::StaticClass())
+        return nullptr;
+    return FOrbitScriptBuffer::IsManagedActorClass(Type) || FOrbitScriptBuffer::IsManagedComponentClass(Type) ||
+                   Type->IsChildOf(UOrbitManagedObject::StaticClass())
+               ? Type
+               : nullptr;
+}
+
+FName PacketType(FName Type, const UClass* ReferenceClass)
+{
+    if (!ReferenceClass)
+        return Type;
+    if (!UsesContainer(Type))
+        return ReferenceKind;
+    const FString Name = Type.ToString();
+    int32 Separator;
+    if (!Name.FindLastChar(TEXT(','), Separator) && !Name.FindLastChar(TEXT('<'), Separator))
+        return NAME_None;
+    const FString Tag = Name.Left(Separator + 1) + (ReferenceClass->IsChildOf(AActor::StaticClass()) ? TEXT("A") : TEXT("U")) +
+                        ReferenceClass->GetName() + TEXT("*>");
+    return Tag.Len() < NAME_SIZE ? FName(*Tag) : NAME_None;
+}
+
+// Frame slots use different handles for Actors, components and tracked UObjects.
+// Dispatch by the declared class, since even a null value needs the correct handle kind.
+bool PutReference(FOrbitCallFrame& Frame, int32 Index, const UClass* Class, UObject* Value)
+{
+    if (!Class || (Value && !Value->IsA(Class)))
+        return false;
+    if (Class->IsChildOf(AActor::StaticClass()))
+        return Frame.Put(Index, Cast<AActor>(Value));
+    if (FOrbitScriptBuffer::IsManagedComponentClass(Class))
+        return Frame.Put(Index, Cast<UActorComponent>(Value));
+    return Frame.Put(Index, Value);
+}
+
+bool GetReference(const FOrbitCallFrame& Frame, int32 Index, const UClass* Class, UObject*& Value)
+{
+    if (!Class)
+        return false;
+    if (Class->IsChildOf(AActor::StaticClass()))
+    {
+        AActor* Actor = nullptr;
+        if (!Frame.Get(Index, Actor))
+            return false;
+        Value = Actor;
+    }
+    else if (FOrbitScriptBuffer::IsManagedComponentClass(Class))
+    {
+        UActorComponent* Component = nullptr;
+        if (!Frame.Get(Index, Component))
+            return false;
+        Value = Component;
+    }
+    else if (!Frame.Get(Index, Value))
+        return false;
+    return !Value || Value->IsA(Class);
+}
+
 UScriptStruct* StructType(const FProperty* Property)
 {
     if (const auto* Array = CastField<FArrayProperty>(Property))
@@ -52,7 +126,8 @@ UScriptStruct* StructType(const FProperty* Property)
     return Field && Field->Struct != TBaseStructure<FVector>::Get() ? Field->Struct.Get() : nullptr;
 }
 
-bool HasType(const FProperty* Property, FName Type, const FOrbitBlueprintEnum& Enum, UScriptStruct* Structure)
+bool HasType(const FProperty* Property, FName Type, const FOrbitBlueprintEnum& Enum, UScriptStruct* Structure,
+             const UClass* ReferenceClass)
 {
     if (!Property || !Property->HasAnyPropertyFlags(CPF_Parm) || Property->ArrayDim != 1)
         return false;
@@ -64,7 +139,13 @@ bool HasType(const FProperty* Property, FName Type, const FOrbitBlueprintEnum& E
         return Byte && Byte->Enum == Enum.Type;
     }
     if (UsesContainer(Type))
-        return FOrbitScriptBuffer::ContainerType(Property) == Type;
+    {
+        const FName Expected = PacketType(Type, ReferenceClass);
+        return !Expected.IsNone() && ManagedReference(Property) == ReferenceClass &&
+               FOrbitScriptBuffer::ContainerType(Property) == Expected;
+    }
+    if (ReferenceClass)
+        return Property->IsA<FObjectProperty>() && ManagedReference(Property) == ReferenceClass;
     if (Type == MapType)
     {
         const auto* Map = CastField<FMapProperty>(Property);
@@ -134,12 +215,10 @@ bool WriteInput(const FOrbitCallFrame& Frame, int32 Index, const FProperty* Prop
         return Frame.Get(Index, *Property->ContainerPtrToValuePtr<TSet<int32>>(Data));
     if (const auto* Object = CastField<FObjectProperty>(Property))
     {
-        AActor* Actor = nullptr;
         UObject* Value = nullptr;
-        const bool bActor = Object->PropertyClass == AActor::StaticClass();
-        if (!(bActor ? Frame.Get(Index, Actor) : Frame.Get(Index, Value)))
+        if (!GetReference(Frame, Index, Object->PropertyClass, Value))
             return false;
-        Object->SetObjectPropertyValue_InContainer(Data, bActor ? Actor : Value);
+        Object->SetObjectPropertyValue_InContainer(Data, Value);
         return true;
     }
     if (const auto* Flag = CastField<FBoolProperty>(Property))
@@ -178,8 +257,7 @@ bool ReadOutput(FOrbitCallFrame& Frame, int32 Index, const FProperty* Property, 
     if (const auto* Object = CastField<FObjectProperty>(Property))
     {
         UObject* Value = Object->GetObjectPropertyValue_InContainer(Data);
-        return Object->PropertyClass == AActor::StaticClass() ? Frame.Put(Index, Cast<AActor>(Value))
-                                                              : Frame.Put(Index, Value);
+        return PutReference(Frame, Index, Object->PropertyClass, Value);
     }
     if (const auto* Flag = CastField<FBoolProperty>(Property))
         return Frame.Put(Index, Flag->GetPropertyValue_InContainer(Data));
@@ -230,13 +308,14 @@ bool FOrbitBlueprintFunction::MatchesFrame(const UFunction* Function, TArrayView
     {
         const auto& Param = Parameters[Index];
         const auto* Property = FindFProperty<FProperty>(Function, Param.Name);
-        if (!HasType(Property, Param.Type, Param.Enum, Param.Structure) || !HasDirection(Property, Param.Direction))
+        if (!HasType(Property, Param.Type, Param.Enum, Param.Structure, Param.ReferenceClass) ||
+            !HasDirection(Property, Param.Direction))
             return false;
         if (!Fields.IsEmpty())
             Fields[Index] = Property;
     }
     const auto* Return = Function->GetReturnProperty();
-    return bHasReturn ? HasType(Return, Result, ResultEnum, ResultStructure) : !Return;
+    return bHasReturn ? HasType(Return, Result, ResultEnum, ResultStructure, ResultReferenceClass) : !Return;
 }
 
 int32 FOrbitBlueprintBinding::Broadcast(UObject* Instance, const FOrbitBlueprintFunction& Entry,
@@ -332,9 +411,20 @@ bool FOrbitBlueprintBinding::TryDispatchFrame(UObject* Instance, const TArray<FO
         if (Entry.Parameters[Index].Direction != In)
             Packet.OutputMask |= 1u << Index;
     Packet.Values.Reserve(FMath::CountBits(Packet.OutputMask));
-    auto ReadSlot = [&](int32 Index, FName Type, const FOrbitBlueprintEnum& Enum, UScriptStruct* Structure)
+    auto ReadSlot = [&](int32 Index, FName Type, const FOrbitBlueprintEnum& Enum, UScriptStruct* Structure,
+                        UClass* ReferenceClass)
     {
         auto& Value = Packet.Values.AddDefaulted_GetRef();
+        Value.ReferenceClass = ReferenceClass;
+        if (ReferenceClass && !UsesContainer(Type))
+        {
+            UObject* Object = nullptr;
+            if (!GetReference(Frame, Index, ReferenceClass, Object))
+                return false;
+            Value.Kind = ReferenceKind;
+            Value.Object = Object;
+            return true;
+        }
         if (Structure || !UsesContainer(Type))
             return Value.Get(Frame, Index, Type, Enum, Structure);
         UFunction* Target = Instance->FindFunction(Entry.Name);
@@ -342,17 +432,19 @@ bool FOrbitBlueprintBinding::TryDispatchFrame(UObject* Instance, const TArray<FO
             return false;
         const auto* Property = Index == ReturnIndex ? Target->GetReturnProperty()
                                                     : FindFProperty<FProperty>(Target, Entry.Parameters[Index].Name);
-        Value.Kind = Type;
-        return FOrbitScriptBuffer::ContainerType(Property) == Type &&
+        Value.Kind = PacketType(Type, ReferenceClass);
+        return !Value.Kind.IsNone() && ManagedReference(Property) == ReferenceClass &&
+               FOrbitScriptBuffer::ContainerType(Property) == Value.Kind &&
                Frame.GetContainerPayload(Index, Property, Value.Payload);
     };
     for (int32 Index = 0; Index < Entry.Parameters.Num(); ++Index)
     {
         const auto& Param = Entry.Parameters[Index];
-        if (Param.Direction != In && !ReadSlot(Index, Param.Type, Param.Enum, Param.Structure))
+        if (Param.Direction != In && !ReadSlot(Index, Param.Type, Param.Enum, Param.Structure, Param.ReferenceClass))
             return false;
     }
-    if (Entry.Result != VoidType && !ReadSlot(ReturnIndex, Entry.Result, Entry.ResultEnum, Entry.ResultStructure))
+    if (Entry.Result != VoidType &&
+        !ReadSlot(ReturnIndex, Entry.Result, Entry.ResultEnum, Entry.ResultStructure, Entry.ResultReferenceClass))
         return false;
     return true;
 }
@@ -368,8 +460,10 @@ bool FOrbitBlueprintValue::Put(FOrbitCallFrame& Frame, int32 Index, const FOrbit
     }
     if (Param.Enum.Type)
         return Kind == OrbitBlueprint::EnumType && Param.Enum.Put(Frame, Index, Byte);
-    if (Kind != Param.Type)
+    if (ReferenceClass != Param.ReferenceClass || Kind != OrbitBlueprint::PacketType(Param.Type, ReferenceClass))
         return false;
+    if (Kind == OrbitBlueprint::ReferenceKind)
+        return OrbitBlueprint::PutReference(Frame, Index, ReferenceClass, Object.Get());
     if (OrbitBlueprint::UsesContainer(Kind))
         return Frame.PutContainerPayload(Index, Kind, Payload);
     if (Kind == OrbitBlueprint::ObjectType)
@@ -460,14 +554,14 @@ const FOrbitBlueprintValue* FOrbitBlueprintPacket::Find(int32 Index, FName Kind)
 namespace OrbitBlueprint
 {
 // K2 specializes the wildcard pins. Read the actual property left by the VM, never the int32 placeholder.
-struct FStructPin
+struct FWildcardPin
 {
     const FProperty* Property;
     UScriptStruct* Type;
     void* Address;
     bool bArray;
 
-    explicit FStructPin(FFrame& Stack)
+    explicit FWildcardPin(FFrame& Stack)
     {
         Stack.MostRecentProperty = nullptr;
         Stack.MostRecentPropertyAddress = nullptr;
@@ -482,6 +576,16 @@ struct FStructPin
     FOrbitBlueprintValue Pack() const
     {
         FOrbitBlueprintValue Input;
+        Input.ReferenceClass = ManagedReference(Property);
+        if (const auto* Field = CastField<FObjectProperty>(Property))
+        {
+            if (Address && Input.ReferenceClass)
+            {
+                Input.Kind = ReferenceKind;
+                Input.Object = Field->GetObjectPropertyValue(Address);
+            }
+            return Input;
+        }
         if (FOrbitScriptBuffer::EncodeStruct(Type, bArray, Address, Input.Payload))
         {
             Input.Kind = bArray ? StructArrayKind : StructKind;
@@ -494,10 +598,19 @@ struct FStructPin
 
     void Apply(const FOrbitBlueprintPacket& Packet, int32 Index) const
     {
+        if (const auto* Field = CastField<FObjectProperty>(Property))
+        {
+            const auto* Value = Packet.Find(Index, ReferenceKind);
+            if (Value && Address && Value->ReferenceClass == Field->PropertyClass &&
+                (!Value->Object || Value->Object->IsA(Field->PropertyClass)))
+                Field->SetObjectPropertyValue(Address, Value->Object.Get());
+            return;
+        }
         if (!Type)
         {
             const FName Kind = FOrbitScriptBuffer::ContainerType(Property);
-            if (const auto* Input = Packet.Find(Index, Kind); Input && Address && !Kind.IsNone())
+            if (const auto* Input = Packet.Find(Index, Kind);
+                Input && Address && !Kind.IsNone() && ManagedReference(Property) == Input->ReferenceClass)
                 FOrbitScriptBuffer::DecodeContainer(Property, Input->Payload, Address);
             return;
         }
@@ -526,7 +639,7 @@ void UOrbitBlueprintCalls::AssignStruct(int32& Target, const FOrbitBlueprintPack
 
 DEFINE_FUNCTION(UOrbitBlueprintCalls::execPackStruct)
 {
-    const OrbitBlueprint::FStructPin Pin(Stack);
+    const OrbitBlueprint::FWildcardPin Pin(Stack);
     P_FINISH;
     P_NATIVE_BEGIN;
     *static_cast<FOrbitBlueprintValue*>(RESULT_PARAM) = Pin.Pack();
@@ -537,7 +650,7 @@ DEFINE_FUNCTION(UOrbitBlueprintCalls::execReadStruct)
 {
     P_GET_STRUCT_REF(FOrbitBlueprintPacket, Packet);
     P_GET_PROPERTY(FIntProperty, Index);
-    const OrbitBlueprint::FStructPin Pin(Stack);
+    const OrbitBlueprint::FWildcardPin Pin(Stack);
     P_FINISH;
     P_NATIVE_BEGIN;
     Pin.Apply(Packet, Index);
@@ -546,7 +659,7 @@ DEFINE_FUNCTION(UOrbitBlueprintCalls::execReadStruct)
 
 DEFINE_FUNCTION(UOrbitBlueprintCalls::execAssignStruct)
 {
-    const OrbitBlueprint::FStructPin Pin(Stack);
+    const OrbitBlueprint::FWildcardPin Pin(Stack);
     P_GET_STRUCT_REF(FOrbitBlueprintPacket, Packet);
     P_GET_PROPERTY(FIntProperty, Index);
     P_FINISH;

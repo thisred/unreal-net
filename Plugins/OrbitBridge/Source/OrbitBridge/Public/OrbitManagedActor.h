@@ -153,6 +153,9 @@ struct ORBITBRIDGE_API FOrbitBlueprintFunction
     TObjectPtr<UScriptStruct> ResultStructure;
 
     UPROPERTY()
+    TObjectPtr<UClass> ResultReferenceClass;
+
+    UPROPERTY()
     bool bDelegate = false;
 
     UPROPERTY()
