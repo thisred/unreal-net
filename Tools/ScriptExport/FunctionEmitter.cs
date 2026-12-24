@@ -33,7 +33,8 @@ internal static class FunctionEmitter
             return reflected && !parameter.IsOut ? $"UPARAM(ref) {type}&" : $"{type}&";
         }
         return type is "FString" or "TArray<int32>" or "TMap<int32,int32>" or "TSet<int32>" ||
-            ScriptSurface.StructElement(parameter.ParameterType) != null || ScriptSurface.UsesContainer(parameter.ParameterType)
+            ScriptSurface.IsMathArray(parameter.ParameterType) || ScriptSurface.StructElement(parameter.ParameterType) != null ||
+            ScriptSurface.UsesContainer(parameter.ParameterType)
             ? $"const {type}&" : type;
     }
 
@@ -84,7 +85,7 @@ internal static class FunctionEmitter
 
     private static string DefaultValue(string type)
     {
-        return type == "FVector" ? "FVector::ZeroVector" : "{}";
+        return ScriptSurface.MathDefault(type) ?? "{}";
     }
 
     internal static bool UsesContainers(MethodInfo method)

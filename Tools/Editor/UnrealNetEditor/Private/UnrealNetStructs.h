@@ -11,6 +11,7 @@ struct FUnrealNetClassSpec;
 namespace UnrealNetStructs
 {
 FString ElementName(const FString& Type);
+UScriptStruct* MathType(const FString& Name);
 UScriptStruct* Find(const FString& Name);
 bool Validate(const FUnrealNetClassSpec& Spec, FString& Error);
 bool ValidateRenames(const FUnrealNetClassSpec& Previous, const FUnrealNetClassSpec& Next, FString& Error);

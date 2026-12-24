@@ -66,7 +66,7 @@ internal sealed partial class ScriptSurface
         {
             var value = arguments[1];
             Type? structure = value.IsDefined(typeof(UStructAttribute), false) ? value : null;
-            if (value == typeof(int) || structure != null || IsReference(value))
+            if (value == typeof(int) || structure != null || IsMathStruct(value) || IsReference(value))
             {
                 string first = Element(key, metadata?.GenericTypeArguments[0]);
                 string second = Element(value, metadata?.GenericTypeArguments[1]);

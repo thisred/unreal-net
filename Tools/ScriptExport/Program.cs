@@ -499,7 +499,7 @@ internal static class Program
                 "int32" => " = 0",
                 "float" => " = 0.0f",
                 "bool" => " = false",
-                "FVector" => " = FVector::ZeroVector",
+                _ when ScriptSurface.MathDefault(field.Type) is { } math => " = " + math,
                 _ when field.Type.StartsWith("TObjectPtr<", StringComparison.Ordinal) => " = nullptr",
                 _ when field.Enumeration is { } e && e.Type.Name == field.Type => $" = {e.Type.Name}::{e.Entries[0].Name}",
                 _ => ""

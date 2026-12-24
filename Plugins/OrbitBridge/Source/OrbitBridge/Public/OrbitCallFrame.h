@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Misc/TVariant.h"
+#include "OrbitScriptBuffer.h"
 #include "UObject/Object.h"
 #include "UObject/ReflectedTypeAccessors.h"
 #include <type_traits>
@@ -39,24 +40,24 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     bool GetContainerPayload(int32 Index, const FProperty* Property, TArray<uint8>& Bytes) const;
 
     template <typename T>
-        requires requires { T::StaticStruct(); }
+        requires (FOrbitScriptBuffer::IsMathStruct<T> || requires { T::StaticStruct(); })
     bool Put(int32 Index, const T& Value)
     {
-        return PutStruct(Index, T::StaticStruct(), false, &Value);
+        return PutStruct(Index, FOrbitScriptBuffer::StructType<T>(), false, &Value);
     }
 
     template <typename T>
-        requires requires { T::StaticStruct(); }
+        requires (FOrbitScriptBuffer::IsMathStruct<T> || requires { T::StaticStruct(); })
     bool Put(int32 Index, const TArray<T>& Value)
     {
-        return PutStruct(Index, T::StaticStruct(), true, &Value);
+        return PutStruct(Index, FOrbitScriptBuffer::StructType<T>(), true, &Value);
     }
 
     template <typename T>
-        requires requires { T::StaticStruct(); }
+        requires (FOrbitScriptBuffer::IsMathStruct<T> || requires { T::StaticStruct(); })
     bool Get(int32 Index, TArray<T>& Value) const
     {
-        return GetStruct(Index, T::StaticStruct(), true, &Value);
+        return GetStruct(Index, FOrbitScriptBuffer::StructType<T>(), true, &Value);
     }
 
     template <typename T>
@@ -97,9 +98,9 @@ struct ORBITBRIDGE_API FOrbitCallFrame
 
     template <typename T> bool Get(int32 Index, T& Out) const
     {
-        if constexpr (requires { T::StaticStruct(); })
+        if constexpr (FOrbitScriptBuffer::IsMathStruct<T> || requires { T::StaticStruct(); })
         {
-            return GetStruct(Index, T::StaticStruct(), false, &Out);
+            return GetStruct(Index, FOrbitScriptBuffer::StructType<T>(), false, &Out);
         }
         else if constexpr (std::is_enum_v<T>)
         {

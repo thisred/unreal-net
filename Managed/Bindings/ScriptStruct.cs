@@ -99,7 +99,7 @@ public ref partial struct ScriptStructReader
         }
     }
 
-    private ReadOnlySpan<byte> Take(ScriptValueKind kind, int size)
+    internal ReadOnlySpan<byte> Take(ScriptValueKind kind, int size)
     {
         if (_remaining.Length <= size || _remaining[0] != (byte)kind)
         {
@@ -320,7 +320,7 @@ public sealed partial class ScriptStructWriter
         return range;
     }
 
-    private Span<byte> Append(ScriptValueKind kind, int size)
+    internal Span<byte> Append(ScriptValueKind kind, int size)
     {
         var bytes = Reserve(size + 1);
         bytes[0] = (byte)kind;

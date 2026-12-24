@@ -5,6 +5,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Orbit.Host" />
     <InternalsVisibleTo Include="Orbit.Contracts" />
+    <InternalsVisibleTo Include="Orbit.ScriptExport" Condition="'$(OrbitStandalone)' != 'true'" />
   </ItemGroup>
   <ItemGroup Condition="'$(OrbitBindingsFile)' != ''">
     <Compile Remove="OrbitBindings.g.cs" />

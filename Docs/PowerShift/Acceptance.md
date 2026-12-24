@@ -73,3 +73,13 @@
 ```
 
 先用两份真实程序集验证 Roslyn 增量更新和拒绝条件。之后在已准备的示例副本运行原地图，通过 `RestartChamber` 调用临时测试方法，依次插入普通方法、同文件和独立文件的辅助类，修改私有方法的参数和调用点。用私有计数器、缓存委托、Actor 和规则实例的身份验证连续性。故意产生编译错误或改变反射布局时，原有调用仍能返回上次成功的值。最终停止 PIE，恢复示例源码并重新编译。
+
+## P1-1　常用值类型
+
+```powershell
+./Tools/Tests/Test-ShiftMath.ps1 -Project $game -Engine $engine
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftMath.ps1 -Project $game -Engine $engine -Prepared
+```
+
+第一次运行在已准备的 PowerShift 副本中动态增加 `AShiftMathProbe`，第二次让 UHT 编译同一份声明。两次都进入 PIE，验证旋转、变换和线性颜色的读写、数组、字典值、结构体嵌套与带 `ref/out` 的蓝图原生事件。另运行 UE 自动化测试 `UnrealNet.Editor.MathTypes` 检查字节顺序、截断数据及非法四元数。

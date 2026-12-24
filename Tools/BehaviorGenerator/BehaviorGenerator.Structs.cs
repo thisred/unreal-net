@@ -5,16 +5,23 @@ namespace Orbit.BehaviorGenerator;
 
 public sealed partial class BehaviorGenerator
 {
+    private static string? StructCodec(ITypeSymbol type)
+    {
+        if (type.TypeKind != TypeKind.Struct)
+            return null;
+        if (type.ToDisplayString() is "Orbit.Bindings.FRotator" or "Orbit.Bindings.FTransform" or "Orbit.Bindings.FLinearColor")
+            return $"global::Orbit.Bindings.ScriptMath.{type.Name[1..]}";
+        return type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UStructAttribute")
+            ? $"global::{NamespacePrefix(type)}__OrbitCodec_{type.Name}" : null;
+    }
+
     private static string? StructAccessor(ITypeSymbol value)
     {
         var type = value is IArrayTypeSymbol { IsSZArray: true } array ? array.ElementType : value;
-        if (type.TypeKind != TypeKind.Struct || !type.GetAttributes().Any(a =>
-            a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UStructAttribute"))
-        {
+        if (StructCodec(type) is not { } codec)
             return null;
-        }
         string method = value is IArrayTypeSymbol ? "StructArray" : "Struct";
-        return $"{method}<{TypeName(type)}, global::{NamespacePrefix(type)}__OrbitCodec_{type.Name}>";
+        return $"{method}<{TypeName(type)}, {codec}>";
     }
 
     private static string NamespacePrefix(ITypeSymbol type)

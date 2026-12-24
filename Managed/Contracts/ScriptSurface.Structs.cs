@@ -17,7 +17,22 @@ internal sealed partial class ScriptSurface
 {
     private static readonly HashSet<string> ReservedStructNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "FVector", "FString", "FName", "FText", "FOrbitComponentReference"
+        "FVector", "FRotator", "FTransform", "FLinearColor", "FString", "FName", "FText", "FOrbitComponentReference"
+    };
+
+    // Native math structs use the struct codec, but never need a generated UStruct or user-defined asset.
+    internal static bool IsMathStruct(Type type) =>
+        type == typeof(FRotator) || type == typeof(FTransform) || type == typeof(FLinearColor);
+
+    internal static bool IsMathArray(Type type) => type.IsSZArray && IsMathStruct(type.GetElementType()!);
+
+    internal static string? MathDefault(string name) => name switch
+    {
+        "FVector" => "FVector::ZeroVector",
+        "FRotator" => "FRotator::ZeroRotator",
+        "FTransform" => "FTransform::Identity",
+        "FLinearColor" => "FLinearColor::Transparent",
+        _ => null
     };
 
     private static string? ReadFormerName(MemberInfo member)
@@ -164,7 +179,8 @@ internal sealed partial class ScriptSurface
             var enumeration = container?.Enumeration ?? (value.IsEnum ? value : null);
             bool supported = reference || value.IsEnum || structure != null || container != null ||
                 value == typeof(int) || value == typeof(float) || value == typeof(bool) ||
-                value == typeof(string) || value == typeof(FVector) || value == typeof(int[]) ||
+                value == typeof(string) || value == typeof(FVector) || IsMathStruct(value) || IsMathArray(value) ||
+                value == typeof(int[]) ||
                 value == typeof(Dictionary<int, int>) || value == typeof(HashSet<int>);
             if (reference && info is not { ReadState: NullabilityState.Nullable, WriteState: NullabilityState.Nullable })
                 throw new InvalidDataException($"Expected {value.Name}? on {type.Name}.{member.Name}.");

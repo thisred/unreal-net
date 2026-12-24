@@ -435,9 +435,13 @@ class FOrbitStructTransfer
         if (const auto* Array = CastField<FArrayProperty>(Field))
         {
             if (const auto* Inner = CastField<FStructProperty>(Array->Inner))
-                return Depth < 16 && Inner->Struct && Tag(11) &&
-                       TransferElements(Inner->Struct, static_cast<FScriptArray*>(Address),
-                                        NestedMembers(Inner->Struct), Depth + 1);
+            {
+                if (!Inner->Struct || !Tag(11))
+                    return false;
+                const auto& Members = NestedMembers(Inner->Struct);
+                return (Depth < 16 || Members.MathTag) &&
+                       TransferElements(Inner->Struct, static_cast<FScriptArray*>(Address), Members, Depth + 1);
+            }
             return Array->Inner->IsA<FIntProperty>() && TransferArray(*static_cast<TArray<int32>*>(Address));
         }
         const auto* Struct = CastField<FStructProperty>(Field);
@@ -445,16 +449,36 @@ class FOrbitStructTransfer
             return false;
         if (Struct->Struct != TBaseStructure<FVector>::Get())
         {
-            if (Depth >= 16 || !Tag(10))
-                return false;
-            return TransferMembers(NestedMembers(Struct->Struct), static_cast<uint8*>(Address), Depth + 1);
+            const auto& Members = NestedMembers(Struct->Struct);
+            return (Depth < 16 || Members.MathTag) && Tag(10) &&
+                   TransferMembers(Members, static_cast<uint8*>(Address), Depth + 1);
         }
         auto& V = *static_cast<FVector*>(Address);
         return Tag(2) && Bytes(&V.X, sizeof(double)) && Bytes(&V.Y, sizeof(double)) && Bytes(&V.Z, sizeof(double)) &&
                !V.ContainsNaN();
     }
 
-    using FMembers = TArray<const FProperty*, TInlineAllocator<8>>;
+    // These are member tags inside the existing struct packet, never new call-frame slot kinds.
+    static constexpr uint8 RotatorTag = 18;
+    static constexpr uint8 TransformTag = 19;
+    static constexpr uint8 LinearColorTag = 20;
+
+    struct FMembers
+    {
+        TArray<const FProperty*, TInlineAllocator<8>> Fields;
+        uint8 MathTag = 0;
+
+        int32 MinimumBytes() const
+        {
+            if (MathTag == RotatorTag)
+                return 1 + 3 * sizeof(double);
+            if (MathTag == TransformTag)
+                return 1 + 10 * sizeof(double);
+            if (MathTag == LinearColorTag)
+                return 1 + 4 * sizeof(float);
+            return 2 * Fields.Num();
+        }
+    };
     using FLayout = TSharedPtr<const FMembers, ESPMode::NotThreadSafe>;
 
     // A recursive transfer must keep the parent list stable even if another lookup evicts it.
@@ -481,13 +505,21 @@ class FOrbitStructTransfer
     static FLayout Describe(UScriptStruct* Type)
     {
         auto Members = MakeShared<FMembers, ESPMode::NotThreadSafe>();
+        if (Type == TBaseStructure<FRotator>::Get())
+            Members->MathTag = RotatorTag;
+        else if (Type == TBaseStructure<FTransform>::Get())
+            Members->MathTag = TransformTag;
+        else if (Type == TBaseStructure<FLinearColor>::Get())
+            Members->MathTag = LinearColorTag;
+        if (Members->MathTag)
+            return Members;
         // Generated native declarations are already sorted by ordinal C# name. Shipping FNames may lose case.
         if (Type->StructFlags & STRUCT_Native)
         {
             for (TFieldIterator<FProperty> It(Type); It; ++It)
-                Members->Add(*It);
-            Members->Sort([](const FProperty& Left, const FProperty& Right)
-                          { return Left.GetOffset_ForInternal() < Right.GetOffset_ForInternal(); });
+                Members->Fields.Add(*It);
+            Members->Fields.Sort([](const FProperty& Left, const FProperty& Right)
+                                 { return Left.GetOffset_ForInternal() < Right.GetOffset_ForInternal(); });
             return Members;
         }
         TArray<FOrbitMember, TInlineAllocator<8>> Named;
@@ -496,16 +528,60 @@ class FOrbitStructTransfer
         Named.Sort([](const FOrbitMember& Left, const FOrbitMember& Right)
                    { return Left.Name.Compare(Right.Name, ESearchCase::CaseSensitive) < 0; });
         for (const auto& Member : Named)
-            Members->Add(Member.Field);
+            Members->Fields.Add(Member.Field);
         return Members;
+    }
+
+    bool TransferTransform(FTransform& Value)
+    {
+        // FTransform's native storage depends on SIMD alignment. Match the managed
+        // translation, XYZW rotation and scale order without copying native padding.
+        if (!Source)
+        {
+            if (!Value.IsValid())
+                return false;
+            const FVector T = Value.GetTranslation();
+            const FQuat R = Value.GetRotation();
+            const FVector S = Value.GetScale3D();
+            double Parts[] = {T.X, T.Y, T.Z, R.X, R.Y, R.Z, R.W, S.X, S.Y, S.Z};
+            return Bytes(Parts, sizeof(Parts));
+        }
+        double Parts[10];
+        if (!Bytes(Parts, sizeof(Parts)))
+            return false;
+        for (double Part : Parts)
+            if (!FMath::IsFinite(Part))
+                return false;
+        const FQuat Rotation(Parts[3], Parts[4], Parts[5], Parts[6]);
+        if (!Rotation.IsNormalized())
+            return false;
+        Value = FTransform(Rotation, FVector(Parts[0], Parts[1], Parts[2]), FVector(Parts[7], Parts[8], Parts[9]));
+        return true;
     }
 
     bool TransferMembers(const FMembers& Members, uint8* Address, int32 Depth = 1)
     {
-        for (const FProperty* Member : Members)
+        if (Members.MathTag && !Tag(Members.MathTag))
+            return false;
+        if (Members.MathTag == RotatorTag)
+        {
+            auto& R = *reinterpret_cast<FRotator*>(Address);
+            return Bytes(&R.Pitch, sizeof(double)) && Bytes(&R.Yaw, sizeof(double)) &&
+                   Bytes(&R.Roll, sizeof(double)) && !R.ContainsNaN();
+        }
+        if (Members.MathTag == TransformTag)
+            return TransferTransform(*reinterpret_cast<FTransform*>(Address));
+        if (Members.MathTag == LinearColorTag)
+        {
+            auto& C = *reinterpret_cast<FLinearColor*>(Address);
+            return Bytes(&C.R, sizeof(float)) && Bytes(&C.G, sizeof(float)) && Bytes(&C.B, sizeof(float)) &&
+                   Bytes(&C.A, sizeof(float)) && FMath::IsFinite(C.R) && FMath::IsFinite(C.G) &&
+                   FMath::IsFinite(C.B) && FMath::IsFinite(C.A);
+        }
+        for (const FProperty* Member : Members.Fields)
             if (!TransferField(Member, Member->ContainerPtrToValuePtr<void>(Address), Depth))
                 return false;
-        return !Members.IsEmpty();
+        return !Members.Fields.IsEmpty();
     }
 
     bool TransferElements(UScriptStruct* Type, FScriptArray* Array, const FMembers& Members, int32 Depth = 1)
@@ -515,7 +591,7 @@ class FOrbitStructTransfer
         int32 Count = Source ? 0 : Array->Num();
         // Each member consumes at least a tag and a byte. Bound allocation before constructing any elements.
         if (!Bytes(&Count, sizeof(Count)) || Count < 0 ||
-            int64(Count) * (int32(sizeof(int32)) + 2LL * Members.Num()) > Remaining ||
+            int64(Count) * (int32(sizeof(int32)) + Members.MinimumBytes()) > Remaining ||
             int64(Count) * Stride > MaxStructBytes * 8)
             return false;
         FScriptArray Pending;
@@ -570,7 +646,7 @@ class FOrbitStructTransfer
     static const FProperty* MemberAt(UScriptStruct* Type, int32 Ordinal)
     {
         const auto Members = MembersFor(Type);
-        return Members->IsValidIndex(Ordinal) ? (*Members)[Ordinal] : nullptr;
+        return Members->Fields.IsValidIndex(Ordinal) ? Members->Fields[Ordinal] : nullptr;
     }
 
     int32 RunElement(const FProperty* Property, void* Value)
@@ -608,7 +684,7 @@ class FOrbitStructTransfer
     bool Run(UScriptStruct* Type, bool bArray, void* Address)
     {
         const auto& Members = NestedMembers(Type);
-        if (Members.IsEmpty())
+        if (!Members.MathTag && Members.Fields.IsEmpty())
             return false;
         if (bArray)
             return TransferElements(Type, static_cast<FScriptArray*>(Address), Members);

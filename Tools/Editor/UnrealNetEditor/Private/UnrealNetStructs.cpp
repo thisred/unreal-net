@@ -67,7 +67,7 @@ bool Describe(const FUnrealNetStructSpec& Spec, FString& Signature)
     const auto ValidName = [](const FString& Name)
     {
         return IsIdentifier(Name) && Name.Len() >= 2 && Name[0] == TEXT('F') &&
-               Name != TEXT("FVector") && Name != TEXT("FString");
+               Name != TEXT("FVector") && Name != TEXT("FString") && !MathType(Name);
     };
     if (!ValidName(Spec.Name) || Spec.Fields.IsEmpty() ||
         (!Spec.DisplayName.IsEmpty() && (!ValidName(Spec.DisplayName) || Spec.Name == Spec.DisplayName)))
@@ -142,7 +142,7 @@ bool BuildOrder(const FUnrealNetClassSpec& Spec, TArray<int32>& Order, TBitArray
             if (Spec.References.Contains(FUnrealNetClassSpec::ReferenceName(Element, false)))
                 HasClassPins[Index] = true;
             if (Type == TEXT("int32") || Type == TEXT("float") || Type == TEXT("bool") || Type == TEXT("FVector") ||
-                Type == TEXT("FString") || Spec.IsReference(Type, false) ||
+                Type == TEXT("FString") || MathType(Type) || Spec.IsReference(Type, false) ||
                 Spec.Enums.ContainsByPredicate([&Type](const auto& Enum)
                                                { return Enum.Name.Equals(Type, ESearchCase::CaseSensitive); }))
                 continue;
@@ -476,9 +476,22 @@ FString ElementName(const FString& Type)
                : Type;
 }
 
+UScriptStruct* MathType(const FString& Name)
+{
+    if (Name == TEXT("FRotator"))
+        return TBaseStructure<FRotator>::Get();
+    if (Name == TEXT("FTransform"))
+        return TBaseStructure<FTransform>::Get();
+    if (Name == TEXT("FLinearColor"))
+        return TBaseStructure<FLinearColor>::Get();
+    return nullptr;
+}
+
 UScriptStruct* Find(const FString& Name)
 {
     check(IsInGameThread());
+    if (UScriptStruct* Native = MathType(Name))
+        return Native;
     if (!IsIdentifier(Name) || Name[0] != TEXT('F'))
         return nullptr;
     const FString AssetName = TEXT("UE_") + Name;

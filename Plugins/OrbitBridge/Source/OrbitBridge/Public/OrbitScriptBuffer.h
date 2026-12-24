@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "UObject/Class.h"
 #include "UObject/ObjectPtr.h"
 #include "UObject/ReflectedTypeAccessors.h"
 #include <type_traits>
@@ -41,7 +42,36 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
     static int32 TransferContainer(const FProperty* Property, void* Value, int32 Kind, void* Data, int32 Count,
                                    bool bWrite);
 
-    template <typename T> static int32 Transfer(T& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+    // Core math types have TBaseStructure registrations, not generated StaticStruct methods.
+    template <typename T>
+    static constexpr bool IsMathStruct = std::is_same_v<T, FRotator> || std::is_same_v<T, FTransform> ||
+                                         std::is_same_v<T, FLinearColor>;
+
+    template <typename T> static UScriptStruct* StructType()
+    {
+        if constexpr (IsMathStruct<T>)
+            return TBaseStructure<T>::Get();
+        else
+            return T::StaticStruct();
+    }
+
+    template <typename T>
+        requires IsMathStruct<T>
+    static int32 Transfer(T& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+    {
+        return TransferStruct(StructType<T>(), &Value, Kind, Data, Count, bWrite);
+    }
+
+    template <typename T>
+        requires IsMathStruct<T>
+    static int32 Transfer(TArray<T>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+    {
+        return TransferStructArray(StructType<T>(), &Value, Kind, Data, Count, bWrite);
+    }
+
+    template <typename T>
+        requires std::is_enum_v<T>
+    static int32 Transfer(T& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
     {
         static_assert(std::is_same_v<std::underlying_type_t<T>, uint8>);
         uint8 Byte = static_cast<uint8>(Value);

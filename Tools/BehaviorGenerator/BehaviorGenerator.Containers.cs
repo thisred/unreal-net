@@ -63,9 +63,9 @@ public sealed partial class BehaviorGenerator
         {
             return ContainerCodecs + "Integer";
         }
-        if (type.TypeKind == TypeKind.Struct && StructAccessor(type) != null)
+        if (StructCodec(type) is { } codec)
         {
-            return $"{ContainerCodecs}Structure<{TypeName(type)}, global::{NamespacePrefix(type)}__OrbitCodec_{type.Name}>";
+            return $"{ContainerCodecs}Structure<{TypeName(type)}, {codec}>";
         }
         return ReferenceCodec(type);
     }

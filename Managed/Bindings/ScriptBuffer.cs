@@ -19,7 +19,11 @@ internal enum ScriptValueKind
     Container = 14,
     Element = 15,
     NestedElement = 16,
-    Component = 17
+    Component = 17,
+    // Body tags inside the existing Struct packet, not additional transfer kinds.
+    Rotator = 18,
+    Transform = 19,
+    LinearColor = 20
 }
 
 internal sealed unsafe partial class ScriptAccess

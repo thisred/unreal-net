@@ -116,7 +116,7 @@ internal sealed partial class ScriptSurface
             names.UnionWith([type.Name, "None", "Super", "ThisClass", "StaticClass", "GENERATED_BODY",
                 "GetClass", "GetOuter", "GetWorld", "GetFName", "GetFlags", "GetUniqueID", "ProcessEvent",
                 "Serialize", "BeginDestroy", "FinishDestroy", "PostInitProperties", "PostLoad", "OrbitManagedType",
-                "int32", "uint32", "uint64", "TCHAR", "FString", "FVector",
+                "int32", "uint32", "uint64", "TCHAR", "FString", "FVector", "FRotator", "FTransform", "FLinearColor",
                 "FMemory", "TObjectPtr", "TArray", "TMap", "TSet", "UObject", "AActor", "FOrbitScriptBuffer",
                 "FOrbitCallFrame", "UFunction", "FProperty", "MoveTemp", "FindFProperty"]);
             if (type.BaseType != root)
@@ -609,9 +609,9 @@ internal sealed partial class ScriptSurface
             {
                 return new(p, p.Name, "FString", "") { Buffered = true };
             }
-            if (type == typeof(FVector))
+            if (type == typeof(FVector) || IsMathStruct(type))
             {
-                return new(p, p.Name, "FVector", "FVector::ZeroVector") { Buffered = true };
+                return new(p, p.Name, type.Name, MathDefault(type.Name)!) { Buffered = true };
             }
             if (type == typeof(int[]))
             {
@@ -653,13 +653,17 @@ internal sealed partial class ScriptSurface
                     ManagedObjectType = type == typeof(UObject) ? null : type
                 };
             }
-            if (StructElement(type) is { } element)
+            var element = StructElement(type);
+            if (element != null || IsMathArray(type))
             {
                 if (type.IsArray && new NullabilityInfoContext().Create(p).ReadState == NullabilityState.Nullable)
                 {
                     throw new InvalidDataException($"Expected a non-null struct array on {p.DeclaringType?.Name}.{p.Name}.");
                 }
-                return new(p, p.Name, NativeType(type), "") { Buffered = true, Structure = DescribeStruct(element) };
+                return new(p, p.Name, NativeType(type), "")
+                {
+                    Buffered = true, Structure = element == null ? null : DescribeStruct(element)
+                };
             }
         }
         if (value?.GetType() == p.PropertyType)
