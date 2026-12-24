@@ -92,6 +92,10 @@ public static partial class Entry
                 ex.Message.AsSpan(0, length).CopyTo(new Span<char>(error, length));
                 error[length] = '\0';
             }
+#if ORBIT_EDITOR
+            // The editor may stage a compatible DLL only after this explicit refusal.
+            if (operation == -7 && ex is MethodBuildRequiredException) return 3;
+#endif
             return -1;
         }
     }

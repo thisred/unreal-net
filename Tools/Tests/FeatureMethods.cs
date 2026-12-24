@@ -29,7 +29,7 @@ void Expect(int status, int value, string? rejection = null)
     }
     catch (InvalidOperationException error) when (rejection != null && error.Message.Contains(rejection))
     {
-        result = -1;
+        result = error is MethodBuildRequiredException ? 3 : -1;
     }
     if (result != status || score() != value)
         throw new InvalidDataException($"Expected status {status}, score {value}. Got {result}, {score()}.");
@@ -61,4 +61,42 @@ update = slot => single.Update(legacy, slot);
 score = legacy.GetType("Rules", true)!.GetMethod("Bonus")!.CreateDelegate<Func<int>>();
 Expect(0, 3);
 Expect(2, 3);
-Console.WriteLine("PASS  legacy Orbit.Game single-DLL method update.");
+
+// A declined batch must neither advance the method baseline nor apply its supported subset.
+var extra = Path.Combine(folder, "Rules/Extras.cs");
+string originalExtra = File.ReadAllText(extra);
+string originalRule = File.ReadAllText(rules);
+File.WriteAllText(rules, originalRule.Replace("=> 3", "=> 4"));
+File.WriteAllText(extra, originalExtra.Replace("return 7", "return 9"));
+Expect(3, 3, "Later");
+File.WriteAllText(extra, originalExtra.Replace("return 8", "return 9"));
+Expect(3, 3, "Items");
+File.WriteAllText(extra, originalExtra.Replace("return 7", "return Missing"));
+Expect(-1, 3, "CS0103");
+File.WriteAllText(extra, originalExtra.Replace("return 7", "return ("));
+Expect(-1, 3, "CS1525");
+File.Delete(extra);
+Expect(3, 3, "Source removed: Extras.cs");
+File.WriteAllText(extra, originalExtra);
+var added = Path.Combine(folder, "Rules/Added.cs");
+File.WriteAllText(added, "public sealed class Added { }");
+Expect(3, 3, "Source added: Added.cs");
+File.Delete(added);
+var project = Path.Combine(folder, "Rules/Rules.csproj");
+string projectText = File.ReadAllText(project);
+File.AppendAllText(project, "\n");
+Expect(3, 3, "Project changed: Rules.csproj");
+File.WriteAllText(project, projectText);
+Expect(0, 4);
+Expect(2, 4);
+
+File.WriteAllText(rules, originalRule.Replace("Bonus()", "Bonus(int value)"));
+Expect(3, 4, "only existing method bodies");
+update = slot => single.Update(entry, slot);
+Expect(-1, 4, "no longer matches");
+update = slot => single.Update(legacy, slot);
+File.WriteAllText(rules, originalRule.Replace("=> 3;", "{ System.Func<int> f = () => 5; return f(); }"));
+Expect(3, 4, "lambda");
+File.WriteAllText(rules, originalRule.Replace("=> 3", "=> 5"));
+Expect(0, 5);
+Console.WriteLine("PASS  single-DLL method updates, full-build classification, diagnostic refusal and recovery.");

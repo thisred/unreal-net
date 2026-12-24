@@ -22,6 +22,13 @@ foreach ($folder in 'Entry','Rules','Runner') {
 '@ | Set-Content -LiteralPath "$work/Rules/Rules.csproj"
 'public sealed class Player { public int Score() => 10 + Rules.Bonus(); }' | Set-Content -LiteralPath "$work/Entry/Player.cs"
 'public static class Rules { public static int Bonus() => 1; }' | Set-Content -LiteralPath "$work/Rules/Rules.cs"
+@'
+public static class Extras
+{
+    public static async System.Threading.Tasks.Task<int> Later() { await System.Threading.Tasks.Task.Yield(); return 7; }
+    public static System.Collections.Generic.IEnumerable<int> Items() { yield return 8; }
+}
+'@ | Set-Content -LiteralPath "$work/Rules/Extras.cs"
 $options = @('-c', 'Release', '--nologo', '-v:q', '-p:Optimize=false', '-p:DebugType=embedded',
     '-p:EmbedAllSources=true', "-p:CustomAfterMicrosoftCommonTargets=$root/Tools/CLI/EditorMethods.targets")
 & dotnet build "$work/Entry" @options --artifacts-path "$work/artifacts"

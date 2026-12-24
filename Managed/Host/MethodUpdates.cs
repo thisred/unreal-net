@@ -12,6 +12,10 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Orbit.Host;
 
+// Only the source comparison can request a full build. No compiler, loader or
+// ApplyUpdate failure is a reason to retry a live edit by replacing a DLL.
+internal sealed class MethodBuildRequiredException(string message) : InvalidOperationException(message);
+
 // One batch per active game module. Neither the worker nor its pending result owns a
 // live assembly or UE object. Replacing the module discards even an unfinished edit.
 internal sealed class MethodUpdates
@@ -42,7 +46,15 @@ internal sealed class MethodUpdates
         if (!_pending.IsCompleted) return 1;
         var task = _pending;
         _pending = null;
-        var delta = task.GetAwaiter().GetResult();
+        Delta? delta;
+        try
+        {
+            delta = task.GetAwaiter().GetResult();
+        }
+        catch (MethodBuildRequiredException) when (game.ManifestModule.ModuleVersionId != _compilers[0].ModuleId)
+        {
+            throw new InvalidOperationException($"The loaded module no longer matches {_compilers[0].Name}. Restart PIE.");
+        }
         if (delta == null) return 2;
         var target = game.GetName().Name == delta.Name ? game : libraries?.GetValueOrDefault(delta.Name);
         if (target == null || target.GetName().Name != delta.Name || target.ManifestModule.ModuleVersionId != delta.ModuleId ||
@@ -79,15 +91,22 @@ internal sealed class MethodCompiler(byte[] image, IReadOnlyDictionary<string, b
     private string _projectText = null!;
     private readonly HashSet<string> _files = new(StringComparer.OrdinalIgnoreCase);
 
+    // A gameplay package and its private libraries cannot be replaced during PIE.
+    private InvalidOperationException NeedsBuild(string reason) => images == null
+        ? new MethodBuildRequiredException($"{reason} Use DLL replacement or stop PIE and compile C#.")
+        : new InvalidOperationException($"{reason} Stop PIE and compile C# for this gameplay package.");
+
     internal Action<Assembly>? Compile()
     {
         if (_baseline == null) Initialize();
         string folder = Path.GetDirectoryName(_project)!;
-        if (File.ReadAllText(_project) != _projectText ||
-            Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories).Any(p =>
-                !Path.GetRelativePath(folder, p).Split(Path.DirectorySeparatorChar).Any(s => s is "bin" or "obj") &&
-                !_files.Contains(p)))
-            throw new InvalidOperationException("Project or file list changed. Stop PIE and compile C#.");
+        if (File.ReadAllText(_project) != _projectText)
+            throw NeedsBuild($"Project changed: {Path.GetFileName(_project)}.");
+        var added = Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories).FirstOrDefault(p =>
+            !Path.GetRelativePath(folder, p).Split(Path.DirectorySeparatorChar).Any(s => s is "bin" or "obj") &&
+            !_files.Contains(p));
+        if (added != null)
+            throw NeedsBuild($"Source added: {Path.GetRelativePath(folder, added)}.");
 
         var next = _current;
         var changes = new List<(MethodDeclarationSyntax Old, MethodDeclarationSyntax New)>();
@@ -95,7 +114,7 @@ internal sealed class MethodCompiler(byte[] image, IReadOnlyDictionary<string, b
         {
             if (!_files.Contains(tree.FilePath)) continue;
             if (!File.Exists(tree.FilePath))
-                throw new InvalidOperationException($"Source removed: {tree.FilePath}. Stop PIE and compile C#.");
+                throw NeedsBuild($"Source removed: {Path.GetRelativePath(folder, tree.FilePath)}.");
             var text = SourceText.From(File.ReadAllText(tree.FilePath), Encoding.UTF8);
             if (tree.GetText().ContentEquals(text)) continue;
             var edited = tree.WithChangedText(text);
@@ -106,6 +125,17 @@ internal sealed class MethodCompiler(byte[] image, IReadOnlyDictionary<string, b
         if (changes.Count == 0) return null;
         foreach (var tree in changes.Select(pair => pair.New.SyntaxTree).Distinct())
             Check(next.GetSemanticModel(tree).GetDiagnostics());
+
+        // Diagnose invalid method bodies before deciding how to apply a valid edit.
+        foreach (var (oldMethod, newMethod) in changes)
+        {
+            if (oldMethod.Modifiers.Any(SyntaxKind.AsyncKeyword) ||
+                oldMethod.DescendantNodes().Concat(newMethod.DescendantNodes()).Any(n => n is
+                    YieldStatementSyntax or AnonymousFunctionExpressionSyntax or QueryExpressionSyntax ||
+                    n is LocalFunctionStatementSyntax local && local.Modifiers.Any(SyntaxKind.AsyncKeyword)))
+                throw NeedsBuild($"{Path.GetFileName(newMethod.SyntaxTree.FilePath)}: {newMethod.Identifier} " +
+                    "uses a state machine or lambda and requires a full build.");
+        }
 
         var edits = changes.Select(pair => new SemanticEdit(SemanticEditKind.Update,
             _current.GetSemanticModel(pair.Old.SyntaxTree).GetDeclaredSymbol(pair.Old)!,
@@ -133,7 +163,7 @@ internal sealed class MethodCompiler(byte[] image, IReadOnlyDictionary<string, b
 
     // Compare everything except concrete method bodies, including field initializers,
     // attributes, usings and signatures. Never apply a supported subset of a larger edit.
-    private static void Compare(SyntaxTree before, SyntaxTree after,
+    private void Compare(SyntaxTree before, SyntaxTree after,
         List<(MethodDeclarationSyntax, MethodDeclarationSyntax)> changes)
     {
         static SyntaxNode Declarations(SyntaxTree tree, out MethodDeclarationSyntax[] methods)
@@ -148,16 +178,11 @@ internal sealed class MethodCompiler(byte[] image, IReadOnlyDictionary<string, b
         var oldRoot = Declarations(before, out var oldMethods);
         var newRoot = Declarations(after, out var newMethods);
         if (oldMethods.Length != newMethods.Length || !SyntaxFactory.AreEquivalent(oldRoot, newRoot))
-            throw new InvalidOperationException($"{Path.GetFileName(after.FilePath)}: only existing method bodies can change. Use DLL replacement or stop PIE and compile C#.");
+            throw NeedsBuild($"{Path.GetFileName(after.FilePath)}: only existing method bodies can change.");
 
         foreach (var (oldMethod, newMethod) in oldMethods.Zip(newMethods))
         {
             if (SyntaxFactory.AreEquivalent(oldMethod, newMethod)) continue;
-            if (oldMethod.Modifiers.Any(SyntaxKind.AsyncKeyword) ||
-                oldMethod.DescendantNodes().Concat(newMethod.DescendantNodes()).Any(n => n is
-                    YieldStatementSyntax or AnonymousFunctionExpressionSyntax or QueryExpressionSyntax ||
-                    n is LocalFunctionStatementSyntax local && local.Modifiers.Any(SyntaxKind.AsyncKeyword)))
-                throw new InvalidOperationException($"{newMethod.Identifier}: state machines and lambdas require DLL replacement.");
             changes.Add((oldMethod, newMethod));
         }
     }

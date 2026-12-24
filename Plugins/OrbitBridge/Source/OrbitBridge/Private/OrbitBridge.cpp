@@ -322,7 +322,7 @@ int32 FOrbitBridge::UpdateMethods(UWorld* World, bool bPoll, FString& Error)
     TCHAR Message[2048] = {};
     const int32 Status = Entry(-7, WorldId, bPoll ? 1 : 0, OrbitSchema, Functions, UE_ARRAY_COUNT(Functions),
                                Message, UE_ARRAY_COUNT(Message));
-    if (Status < 0)
+    if (Status < 0 || Status == 3)
         Error = Message[0] ? Message : TEXT("The managed host rejected the method update. Run prepare again.");
     return Status;
 }

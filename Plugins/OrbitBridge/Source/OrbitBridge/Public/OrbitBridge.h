@@ -12,7 +12,8 @@ class ORBITBRIDGE_API FOrbitBridge
     static bool HasPanel();
     static bool ReloadWorld(int32 Version, FString& Error);
 #if WITH_EDITOR
-    // Returns 1 while compiling, 0 when applied, 2 for no changes and a negative value on failure.
+    // Returns 1 while compiling, 0 when applied, 2 for no changes, 3 for an edit
+    // requiring a full build (no delta applied), and a negative value on failure.
     static int32 UpdateMethods(UWorld* World, bool bPoll, FString& Error);
     DECLARE_DELEGATE_RetVal_OneParam(UClass*, FEditorActorResolver, const FString&);
     static FEditorActorResolver& EditorActorResolver();
