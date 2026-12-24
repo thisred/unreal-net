@@ -63,17 +63,29 @@ internal sealed record ComponentProperty(string Owner, string Name, string Type,
     }
 
     // One slot per field. Copy values in both directions so bool bitfields never need an address.
-    internal WorldBinding Bind(int slot)
+    internal WorldBinding Bind(int slot, bool reflected)
     {
         string wire = Type switch { "int32" => "int", "bool" => "byte", _ => Type };
         string native = Type == "bool" ? "uint8" : Type;
         string managed = Type == "bool" ? "bool" : wire;
-        string read = Type == "bool" ? $"Target->{Name} ? 1 : 0" : $"Target->{Name}";
+        string read = reflected ? "Field->GetPropertyValue_InContainer(Target)" : $"Target->{Name}";
+        if (Type == "bool") read += " ? 1 : 0";
         string result = Type == "bool" ? "raw != 0" : "raw";
         string call = $"var call = (delegate* unmanaged[Cdecl]<ulong, byte, {wire}*, int>)_world.Function({slot});";
         string body = $"get\n        {{\n            {wire} raw;\n            {call}\n" +
             $"            Check(call(_key, 0, &raw));\n            return {result};\n        }}";
-        string access = $"if (!Value) return -2;\n    if (!Write) *Value = {read};";
+        string access = "if (!Value) return -2;";
+        if (reflected)
+        {
+            string field = Type switch { "bool" => "FBoolProperty", "float" => "FFloatProperty",
+                "double" => "FDoubleProperty", _ => "FIntProperty" };
+            string denied = "CPF_Net | CPF_RepNotify | CPF_EditorOnly | CPF_Deprecated" + (Writable ? " | CPF_BlueprintReadOnly" : "");
+            access += $"\n    const auto* Field = FindFProperty<{field}>(Owner, TEXT(\"{Name}\"));" +
+                "\n    if (!Field || Field->GetOwnerClass() != Owner || Field->ArrayDim != 1 ||" +
+                "\n        !Field->HasAllPropertyFlags(CPF_BlueprintVisible | CPF_NativeAccessSpecifierPublic) ||" +
+                $"\n        Field->HasAnyPropertyFlags({denied})) return -3;";
+        }
+        access += $"\n    if (!Write) *Value = {read};";
         if (Writable)
         {
             string check = InvalidValue(native: false);
@@ -81,7 +93,8 @@ internal sealed record ComponentProperty(string Owner, string Name, string Type,
                 $"if ({check}) throw new ArgumentOutOfRangeException(nameof(value));\n            ";
             string nativeCheck = InvalidValue(native: true);
             if (nativeCheck.Length > 0) access += $"\n    else if ({nativeCheck}) return -2;";
-            access += $"\n    else Target->{Name} = " + (Type == "bool" ? "*Value != 0;" : "*Value;");
+            string value = Type == "bool" ? "*Value != 0" : "*Value";
+            access += reflected ? $"\n    else Field->SetPropertyValue_InContainer(Target, {value});" : $"\n    else Target->{Name} = {value};";
             string input = Type == "bool" ? "value ? (byte)1 : (byte)0" : "value";
             body += $"\n        set\n        {{\n            {guard}{wire} raw = {input};\n            {call}\n" +
                 "            Check(call(_key, 1, &raw));\n        }";

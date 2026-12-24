@@ -9,8 +9,14 @@ internal sealed record ComponentDefinition(string Name, string Parent)
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Header { get; init; }
 
-    // A proxy can represent a component owned by UE without allowing arbitrary construction.
-    // Use one policy for both [DefaultComponent] and AddComponent<T>.
+    // Components from other modules are resolved by UE path, never linked into the bridge.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Module { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? RuntimeSpawnable { get; init; }
+
+    // Native default subobjects require a compile-time header. External components
+    // marked BlueprintSpawnableComponent can instead be created by AddComponent<T>.
     [JsonIgnore]
     public string? CreationHeader => Name switch
     {
@@ -49,6 +55,10 @@ internal static class ComponentCatalog
             {
                 throw new InvalidDataException($"Invalid component header for {type.Name}: {header}.");
             }
+            if ((type.Module != null) != type.RuntimeSpawnable.HasValue ||
+                type.Module is { } module && (type.Header != null || module is "Engine" or "OrbitBridge" ||
+                    !Regex.IsMatch(module, @"\A[A-Za-z][A-Za-z0-9_]*\z")))
+                throw new InvalidDataException($"Invalid reflected component metadata for {type.Name}.");
         }
 
         // The three handwritten proxies must match the UHT hierarchy.

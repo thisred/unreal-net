@@ -18,7 +18,7 @@ internal static class NativeEmitter
         {
             EmitFunction(code, method);
         }
-        ActorEmitter.EmitNative(code, world);
+        ActorEmitter.EmitNative(code, world, model.Components);
         code.AppendLine("static const FOrbitFunction Functions[] = {");
         foreach (var method in model.Methods)
         {
@@ -81,18 +81,42 @@ internal static class NativeEmitter
 
     private static void EmitComponents(StringBuilder code, ComponentDefinition[] components)
     {
+        bool reflected = components.Any(c => c.Module != null);
+        if (reflected)
+        {
+            // Resolve on demand. An enabled module may not have loaded when the first
+            // component was seen, and the bridge must never load a project DLL itself.
+            code.AppendLine("static FTopLevelAssetPath ExternalComponentPath(uint16 Kind)\n{\n    switch (Kind)\n    {");
+            for (int i = 0; i < components.Length; i++)
+            {
+                if (components[i].Module is { } module)
+                    code.AppendLine($"    case {i + 1}: return FTopLevelAssetPath(TEXT(\"/Script/{module}\"), TEXT(\"{components[i].Name[1..]}\"));");
+            }
+            code.AppendLine("    default: return {};\n    }\n}");
+        }
         code.AppendLine("static UClass* ResolveComponentClass(uint16 Kind)\n{");
         code.AppendLine("    switch (Kind)\n    {");
         for (int i = 0; i < components.Length; i++)
         {
-            code.AppendLine($"    case {i + 1}: return {components[i].Name}::StaticClass();");
+            if (components[i].Module == null)
+                code.AppendLine($"    case {i + 1}: return {components[i].Name}::StaticClass();");
         }
-        code.AppendLine("    default: return nullptr;\n    }\n}");
+        if (reflected)
+            code.AppendLine("""
+                    default:
+                        const FTopLevelAssetPath Path = ExternalComponentPath(Kind);
+                        UClass* Class = Path.IsNull() ? nullptr : FindObject<UClass>(Path);
+                        return Class && Class->IsChildOf(UActorComponent::StaticClass()) ? Class : nullptr;
+                    }
+                }
+                """);
+        else
+            code.AppendLine("    default: return nullptr;\n    }\n}");
         code.AppendLine("static int32 CDECL AddComponent(uint64 Key, uint16 Kind, uint64* Out)\n{");
         code.AppendLine("    switch (Kind)\n    {");
         for (int i = 0; i < components.Length; i++)
         {
-            if (components[i].CreationHeader != null)
+            if (components[i].CreationHeader != null || components[i].RuntimeSpawnable == true)
                 code.AppendLine($"    case {i + 1}: // {components[i].Name}");
         }
         code.AppendLine("        break;\n    default: return -3;\n    }");
@@ -101,7 +125,21 @@ internal static class NativeEmitter
         code.AppendLine("    UActorComponent* Component = ResolveActorComponent(Key);");
         code.AppendLine("    if (!Component) return -1;");
         code.AppendLine("    if (!Out) return -2;");
-        // Index the known native classes once. Only walk base classes for unlisted types, e.g. Blueprints.
+        // Index external types by path so a later module load can never leave a stale class pointer.
+        if (reflected)
+            code.AppendLine($$"""
+                    static const TMap<FTopLevelAssetPath, uint16> ExternalKinds = []
+                    {
+                        TMap<FTopLevelAssetPath, uint16> Result;
+                        for (int32 Index = 1; Index <= {{components.Length}}; ++Index)
+                        {
+                            const uint16 Kind = static_cast<uint16>(Index);
+                            const FTopLevelAssetPath Path = ExternalComponentPath(Kind);
+                            if (!Path.IsNull()) Result.Add(Path, Kind);
+                        }
+                        return Result;
+                    }();
+                """);
         code.AppendLine($$"""
                 static const TMap<const UClass*, uint16> Kinds = []
                 {
@@ -110,7 +148,7 @@ internal static class NativeEmitter
                     for (int32 Index = 1; Index <= {{components.Length}}; ++Index)
                     {
                         const uint16 Kind = static_cast<uint16>(Index);
-                        Result.Add(ResolveComponentClass(Kind), Kind);
+                        {{(reflected ? "if (ExternalComponentPath(Kind).IsNull()) " : "")}}Result.Add(ResolveComponentClass(Kind), Kind);
                     }
                     return Result;
                 }();
@@ -121,6 +159,16 @@ internal static class NativeEmitter
                         *Out = *Kind;
                         return 0;
                     }
+            """);
+        if (reflected)
+            code.AppendLine("""
+                        if (const uint16* Kind = ExternalKinds.Find(Type->GetClassPathName()))
+                        {
+                            *Out = *Kind;
+                            return 0;
+                        }
+                """);
+        code.AppendLine("""
                 }
                 return -3;
             }

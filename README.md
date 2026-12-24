@@ -573,7 +573,7 @@ $game = 'D:\Games\MyGame'
 
 1. 保留自己的 C++ 主模块、地图和资源。在 `.uproject` 的 `Plugins` 数组启用 `{ "Name": "OrbitBridge", "Enabled": true }`。工具会拒绝覆盖没有 `.unreal-net` 标记的同名插件。不要对已有工程执行 `init`。
 2. 参照 [FirstGame.csproj](Samples/FirstGame/Managed/FirstGame.csproj) 创建 `Managed/<项目名>.csproj`，保留程序集名 `Orbit.Game`、绑定引用和版本约定。用自己的命名空间实现一个公开、可实例化、有公开无参构造函数的 [IGameEntry](Managed/Contracts/IGameEntry.cs)。`StartWorld` 处理新世界，`OnWorldReload` 可选。
-3. 用 `generate` 传入目标 `.uproject` 路径。工具先从这个游戏的头文件生成世界 API，再从游戏 DLL 导出 C# 类型，声明发生变化时再运行一次 UHT。默认自动发现可用的 Engine 组件，已有项目清单仍按原范围生成。
+3. 用 `generate` 传入目标 `.uproject` 路径。工具先从这个游戏的头文件生成世界 API，再从游戏 DLL 导出 C# 类型，声明发生变化时再运行一次 UHT。默认自动发现可用的运行时组件，已有项目清单仍按原范围生成。
 4. 运行 `prepare -Open` 进入编辑器，或运行 `build`，再用 `run` 和 `hotfix` 测试自己的业务流程。UE [世界子系统](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitBridge.cpp) 启动 CoreCLR，通过 [Entry](Managed/Host/Entry.cs) 和 [WorldSession](Managed/Host/WorldSession.cs) 调用游戏入口。
 
 **适用范围**　独立接入覆盖 Win64 单世界 PIE 和 Shipping 的世界与 Actor 路径。新工程的 UMG 自动生成、多客户端 PIE 和 iOS 打包尚未纳入该流程。编辑器在游戏线程调用原生重载入口，使用独立的 `Binaries/UnrealNet/Win64` 目录。Shipping 的文件热更通道仅供可写目录中的本地开发，`run` 和 `verify` 只给子进程设置 `UNREALNET_HOTFIX=1`。直接启动游戏默认关闭通道。只加载可信 DLL。
@@ -1279,7 +1279,7 @@ public sealed class CounterScript : ActorScript<int>
 
 ### 直接用 C# 调用引擎组件
 
-独立项目默认从 UE 5.9 的 Engine 模块发现可用组件。首次运行 `prepare` 后，编辑器和 IDE 就能看到已生成的类型、方法和属性。后续在方法体里换用其他已生成的成员可以直接热更，无需维护 API 清单。
+独立项目从 UE 5.9 Win64 Shipping 目标的 UHT 清单自动发现运行时组件，包括项目模块和已启用的插件。首次运行 `prepare` 后，编辑器和 IDE 就能看到已生成的类型、方法和属性。后续在方法体里换用其他已生成的成员可以直接热更，无需维护 API 清单。
 
 ```csharp
 using Orbit.Bindings;
@@ -1311,7 +1311,8 @@ public sealed partial class ARunnerCharacter : ACharacter
 
 - **类型和方法**　UHT 读取公开的运行时组件和继承关系。可调用的方法还要满足蓝图可见、原生导出、参数转换和生命周期等要求。角色自带的胶囊体、骨骼网格和移动组件可直接获取。
 - **属性**　支持公开、蓝图可见的普通 `bool`、`int32`、`float` 和 `double` 字段。保留原始名称及布尔字段的 `b` 前缀。只读字段仅生成 getter。写入时检查浮点值及 UE 的 `ClampMin`、`ClampMax`。网络复制、编辑器专用或带专用访问器的字段不会自动绑定。
-- **创建**　`[DefaultComponent]` 与 `AddComponent<T>()` 共用[可创建组件清单](Tools/Generator/ComponentCatalog.cs)。可查询的组件中也有 UE 自行管理的实例，例如角色移动组件。
+- **跨模块组件**　组件及其父类需位于 Public 或 Classes 头文件，并声明模块 API 或 MinimalAPI。`Engine` 以外的模块按 `/Script/模块.类型` 解析，支持按类型查询、继承和标量属性读写。由 UE 负责加载所属模块，OrbitBridge 无需依赖游戏模块。可运行 `./Tools/Tests/Test-ModuleBindings.ps1 -Destination ./out/ModuleLab` 在新工程中验证跨模块组件与 PIE 热更。
+- **创建**　`[DefaultComponent]` 和 Engine 的 `AddComponent<T>()` 使用[可创建组件清单](Tools/Generator/ComponentCatalog.cs)。外部模块中显式声明 `BlueprintSpawnableComponent`、非抽象且没有特殊外部对象要求的组件可用 `AddComponent<T>()` 动态创建，暂不支持 `[DefaultComponent]`。
 - **检查覆盖范围**　搜索项目的 `out/Bindings/index.html` 可以查看绑定签名和跳过原因。搜索 `UPROPERTY` 查看属性读写权限。[独立回归](Tools/Tests/Test-WorldQueries.ps1) 覆盖了组件查询、创建、属性读写和两轮热更。
 
 已有 `Managed/Api.json` 的项目继续使用原清单。要切换为自动发现，将该文件移到项目外备份，关闭编辑器后运行 `./unreal-net.ps1 prepare <游戏目录>`。发布 Shipping 包时重新运行 `build`。升级引擎、增加原生类或改变默认组件声明时也需要重新构建。

@@ -41,6 +41,7 @@
 #include "PhysicsEngine/BodyInstance.h"
 #include "PhysicsEngine/PhysicsHandleComponent.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/UnrealType.h"
 
 IMPLEMENT_MODULE(FDefaultModuleImpl, OrbitBridge)
 

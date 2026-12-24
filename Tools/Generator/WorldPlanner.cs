@@ -63,7 +63,7 @@ internal static class WorldPlanner
         {
             foreach (var parent in parents) related[parent].Add(proxy);
         }
-        var components = componentTypes.Select(type => type.Name).ToHashSet(StringComparer.Ordinal);
+        var components = componentTypes.Where(t => t.Module == null).Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
         if (automaticComponents)
             enabled.UnionWith(components);
         bool Conflicts(string proxy, string name) =>
@@ -133,7 +133,7 @@ internal static class WorldPlanner
             }
             names.Add(field.Key);
             int slot = ActorEmitter.Adapters.Length + bindings.Count;
-            var binding = field.Bind(slot);
+            var binding = field.Bind(slot, reflected: !components.Contains(field.Owner));
             bindings.Add(binding);
             string access = field.Writable ? "{ get; set; }" : "{ get; }";
             coverage.Add(new(field.Owner, field.Name, signature, automaticComponents ? "automatic" : "required",

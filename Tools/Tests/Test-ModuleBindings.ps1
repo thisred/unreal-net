@@ -1,0 +1,189 @@
+#requires -Version 7.2
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [string] $Destination,
+    [string] $Engine = (& "$PSScriptRoot/../CLI/DefaultEngine.ps1"),
+    [switch] $CreateOnly
+)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$cli = "$PSScriptRoot/../../unreal-net.ps1"
+$game = [IO.Path]::TrimEndingDirectorySeparator($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination))
+if (Test-Path -LiteralPath $game) { throw "Expected a new directory: $game" }
+$name = [IO.Path]::GetFileName($game)
+if ($name -eq 'BindingProbeRuntime') { throw 'Choose a project name distinct from the fixture plugin.' }
+& $cli init $game -Engine $Engine
+
+# A real dependency from the game's public API to an enabled project plugin.
+# Neither module references the bridge or supplies a managed binding manifest.
+$project = "$game/$name.uproject"
+$descriptor = Get-Content -LiteralPath $project -Raw | ConvertFrom-Json
+$descriptor.Plugins += [pscustomobject]@{ Name = 'BindingProbeRuntime'; Enabled = $true }
+$descriptor | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $project -Encoding utf8NoBOM
+$plugin = "$game/Plugins/BindingProbeRuntime"
+$module = "$plugin/Source/BindingProbeRuntime"
+$source = "$game/Source/$name"
+foreach ($directory in "$module/Public", "$module/Private", "$source/Public") {
+    [IO.Directory]::CreateDirectory($directory) | Out-Null
+}
+@'
+{
+    "FileVersion": 3,
+    "Version": 1,
+    "VersionName": "1.0",
+    "FriendlyName": "Binding Probe Runtime",
+    "Modules": [
+        { "Name": "BindingProbeRuntime", "Type": "Runtime", "LoadingPhase": "Default" }
+    ]
+}
+'@ | Set-Content -LiteralPath "$plugin/BindingProbeRuntime.uplugin" -Encoding utf8NoBOM
+@'
+using UnrealBuildTool;
+
+public class BindingProbeRuntime : ModuleRules
+{
+    public BindingProbeRuntime(ReadOnlyTargetRules target) : base(target)
+    {
+        PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
+        PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine" });
+    }
+}
+'@ | Set-Content -LiteralPath "$module/BindingProbeRuntime.Build.cs" -Encoding utf8NoBOM
+@'
+#include "Modules/ModuleManager.h"
+
+IMPLEMENT_MODULE(FDefaultModuleImpl, BindingProbeRuntime)
+'@ | Set-Content -LiteralPath "$module/Private/BindingProbeRuntime.cpp" -Encoding utf8NoBOM
+@'
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "ProbeBaseComponent.generated.h"
+
+UCLASS(meta=(BlueprintSpawnableComponent))
+class BINDINGPROBERUNTIME_API UProbeBaseComponent : public UActorComponent
+{
+    GENERATED_BODY()
+
+public:
+    UPROPERTY(BlueprintReadWrite, Category="Probe", meta=(ClampMin="0", ClampMax="10"))
+    int32 Counter = 0;
+
+    UPROPERTY(BlueprintReadWrite, Category="Probe")
+    uint8 bLatched : 1;
+
+    UPROPERTY(BlueprintReadOnly, Category="Probe")
+    int32 ProbeSeed = 37;
+
+    UFUNCTION(BlueprintCallable, Category="Probe")
+    int32 Increment(int32 Delta) { Counter += Delta; return Counter; }
+};
+'@ | Set-Content -LiteralPath "$module/Public/ProbeBaseComponent.h" -Encoding utf8NoBOM
+$rules = "$source/$name.Build.cs"
+$text = [IO.File]::ReadAllText($rules)
+$anchor = 'PublicDependencyModuleNames.AddRange('
+if (!$text.Contains($anchor)) { throw "Missing public dependencies in $rules." }
+$dependency = 'PublicDependencyModuleNames.Add("BindingProbeRuntime");'
+[IO.File]::WriteAllText($rules, $text.Replace($anchor, "$dependency`n        $anchor"))
+@"
+#pragma once
+
+#include "CoreMinimal.h"
+#include "ProbeBaseComponent.h"
+#include "ProbeDerivedComponent.generated.h"
+
+UCLASS(meta=(BlueprintSpawnableComponent))
+class $($name.ToUpperInvariant())_API UProbeDerivedComponent : public UProbeBaseComponent
+{
+    GENERATED_BODY()
+
+public:
+    UPROPERTY(BlueprintReadWrite, Category="Probe", meta=(ClampMin="0.0", ClampMax="1.0"))
+    float Ratio = 0.0f;
+
+    UPROPERTY(BlueprintReadWrite, Category="Probe")
+    bool bProbeReady = true;
+
+    UFUNCTION(BlueprintCallable, Category="Probe")
+    bool IsProbeReady() const { return bProbeReady && bLatched; }
+};
+"@ | Set-Content -LiteralPath "$source/Public/ProbeDerivedComponent.h" -Encoding utf8NoBOM
+
+# The template logs exceptions to Beacon.csv. Only move the actor after the module
+# checks pass, so PlayReload validates both DLL changes and a fresh PIE world.
+$beacon = "$game/Managed/A${name}Beacon.cs"
+$text = [IO.File]::ReadAllText($beacon)
+$hook = 'await World.NextFrameAsync();'
+if ($text.Split($hook, [StringSplitOptions]::None).Length -ne 2) { throw "Expected one frame wait in $beacon." }
+[IO.File]::WriteAllText($beacon, $text.Replace($hook, "$hook`n            ModuleProbe.Verify(this);"))
+@"
+using Orbit.Bindings;
+
+namespace $name;
+
+internal static class ModuleProbe
+{
+    internal static void Verify(A${name}Beacon beacon)
+    {
+        int visit = beacon.DistanceMoved switch
+        {
+            0 => 0, 10 => 1, 35 => 2,
+            _ => throw new InvalidOperationException("Unexpected Beacon state.")
+        };
+        var probe = visit == 0 ? beacon.AddComponent<UProbeDerivedComponent>() :
+            beacon.GetComponent<UProbeDerivedComponent>() ?? throw new InvalidOperationException("Missing component after reload.");
+        var parent = beacon.GetComponent<UProbeBaseComponent>();
+        if (parent is null || !ReferenceEquals(parent, probe) || !ReferenceEquals(beacon.GetComponent<UProbeDerivedComponent>(), probe))
+            throw new InvalidOperationException("Component identity differs across module boundaries.");
+        if (probe.ProbeSeed != 37 || typeof(UProbeBaseComponent).GetProperty(nameof(UProbeBaseComponent.ProbeSeed)) is not { CanWrite: false })
+            throw new InvalidOperationException("Invalid read-only property.");
+        if (probe.Counter != visit || probe.Ratio != visit * 0.25f ||
+            probe.bLatched != (visit % 2 == 1) || probe.bProbeReady != (visit % 2 == 0))
+            throw new InvalidOperationException("Unexpected initial or restored component state.");
+
+        parent.Counter = visit + 1;
+        parent.bLatched = visit % 2 == 0;
+        probe.Ratio = (visit + 1) * 0.25f;
+        probe.bProbeReady = visit % 2 == 1;
+        Reject(() => probe.Counter = -1);
+        Reject(() => probe.Counter = 11);
+        Reject(() => probe.Ratio = -0.25f);
+        Reject(() => probe.Ratio = 1.25f);
+        Reject(() => probe.Ratio = float.NaN);
+        if (probe.Counter != visit + 1 || probe.Ratio != (visit + 1) * 0.25f ||
+            probe.bLatched != (visit % 2 == 0) || probe.bProbeReady != (visit % 2 == 1))
+            throw new InvalidOperationException("Component property round trip failed.");
+    }
+
+    private static void Reject(Action assign)
+    {
+        try { assign(); }
+        catch (ArgumentOutOfRangeException) { return; }
+        throw new InvalidOperationException("Invalid component property value accepted.");
+    }
+}
+"@ | Set-Content -LiteralPath "$game/Managed/ModuleProbe.cs" -Encoding utf8NoBOM
+if ($CreateOnly) { return $game }
+
+& $cli prepare $game -Engine $Engine
+if (Test-Path -LiteralPath "$game/Managed/Api.json") { throw 'Expected automatic bindings without Managed/Api.json.' }
+$test = 'UnrealNet.Editor.PlayReload'
+$report = "$game/out/ModuleBindings"
+$log = "$report.log"
+$flags = @($project, '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoSplash', '-NoAutoSave', '-NoLiveCoding',
+    "-ExecCmds=Automation RunTests $test", '-TestExit=Automation Test Queue Empty', "-ReportExportPath=$report",
+    '-stdout', '-FullStdOutLogOutput')
+& "$Engine/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" @flags *> $log
+if ($LASTEXITCODE -or ![IO.File]::Exists("$report/index.json")) { throw "PIE did not complete. Inspect $log." }
+$results = Get-Content -LiteralPath "$report/index.json" -Raw | ConvertFrom-Json
+$run = @($results.tests | Where-Object fullTestPath -EQ $test)
+$trace = "$game/Binaries/UnrealNet/Win64/Beacon.csv"
+if ($run.Count -ne 1 -or $run[0].state -ne 'Success' -or $run[0].errors -or $run[0].warnings) {
+    throw "PIE failed. Inspect $trace and $log."
+}
+$rows = @(Get-Content -LiteralPath $trace | ConvertFrom-Csv -Header PID,Phase,Version,Actor,Class,Start,End,BeforeX,AfterX,Distance)
+if ($rows.Count -ne 4 -or ($rows.Distance -join ',') -cne '10,35,45,10' -or ($rows.Version -join ',') -cne '1,2,1,1') {
+    throw "Incomplete PIE reload and restart. Inspect $trace."
+}
+Write-Host "PASS project and plugin components across V1 -> V2 -> V1 and a PIE restart. Report at $report/index.json"

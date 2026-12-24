@@ -31,8 +31,10 @@ internal static class ActorEmitter
     internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body,
         string? GenericDeclaration = null, string? GenericBody = null);
 
-    internal static void EmitNative(StringBuilder code, WorldBinding[] methods)
+    internal static void EmitNative(StringBuilder code, WorldBinding[] methods, ComponentDefinition[] components)
     {
+        var reflected = components.Select((c, i) => (c, Kind: i + 1)).Where(p => p.c.Module != null)
+            .ToDictionary(p => p.c.Name, p => p.Kind, StringComparer.Ordinal);
         // UE 5.7 exposes StaticMesh as BlueprintReadOnly with an inline C++ getter, not a UFUNCTION.
         code.AppendLine("""
             static int32 CDECL GetStaticMesh(uint64 Key, uint64* Out)
@@ -100,8 +102,18 @@ internal static class ActorEmitter
             string arguments = conversion.Parameters.Length == 0 ? "" : ", " + conversion.Parameters;
             code.AppendLine($"static int32 CDECL {method.Owner}_{method.Name}(uint64 Key{arguments})");
             code.AppendLine("{");
-            code.AppendLine($"    {method.Owner}* Target = {resolve};");
-            code.AppendLine("    if (!Target) return -1;");
+            if (reflected.TryGetValue(method.Owner, out int kind))
+            {
+                code.AppendLine("    UActorComponent* Target = ResolveActorComponent(Key);");
+                code.AppendLine("    if (!Target) return -1;");
+                code.AppendLine($"    UClass* Owner = ResolveComponentClass({kind});");
+                code.AppendLine("    if (!Owner || !Target->IsA(Owner)) return -3;");
+            }
+            else
+            {
+                code.AppendLine($"    {method.Owner}* Target = {resolve};");
+                code.AppendLine("    if (!Target) return -1;");
+            }
             // The lifespan timer destroys the actor directly in UE. Apply DestroyActor's ownership check here too.
             if (method is ("AActor", "SetLifeSpan", "void", ["float"]))
             {

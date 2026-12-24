@@ -431,6 +431,25 @@ function Assert-AutomaticComponents($Root, $Tool, $Api, $Surface) {
         !$native.Contains('FTransform::Identity') -or !$native.Contains('FColor(Arg0R, Arg0G, Arg0B, Arg0A)') -or
         !$native.Contains('FText::GetEmpty()')) { throw 'Invalid instance, transform, text or color conversion.' }
 
+    # Never emit a dependency on game headers or accept an arbitrary script package path.
+    $external = @{ name = 'UGameProbeComponent'; parent = 'USyntheticProbeComponent'; module = 'GameProbe'; runtimeSpawnable = $true }
+    $model.components += $external
+    $model.properties += @{ owner = $external.name; name = 'bEnabled'; type = 'bool'; writable = $true }
+    $model | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$game/$Surface"
+    $details = & dotnet $Tool $game --standalone $PSScriptRoot 2>&1 | Out-String
+    if ($LASTEXITCODE) { throw "Module discovery failed. $details" }
+    $native = Get-Content -Raw -LiteralPath "$game/Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitGenerated.inl"
+    if (!$native.Contains('TEXT("/Script/GameProbe")') -or !$native.Contains('FindFProperty<FBoolProperty>') -or
+        $native.Contains('UGameProbeComponent::StaticClass') -or $native.Contains('Cast<UGameProbeComponent>')) {
+        throw 'External components must use UE reflection without linking to the project.'
+    }
+    $external.module = '../Invalid'
+    $model | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$game/$Surface"
+    $details = & dotnet $Tool $game --standalone $PSScriptRoot 2>&1 | Out-String
+    if (!$LASTEXITCODE -or !$details.Contains('Invalid reflected component')) { throw "Accepted invalid module name. $details" }
+    $model.components = @($model.components | Where-Object name -CNE $external.name)
+    $model.properties = $fields
+
     # The same conflict is fatal when the game explicitly requires the property.
     $model.PSObject.Properties.Remove('automaticComponents')
     $model | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$custom/$Surface"
