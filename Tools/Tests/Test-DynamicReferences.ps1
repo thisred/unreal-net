@@ -30,6 +30,8 @@ public sealed partial class ADrUnit : AActor
 [UStruct]
 public struct FDrMember
 {
+    // NEW_STRUCT_FIELD
+    [UProperty] public UDrHub? Holder { get; set; }
     [UProperty] public ADrUnit? Unit { get; set; }
     [UProperty] public UDrRecord? Contact { get; set; }
     [UProperty] public UDrCell? Cell { get; set; }
@@ -139,7 +141,7 @@ int expected = DistanceMoved switch { 0 => 17, 10 => 18, 35 => 19, _ => -1 };
                 state.Contacts = new() { [0] = null, [1] = contact };
                 state.Cells = [null, state.Cell];
                 var member = new FDrMember
-                    { Unit = state.Unit, Contact = contact, Cell = state.Cell, Mount = state.Mount };
+                    { Holder = state, Unit = state.Unit, Contact = contact, Cell = state.Cell, Mount = state.Mount };
                 state.Roster = new FDrRoster
                 {
                     Current = member, Members = [default, member], Units = [null, null],
@@ -161,7 +163,7 @@ int expected = DistanceMoved switch { 0 => 17, 10 => 18, 35 => 19, _ => -1 };
             var roster = hub.Roster;
             var inspected = hub.InspectRoster(roster);
             if (roster.Members is not [{ Unit: null, Cell: null, Contact: null, Mount: null }, _] ||
-                inspected.Unit != unit || inspected.Mount != hub.Mount ||
+                inspected.Holder != hub || inspected.Unit != unit || inspected.Mount != hub.Mount ||
                 inspected.Contact != hub.Contact || inspected.Cell != hub.Cell)
                 throw new InvalidDataException("Nested struct references did not survive the property and event round-trip.");
             var selected = hub.Mount;

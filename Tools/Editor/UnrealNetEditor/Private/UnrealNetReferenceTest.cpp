@@ -40,6 +40,26 @@ const FProperty* Member(const UScriptStruct* Struct, const TCHAR* Name)
     return nullptr;
 }
 
+bool CheckPreviewStruct(UObject* Hub, bool bAfter)
+{
+    const auto* Roster = FindFProperty<FStructProperty>(Hub->GetClass(), TEXT("Roster"));
+    const auto* Current = Roster ? CastField<FStructProperty>(Member(Roster->Struct, TEXT("Current"))) : nullptr;
+    if (!Current || !Current->Struct)
+        return false;
+    const auto* Holder = CastField<FObjectProperty>(Member(Current->Struct, TEXT("Holder")));
+    const auto* Bonus = CastField<FIntProperty>(Member(Current->Struct, TEXT("Bonus")));
+    if (!Holder || Holder->PropertyClass != Hub->GetClass())
+        return false;
+    void* Data = Current->ContainerPtrToValuePtr<void>(Roster->ContainerPtrToValuePtr<void>(Hub));
+    if (!bAfter)
+    {
+        Holder->SetObjectPropertyValue_InContainer(Data, Hub);
+        return !Bonus;
+    }
+    return Bonus && !Bonus->GetPropertyValue_InContainer(Data) &&
+           Holder->GetObjectPropertyValue_InContainer(Data) == Hub;
+}
+
 bool CheckStructs(UClass* Hub, UClass* Unit, UClass* Record, UClass* Cell, UClass* Mount)
 {
     UClass* Monitor = Lookup(TEXT("UDrMonitor"));
@@ -57,6 +77,8 @@ bool CheckStructs(UClass* Hub, UClass* Unit, UClass* Record, UClass* Cell, UClas
     if (!Targets || !IsTyped(Targets->Inner, Hub) || !Units || !IsTyped(Units->Inner, Unit) ||
         !Contacts || !IsTyped(Contacts->ValueProp, Record) || !Cells || !IsTyped(Cells->ElementProp, Cell) ||
         !Current || !Current->Struct || !Item || Item->Struct != Current->Struct ||
+        !IsTyped(Member(Current->Struct, TEXT("Holder")), Hub) ||
+        !CastField<FIntProperty>(Member(Current->Struct, TEXT("Bonus"))) ||
         !IsTyped(Member(Current->Struct, TEXT("Unit")), Unit) ||
         !IsTyped(Member(Current->Struct, TEXT("Contact")), Record) ||
         !IsTyped(Member(Current->Struct, TEXT("Cell")), Cell) ||

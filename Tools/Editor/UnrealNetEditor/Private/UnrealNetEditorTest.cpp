@@ -29,6 +29,7 @@
 
 FString CheckDynamicHierarchy(AActor* Owner, int32 Revision, int32 Visit);
 FString CheckDynamicReferences(UObject* Hub, int32 Revision, int32 Visit);
+namespace UnrealNetReferenceFixture { bool CheckPreviewStruct(UObject* Hub, bool bAfter); }
 
 namespace
 {
@@ -383,6 +384,8 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
                 const auto* Peer = FindFProperty<FObjectProperty>(Class, TEXT("Peer"));
                 if (!Peer || Peer->PropertyClass != Class) return Fail(TEXT("Missing typed self reference."));
                 Peer->SetObjectPropertyValue_InContainer(Wallet, Wallet);
+                if (!UnrealNetReferenceFixture::CheckPreviewStruct(Wallet, false))
+                    return Fail(TEXT("Missing typed preview struct before migration."));
             }
             if (bHierarchy)
             {
@@ -735,6 +738,8 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
                     const auto* Peer = FindFProperty<FObjectProperty>(Class, TEXT("Peer"));
                     if (!Peer || Peer->PropertyClass != Class || Peer->GetObjectPropertyValue_InContainer(Instance) != Instance)
                         return Fail(TEXT("Reinstancing lost the typed self reference."));
+                    if (!UnrealNetReferenceFixture::CheckPreviewStruct(Instance, true))
+                        return Fail(TEXT("Recompiling a nested struct lost its self reference or new default."));
                 }
                 const auto* Bonus = FindFProperty<FIntProperty>(Class, TEXT("Bonus"));
                 if (bHierarchy && (!Bonus || Bonus->GetPropertyValue_InContainer(Instance) != 29))

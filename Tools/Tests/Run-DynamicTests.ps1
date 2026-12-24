@@ -33,7 +33,11 @@ $Source = $Source.Replace('__GAME__', $name)
 [IO.File]::WriteAllText($file, $Source)
 $added = '[UProperty(30, BlueprintReadWrite = true)] public partial int Capacity { get; set; }'
 if ($Kind -eq 'Hierarchy') { $added += "`n    [UFunction] public int Available() => Capacity - Points;" }
-[IO.File]::WriteAllText("$file.next", $Source.Replace('// NEW_FIELD', $added))
+$nextSource = $Source.Replace('// NEW_FIELD', $added)
+if ($Kind -eq 'References') {
+    $nextSource = $nextSource.Replace('// NEW_STRUCT_FIELD', '[UProperty] public int Bonus { get; set; }')
+}
+[IO.File]::WriteAllText("$file.next", $nextSource)
 $beacon = "$game/Managed/A${name}Beacon.cs"
 $before = 'var before = GetActorLocation();'
 $actor = [IO.File]::ReadAllText($beacon)
