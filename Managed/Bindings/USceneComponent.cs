@@ -2,6 +2,8 @@ namespace Orbit.Bindings;
 
 public unsafe partial class USceneComponent : UActorComponent
 {
+    protected USceneComponent() { }
+
     internal USceneComponent(ActorWorld world, ulong key) : base(world, key)
     {
     }

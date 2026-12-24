@@ -66,6 +66,7 @@ internal static class Program
         var scripts = types.Where(t =>
             t.IsDefined(typeof(OrbitScriptAttribute), false) || t.IsAssignableTo(typeof(ActorScript)) ||
             t.IsDefined(typeof(UClassAttribute), false) || t.IsAssignableTo(typeof(AActor)) || t.IsAssignableTo(typeof(UObject)) ||
+            t.IsAssignableTo(typeof(UActorComponent)) ||
             t.IsDefined(typeof(UEnumAttribute), false) || t.IsDefined(typeof(UStructAttribute), false)).ToArray();
         // Native routes have no assembly qualifier. Even a non-script type could shadow a script.
         var routes = scripts.Select(t => t.FullName).ToHashSet(StringComparer.Ordinal);
@@ -200,13 +201,16 @@ internal static class Program
         code.AppendLine("#include \"OrbitScriptComponent.h\"");
         var actors = new List<Type>();
         var objects = new List<Type>();
+        var componentTypes = new List<Type>();
         Type? defaultPawn = null, defaultController = null;
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "OrbitManagedActor", "OrbitManagedOwner", "OrbitScriptComponent", "OrbitManagedPawn", "OrbitManagedCharacter",
+            "OrbitManagedActor", "OrbitManagedOwner", "OrbitScriptComponent", "OrbitScriptSceneComponent", "OrbitComponentBinding",
+            "OrbitManagedPawn", "OrbitManagedCharacter",
             "OrbitManagedPlayerController", "OrbitPlayerGameMode", "OrbitHUD", "OrbitScenePreview",
             "OrbitManagedObject", "OrbitWorldSubsystem", "OrbitBlueprintActor", "OrbitBlueprintCalls", "OrbitComponentReference",
-            "Actor", "Pawn", "Character", "Controller", "PlayerController", "None", "Object", "Class", "Field", "Struct",
+            "Actor", "ActorComponent", "SceneComponent", "Pawn", "Character", "Controller", "PlayerController",
+            "None", "Object", "Class", "Field", "Struct",
             "ScriptStruct", "Enum", "Function", "Interface", "Package", "World", "Engine", "GameInstance", "Subsystem"
         };
         var entries = new List<(Type Type, string Name, ScriptSurface Surface, string Defaults)>();
@@ -235,9 +239,9 @@ internal static class Program
             {
                 continue;
             }
-            string name = surface.IsActor || surface.IsObject ? type.Name : "UOrbit" + type.Name + "Component";
+            string name = surface.IsUClass ? type.Name : "UOrbit" + type.Name + "Component";
             // UE reflection drops the A or U prefix when registering class names.
-            if (!names.Add(name[1..]) || (surface.IsObject && BoundObjectNames.Contains(name)))
+            if (!names.Add(name[1..]) || ((surface.IsObject || surface.IsComponent) && BoundObjectNames.Contains(name)))
             {
                 throw new InvalidDataException($"Duplicate generated UE class {name}.");
             }
@@ -245,6 +249,10 @@ internal static class Program
             {
                 // UObject storage and slot layout are always compiled into the native header.
                 objects.Add(type);
+            }
+            else if (surface.IsComponent)
+            {
+                componentTypes.Add(type);
             }
             else if (surface.IsActor)
             {
@@ -275,10 +283,18 @@ internal static class Program
         }
         bool hasGameMode = defaultPawn != null || defaultController != null;
         var exportedActors = actors.ToHashSet();
+        var exportedComponents = componentTypes.ToHashSet();
         foreach (var entry in entries)
         {
             if (entry.Surface.IsActor && entry.Surface.ManagedBase is { } parent && !exportedActors.Contains(parent))
                 throw new InvalidDataException($"Managed Actor base {parent.FullName} of {entry.Type.FullName} is not included in this export.");
+            if (entry.Surface.IsComponent && entry.Surface.ManagedBase is { } componentBase && !exportedComponents.Contains(componentBase))
+                throw new InvalidDataException($"Managed component base {componentBase.FullName} of {entry.Type.FullName} is not included in this export.");
+            foreach (var component in entry.Surface.Components)
+            {
+                if (component.IsManaged && !exportedComponents.Contains(component.Property.PropertyType))
+                    throw new InvalidDataException($"Managed component {component.Property.PropertyType.FullName} on {entry.Type.FullName}.{component.Name} is not included in this export.");
+            }
         }
         if (objects.Count != 0) code.AppendLine("#include \"OrbitManagedObject.h\"");
         if (actors.Any(previews.ContainsKey)) code.AppendLine("#include \"OrbitScenePreview.h\"");
@@ -295,7 +311,7 @@ internal static class Program
         {
             code.AppendLine("#include \"UObject/UnrealType.h\"");
         }
-        foreach (string header in entries.SelectMany(e => e.Surface.Components).Select(c => c.Header).Concat(extraHeaders)
+        foreach (string header in entries.SelectMany(e => e.Surface.Components).Select(c => c.Header).OfType<string>().Concat(extraHeaders)
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
             code.AppendLine($"#include \"{header}\"");
@@ -304,6 +320,7 @@ internal static class Program
         {
             code.AppendLine("#include \"OrbitScriptTypes.generated.h\"");
         }
+        if (componentTypes.Count != 0) code.AppendLine("#define ORBIT_HAS_MANAGED_COMPONENTS 1");
         if (references.Count != 0)
         {
             // Require the exact gameplay type, not an unrelated class with the same short name.
@@ -349,9 +366,10 @@ internal static class Program
             }
             EmitStruct(code, structure);
         }
-        // Forward declarations are sufficient for object pointers, but a C++ base
-        // must be complete. Keep the existing full-name order within each depth.
-        foreach (var (type, name, surface, defaults) in entries.OrderBy(entry => InheritanceDepth(entry.Surface.ManagedBase)))
+        // Inheritance and CreateDefaultSubobject<T> require complete classes.
+        // Emit components first, then keep the existing full-name order within each depth.
+        foreach (var (type, name, surface, defaults) in entries.OrderByDescending(entry => entry.Surface.IsComponent)
+            .ThenBy(entry => InheritanceDepth(entry.Surface.ManagedBase)))
         {
             foreach (var method in surface.Functions.Skip(surface.InheritedFunctionCount)
                 .Where(m => ScriptSurface.KindOf(m) == FunctionKind.Delegate))
@@ -380,6 +398,8 @@ internal static class Program
         }
         EmitClassLookup(code, "Actor", actors);
         EmitClassLookup(code, "Object", objects.Where(type => !type.IsAbstract));
+        if (componentTypes.Count != 0)
+            EmitClassLookup(code, "Component", componentTypes.Where(type => !type.IsAbstract));
         return code.ToString().ReplaceLineEndings("\n");
     }
 
@@ -481,6 +501,14 @@ internal static class Program
             var parent = surface.ManagedBase?.Name ?? (surface.IsObject ? "UOrbitManagedObject" : $"AOrbitManaged{surface.ActorBase}");
             code.AppendLine($"class ORBITBRIDGE_API {name} : public {parent}");
         }
+        else if (surface.IsComponent)
+        {
+            code.AppendLine(type.IsAbstract
+                ? "UCLASS(Abstract, NotBlueprintable, BlueprintType, ClassGroup=(Orbit), meta=(OrbitManagedComponent=\"true\"))"
+                : "UCLASS(BlueprintType, Blueprintable, ClassGroup=(Orbit), meta=(OrbitManagedComponent=\"true\", BlueprintSpawnableComponent))");
+            string parent = surface.ManagedBase?.Name ?? (surface.IsSceneComponent ? "UOrbitScriptSceneComponent" : "UOrbitScriptComponent");
+            code.AppendLine($"class ORBITBRIDGE_API {name} : public {parent}");
+        }
         else
         {
             code.AppendLine("UCLASS(BlueprintType, Blueprintable, ClassGroup=(Orbit), meta=(BlueprintSpawnableComponent))");
@@ -495,6 +523,8 @@ internal static class Program
         }
         else
         {
+            if (surface.IsComponent)
+                code.AppendLine($"    virtual const TCHAR* OrbitComponentType() const override {{ return TEXT(\"{type.FullName}\"); }}");
             EmitActorInitialization(code, type, name, surface, preview, defaults);
         }
         EmitMembers(code, type, name, surface);

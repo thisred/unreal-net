@@ -154,13 +154,31 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UClassAttribute");
 
     private static bool IsBindingRoot(INamedTypeSymbol type) =>
-        type.ContainingNamespace.ToDisplayString() == "Orbit.Bindings" &&
-        type.MetadataName is "UObject" or "AActor" or "AActor`1" or "APawn" or "ACharacter" or "APlayerController";
+        type.ContainingType == null && type.ContainingNamespace.ToDisplayString() == "Orbit.Bindings" &&
+        type.MetadataName is "UObject" or "AActor" or "AActor`1" or "APawn" or "ACharacter" or "APlayerController"
+            or "UActorComponent" or "USceneComponent";
+
+    // Every project class in the chain, including an abstract base, must declare [UClass].
+    private static string? ManagedRoot(INamedTypeSymbol type)
+    {
+        for (var current = type;
+             current is { TypeKind: TypeKind.Class, IsGenericType: false, ContainingType: null,
+                 DeclaredAccessibility: Accessibility.Public };
+             current = current.BaseType)
+        {
+            if (!HasClassAttribute(current)) return null;
+            if (current.BaseType is { } root && IsBindingRoot(root)) return root.MetadataName;
+        }
+        return null;
+    }
 
     // An unannotated 'new' member can hide an inherited UE slot too. Inspect the class
     // declarations here, including members that never request generated C# accessors.
     private static void ValidateInheritance(SourceProductionContext context, INamedTypeSymbol type)
     {
+        var root = ManagedRoot(type);
+        if (IsComponentRoot(root))
+            ValidateComponentClass(context, type);
         if (type.IsAbstract && type.GetAttributes().Any(a =>
                 a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UClassAttribute" &&
                 (Flag(a, "DefaultPawn") || Flag(a, "DefaultPlayerController"))))
@@ -169,12 +187,13 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         {
             if ((property.IsVirtual || property.IsAbstract || property.IsOverride) && IsReflectedMember(property))
                 Error(context, property, "Declare the reflected property once on its owning class, without virtual or override.");
+            ValidateComponentProperty(context, property, root);
         }
         for (var parent = type.BaseType; parent != null && !IsBindingRoot(parent); parent = parent.BaseType)
         {
             if (!HasClassAttribute(parent))
             {
-                Error(context, type, $"The custom base class {parent} must also declare [UClass].");
+                Error(context, type, $"Unsupported base {parent}. Derive from a supported binding root or a custom [UClass] base.");
                 return;
             }
             foreach (var original in parent.GetMembers())
@@ -226,21 +245,12 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             };
         }
 
-        // Each reflected class, including an abstract base, must own its [UClass] declaration.
-        for (var current = reference;
-             current is { TypeKind: TypeKind.Class, IsGenericType: false, ContainingType: null,
-                 DeclaredAccessibility: Accessibility.Public };
-             current = current.BaseType)
-        {
-            if (!HasClassAttribute(current)) return null;
-            if (current.BaseType is not { } root || !IsBindingRoot(root)) continue;
-
-            // Typed Actor reads resolve the active script instead of casting the native actor proxy.
-            string target = TypeName(reference.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
-            if (root.MetadataName != "UObject") return $"ActorReference<{target}>";
-            return container ? $"ObjectReference<{target}>" : "ObjectReference";
-        }
-        return null;
+        var root = ManagedRoot(reference);
+        if (root == null || IsComponentRoot(root)) return null;
+        // Typed Actor reads resolve the active script instead of casting the native actor proxy.
+        string target = TypeName(reference.WithNullableAnnotation(NullableAnnotation.NotAnnotated));
+        if (root != "UObject") return $"ActorReference<{target}>";
+        return container ? $"ObjectReference<{target}>" : "ObjectReference";
     }
 
     private static string ReadCast(ITypeSymbol type, string accessor) =>

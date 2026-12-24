@@ -7,6 +7,12 @@ public sealed unsafe partial class ActorWorld
     internal T[] ReadObjectArray<T>(int slot, ulong key, Action<int> check, bool option = false,
         ComponentFilter? filter = null) where T : class
     {
+        if (filter is { ManagedName: { } name } managed)
+        {
+            List<T> matches = [];
+            QueryComponentScripts(key, name, managed.Tag, matches);
+            return matches.ToArray();
+        }
         ReadOnlySpan<ulong> keys = ReadArray<ulong>(slot, key, check, option, stackalloc ulong[64], filter);
         foreach (ulong value in keys)
         {

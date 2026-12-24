@@ -47,6 +47,7 @@ internal sealed class ScriptBinder(ActorWorld world)
         ulong owner = script.NativeActor.Id.Key;
         var access = Open(type, surface, owner, id);
         script.Access = access;
+        if (surface.IsComponent) ((UActorComponent)script).BindComponent(access.Read(-2));
         for (int i = 0; i < surface.Properties.Count; i++)
         {
             var field = surface.Properties[i];
@@ -70,7 +71,9 @@ internal sealed class ScriptBinder(ActorWorld world)
         {
             var component = surface.Components[i];
             ulong key = access.Read(surface.Properties.Count + i);
-            var proxy = key == 0 ? null : world.GetComponentProxy(key);
+            var proxy = key == 0 ? null : component.IsManaged
+                ? world.FindComponentScript(owner, key)
+                : world.GetComponentProxy(key);
             if (!component.Property.PropertyType.IsInstanceOfType(proxy))
             {
                 throw new InvalidDataException($"Expected native {component.NativeType} for {type.Name}.{component.Name}.");

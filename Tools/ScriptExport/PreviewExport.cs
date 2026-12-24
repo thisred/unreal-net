@@ -21,6 +21,8 @@ internal static class PreviewExport
                 if (method.GetCustomAttribute<EditorPreviewAttribute>(false) is not { } preview) continue;
                 if (type.IsAssignableTo(typeof(UObject)))
                     throw new InvalidDataException($"[EditorPreview] is not supported on a UObject: {type.FullName}.{method.Name}.");
+                if (type.IsAssignableTo(typeof(UActorComponent)))
+                    throw new InvalidDataException($"[EditorPreview] is not supported on a component: {type.FullName}.{method.Name}.");
                 string name = preview.Name;
                 if (string.IsNullOrEmpty(name) || name.Length > 128 ||
                     name.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '_' && c != '-') ||

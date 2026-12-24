@@ -163,7 +163,7 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         'PlaySound2D', 'AddRuntimeInputMapping', 'SetControllerInput',
         'HasLaunchFlag', 'GetSavedDirectory', 'RequestGameScreenshot', 'SendPlayerKey', 'RequestGameExit',
         'ReadActorClassProperty', 'ReadMapPackageName', 'MountIoStoreChunk', 'OpenGameLevel',
-        'GetObjectClassPath', 'GetObjectPath', 'NewManagedObject', 'ReadManagedObjectType')
+        'GetObjectClassPath', 'GetObjectPath', 'NewManagedObject', 'ReadManagedObjectType', 'AddManagedComponent')
     $next = $adapters - $trailingAdapters.Count
     if ($next -ne 58) { throw 'The original world adapter prefix must retain its 58 slots.' }
     foreach ($row in $report.methods | Sort-Object slot) {
@@ -649,6 +649,8 @@ namespace Inherited;
 public abstract partial class AUnitBase : AActor<int>
 {
     protected AUnitBase() { }
+    [DefaultComponent] public USceneComponent Pivot { get; private set; } = null!;
+    [DefaultComponent] public UUnitStats Stats { get; private set; } = null!;
     [UProperty(3, BlueprintReadWrite = true)] public partial int Points { get; set; }
     [UProperty(VisibleInstanceOnly = true)] public partial AActor?[] Contacts { get; set; }
     [UProperty(BlueprintReadWrite = true)] public partial AUnitBase? Leader { get; set; }
@@ -663,6 +665,7 @@ public abstract partial class AUnitBase : AActor<int>
 [UClass]
 public partial class AUnit : AUnitBase
 {
+    [DefaultComponent(Parent = nameof(Pivot))] public UUnitMount Mount { get; private set; } = null!;
     [UProperty(BlueprintReadWrite = true)] public partial string Prefix { get; set; }
     public override string DescribeUnit(string label) => Prefix + label;
     public override int Compute(int bonus) => base.Compute(bonus) + State;
@@ -671,6 +674,8 @@ public partial class AUnit : AUnitBase
 [UClass]
 public sealed partial class AEliteUnit : AUnit
 {
+    [DefaultComponent(Parent = nameof(Mount))] public UUnitBeacon Beacon { get; private set; } = null!;
+    [DefaultComponent(Parent = nameof(Beacon))] public UCameraComponent Camera { get; private set; } = null!;
     protected override string AdjustLabel_Implementation(string label) => base.AdjustLabel_Implementation(label) + "!";
     [UFunction] public string Announce(string label)
     {
@@ -689,6 +694,45 @@ public sealed partial class AEliteUnit : AUnit
 [UClass(DefaultPawn = true)] public sealed class AHero : AHeroBase { }
 [UClass] public abstract class AControllerBase : APlayerController { }
 [UClass(DefaultPlayerController = true)] public sealed class AUnitController : AControllerBase { }
+
+[UClass]
+public abstract partial class UStatsBase : UActorComponent
+{
+    [UProperty(1, BlueprintReadWrite = true)] public partial int Level { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial AUnitBase? Target { get; set; }
+    [UFunction] public abstract string DescribeTarget(string label);
+    [UFunction(BlueprintNativeEvent = true)] public partial string FormatLevel(string label);
+    protected virtual string FormatLevel_Implementation(string label) => label + Level;
+    [UDelegate] public partial void TargetChanged(AUnitBase? next);
+}
+
+[UClass]
+public sealed partial class UUnitStats : UStatsBase
+{
+    public override string DescribeTarget(string label) => FormatLevel(label);
+    protected override string FormatLevel_Implementation(string label) => base.FormatLevel_Implementation(label) + "!";
+    public override void BeginPlay() => TargetChanged(Target = Owner.GetScript<AUnitBase>());
+}
+
+[UClass] public abstract partial class UMountBase : USceneComponent
+{
+    [UProperty(VisibleInstanceOnly = true)] public partial AUnitBase?[] Occupants { get; set; }
+    [UFunction(BlueprintImplementableEvent = true)] public partial void ShowOccupants(string text);
+}
+[UClass] public partial class UUnitMount : UMountBase
+{
+    [UFunction] public virtual void RefreshDisplay(string prefix) => ShowOccupants(prefix + OccupantsLive.Count);
+}
+[UClass] public sealed class UUnitBeacon : UUnitMount
+{
+    public override void RefreshDisplay(string prefix) => base.RefreshDisplay(prefix + " beacon ");
+}
+
+[OrbitScript] public sealed partial class LegacyUnitScript : ActorScript<int>
+{
+    [OrbitProperty(0, BlueprintReadWrite = true)] public partial int Visits { get; set; }
+    [OrbitFunction] public string Report(string label) => label + Visits;
+}
 
 [UStruct]
 public struct FUnitLinks
@@ -734,8 +778,8 @@ public sealed partial class UUnitRoster : UObject
 }
 '@ | Set-Content "$inherited/Inherited.cs"
     $build = & dotnet build "$inherited/Inherited.csproj" -c Release -warnaserror 2>&1 | Out-String
-    if ($LASTEXITCODE) { throw "Inherited Actor bindings did not compile. $build" }
-    Write-Host 'PASS  Roslyn compiled Actor inheritance, typed references, events, call frames and live containers.'
+    if ($LASTEXITCODE) { throw "Inherited Actor and component bindings did not compile. $build" }
+    Write-Host 'PASS  Roslyn compiled Actor and component hierarchies, typed references, events, live containers and ActorScript.'
     @'
 using System.Collections.Generic;
 using Orbit.Bindings;
@@ -823,6 +867,42 @@ public abstract partial class AParent : AActor<int>
     private new string Adjust_Implementation(string label) => label;
     [UFunction] public override int Score(int count) => count;
 }
+
+public class UUnmarkedScene : USceneComponent { }
+[UClass] public class UOrphanScene : UUnmarkedScene { }
+[UClass] public class UCameraSubclass : UCameraComponent { }
+[UClass] public class UWrongScriptBase : ActorScript<int> { }
+[UClass] public class ABadComponentName : UActorComponent { }
+[UClass(DefaultPawn = true)] public class UComponentPawn : UActorComponent { }
+[UClass, OrbitScript] public class UDoubleMarker : USceneComponent { }
+[UClass] public abstract partial class UPartBase : USceneComponent
+{
+    [UProperty(1, BlueprintReadWrite = true)] public partial int PartWeight { get; set; }
+    [UFunction] public virtual string InspectPart(string id) => id;
+}
+[UClass] public class UPart : UPartBase { }
+[UClass] public sealed partial class UBadPart : UPart
+{
+    public new int PartWeight => 0;
+    [UFunction] public override string InspectPart(string id) => id;
+    [DefaultComponent] public UPart NestedPart { get; private set; } = null!;
+}
+[UClass] public class ULogic : UActorComponent { }
+[UClass] public sealed partial class ABadParts : AActor
+{
+    [DefaultComponent] public ULogic Brain { get; private set; } = null!;
+    [DefaultComponent] public UPartBase AbstractPart { get; private set; } = null!;
+    [DefaultComponent] public UPart? NullablePart { get; private set; }
+    [DefaultComponent] public UPart PublicPart { get; set; } = null!;
+    [DefaultComponent] public UUnmarkedScene UnmarkedPart { get; private set; } = null!;
+    [DefaultComponent(Parent = nameof(Brain))] public UPart NonSceneParent { get; private set; } = null!;
+    [DefaultComponent(Parent = nameof(NonSceneParent))] public ULogic NonSceneChild { get; private set; } = null!;
+    [UProperty] public UPart? SnapshotPart { get; private set; }
+    [UProperty(BlueprintReadWrite = true)] public partial UPart? ReferencedPart { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial ULogic?[] ReferencedParts { get; set; }
+    [UFunction] public UPart? PartResult() => null;
+    [UDelegate] public partial void PartChanged(ULogic? logic);
+}
 '@ | Set-Content "$invalid/Invalid.cs"
     $diagnostics = & dotnet build "$invalid/Invalid.csproj" -c Release 2>&1 | Out-String
     if (!$LASTEXITCODE) { throw 'Roslyn accepted unsupported live properties or delegates.' }
@@ -831,7 +911,10 @@ public abstract partial class AParent : AActor<int>
         'NullableArray','RequiredResult','MissingClass','ObjectArraySignal','Compute','VirtualLink','VirtualEvent',
         'AOrphan','AAbstractDefault','Initial','NameOf','Adjust_Implementation','Score','VirtualSnapshot',
         'RequiredField','RequiredLink','MissingActorClass','MissingActorBase','RequiredActors','RequiredValues',
-        'UnmarkedSet','RequiredActorResult','RequiredActorInput','UnsupportedRoot','ActorArraySignal')
+        'UnmarkedSet','RequiredActorResult','RequiredActorInput','UnsupportedRoot','ActorArraySignal',
+        'UOrphanScene','UCameraSubclass','UWrongScriptBase','ABadComponentName','UComponentPawn','UDoubleMarker',
+        'PartWeight','InspectPart','NestedPart','AbstractPart','NullablePart','PublicPart','UnmarkedPart',
+        'NonSceneParent','NonSceneChild','SnapshotPart','ReferencedPart','ReferencedParts','PartResult','PartChanged')
     foreach ($member in $rejected) {
         if ($diagnostics -notmatch "ORBIT001: ${member}:") { throw "Missing diagnostic for $member. $diagnostics" }
     }

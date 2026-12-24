@@ -5,17 +5,31 @@ using Orbit.Bindings;
 
 namespace Orbit.Contracts;
 
-internal sealed record ScriptComponent(PropertyInfo Property, string? Parent, string Header)
+internal sealed record ScriptComponent(PropertyInfo Property, string? Parent, string? Header)
 {
     internal string Name => Property.Name;
     internal string NativeType => Property.PropertyType.Name;
     internal bool IsScene => Property.PropertyType.IsAssignableTo(typeof(USceneComponent));
+    // A managed class is emitted in the same header as its owner.
+    internal bool IsManaged => Header == null;
 }
 
 internal sealed partial class ScriptSurface
 {
     internal List<ScriptComponent> Components { get; } = [];
     internal List<(PropertyInfo Property, string BaseType)> ActorClasses { get; } = [];
+
+    private void ReserveComponentMembers(HashSet<string> names)
+    {
+        names.UnionWith(["OrbitComponentType", "OrbitComponent", "ScriptName", "IsScriptBound", "GetManagedOwner",
+            "BeginScript", "TickScript", "EndScript", "DispatchNamedEvent", "CanEditChange",
+            "ActorKey", "AttemptedMount", "bTickFailed", "UActorComponent", "USceneComponent",
+            "World", "Owner", "Id", "GetScript", "GetOwner", "DestroyComponent", "ComponentTags", "PrimaryComponentTick",
+            "CreationMethod", "bAutoActivate", "bIsActive", "OnComponentActivated", "OnComponentDeactivated"]);
+        if (IsSceneComponent)
+            names.UnionWith(["RelativeLocation", "RelativeRotation", "RelativeScale3D", "AttachParent",
+                "AttachChildren", "AttachSocketName", "Mobility", "bVisible", "bHiddenInGame"]);
+    }
 
     private void AddActorClass(PropertyInfo property, ActorClassPropertyAttribute attribute)
     {
@@ -55,9 +69,13 @@ internal sealed partial class ScriptSurface
         }
         if (!ComponentTypes.CreationHeaders.TryGetValue(property.PropertyType, out var header))
         {
-            throw new InvalidDataException($"Unsupported default component type {property.PropertyType.Name} on {member}.");
+            if (!property.PropertyType.IsSubclassOf(typeof(UActorComponent)) ||
+                !property.PropertyType.IsDefined(typeof(UClassAttribute), false))
+                throw new InvalidDataException($"Unsupported default component type {property.PropertyType.Name} on {member}.");
+            if (property.PropertyType.IsAbstract)
+                throw new InvalidDataException($"A [DefaultComponent] requires a concrete component class on {member}.");
         }
-        if (ReservedComponentNames.Contains(property.Name) || property.Name.Length > 1023 ||
+        if (ReservedComponentNames.Contains(property.Name) || property.Name.Length > 1023 || property.Name == property.PropertyType.Name ||
             ComponentTypes.CreationHeaders.Keys.Any(t => property.Name == t.Name))
         {
             throw new InvalidDataException($"Reserved or invalid default component name {member}.");
@@ -115,6 +133,8 @@ internal sealed partial class ScriptSurface
             Components.Add(component);
             shape.Append("|component:").Append(component.NativeType).Append(':').Append(component.Name)
                 .Append(':').Append(component.Parent);
+            if (component.IsManaged)
+                shape.Append(component.IsScene ? "|managed-scene:" : "|managed-component:").Append(component.Property.PropertyType.FullName);
         }
     }
 }

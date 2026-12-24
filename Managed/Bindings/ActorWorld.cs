@@ -26,6 +26,7 @@ public sealed unsafe partial class ActorWorld
     private readonly ProxyCache<ulong, UObject> _objects = new(UObject.CreateProxy);
     private readonly Dictionary<ulong, ActorClass> _classes = [];
     internal IReadOnlyDictionary<ulong, AActor>? ActorScripts { get; set; }
+    internal ComponentScriptRegistry? ComponentScripts { get; set; }
     private nint[] _functions;
 
     internal bool IsConnected
@@ -44,6 +45,7 @@ public sealed unsafe partial class ActorWorld
         CancelPendingWork();
         _functions = [];
         ActorScripts = null;
+        ComponentScripts = null;
         ObjectScope = null;
         _actors.Clear();
         _components.Clear();

@@ -14,6 +14,7 @@ internal sealed partial class WorldSession
     {
         if (_world == null) return;
         _world.ActorScripts = scripts?.Actors;
+        _world.ComponentScripts = scripts?.Components;
         _world.ObjectScope = scripts?.Objects;
     }
 

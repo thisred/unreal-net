@@ -290,9 +290,12 @@ public static class OrbitExport
     private static IEnumerable<Component> ReadComponents(UhtSession session, UhtClass root, UhtClass[] additional)
     {
         var script = FindClass(session, "OrbitBridge", "UOrbitScriptComponent");
+        // Legacy [OrbitScript] wrappers need a generated proxy. [UClass] component
+        // types already exist in the game DLL and must never be cached by the SDK.
         var generated = script.HeaderFile.Module.Headers
             .Where(h => h.FileNameWithoutExtension == "OrbitScriptTypes")
-            .SelectMany(h => h.Children).OfType<UhtClass>().Where(c => c.IsChildOf(script));
+            .SelectMany(h => h.Children).OfType<UhtClass>()
+            .Where(c => c.IsChildOf(script) && !c.MetaData.ContainsKey("OrbitManagedComponent"));
         var depths = new Dictionary<UhtClass, int>();
         foreach (var type in ComponentLeaves.Select(name => FindClass(session, "Engine", name)).Append(script).Concat(generated))
         {

@@ -1,9 +1,23 @@
 namespace Orbit.Bindings;
 
-public unsafe partial class UActorComponent
+public unsafe partial class UActorComponent : ActorBehavior
 {
-    private protected readonly ActorWorld _world;
-    private protected readonly ulong _key;
+    private ActorWorld? _attached;
+    private protected ulong _key { get; private set; }
+    private protected ActorWorld _world
+    {
+        get
+        {
+            if (_attached == null) throw new InvalidOperationException("A component needs a live UE instance.");
+            ObjectDisposedException.ThrowIf(NativeActor != null && Access is not { IsCurrent: true }, this);
+            return _attached;
+        }
+    }
+
+    public ActorWorld World => _world;
+    public AActor Owner => NativeActor ?? GetOwner() ?? throw new InvalidOperationException("The component has no owner.");
+
+    protected UActorComponent() { }
 
     internal ulong NativeKey
     {
@@ -21,8 +35,16 @@ public unsafe partial class UActorComponent
 
     internal UActorComponent(ActorWorld world, ulong key)
     {
-        _world = world;
+        _attached = world;
         _key = key;
+    }
+
+    internal void BindComponent(ulong key)
+    {
+        _attached = NativeActor.World;
+        _key = key;
+        if (!IsValid() || GetOwner()?.Id != NativeActor.Id)
+            throw new InvalidDataException($"Invalid component or owner for {GetType().Name}.");
     }
 
     internal static UActorComponent CreateProxy(ActorWorld world, ulong key)
@@ -33,7 +55,15 @@ public unsafe partial class UActorComponent
 
     public bool IsValid()
     {
-        return _world.IsComponentValid(_key);
+        return _attached != null && (NativeActor == null || Access is { IsCurrent: true }) &&
+            _attached.IsComponentValid(_key);
+    }
+
+    /// <summary>Resolve a stable UE component proxy to its active script in this version of the game.</summary>
+    public TComponent? GetScript<TComponent>() where TComponent : UActorComponent
+    {
+        return IsValid() && _world.ComponentScripts?.Find(_key) is TComponent { Access.Enabled: true } script
+            ? script : null;
     }
 
     /// <summary>Add a UE component tag. Returns false if the tag already exists.</summary>

@@ -10,6 +10,15 @@ internal sealed class ManagedObjectScope(Func<string, Type> resolve, Func<Type, 
     internal IEnumerable<ulong> Keys => _instances.Keys;
     internal bool Writable { get; set; }
 
+    internal Type ResolveComponent(string name)
+    {
+        var type = resolve(name);
+        if (!type.IsSubclassOf(typeof(UActorComponent)) || type.IsGenericType ||
+            type.Assembly == typeof(UActorComponent).Assembly)
+            throw new TypeLoadException($"Expected a component in the active gameplay module: {name}.");
+        return type;
+    }
+
     internal string CheckCreation(Type type)
     {
         if (!Writable) throw new InvalidOperationException("Cannot create a UObject during script recovery.");

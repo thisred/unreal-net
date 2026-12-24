@@ -300,9 +300,9 @@ void UnmountActors()
             continue;
         if (AActor* Actor = Pair.Value.Actor.Get())
         {
-            for (UOrbitScriptComponent* Script : TInlineComponentArray<UOrbitScriptComponent*>(Actor))
+            for (UActorComponent* Part : Actor->GetComponents())
             {
-                if (IsValid(Script))
+                if (auto* Script = IsValid(Part) ? FOrbitComponentBinding::From(Part) : nullptr)
                     Script->DetachActor(Pair.Key);
             }
         }
@@ -548,9 +548,10 @@ static int32 SpawnTrackedActor(uint32 Mount, UClass* Class, const FOrbitVector* 
         Actor->GetRootComponent()->SetMobility(EComponentMobility::Movable);
     Actor->Tags.AddUnique(TEXT("Orbit.Managed"));
     // Components may also be registered late by a construction script.
-    for (UOrbitScriptComponent* Script : TInlineComponentArray<UOrbitScriptComponent*>(Actor))
+    for (UActorComponent* Part : TInlineComponentArray<UActorComponent*>(Actor))
     {
-        if (!IsValid(Script) || !Script->BindRegisteredActor() || ResolveActor(Key) != Actor)
+        auto* Script = IsValid(Part) ? FOrbitComponentBinding::From(Part) : nullptr;
+        if (Script && (!Script->BindRegisteredActor() || ResolveActor(Key) != Actor))
         {
             if (InCurrentWorld(World, Actor))
                 Actor->Destroy();
@@ -899,7 +900,7 @@ int32 TrackSceneComponent(USceneComponent* Component, uint64* Out)
     return TrackActorComponent(Component, Out);
 }
 
-int32 AddRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, uint64* Out)
+static int32 CreateRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, uint64* Out, bool bManaged)
 {
     if (!IsInGameThread() || !Out)
         return -2;
@@ -907,9 +908,10 @@ int32 AddRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, uint64* Out)
     AActor* Actor = ResolveActor(ActorKey);
     if (!Actor)
         return -1;
-    // The generated AddComponent thunk checks the SDK creation list before dispatch.
+    // Built-in kinds and managed names have separate creation lists.
     if (!IsValid(ComponentClass) || !ComponentClass->IsChildOf(UActorComponent::StaticClass()) ||
-        ComponentClass->IsChildOf(UOrbitScriptComponent::StaticClass()) ||
+        (ComponentClass->IsChildOf(UOrbitScriptComponent::StaticClass()) ||
+         ComponentClass->IsChildOf(UOrbitScriptSceneComponent::StaticClass())) != bManaged ||
         ComponentClass->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
         return -3;
     USceneComponent* Root = Actor->GetRootComponent();
@@ -938,7 +940,9 @@ int32 AddRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, uint64* Out)
     if (!IsValid(Component) || Component->IsBeingDestroyed())
         return -1;
     const bool bOwnerAlive = ResolveActor(ActorKey) == Actor && Component->GetOwner() == Actor;
-    if (bOwnerAlive && Component->IsRegistered() && (!Scene || Scene->GetAttachParent() == Root) &&
+    const auto* Binding = bManaged ? FOrbitComponentBinding::From(Component) : nullptr;
+    if (bOwnerAlive && Component->IsRegistered() &&
+        (bManaged ? Binding && Binding->IsScriptBound() : !Scene || Scene->GetAttachParent() == Root) &&
         FindOrTrackComponent(ActorKey, Component, Out) == 0)
     {
         TrackedComponents.FindChecked(*Out).bRuntime = true;
@@ -946,6 +950,27 @@ int32 AddRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, uint64* Out)
     }
     Component->DestroyComponent();
     return bOwnerAlive ? -2 : -1;
+}
+
+int32 AddRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, uint64* Out)
+{
+    return CreateRuntimeComponent(ActorKey, ComponentClass, Out, false);
+}
+
+int32 CDECL AddManagedComponent(uint64 ActorKey, const TCHAR* ManagedType, int32 Length, uint64* Out)
+{
+    if (!IsInGameThread() || !Out || !ManagedType || Length <= 0 || Length >= NAME_SIZE)
+        return -2;
+    *Out = 0;
+#if defined(ORBIT_HAS_MANAGED_COMPONENTS)
+    const FStringView Name(ManagedType, Length);
+    int32 NullIndex;
+    if (Name.FindChar(0, NullIndex))
+        return -2;
+    if (UClass* Type = OrbitFindManagedComponentClass(FString(Name)))
+        return CreateRuntimeComponent(ActorKey, Type, Out, true);
+#endif
+    return -4;
 }
 
 int32 CDECL DestroyComponent(uint64 Key)

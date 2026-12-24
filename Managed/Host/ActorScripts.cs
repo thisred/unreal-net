@@ -10,6 +10,7 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
     private readonly Dictionary<Key, ActorBehavior> _active = [];
     // Only the generated actor class owns this slot. Arbitrary attached components are separate.
     internal Dictionary<ulong, AActor> Actors { get; } = [];
+    internal ComponentScriptRegistry Components { get; } = new();
     private readonly ScriptBinder _binder = new(world);
     private ManagedObjectScope? _objects;
     internal ManagedObjectScope Objects => _objects ??= new(module.ResolveScript, _binder.BindObject);
@@ -23,7 +24,8 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
     private ActorBehavior Create(string name, AActor owner, uint id)
     {
         var type = module.ResolveScript(name);
-        if ((!type.IsAssignableTo(typeof(ActorScript)) && !type.IsAssignableTo(typeof(AActor))) ||
+        if ((!type.IsAssignableTo(typeof(ActorScript)) && !type.IsAssignableTo(typeof(AActor)) &&
+             !type.IsAssignableTo(typeof(UActorComponent))) ||
             type.IsAbstract || type.ContainsGenericParameters)
         {
             throw new TypeLoadException($"Expected a concrete actor script named '{name}' in the active module.");
@@ -55,11 +57,21 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
             if (world.ReadValue<NativeObjectKind>(ActorWorld.ObjectKindSlot, key) != NativeObjectKind.Invalid)
                 world.GetObjectProxy<UObject>(key);
         }
+        // Bind component keys before resolving [DefaultComponent] properties on their owners.
+        // Every candidate is present before the first OnReload, regardless of native BeginPlay order.
+        foreach (var (id, component) in previous.Components.Registrations)
+            RestoreOne(new Key(component.NativeActor.Id.Key, id), component);
         foreach (var (key, old) in previous._active)
+            if (old is not UActorComponent) RestoreOne(key, old);
+
+        void RestoreOne(Key key, ActorBehavior old)
         {
             var next = Create(old.GetType().FullName!, old.NativeActor, key.Component);
             _active.Add(key, next);
-            if (next is AActor actor) Actors.Add(key.Actor, actor);
+            Register(key, next);
+            if (old is UActorComponent previousComponent &&
+                (next is not UActorComponent replacement || replacement.NativeKey != previousComponent.NativeKey))
+                throw new InvalidDataException($"The component key changed during reload of {old.GetType().Name}.");
             next.RestoreState(old.CaptureState());
             TrackRestored(key);
         }
@@ -84,9 +96,17 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
         }
     }
 
+    private void Register(Key key, ActorBehavior script)
+    {
+        if (script is AActor actor) Actors.Add(key.Actor, actor);
+        if (script is UActorComponent component) Components.Add(key.Component, component);
+    }
+
     private void Retire(Key key, ActorBehavior script)
     {
-        if (script is AActor) Actors.Remove(key.Actor);
+        if (script is AActor && ReferenceEquals(Actors.GetValueOrDefault(key.Actor), script))
+            Actors.Remove(key.Actor);
+        if (script is UActorComponent component) Components.Remove(component);
         try
         {
             script.Retire();
@@ -125,7 +145,7 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
             _active.Add(key, script);
             try
             {
-                if (script is AActor instance) Actors.Add(owner, instance);
+                Register(key, script);
                 using var scope = world.EnterCallback(script);
                 script.BeginPlay();
                 if (!_active.ContainsKey(key))
