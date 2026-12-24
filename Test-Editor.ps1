@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [string] $Engine = 'C:\Program Files\Epic Games\UE_5.7',
+    [string] $Engine = (& "$PSScriptRoot/Tools/CLI/DefaultEngine.ps1"),
     [switch] $VerifyShipping,
     [switch] $MeasureActors,
     [switch] $MeasureContainers,
@@ -96,7 +96,7 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
     $messages | Write-Host
 }
 
-& $cli init $game
+& $cli init $game -Engine $Engine
 & $cli prepare $game -Engine $Engine
 $plugin = "$game/Plugins/OrbitBridge"
 $files = @("$plugin/Binaries/Win64/UnrealEditor-OrbitBridge.dll","$plugin/Binaries/Win64/UnrealEditor-UnrealNetEditor.dll",

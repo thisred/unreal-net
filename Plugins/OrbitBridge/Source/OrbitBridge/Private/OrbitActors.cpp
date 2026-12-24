@@ -2,11 +2,8 @@
 
 #include "Camera/CameraComponent.h"
 #include "Components/ActorComponent.h"
-#include "Components/BoxComponent.h"
-#include "Components/ChildActorComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Components/SceneComponent.h"
-#include "Components/StaticMeshComponent.h"
 #include "Engine/AssetManager.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/CollisionProfile.h"
@@ -27,7 +24,6 @@
 #include "OrbitScriptComponent.h"
 #include "OrbitScriptTypes.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
-#include "PhysicsEngine/PhysicsHandleComponent.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -779,10 +775,10 @@ int32 AddRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, uint64* Out)
     AActor* Actor = ResolveActor(ActorKey);
     if (!Actor)
         return -1;
-    // Queryable classes include abstract bases and script classes whose lifecycle belongs to the host.
-    if (ComponentClass != USceneComponent::StaticClass() && ComponentClass != UBoxComponent::StaticClass() &&
-        ComponentClass != UCameraComponent::StaticClass() && ComponentClass != UStaticMeshComponent::StaticClass() &&
-        ComponentClass != UChildActorComponent::StaticClass() && ComponentClass != UPhysicsHandleComponent::StaticClass())
+    // The generated AddComponent thunk checks the SDK creation list before dispatch.
+    if (!IsValid(ComponentClass) || !ComponentClass->IsChildOf(UActorComponent::StaticClass()) ||
+        ComponentClass->IsChildOf(UOrbitScriptComponent::StaticClass()) ||
+        ComponentClass->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
         return -3;
     USceneComponent* Root = Actor->GetRootComponent();
     if (ComponentClass->IsChildOf(USceneComponent::StaticClass()) &&

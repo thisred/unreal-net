@@ -146,8 +146,12 @@ static int32 CDECL SetOverlapSink(uint64 Key, FOrbitOverlapSink Sink)
     return 0;
 }
 
+} // namespace OrbitNative
+
 #include "OrbitGenerated.inl"
 
+namespace OrbitNative
+{
 static void WireButtons(bool Enable)
 {
     for (int32 Slot = 0; Slot < Controls.Num(); ++Slot)

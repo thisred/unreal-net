@@ -95,17 +95,17 @@ small { color: var(--muted); display: block; font-size: 12px }
     <button data-status="skipped" class="skipped" aria-pressed="false">跳过<strong></strong></button>
   </nav>
   <div class="filters">
-    <label>全文检索<input id="search" type="search" placeholder="搜索方法、类型、签名、原因或槽位"></label>
+    <label>全文检索<input id="search" type="search" placeholder="搜索成员、类型、签名、原因或槽位"></label>
     <label>UE 声明类<select id="owner"><option value="">全部类</option></select></label>
     <label>跳过原因<select id="reason"><option value="">全部原因</option></select></label>
     <button id="clear">重置筛选</button>
   </div>
   <p id="matches" role="status"></p>
-  <table aria-label="UE 方法与 C# 绑定">
+  <table aria-label="UE 成员与 C# 绑定">
     <thead><tr><th>状态</th><th>UE 声明类与签名</th><th>C# 代理与签名 / 跳过原因</th><th>槽位</th></tr></thead>
     <tbody id="methods"></tbody>
   </table>
-  <p id="empty" hidden>没有匹配的方法，请更换关键词或重置筛选。</p>
+  <p id="empty" hidden>没有匹配的成员，请更换关键词或重置筛选。</p>
 </main>
 <script id="coverage" type="application/json"><!--ORBIT_COVERAGE--></script>
 <script>
@@ -171,7 +171,7 @@ function filter() {
       || !words.every(word => text.includes(word)));
     if (!row.hidden) visible++;
   }
-  byId("matches").textContent = "显示 " + visible + " / " + methods.length + " 个方法";
+  byId("matches").textContent = "显示 " + visible + " / " + methods.length + " 个成员";
   byId("empty").hidden = visible > 0;
   for (const button of buttons) button.setAttribute("aria-pressed", button.dataset.status === selected);
 }

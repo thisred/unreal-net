@@ -1,12 +1,13 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <UhtTargetFramework Condition="'$(UhtTargetFramework)' == ''">net8.0</UhtTargetFramework>
+    <UhtTargetFramework Condition="'$(UhtTargetFramework)' == ''">net10.0</UhtTargetFramework>
     <TargetFramework>$(UhtTargetFramework)</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <NuGetAudit>false</NuGetAudit>
-    <EngineDir Condition="'$(EngineDir)' == ''">C:\Program Files\Epic Games\UE_5.7\Engine</EngineDir>
+    <EngineDir Condition="'$(EngineDir)' == '' and Exists('$(UserProfile)\Epic Games\UE_5.9\Engine\Build\Build.version')">$(UserProfile)\Epic Games\UE_5.9\Engine</EngineDir>
+    <EngineDir Condition="'$(EngineDir)' == ''">$(ProgramFiles)\Epic Games\UE_5.9\Engine</EngineDir>
     <UbtDir>$(EngineDir)\Binaries\DotNET\UnrealBuildTool</UbtDir>
   </PropertyGroup>
   <ItemGroup>

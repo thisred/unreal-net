@@ -131,6 +131,7 @@ function Install-UnrealNetHost {
         Player = (Get-FileHash -LiteralPath $player).Hash
         Header = (Get-FileHash -LiteralPath "$root/$header").Hash
         Api = (Get-FileHash -LiteralPath $api).Hash
+        AutomaticComponents = $automaticComponents
         Bindings = (Get-FileHash -LiteralPath "$managed/Orbit.Bindings.dll").Hash
         Contracts = (Get-FileHash -LiteralPath "$managed/Orbit.Contracts.dll").Hash
         Game = (Get-FileHash -LiteralPath "$managed/Orbit.Game.dll").Hash

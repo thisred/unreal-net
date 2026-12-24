@@ -20,7 +20,7 @@ internal sealed record Method(string Owner, string Name, string Result, string[]
 internal sealed record Signal(string Owner, string Name);
 internal sealed record Widget(string Name, string Type);
 internal sealed record Surface(Method[] Methods, Signal[] Events, Widget[] Widgets, EnumDefinition[] Enums,
-    ComponentDefinition[] Components);
+    ComponentDefinition[] Components, ComponentProperty[]? Properties = null, bool AutomaticComponents = false);
 
 internal static class Program
 {
@@ -45,19 +45,25 @@ internal static class Program
     private static void Generate(string root, string? sdk)
     {
         bool standalone = sdk != null;
-        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, AllowDuplicateProperties = false };
         var all = JsonSerializer.Deserialize<Surface>(
             File.ReadAllText(Path.Combine(root, "Intermediate/Bindings/surface.json")), options)
             ?? throw new InvalidDataException("Missing UHT surface. Run Export-Uht.ps1.");
         string projectApi = Path.Combine(root, "Managed/Api.json");
-        string apiPath = standalone && File.Exists(projectApi) ? projectApi : Path.Combine(sdk ?? root, "Tools/Generator/Api.json");
-        var api = JsonSerializer.Deserialize<Dictionary<string, string[]>>(File.ReadAllText(apiPath))
+        bool customApi = standalone && File.Exists(projectApi);
+        if (all.AutomaticComponents != (standalone && !customApi))
+            throw new InvalidDataException("Component discovery mode changed. Run Export-Uht.ps1 again.");
+        string apiPath = customApi ? projectApi : Path.Combine(sdk ?? root, "Tools/Generator/Api.json");
+        var api = JsonSerializer.Deserialize<Dictionary<string, string[]>>(File.ReadAllText(apiPath), options)
             ?? throw new InvalidDataException($"Missing API specification in {apiPath}.");
         if (api.Values.Any(names => names == null))
         {
             throw new InvalidDataException($"Each API entry must be an array in {apiPath}.");
         }
         api.Remove("$auto", out var auto);
+        api.Remove("$properties", out var requestedProperties);
+        var componentTypes = ComponentCatalog.Order(all.Components ??
+            throw new InvalidDataException("Missing UE component metadata. Run Export-Uht.ps1."));
         if (standalone)
         {
             // FindComponent<T> and AttachTo are handwritten helpers and must survive a reduced project API.
@@ -67,9 +73,15 @@ internal static class Program
         var selected = new List<Method>();
         foreach (var (owner, names) in api)
         {
-            if (standalone && owner is "UWidget" or "UButton" or "UProgressBar" or "UTextBlock")
+            if (standalone && WorldPlanner.IsPanel(owner))
             {
                 continue;
+            }
+            // An empty method list still requests a typed proxy, e.g. for a derived movement component.
+            if (!WorldPlanner.IsPanel(owner) && owner is not ("AActor" or "UMaterialInstanceDynamic") &&
+                !componentTypes.Any(c => c.Name == owner))
+            {
+                throw new InvalidDataException($"Missing component proxy {owner}. Run Export-Uht.ps1.");
             }
             foreach (var name in names)
             {
@@ -83,19 +95,21 @@ internal static class Program
         }
 
         var enums = new EnumCatalog(all.Enums ?? throw new InvalidDataException("Missing UE enum metadata. Run Export-Uht.ps1."));
-        var componentTypes = ComponentCatalog.Order(all.Components ??
-            throw new InvalidDataException("Missing UE component metadata. Run Export-Uht.ps1."));
-        var plan = WorldPlanner.Create(all.Methods, selected.Where(WorldPlanner.IsWorld), auto ?? [], enums, componentTypes);
+        var properties = ComponentProperty.Select(all.AutomaticComponents ? null : requestedProperties ?? [],
+            all.Properties ?? [], componentTypes);
+        var plan = WorldPlanner.Create(all.Methods, selected.Where(m => !WorldPlanner.IsPanel(m.Owner)), auto ?? [],
+            enums, componentTypes, properties, all.AutomaticComponents);
         var world = plan.Bindings;
         var model = all with
         {
-            Methods = selected.Where(m => !WorldPlanner.IsWorld(m)).ToArray(),
+            Methods = selected.Where(m => WorldPlanner.IsPanel(m.Owner)).ToArray(),
             Enums = enums.UsedBy(world),
             Components = componentTypes
         };
         int actors = world.Count(m => m.Method.Owner == "AActor");
         int materials = world.Count(m => m.Method.Owner == "UMaterialInstanceDynamic");
-        int components = world.Length - actors - materials;
+        int propertyCount = world.Count(m => m.Property != null);
+        int components = world.Length - actors - materials - propertyCount;
         if (actors == 0 || components == 0)
         {
             throw new InvalidDataException("The world requires AActor and USceneComponent methods.");
@@ -123,7 +137,7 @@ internal static class Program
             model.Widgets,
             model.Enums,
             model.Components,
-            world = world.Select(b => new { signature = Signature(b.Method), b.Code.Parameters }),
+            world = world.Select(b => new { signature = b.Property ?? Signature(b.Method), b.Code.Parameters }),
             ActorEmitter.Adapters
         });
         string protocol = standalone ? "orbit-v8/world/" : "orbit-v8/";
@@ -139,7 +153,8 @@ internal static class Program
         }
         CoverageReport.Write(root, schema, plan.Coverage);
         Console.WriteLine($"Orbit {schema} | {model.Methods.Length} UMG calls | {actors} actor calls | " +
-            $"{components} component calls | {materials} material calls | {ActorEmitter.Adapters.Length} world adapters | " +
+            $"{components} component calls | " + (propertyCount == 0 ? "" : $"{propertyCount} component properties | ") +
+            $"{materials} material calls | {ActorEmitter.Adapters.Length} world adapters | " +
             $"{model.Events.Length} events | {model.Widgets.Length} widgets");
     }
 

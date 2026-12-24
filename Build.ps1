@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [string] $Engine = 'C:\Program Files\Epic Games\UE_5.7',
+    [string] $Engine = (& "$PSScriptRoot/Tools/CLI/DefaultEngine.ps1"),
     [switch] $SkipUE,
     [switch] $SkipTest
 )

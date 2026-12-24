@@ -6,7 +6,8 @@
 |---|---|
 | UIKit 模拟器应用 | ARM64 iPhone 15 Pro、iOS 17.5、CoreCLR 11.0.1，分别加载运行后构建的 V2 和 Win64 包的同一份 V2 DLL |
 | UIKit 真机应用 | 使用 iPhoneOS 27.3 SDK 编译、链接和检查 arm64 产物，最低系统 17.0。未签名，未安装到 iPhone |
-| UE 5.7.4 iOS | 已接入插件、运行时资源和打包脚本。原生源码通过独立编译与部分链接。尚未在 Mac 用 UE 构建、烘焙或运行 UMG |
+| UE 5.9 iOS | 当前构建脚本的目标版本。尚未在 Mac 验证 UE 5.9 的构建、烘焙、打包或 UMG 运行 |
+| UE 5.7.4 iOS（历史验证） | 已接入插件、运行时资源和打包脚本。原生源码通过独立编译与部分链接。未在 Mac 用 UE 构建、烘焙或运行 UMG |
 | Win64 Shipping | 当前版已验证等帧、游戏时间延时、切回游戏线程、脚本生命周期取消、异步资源加载、热更取消与回滚、动态材质换版、旧材质代理失效、Actor 数组和碰撞枚举，以及复杂函数、`ref/out` 回写与嵌套失败保护、实时属性、数组、枚举、Actor 引用、多播委托、蓝图父调用、原生 `TakeDamage` 和无 UI 换版 |
 
 ## 复用的部分
@@ -63,22 +64,22 @@ bash iOS/build-probe.sh ios-arm64
 
 ## 用 UE 构建
 
-本版的独立编译使用 Windows 安装的 UE 5.7.4 iOS 组件中的真机头文件、项目已有的 Win64 UHT 生成文件，以及按 iOS 平台调整过的编译参数。在 Mac 直接用 clang 编译包含世界子系统、生成的 Actor、脚本组件及其反射代码在内的 24 个翻译单元后，使用 ld -r 与 UMG、Slate、SlateCore、Core、CoreUObject、Engine、InputCore、PhysicsCore 和 ApplicationCore 的 iOS Shipping 目标文件部分链接。项目最初引用的 1031 个外部符号中有 56 个仍待解析，待解析的符号集合与前一版相同。这项检查不能覆盖 UnrealBuildTool 生成的工程、资源烘焙、签名和启动。
+此前的独立编译使用 Windows 安装的 UE 5.7.4 iOS 组件中的真机头文件、项目已有的 Win64 UHT 生成文件，以及按 iOS 平台调整过的编译参数。在 Mac 直接用 clang 编译包含世界子系统、生成的 Actor、脚本组件及其反射代码在内的 24 个翻译单元后，使用 ld -r 与 UMG、Slate、SlateCore、Core、CoreUObject、Engine、InputCore、PhysicsCore 和 ApplicationCore 的 iOS Shipping 目标文件部分链接。项目最初引用的 1031 个外部符号中有 56 个仍待解析，待解析的符号集合与前一版相同。这项检查不能覆盖 UnrealBuildTool 生成的工程、资源烘焙、签名和启动。
 
-1. 在 Mac 的 [Epic Games Launcher](https://dev.epicgames.com/documentation/en-us/unreal-engine/install-unreal-engine?application_version=5.7) 安装 UE 5.7.4，安装选项勾选 iOS。只在 Windows 补装该组件无法代替 Mac 版 UnrealEditor 的本地烘焙。
-2. 查看 Engine/Config/Apple/Apple_SDK.json。本次 UE 5.7.4 安装声明的 Xcode 上限为 26.9.0。可从 [Apple 开发者下载页](https://developer.apple.com/download/all/?q=Xcode) 并行安装兼容的 Xcode 26.x，完成首次启动并装好匹配的 Metal 工具链。保留默认的 Xcode 27.3。下面的示例路径要换成实际安装目录。
+1. 在 Mac 安装 [UE 5.9](https://dev.epicgames.com/documentation/en-us/unreal-engine/install-unreal-engine)，安装选项勾选 iOS。只在 Windows 补装该组件无法代替 Mac 版 UnrealEditor 的本地烘焙。
+2. 本机 UE 5.9 的 `Engine/Config/Apple/Apple_SDK.json` 声明 Xcode 版本范围为 15.2.0 至 27.9.0，主版本为 26.1.1。预检以 Mac 上实际安装的引擎配置为准。此前 UE 5.7.4 的上限为 26.9.0。请完成 Xcode 首次启动并安装 iOS 平台和匹配的 Metal 工具链。默认使用 `xcode-select` 选中的 Xcode。需要单独指定时，可从 [Apple 开发者下载页](https://developer.apple.com/download/all/?q=Xcode) 安装兼容版本，并按实际路径设置 `UE_DEVELOPER_DIR`。
 3. 如果修改了 UMG 字段或导出列表，先在 Windows 执行 Generate.ps1 和 Test-Generator.ps1。把生成结果和源码一起同步到 Mac。
 
 ```bash
-export UE_ROOT="/Users/Shared/Epic Games/UE_5.7"
-export UE_DEVELOPER_DIR="/Applications/Xcode_26.x.app/Contents/Developer"
+export UE_ROOT="/Users/Shared/Epic Games/UE_5.9"
+# export UE_DEVELOPER_DIR="/Applications/Xcode_26.1.1.app/Contents/Developer"
 bash iOS/build-ue.sh --check
 bash iOS/build-ue.sh
 ```
 
 [build-ue.sh](build-ue.sh) 先预检工具链，再调用 [stage-runtime.sh](stage-runtime.sh) 把真机运行时、宿主和两版业务 DLL 放到 Plugins/OrbitBridge/ThirdParty/IOS。插件把 Managed 作为包内独立资源目录，Frameworks 包含 CoreCLR、基础库的复合 R2R 映像和系统库。System.Private.CoreLib.dll 必须与 libcoreclr 二进制放在同一个 framework 中。
 
-脚本目标为未签名的 Shipping 应用，归档到 out/IOS/Orbit.*，并检查架构及资源布局。Mac 编辑器分支只用于烘焙。Windows 远程构建还依赖 Apple 设备支持、描述文件与证书，脚本采用 Mac 本地构建方式。Windows 上可执行 `RunUAT.bat Turnkey -command=VerifySdk -platform=IOS` 检查环境，请以输出中的 IOS Status 为准。此次 Windows 未检测到 Apple Mobile Device Support，Status 为 Invalid。
+脚本目标为未签名的 Shipping 应用，归档到 out/IOS/Orbit.*，并检查架构及资源布局。Mac 编辑器分支只用于烘焙。Windows 远程构建还依赖 Apple 设备支持、描述文件与证书，脚本采用 Mac 本地构建方式。Windows 上可执行 `RunUAT.bat Turnkey -command=VerifySdk -platform=IOS` 检查环境，请以输出中的 IOS Status 为准。此前的 Windows 检查未检测到 Apple Mobile Device Support，Status 为 Invalid。
 
 ## 分发边界
 

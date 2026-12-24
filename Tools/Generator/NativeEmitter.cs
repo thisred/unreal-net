@@ -7,6 +7,11 @@ internal static class NativeEmitter
     internal static string Generate(Surface model, WorldBinding[] world, string schema)
     {
         var code = new StringBuilder();
+        foreach (string header in model.Components.Select(c => c.Header).OfType<string>().Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            code.AppendLine($"#include \"{header}\"");
+        }
+        code.AppendLine("namespace OrbitNative\n{");
         code.AppendLine($"constexpr uint64 OrbitSchema = 0x{schema}ULL;");
         EmitComponents(code, model.Components);
         foreach (var method in model.Methods)
@@ -34,7 +39,7 @@ internal static class NativeEmitter
                 }
                 static void Wire(UButton*, int32, bool) {}
                 """);
-            return code.ToString();
+            return code.AppendLine("} // namespace OrbitNative").ToString();
         }
         code.AppendLine("static bool RegisterWidgets(UWidgetTree* Tree, FString& Error)\n{");
         for (int i = 0; i < model.Widgets.Length; i++)
@@ -49,7 +54,7 @@ internal static class NativeEmitter
             code.AppendLine($"    SetRoute(Button, Button->{model.Events[i].Name}, Slot, {i}, Enable);");
         }
         code.AppendLine("}");
-        return code.ToString();
+        return code.AppendLine("} // namespace OrbitNative").ToString();
     }
 
     internal static string GenerateProbeTable(Surface model, string schema)
@@ -83,18 +88,42 @@ internal static class NativeEmitter
         }
         code.AppendLine("    default: return nullptr;\n    }\n}");
         code.AppendLine("static int32 CDECL AddComponent(uint64 Key, uint16 Kind, uint64* Out)\n{");
+        code.AppendLine("    switch (Kind)\n    {");
+        for (int i = 0; i < components.Length; i++)
+        {
+            if (components[i].CreationHeader != null)
+                code.AppendLine($"    case {i + 1}: // {components[i].Name}");
+        }
+        code.AppendLine("        break;\n    default: return -3;\n    }");
         code.AppendLine("    return AddRuntimeComponent(Key, ResolveComponentClass(Kind), Out);\n}");
         code.AppendLine("static int32 CDECL ComponentKind(uint64 Key, uint16* Out)\n{");
         code.AppendLine("    UActorComponent* Component = ResolveActorComponent(Key);");
         code.AppendLine("    if (!Component) return -1;");
         code.AppendLine("    if (!Out) return -2;");
-        // Descendants must win over their bases. Unlisted classes inherit the closest known proxy.
-        for (int i = components.Length - 1; i > 0; i--)
-        {
-            string branch = i == components.Length - 1 ? "if" : "else if";
-            code.AppendLine($"    {branch} (Component->IsA<{components[i].Name}>()) *Out = {i + 1};");
-        }
-        code.AppendLine("    else *Out = 1;\n    return 0;\n}");
+        // Index the known native classes once. Only walk base classes for unlisted types, e.g. Blueprints.
+        code.AppendLine($$"""
+                static const TMap<const UClass*, uint16> Kinds = []
+                {
+                    TMap<const UClass*, uint16> Result;
+                    Result.Reserve({{components.Length}});
+                    for (int32 Index = 1; Index <= {{components.Length}}; ++Index)
+                    {
+                        const uint16 Kind = static_cast<uint16>(Index);
+                        Result.Add(ResolveComponentClass(Kind), Kind);
+                    }
+                    return Result;
+                }();
+                for (const UClass* Type = Component->GetClass(); Type; Type = Type->GetSuperClass())
+                {
+                    if (const uint16* Kind = Kinds.Find(Type))
+                    {
+                        *Out = *Kind;
+                        return 0;
+                    }
+                }
+                return -3;
+            }
+            """);
     }
 
     private static void EmitFunction(StringBuilder code, Method method)

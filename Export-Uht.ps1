@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [string] $Engine = 'C:\Program Files\Epic Games\UE_5.7',
+    [string] $Engine = (& "$PSScriptRoot/Tools/CLI/DefaultEngine.ps1"),
     [string] $Project,
     [switch] $Standalone
 )
@@ -32,6 +32,11 @@ if ([IO.Path]::GetExtension($Project) -ne '.uproject' -or !(Test-Path -LiteralPa
     throw "Expected a .uproject file, got $Project."
 }
 $root = Split-Path -Parent $Project
+# Resolve the same API file as Orbit.Generator before starting UBT in the project's directory.
+$apiRoot = if ($Standalone) { $PSScriptRoot } else { $root }
+$api = "$apiRoot\Tools\Generator\Api.json"
+if ($Standalone -and [IO.File]::Exists("$root\Managed\Api.json")) { $api = "$root\Managed\Api.json" }
+if (![IO.File]::Exists($api)) { throw "Missing API specification: $api" }
 $target = [IO.Path]::GetFileNameWithoutExtension($Project)
 $output = "$root\Intermediate\Bindings"
 $exporter = "$PSScriptRoot\Tools\UhtExport"
@@ -45,6 +50,7 @@ New-Item -ItemType Directory -Force -Path $output | Out-Null
 $environment = @{
     ORBIT_UHT_RUN = [Guid]::NewGuid().ToString('N')
     ORBIT_UHT_STANDALONE = [string][int]$Standalone.IsPresent
+    ORBIT_UHT_API = $api
     DOTNET_CLI_HOME = $output
     DOTNET_CLI_TELEMETRY_OPTOUT = '1'
     DOTNET_NOLOGO = '1'

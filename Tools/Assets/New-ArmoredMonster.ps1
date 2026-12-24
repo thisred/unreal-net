@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [string] $Engine = 'C:\Program Files\Epic Games\UE_5.7',
+    [string] $Engine = (& "$PSScriptRoot/../CLI/DefaultEngine.ps1"),
     [switch] $Replace
 )
 
@@ -44,7 +44,7 @@ $project = "$work/ArmorAssets.uproject"
 @'
 {
     "FileVersion": 3,
-    "EngineAssociation": "5.7",
+    "EngineAssociation": "5.9",
     "Plugins": [{ "Name": "OrbitBridge", "Enabled": true }]
 }
 '@ | Set-Content -LiteralPath $project -Encoding utf8NoBOM

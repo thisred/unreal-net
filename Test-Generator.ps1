@@ -11,7 +11,7 @@ function Assert-EnumBindings($Model, $Managed, $Native, $PostUpdate) {
         ECollisionChannel = 'ECC_WorldStatic=0,ECC_WorldDynamic=1,ECC_Pawn=2,ECC_Visibility=3,ECC_Camera=4,ECC_PhysicsBody=5,ECC_Vehicle=6,ECC_Destructible=7'
         ECollisionResponse = 'ECR_Ignore=0,ECR_Overlap=1,ECR_Block=2'
         ENetRole = 'ROLE_None=0,ROLE_SimulatedProxy=1,ROLE_AutonomousProxy=2,ROLE_Authority=3'
-        EPhysicsReplicationMode = 'Default=0,PredictiveInterpolation=1,Resimulation=2'
+        EPhysicsReplicationMode = 'Default=0,PredictiveInterpolation=1,Resimulation=2,None=255'
         'ECameraProjectionMode::Type' = 'Perspective=0,Orthographic=1'
         EAspectRatioAxisConstraint = 'AspectRatio_MaintainYFOV=0,AspectRatio_MaintainXFOV=1,AspectRatio_MajorAxisFOV=2'
     }
@@ -44,8 +44,12 @@ function Assert-ComponentBindings($Model, $Managed, $Native, $Probe, $Report) {
         UOrbitScriptComponent = 'UActorComponent'; UOrbitScanTargetScriptComponent = 'UOrbitScriptComponent'
     }
     $depths = @{ UObject = -1 }
+    $headers = [regex]::Match($Managed, '(?ms)CreationHeaders = new\(\)\s*\{(.*?)^    \};').Groups[1].Value
+    $creation = [regex]::Match($Native, '(?ms)^static int32 CDECL AddComponent\(.*?^\}').Value
+    if (!$headers -or !$creation.Contains('switch (Kind)') -or !$creation.Contains('default: return -3;')) {
+        throw 'Missing default component headers or runtime creation policy.'
+    }
     $previous = 'UObject'
-    $lastCheck = $Native.Length
     $kind = 0
     foreach ($type in $Model.components) {
         $name = $type.name
@@ -61,6 +65,11 @@ function Assert-ComponentBindings($Model, $Managed, $Native, $Probe, $Report) {
             throw "Noncanonical component order at $name."
         }
         $previous = $name
+        $creatable = $name -cin 'USceneComponent','UStaticMeshComponent','UBoxComponent','UCameraComponent',
+            'UChildActorComponent','UPhysicsHandleComponent','UCapsuleComponent','USphereComponent','UPointLightComponent','USpringArmComponent'
+        if ($headers.Contains("[typeof($name)]") -ne $creatable -or $creation.Contains("case ${kind}:") -ne $creatable) {
+            throw "Unexpected managed or native creation permission for component $name."
+        }
         if (!$Managed.Contains("$kind => new $name(world, key),") -or
             !$Managed.Contains("if (typeof(T) == typeof($name)) return $kind;") -or
             !$Native.Contains("case $($kind): return $($name)::StaticClass();") -or $Probe.Contains($name)) {
@@ -70,13 +79,10 @@ function Assert-ComponentBindings($Model, $Managed, $Native, $Probe, $Report) {
             !$Managed.Contains("partial class $name : $parent")) {
             throw "Generated proxy $name must inherit from $parent."
         }
-        if ($kind -gt 1) {
-            $check = $Native.IndexOf("Component->IsA<$name>()) *Out = $kind;", [StringComparison]::Ordinal)
-            if ($check -lt 0 -or $check -ge $lastCheck) { throw "Wrong native component precedence for $name." }
-            $lastCheck = $check
-        }
     }
-    if (($parents.Keys | Where-Object { !$depths.ContainsKey($_) }) -or !$Native.Contains('else *Out = 1;') -or
+    if (($parents.Keys | Where-Object { !$depths.ContainsKey($_) }) -or
+        !$Native.Contains("Index <= $kind;") -or !$Native.Contains('Result.Add(ResolveComponentClass(Kind), Kind);') -or
+        !$Native.Contains('Type = Component->GetClass(); Type; Type = Type->GetSuperClass()') -or !$Native.Contains('Kinds.Find(Type)') -or
         !$Native.Contains('default: return nullptr;') -or $Probe -cmatch 'ComponentKind|GetComponentName|ResolveComponentClass|AddComponent|DestroyComponent') {
         throw 'Incomplete component hierarchy, invalid fallback or UE component resolver in UIKit.'
     }
@@ -130,8 +136,12 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
     Assert-EnumBindings $Model $managed $native $PostUpdate
     Assert-ComponentBindings $Model $managed $native $probe $report
 
-    $world = @($Model.methods | Where-Object { $_.owner -cin $Spec.'$auto' })
+    # Coverage includes reflected methods on explicitly pinned and proxy-only components.
+    $world = @($Model.methods | Where-Object { $_.owner -cnotin 'UWidget','UButton','UTextBlock','UProgressBar' })
     $signatures = @($world | ForEach-Object { "$($_.owner) $($_.result) $($_.name)($($_.args -join ', '))" })
+    if ($Model.properties) {
+        $signatures += @($Model.properties | ForEach-Object { "$($_.owner) UPROPERTY $($_.type) $($_.name)" })
+    }
     $reported = @($report.methods | ForEach-Object { "$($_.owner) $($_.signature)" })
     if (!$signatures.Count -or $signatures.Count -ne $reported.Count -or
         (Compare-Object $signatures $reported -CaseSensitive)) {
@@ -157,7 +167,8 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
             }
             continue
         }
-        $status = if ($row.name -cin $Spec.($row.owner)) { 'required' } else { 'automatic' }
+        $property = $row.signature.StartsWith('UPROPERTY ')
+        $status = if ($property -or $row.name -cin $Spec.($row.owner)) { 'required' } else { 'automatic' }
         $proxy = $row.owner
         if ($row.status -cne $status -or $row.proxy -cne $proxy -or $row.slot -ne $next -or
             $slots[$ui.Count + $next] -cne $key) {
@@ -165,7 +176,7 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         }
         $start = $managed.IndexOf("partial class $proxy`n", [StringComparison]::Ordinal)
         if ($start -lt 0) { throw "Missing managed proxy $proxy." }
-        $declarations = @($row.declaration)
+        $declarations = @($row.declaration -creplace ' \{ get;( set;)? \}$', '')
         if ($row.signature.Contains('out FHitResult&') -and
             (!$row.genericDeclaration -or !$row.genericDeclaration.Contains('out FHitResult hit') -or
             !$native.Contains("Target->$($row.name)(") -or !$native.Contains('if (SweepHit) return CopyHit(Hit, SweepHit);'))) {
@@ -178,8 +189,17 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
                 throw "Missing managed signature $declaration on $proxy."
             }
             $end = $managed.IndexOf("`n    }", $member, [StringComparison]::Ordinal)
-            if ($managed.Substring($member, $end - $member) -cnotmatch "\($next[,)]") {
-                throw "Managed method $declaration does not dispatch to slot $next."
+            $body = $managed.Substring($member, $end - $member)
+            if ($body -cnotmatch "\($next[,)]") {
+                throw "Managed member $declaration does not dispatch to slot $next."
+            }
+            if ($property) {
+                $write = $row.declaration.Contains('set;')
+                if ("$($row.owner).$($row.name)" -cnotin $Spec.'$properties' -or !$body.Contains("`n        get`n") -or
+                    $body.Contains("`n        set`n") -ne $write -or
+                    [regex]::Matches($body, "\.Function\($next\)").Count -ne (1 + [int]$write)) {
+                    throw "Property accessors or shared slot disagree with coverage for $key."
+                }
             }
         }
         $next++
@@ -256,6 +276,235 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         if (!$native.Contains($expected)) { throw "Missing native object or array call $expected." }
     }
     return $report
+}
+
+function Assert-ComponentProperties($Root, $Tool, $Api, $Surface, $Files) {
+    foreach ($case in 'baseline','reordered','writable','clamp','unknown','duplicate','conflict','inverted','fractional') {
+        $model = Get-Content -Raw -LiteralPath $Surface | ConvertFrom-Json
+        $spec = Get-Content -Raw -LiteralPath $Api | ConvertFrom-Json
+        $fields = @(
+            @{ owner = 'UCameraComponent'; name = 'SampleTime'; type = 'double'; writable = $true; min = 0; max = 2.75 }
+            @{ owner = 'UBoxComponent'; name = 'ProbeScale'; type = 'float'; writable = $true; min = 0.25; max = 3.5 }
+            @{ owner = 'UBoxComponent'; name = 'ProbeCount'; type = 'int32'; writable = $true; min = 1; max = 8 }
+            @{ owner = 'UBoxComponent'; name = 'bProbeEnabled'; type = 'bool'; writable = $true }
+            @{ owner = 'UCameraComponent'; name = 'SampleIndex'; type = 'int32'; writable = $false }
+        )
+        $diagnostic = $null
+        switch ($case) {
+            'writable' { $fields[4].writable = $true }
+            'clamp' { $fields[1].min = 0.5 }
+            'conflict' { $fields[1].name = 'GetMass'; $diagnostic = 'Conflicting component property UBoxComponent.GetMass' }
+            'inverted' { $fields[1].min = 4; $diagnostic = 'Invalid or unexpected component property UBoxComponent.ProbeScale' }
+            'fractional' { $fields[2].max = 1.5; $diagnostic = 'Invalid or unexpected component property UBoxComponent.ProbeCount' }
+        }
+        $keys = @($fields | ForEach-Object { "$($_.owner).$($_.name)" })
+        if ($case -eq 'unknown') {
+            $keys += 'UBoxComponent.Missing'
+            $diagnostic = 'Missing component property UBoxComponent.Missing'
+        } elseif ($case -eq 'duplicate') {
+            $keys += $keys[0]
+            $diagnostic = 'Repeated component property'
+        } elseif ($case -eq 'reordered') {
+            [array]::Reverse($fields)
+            [array]::Reverse($keys)
+        }
+        $model | Add-Member -NotePropertyName properties -NotePropertyValue $fields -Force
+        $spec | Add-Member -NotePropertyName '$properties' -NotePropertyValue $keys -Force
+        $spec | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$Root/$Api"
+        $model | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$Root/$Surface"
+        $details = & dotnet $Tool $Root 2>&1 | Out-String
+        if ($diagnostic) {
+            if (!$LASTEXITCODE -or !$details.Contains($diagnostic)) { throw "Unexpected property result for $case. $details" }
+            continue
+        }
+        if ($LASTEXITCODE) { throw "Component property generation failed for $case. $details" }
+        $report = Assert-WorldCoverage $Root $model $spec $Files
+        if ($case -in 'writable','clamp') {
+            if ($report.schema -ceq $schema) { throw "Changing $case did not change the property schema." }
+            continue
+        }
+        $output = foreach ($file in $Files) { (Get-FileHash -LiteralPath "$Root/$file").Hash }
+        if ($case -eq 'reordered') {
+            if (($output -join ',') -cne ($hashes -join ',')) { throw 'Property order changed generated output.' }
+            continue
+        }
+        $schema = $report.schema
+        $hashes = $output
+        $rows = @($report.methods | Where-Object signature -CLike 'UPROPERTY *' | Sort-Object slot)
+        $expected = 'int ProbeCount { get; set; }','float ProbeScale { get; set; }','bool bProbeEnabled { get; set; }',
+            'int SampleIndex { get; }','double SampleTime { get; set; }'
+        $managed = Get-Content -Raw -LiteralPath "$Root/$($Files[0])"
+        $native = Get-Content -Raw -LiteralPath "$Root/$($Files[1])"
+        if (($rows.declaration -join ',') -cne ($expected -join ',') -or
+            !$managed.Contains('value ? (byte)1 : (byte)0') -or !$native.Contains('Target->bProbeEnabled ? 1 : 0') -or
+            !$native.Contains('Target->bProbeEnabled = *Value != 0;') -or $native.Contains('&Target->bProbeEnabled') -or
+            !$native.Contains("*Value = Target->SampleIndex;`n    else return -3;") -or $native.Contains('Target->SampleIndex =')) {
+            throw 'Unexpected property slots, bitfield access or read-only setter.'
+        }
+        foreach ($guard in 'value < 1 || value > 8','!float.IsFinite(value) || value < 0.25f || value > 3.5f',
+            '!double.IsFinite(value) || value < 0.0 || value > 2.75') {
+            $nativeGuard = ($guard -creplace '(float|double)\.IsFinite','FMath::IsFinite').Replace('value','*Value')
+            if (!$managed.Contains($guard) -or !$native.Contains($nativeGuard)) { throw "Missing property bounds check $guard." }
+        }
+    }
+    Copy-Item -LiteralPath $Api -Destination "$Root/$Api" -Force
+    Copy-Item -LiteralPath $Surface -Destination "$Root/$Surface" -Force
+    Write-Host 'PASS  scalar component properties, bounds, access, coverage, ordering, schema changes and invalid requests.'
+}
+
+function Assert-AutomaticComponents($Root, $Tool, $Api, $Surface) {
+    $game = "$Root/Automatic"
+    $custom = "$Root/Explicit"
+    foreach ($path in $game, $custom) {
+        [IO.Directory]::CreateDirectory("$path/Intermediate/Bindings") | Out-Null
+    }
+    [IO.Directory]::CreateDirectory("$custom/Managed") | Out-Null
+    $model = Get-Content -Raw -LiteralPath $Surface | ConvertFrom-Json
+    $model.widgets = @()
+    $model.events = @()
+    $model.methods = @($model.methods | Where-Object { $_.owner -cnotin 'UWidget','UButton','UTextBlock','UProgressBar' })
+    $model.components += @{ name = 'USyntheticProbeComponent'; parent = 'UPrimitiveComponent'; header = 'Components/Probe.h' }
+    $model.methods += @{ owner = 'USyntheticProbeComponent'; name = 'GetProbeValue'; result = 'float'
+        args = @(); parameterNames = @(); exposed = $true; blueprintCallable = $true }
+    $fields = @(
+        @{ owner = 'USyntheticProbeComponent'; name = 'ProbeWeight'; type = 'float'; writable = $true }
+        @{ owner = 'USyntheticProbeComponent'; name = 'GetMass'; type = 'float'; writable = $false }
+    )
+    $model | Add-Member -NotePropertyName properties -NotePropertyValue $fields -Force
+    $model | Add-Member -NotePropertyName automaticComponents -NotePropertyValue $true -Force
+    $model | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$game/$Surface"
+    $details = & dotnet $Tool $game --standalone $PSScriptRoot 2>&1 | Out-String
+    if ($LASTEXITCODE -or (Test-Path -LiteralPath "$game/Managed/Api.json")) { throw "Expected automatic discovery without a game API file. $details" }
+    $report = Get-Content -Raw -LiteralPath "$game/out/Bindings/coverage.json" | ConvertFrom-Json
+    $rows = @($report.methods | Where-Object owner -CEQ 'USyntheticProbeComponent')
+    $conflict = $rows | Where-Object name -CEQ 'GetMass'
+    $managed = Get-Content -Raw -LiteralPath "$game/Intermediate/Bindings/OrbitBindings.g.cs"
+    if ($rows.Count -ne 3 -or ($rows | Where-Object name -CEQ 'GetProbeValue').status -cne 'automatic' -or
+        ($rows | Where-Object name -CEQ 'ProbeWeight').status -cne 'automatic' -or
+        $conflict.status -cne 'skipped' -or !$conflict.reason -or $null -ne $conflict.slot -or
+        !$managed.Contains('float GetProbeValue()') -or !$managed.Contains('float ProbeWeight') -or
+        ($report.methods | Where-Object { $_.owner -ceq 'AActor' -and $_.name -ceq 'K2_GetActorLocation' }).status -cne 'required') {
+        throw 'Expected default SDK methods, automatic component bindings and a reported inherited name conflict.'
+    }
+
+    # The same conflict is fatal when the game explicitly requires the property.
+    $model.PSObject.Properties.Remove('automaticComponents')
+    $model | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$custom/$Surface"
+    $spec = Get-Content -Raw -LiteralPath $Api | ConvertFrom-Json -AsHashtable
+    $spec['USyntheticProbeComponent'] = @()
+    $spec['$properties'] = @($fields | ForEach-Object { "$($_.owner).$($_.name)" })
+    $spec | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$custom/Managed/Api.json"
+    $details = & dotnet $Tool $custom --standalone $PSScriptRoot 2>&1 | Out-String
+    if (!$LASTEXITCODE -or !$details.Contains('Conflicting component property USyntheticProbeComponent.GetMass')) {
+        throw "Expected a required property conflict for a custom game API. $details"
+    }
+    $model.properties = @($fields[0])
+    $model | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$custom/$Surface"
+    $spec['$properties'] = @('USyntheticProbeComponent.ProbeWeight')
+    $spec | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$custom/Managed/Api.json"
+    $details = & dotnet $Tool $custom --standalone $PSScriptRoot 2>&1 | Out-String
+    if ($LASTEXITCODE) { throw "Custom game API generation failed. $details" }
+    $report = Get-Content -Raw -LiteralPath "$custom/out/Bindings/coverage.json" | ConvertFrom-Json
+    $rows = @($report.methods | Where-Object owner -CEQ 'USyntheticProbeComponent')
+    if (($rows | Where-Object name -CEQ 'ProbeWeight').status -cne 'required' -or
+        ($rows | Where-Object name -CEQ 'GetProbeValue').status -cne 'skipped') {
+        throw 'The game API must still be able to select just the requested property.'
+    }
+
+    $model.properties = @()
+    $model | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$game/$Surface"
+    $details = & dotnet $Tool $game --standalone $PSScriptRoot 2>&1 | Out-String
+    if (!$LASTEXITCODE -or !$details.Contains('Export-Uht.ps1')) { throw "Expected stale discovery metadata to require a new export. $details" }
+    Write-Host 'PASS  standalone automatic methods and properties, strict custom API and stale discovery metadata.'
+}
+
+function Assert-SelectedComponents($Root, $Tool, $Api, $Surface, $Files) {
+    $model = Get-Content -Raw -LiteralPath $Surface | ConvertFrom-Json
+    $spec = Get-Content -Raw -LiteralPath $Api | ConvertFrom-Json
+    $spec.'$auto' += 'USyntheticMeshComponent'
+    $spec | Add-Member -NotePropertyName USyntheticBaseComponent -NotePropertyValue @('ReadDimensions')
+    $spec | Add-Member -NotePropertyName USyntheticLeafComponent -NotePropertyValue @()
+    # Two classes share a header. The leaf's header comes first alphabetically, last by depth.
+    $model.components += @(
+        @{ name = 'USyntheticBaseComponent'; parent = 'UStaticMeshComponent'; header = 'Components/SyntheticMesh.h' }
+        @{ name = 'USyntheticMeshComponent'; parent = 'USyntheticBaseComponent'; header = 'Components/SyntheticMesh.h' }
+        @{ name = 'USyntheticLeafComponent'; parent = 'USyntheticMeshComponent'; header = 'Components/SyntheticLeaf.h' }
+    )
+    $model.methods += @(
+        @{ owner = 'USyntheticBaseComponent'; name = 'ReadDimensions'; result = 'void'; blueprintCallable = $true
+            exposed = $true; args = @('out float&','out double&'); parameterNames = @('Radius','Length') }
+        @{ owner = 'USyntheticMeshComponent'; name = 'SelectPeer'; result = 'USyntheticMeshComponent*'; blueprintCallable = $true
+            exposed = $true; args = @('USyntheticMeshComponent*'); parameterNames = @('Peer') }
+        @{ owner = 'USyntheticLeafComponent'; name = 'Unselected'; result = 'float'; blueprintCallable = $true
+            exposed = $true; args = @(); parameterNames = @() }
+    )
+    $spec | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$Root/$Api"
+    $model | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$Root/$Surface"
+    & dotnet $Tool $Root
+    if ($LASTEXITCODE) { throw 'Failed to generate the project-selected component bindings.' }
+    $report = Assert-WorldCoverage $Root $model $spec $Files
+    $managed = Get-Content -Raw -LiteralPath "$Root/$($Files[0])"
+    $native = Get-Content -Raw -LiteralPath "$Root/$($Files[1])"
+    $includes = [regex]::Matches($native, '(?m)^#include "Components/Synthetic\w+\.h"')
+    if ($includes.Count -ne 2 -or $includes[0].Value -cne '#include "Components/SyntheticLeaf.h"' -or
+        $includes[1].Value -cne '#include "Components/SyntheticMesh.h"' -or
+        $includes[1].Index -ge $native.IndexOf('namespace OrbitNative', [StringComparison]::Ordinal)) {
+        throw 'Component headers must be unique, sorted and outside the OrbitNative namespace.'
+    }
+    $rows = @($report.methods | Where-Object owner -CLike 'USynthetic*')
+    if ($rows.Count -ne 3 -or ($rows | Where-Object name -CEQ 'ReadDimensions').status -cne 'required' -or
+        ($rows | Where-Object name -CEQ 'SelectPeer').status -cne 'automatic' -or
+        ($rows | Where-Object name -CEQ 'Unselected').status -cne 'skipped' -or
+        !$managed.Contains('void ReadDimensions(out float radius, out double length)') -or
+        $native -cnotmatch 'USyntheticBaseComponent_ReadDimensions\(uint64 \w+, float\* \w+, double\* \w+\)' -or
+        !$native.Contains('Cast<USyntheticBaseComponent>(ResolveActorComponent(') -or
+        !$managed.Contains('USyntheticMeshComponent? SelectPeer(USyntheticMeshComponent peer)') -or
+        !$managed.Contains('peer.GetNativeKey(') -or !$managed.Contains('GetComponentProxy<USyntheticMeshComponent>(') -or
+        [regex]::Matches($native, 'Cast<USyntheticMeshComponent>\(ResolveActorComponent\(').Count -lt 2 -or
+        $native -cnotmatch 'TrackActorComponent\(\w+->SelectPeer\(') {
+        throw 'Expected pinned scalar outputs, a typed component argument and return value, and a proxy-only leaf.'
+    }
+    $hashes = foreach ($file in $Files) { (Get-FileHash -LiteralPath "$Root/$file").Hash }
+    [array]::Reverse($model.components)
+    [array]::Reverse($model.methods)
+    [array]::Reverse($spec.'$auto')
+    $spec | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$Root/$Api"
+    $model | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$Root/$Surface"
+    & dotnet $Tool $Root
+    if ($LASTEXITCODE) { throw 'Failed to regenerate reordered component bindings.' }
+    for ($i = 0; $i -lt $Files.Count; $i++) {
+        if ((Get-FileHash -LiteralPath "$Root/$($Files[$i])").Hash -cne $hashes[$i]) {
+            throw "Component or discovery order changed $($Files[$i])."
+        }
+    }
+    foreach ($case in 'unknownProxy', 'invalidHeader', 'unsafeMovement') {
+        $spec = Get-Content -Raw -LiteralPath $Api | ConvertFrom-Json -AsHashtable
+        $model = Get-Content -Raw -LiteralPath $Surface | ConvertFrom-Json
+        switch ($case) {
+            'unknownProxy' {
+                $spec['UMissingComponent'] = @()
+                $diagnostic = 'Missing component proxy UMissingComponent'
+            }
+            'invalidHeader' {
+                $model.components += @{ name = 'UBadHeader'; parent = 'UActorComponent'; header = '../Bad.h' }
+                $diagnostic = 'Invalid component header for UBadHeader'
+            }
+            'unsafeMovement' {
+                $spec['UMovementComponent'] = @('SetUpdatedComponent')
+                $model.components += @{ name = 'UMovementComponent'; parent = 'UActorComponent'; header = 'GameFramework/MovementComponent.h' }
+                $model.methods += @{ owner = 'UMovementComponent'; name = 'SetUpdatedComponent'; result = 'void'
+                    args = @('USceneComponent*'); parameterNames = @('NewUpdatedComponent'); exposed = $true; blueprintCallable = $true }
+                $diagnostic = 'Required UMovementComponent.SetUpdatedComponent'
+            }
+        }
+        $spec | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$Root/$Api"
+        $model | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$Root/$Surface"
+        $details = & dotnet $Tool $Root 2>&1 | Out-String
+        if (!$LASTEXITCODE -or !$details.Contains($diagnostic)) { throw "Unexpected result for $case. $details" }
+    }
+    Copy-Item -LiteralPath $Api -Destination "$Root/$Api" -Force
+    Copy-Item -LiteralPath $Surface -Destination "$Root/$Surface" -Force
+    Write-Host 'PASS  selected component proxies, headers, creation permissions, scalar outputs and typed component references.'
 }
 
 Push-Location -LiteralPath $PSScriptRoot
@@ -363,6 +612,9 @@ public sealed partial class ARejected : AActor
         if (!$LASTEXITCODE -or $details -notmatch 'component') { throw "Unexpected result for component case $case. $details" }
     }
     Write-Host 'PASS  component hierarchy, kind mappings, shared generic query slots, interface hash and invalid parents.'
+    Assert-SelectedComponents $base $tool $api $surface $files
+    Assert-ComponentProperties $base $tool $api $surface $files
+    Assert-AutomaticComponents $base $tool $api $surface
 
     $model = Get-Content -Raw -LiteralPath $surface | ConvertFrom-Json
     $tick = $model.enums | Where-Object type -CEQ 'ETickingGroup'

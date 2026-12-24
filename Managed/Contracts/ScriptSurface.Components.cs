@@ -16,16 +16,6 @@ internal sealed partial class ScriptSurface
 {
     internal List<ScriptComponent> Components { get; } = [];
 
-    private static readonly Dictionary<Type, string> ComponentHeaders = new()
-    {
-        [typeof(USceneComponent)] = "Components/SceneComponent.h",
-        [typeof(UStaticMeshComponent)] = "Components/StaticMeshComponent.h",
-        [typeof(UBoxComponent)] = "Components/BoxComponent.h",
-        [typeof(UCameraComponent)] = "Camera/CameraComponent.h",
-        [typeof(UChildActorComponent)] = "Components/ChildActorComponent.h",
-        [typeof(UPhysicsHandleComponent)] = "PhysicsEngine/PhysicsHandleComponent.h"
-    };
-
     // FName folds case. AOrbitManagedActor has an existing root and a script bridge subobject.
     private static readonly HashSet<string> ReservedComponentNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -41,12 +31,12 @@ internal sealed partial class ScriptSurface
         {
             throw new InvalidDataException($"[DefaultComponent] requires a [UClass] Actor and cannot be combined with [UProperty]: {member}.");
         }
-        if (!ComponentHeaders.TryGetValue(property.PropertyType, out var header))
+        if (!ComponentTypes.CreationHeaders.TryGetValue(property.PropertyType, out var header))
         {
             throw new InvalidDataException($"Unsupported default component type {property.PropertyType.Name} on {member}.");
         }
         if (ReservedComponentNames.Contains(property.Name) || property.Name.Length > 1023 ||
-            ComponentHeaders.Keys.Any(t => property.Name == t.Name))
+            ComponentTypes.CreationHeaders.Keys.Any(t => property.Name == t.Name))
         {
             throw new InvalidDataException($"Reserved or invalid default component name {member}.");
         }

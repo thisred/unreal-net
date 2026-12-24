@@ -4,16 +4,16 @@
 
 ## 空白工程接入
 
-在 Windows x64 安装 PowerShell 7.2+、.NET 11 x64 SDK、UE 5.7.4 和能构建 UE C++ 项目的 MSVC 工具链。在仓库根目录打开 PowerShell。将 `D:\Games\MyGame` 换成一个空目录，末级目录名用字母开头的英文标识符。
+在 Windows x64 安装 PowerShell 7.2+、.NET 11 x64 SDK、UE 5.9 和能构建 UE C++ 项目的 MSVC 工具链。在仓库根目录打开 PowerShell。将 `D:\Games\MyGame` 换成一个空目录，末级目录名用字母开头的英文标识符。
 
 ```powershell
 ./unreal-net.ps1 init D:\Games\MyGame
 ./unreal-net.ps1 prepare D:\Games\MyGame -Open
 ```
 
-`prepare` 为本项目生成绑定、编译 UE 编辑器模块和 C# 代码，安装本地 .NET 运行时。`-Open` 在成功后打开项目。使用现成模板时跳过 `init`，把路径换成 `./Samples/FirstGame`。UE 安装在其他位置时，给 `prepare`、`generate` 或 `build` 加上 `-Engine 'D:\Epic\UE_5.7'`。也可以执行 `./Pack-Sdk.ps1`，解压 `out/UnrealNet-SDK.zip`，在解压目录运行上面的命令。源码包不含 Orbit 游戏、蓝图资产或预生成的绑定。
+`prepare` 为本项目生成绑定、编译 UE 编辑器模块和 C# 代码，安装本地 .NET 运行时。`-Open` 在成功后打开项目。使用现成模板时跳过 `init`，把路径换成 `./Samples/FirstGame`。UE 安装在其他位置时，给 `prepare`、`generate` 或 `build` 加上 `-Engine 'D:\Epic\UE_5.9'`。也可以执行 `./Pack-Sdk.ps1`，解压 `out/UnrealNet-SDK.zip`，在解压目录运行上面的命令。源码包不含 Orbit 游戏、蓝图资产或预生成的绑定。
 
-使用 UE 5.9 时，创建工程就要指定引擎，例如 `./unreal-net.ps1 init ./MyGame -Engine 'D:\Epic\UE_5.9'`。后续 `prepare` 和 `build` 也传入同一路径。5.9 空项目在 `Config/DefaultGame.ini` 排除了 Landmass 笔刷材质的 `Internal` 和 `Sprite` 目录，以避免打包时引用编辑器资源。如果项目需要这些材质，请检查这两条 `DirectoriesToNeverCook`。工具不会给已有工程追加排除项。编辑器模块构建日志保存在项目的 `Intermediate/UnrealNet/EditorBuild.txt`。
+默认使用 UE 5.9。工具先查找已注册的引擎，再检查用户目录和 Program Files 下的 `Epic Games/UE_5.9`。新项目会[自动生成引擎组件绑定](#直接用-c-调用引擎组件)，无需编写 JSON。5.9 空项目在 `Config/DefaultGame.ini` 排除了 Landmass 笔刷材质的 `Internal` 和 `Sprite` 目录，以避免打包时引用编辑器资源。如果项目需要这些材质，请检查这两条 `DirectoriesToNeverCook`。工具不会给已有工程追加排除项。编辑器模块构建日志保存在项目的 `Intermediate/UnrealNet/EditorBuild.txt`。
 
 ### 在 UE 编辑器里写 C#
 
@@ -561,14 +561,14 @@ $game = 'D:\Games\MyGame'
 
 1. 保留自己的 C++ 主模块、地图和资源。在 `.uproject` 的 `Plugins` 数组启用 `{ "Name": "OrbitBridge", "Enabled": true }`。工具会拒绝覆盖没有 `.unreal-net` 标记的同名插件。不要对已有工程执行 `init`。
 2. 参照 [FirstGame.csproj](Samples/FirstGame/Managed/FirstGame.csproj) 创建 `Managed/<项目名>.csproj`，保留程序集名 `Orbit.Game`、绑定引用和版本约定。用自己的命名空间实现一个公开、可实例化、有公开无参构造函数的 [IGameEntry](Managed/Contracts/IGameEntry.cs)。`StartWorld` 处理新世界，`OnWorldReload` 可选。
-3. 用 `generate` 传入目标 `.uproject` 路径。工具先从这个游戏的头文件生成世界 API，再从游戏 DLL 导出 C# 类型，声明发生变化时再运行一次 UHT。默认列表在 [Api.json](Tools/Generator/Api.json)，项目自定义列表放在 `Managed/Api.json`。
+3. 用 `generate` 传入目标 `.uproject` 路径。工具先从这个游戏的头文件生成世界 API，再从游戏 DLL 导出 C# 类型，声明发生变化时再运行一次 UHT。默认自动发现可用的 Engine 组件，已有项目清单仍按原范围生成。
 4. 运行 `prepare -Open` 进入编辑器，或运行 `build`，再用 `run` 和 `hotfix` 测试自己的业务流程。UE [世界子系统](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitBridge.cpp) 启动 CoreCLR，通过 [Entry](Managed/Host/Entry.cs) 和 [WorldSession](Managed/Host/WorldSession.cs) 调用游戏入口。
 
 **适用范围**　独立接入覆盖 Win64 单世界 PIE 和 Shipping 的世界与 Actor 路径。新工程的 UMG 自动生成、多客户端 PIE 和 iOS 打包尚未纳入该流程。编辑器在游戏线程调用原生重载入口，使用独立的 `Binaries/UnrealNet/Win64` 目录。Shipping 的文件热更通道仅供可写目录中的本地开发，`run` 和 `verify` 只给子进程设置 `UNREALNET_HOTFIX=1`。直接启动游戏默认关闭通道。只加载可信 DLL。
 
 ## Orbit 示例
 
-**Orbit** 是这个仓库里的 UE 5.7 示例工程。[OrbitBridge](Plugins/OrbitBridge) 在 UE 游戏进程内启动 .NET 11 CoreCLR。UE 负责世界、蓝图、UMG 和渲染，C# 通过强类型绑定调用 UE 原生函数，也能用 `await` 等待 UE 加载资源。游戏运行时可以替换整个 `Orbit.Game.dll`，保留场景中的 Actor、组件和显式保存的业务状态。
+**Orbit** 是这个仓库里的 UE 5.9 示例工程。[OrbitBridge](Plugins/OrbitBridge) 在 UE 游戏进程内启动 .NET 11 CoreCLR。UE 负责世界、蓝图、UMG 和渲染，C# 通过强类型绑定调用 UE 原生函数，也能用 `await` 等待 UE 加载资源。游戏运行时可以替换整个 `Orbit.Game.dll`，保留场景中的 Actor、组件和显式保存的业务状态。
 
 在 Win64 Shipping 包里，先把扫描进度打到 **24%**，再加载 V2。进度仍是 **24%**，下一次点击从加 12 改为加 25，读数变成 **49%**。雷达中心的青色网格球换成紫色斜纹立方体，同一个 `SignalMesh` 组件继续使用。另一个示例在关闭 UI 后给怪物换伤害算法，血量和对象身份继续保留。
 
@@ -586,18 +586,18 @@ $game = 'D:\Games\MyGame'
 | 异步加载资源、处理取消 | [用 await 加载资源](#用-await-加载资源) · [换版与取消实测](Managed/Host/AsyncAssetProbe.cs) |
 | 跟踪 DLL 加载、状态恢复和卸载 | [GameModule.cs](Managed/Host/GameModule.cs) · [WorldSession.cs](Managed/Host/WorldSession.cs) |
 
-**平台进度**　Win64 已在 UE 5.7.4 Shipping 包中验证。iOS 模拟器使用 UIKit 验证同一份业务 DLL 的换版。UE iOS 原生部分已做 ARM64 独立编译和部分链接，尚未完成 UE iOS 整包运行或 iPhone 真机验证。
+**平台进度**　独立项目已在 UE 5.9 Win64 Shipping 包中验证。iOS 模拟器使用 UIKit 验证同一份业务 DLL 的换版。UE iOS 原生部分已做 ARM64 独立编译和部分链接，尚未完成 UE iOS 整包运行或 iPhone 真机验证。
 
 ## 快速开始
 
 ### 在 Windows 上构建并运行
 
-准备 **PowerShell 7.2+**、**UE 5.7.4**、适配 UE 的 MSVC C++ 工具链和 Windows SDK，以及 **.NET 11 x64 SDK**。构建脚本从本机复制稳定版 `11.0.x` 运行时和 `hostfxr`。仓库已包含示例蓝图、地图和生成代码，首次使用无需重建资产。
+准备 **PowerShell 7.2+**、**UE 5.9**、适配 UE 的 MSVC C++ 工具链和 Windows SDK，以及 **.NET 11 x64 SDK**。构建脚本从本机复制稳定版 `11.0.x` 运行时和 `hostfxr`。仓库已包含示例蓝图、地图和生成代码，首次使用无需重建资产。
 
 在包含 [Orbit.uproject](Orbit.uproject) 的仓库根目录执行下面的命令。引擎安装在其他位置时，只改第一行，路径指向包含 `Engine` 子目录的安装根目录。
 
 ```powershell
-$ue = 'C:\Program Files\Epic Games\UE_5.7'
+$ue = & ./Tools/CLI/DefaultEngine.ps1
 ./Build.ps1 -Engine $ue
 & .\out\Package\Windows\Orbit.exe
 ```
@@ -629,7 +629,7 @@ Invoke-Item (Join-Path (Get-Content ./out/MonsterRun.path -Raw).Trim() 'report.h
 Invoke-Item ./out/Bindings/index.html
 ```
 
-使用 `-SkipTest` 时只会生成第三份报告。当前绑定生成器从 9 个 UE 类的 438 个候选方法中生成 376 个，报告可以按类、C# 签名和跳过原因检索。这里统计的是生成并完成编译链接的方法数量，实包对其中的代表性方法做了运行验证。
+使用 `-SkipTest` 时只会生成第三份报告。Orbit 示例从 9 个 UE 类的 447 个候选方法中生成 378 个，报告可以按类、C# 签名和跳过原因检索。这里统计的是生成并完成编译链接的方法数量，实包对其中的代表性方法做了运行验证。
 
 ## 制作补丁
 
@@ -967,7 +967,7 @@ public sealed partial class ALampSwitch : AActor
 }
 ```
 
-**组件**　给碰撞盒配置与 Pawn 的重叠响应，双方启用 Generate Overlap Events。默认组件由 UE 构造，在蓝图中可见。支持 `USceneComponent`、`UBoxComponent`、`UStaticMeshComponent`、`UCameraComponent`、`UChildActorComponent` 和 `UPhysicsHandleComponent`。场景组件默认挂接到根节点，可用 `Parent` 指定同一类中的另一个场景组件。物理手柄没有场景层级。声明用公开的非空自动属性和私有 setter。新增、重命名、改变类型或父级后，重新运行 `prepare` 或 `build`。仅修改处理逻辑时可热更，`OnReload` 执行前已经绑定原来的组件实例。
+**组件**　给碰撞盒配置与 Pawn 的重叠响应，双方启用 Generate Overlap Events。默认组件由 UE 构造，在蓝图中可见。默认支持 `USceneComponent`、`UBoxComponent`、`UStaticMeshComponent`、`UCameraComponent`、`UChildActorComponent` 和 `UPhysicsHandleComponent`。[独立项目](#直接用-c-调用引擎组件)默认还可创建胶囊体、球体、弹簧臂和点光源。场景组件默认挂接到根节点，可用 `Parent` 指定同一类中的另一个场景组件。物理手柄没有场景层级。声明用公开的非空自动属性和私有 setter。新增、重命名、改变类型或父级后，重新运行 `prepare` 或 `build`。仅修改处理逻辑时可热更，`OnReload` 执行前已经绑定原来的组件实例。
 
 **动作**　[BindInputAction](Managed/Bindings/EnhancedInput.cs) 支持 `Started`、`Triggered`、`Ongoing`、`Canceled`、`Completed`，每次绑定一个阶段。帧末回调收到 UE 处理后的值，数字键和一维轴读 `X`，移动轴读 `X`、`Y`，三维轴读 `Vector`。玩家控制器或 Pawn 的 Enhanced Input 组件已绑定某个动作时，可用唯一短名，如 `"IA_Move"`。同名动作使用完整路径。路径首次使用可能同步加载资源。
 
@@ -1060,7 +1060,7 @@ finally
 | 相机视野角 | 75° | 95° | 75° |
 | 每个目标的盒体和相机 | 各 1 个 | 各 1 个 | 各 1 个 |
 
-- [AddComponent](Managed/Bindings/ComponentLifetime.cs) 支持 `USceneComponent`、`UBoxComponent`、`UCameraComponent`、`UStaticMeshComponent`、`UChildActorComponent` 和 `UPhysicsHandleComponent`。也可传入 `TSubclassOf<UActorComponent>.Of<UBoxComponent>()`。创建时自动注册，场景组件会挂到根节点，物理手柄无需根节点。`AttachTo` 默认保持相对变换，需要保持世界变换时传入 `EAttachmentRule.KeepWorld`。
+- [AddComponent](Managed/Bindings/ComponentLifetime.cs) 和 `[DefaultComponent]` 共用[可创建组件清单](Tools/Generator/ComponentCatalog.cs)。也可传入 `TSubclassOf<UActorComponent>.Of<UBoxComponent>()`。创建时自动注册，场景组件会挂到根节点，物理手柄无需根节点。`AttachTo` 默认保持相对变换，需要保持世界变换时传入 `EAttachmentRule.KeepWorld`。
 - 新的图元默认禁用碰撞和重叠事件，相机默认不自动激活。示例只演示组件参数和层级，未切换玩家视角。创建静态网格组件或子 Actor 组件本身不会指定网格资产或子 Actor 类。
 - `ComponentId` 仅在当前世界会话中有效。组件已销毁、所属 Actor 不符或类型不匹配时，按 ID 查找返回 `null`。禁止直接销毁预置件。销毁父节点前先移走或销毁它的子节点。卸载时，UE 创建的 Actor 会保留原组件，由桥创建的动态组件会清理。
 - 新版插件改变了原生函数表。首次使用要重新生成绑定并构建游戏，之后改已有组件的创建逻辑和参数只需替换业务 DLL。已有目标换版时执行 `OnReload`，不会重新执行 `BeginPlay`。
@@ -1075,7 +1075,7 @@ finally
 
 ## 在蓝图里挂载 C# 脚本
 
-1. 用 UE 5.7 打开 `Orbit.uproject`，在 `Content/Orbit/Blueprints` 中打开 `BP_ScanTarget`，选中 `ManagedScript`。新 Actor 蓝图可在 **Add Component** 搜索 `Orbit Scan Target Script`，脚本类型由生成的组件指定。
+1. 用 UE 5.9 打开 `Orbit.uproject`，在 `Content/Orbit/Blueprints` 中打开 `BP_ScanTarget`，选中 `ManagedScript`。新 Actor 蓝图可在 **Add Component** 搜索 `Orbit Scan Target Script`，脚本类型由生成的组件指定。
 2. 在 **Details** 中设置 `Max Charge`、`Charge Scale`、`Can Charge`。将当前蓝图的场景组件从 **Components** 拖到 `Signal Source`，或从下拉框选 `SignalMesh`。若拖动时切换了选中项，可先锁定 Details。拖放要求本蓝图将组件暴露为变量，继承的组件可用下拉框。引用保存为 FName，改名后要重新指定。这个示例需要有效引用。
 3. 在蓝图图表里拖出 `ManagedScript` 引用，从引脚搜索 `Charge`，给 `Amount` 传 3，返回累计能量。也可调用 `Query Limit`、`Query Height` 和 `Query Ticks`。高度以厘米的百分之一为单位。绑定前调用返回 -1。
 4. 两份蓝图共用 [ScanTargetScript.cs](Managed/Game/ScanTargetScript.cs)。在 [V2.cs](Managed/Versions/V2.cs) 中改 `ChargeMultiplier`，按上面的补丁流程更新。无需更改蓝图连线。
@@ -1132,29 +1132,68 @@ public sealed class CounterScript : ActorScript<int>
 ## 如何自动生成
 
 1. [OrbitPanel.h](Source/Orbit/OrbitPanel.h) 用 `UPROPERTY(meta=(OrbitBind))` 选择要导出的控件。[OrbitLayout.cpp](Source/Orbit/OrbitLayout.cpp) 以同名 FName 创建实际 UMG 实例。新增已支持类型的控件时，两处名字、类型要匹配。
-2. [UHT 扩展](Tools/UhtExport/OrbitExport.cs) 运行于 UE 自带的 .NET 8 构建工具。它从 UHT 读取项目字段、UMG 公开方法、属性访问器和无参事件，写入 `Intermediate/Bindings/surface.json`。例如进度条 GetPercent 从属性访问器获得。
+2. [UHT 扩展](Tools/UhtExport/OrbitExport.cs) 运行于 UE 5.9 自带的 .NET 10 构建工具。它从 UHT 读取项目字段、UMG 公开方法、属性访问器和无参事件，写入 `Intermediate/Bindings/surface.json`。例如进度条 GetPercent 从属性访问器获得。
 3. [Api.json](Tools/Generator/Api.json) 指定 13 个 UMG 方法和 42 个必选的 Actor、组件方法。`$auto` 按 UE 声明类启用自动选择。只有公开的原生实例方法进入候选集，自动绑定还需满足蓝图可调用、原生函数可见、可转换且没有名称冲突等条件。[WorldPlanner](Tools/Generator/WorldPlanner.cs) 先按清单顺序分配必选方法，再按继承深度、类名和方法名排序自动项，先处理基类。必选项缺失、歧义或无法适配会使生成失败。自动项遇到这些限制会写入跳过原因。
 4. [生成器](Tools/Generator/Program.cs) 输出 [C# 代理](Managed/Bindings/OrbitBindings.g.cs) 和 [C++ 函数表](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitGenerated.inl)。两端校验同一份接口指纹。生成物随项目保留，不要手改。
 5. [OrbitBridge](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitBridge.cpp) 按名字查找控件并保存弱引用。C# 仅拿到带挂载代数的句柄，读写通过 [WidgetHandle](Managed/Bindings/WidgetHandle.cs) 的 Cdecl 函数指针进入原生访问器。按钮走常驻 UObject，再由当前面板分发 C# 事件。
+
+### 直接用 C# 调用引擎组件
+
+独立项目默认从 UE 5.9 的 Engine 模块发现可用组件。首次运行 `prepare` 后，编辑器和 IDE 就能看到已生成的类型、方法和属性。后续在方法体里换用其他已生成的成员可以直接热更，无需维护 API 清单。
+
+```csharp
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+[UClass]
+public sealed partial class ARunnerCharacter : ACharacter
+{
+    [DefaultComponent]
+    public USpringArmComponent CameraArm { get; private set; } = null!;
+
+    [DefaultComponent(Parent = nameof(CameraArm))]
+    public UCameraComponent ViewCamera { get; private set; } = null!;
+
+    public override void BeginPlay()
+    {
+        GetCapsuleComponent().SetCapsuleSize(40, 90);
+        CameraArm.TargetArmLength = 300;
+        CameraArm.bUsePawnControlRotation = true;
+
+        var movement = GetCharacterMovement();
+        movement.MaxAcceleration = 3000;
+        movement.BrakingDecelerationWalking = 2400;
+    }
+
+    public void StopNow() => GetCharacterMovement().StopMovementImmediately();
+}
+```
+
+- **类型和方法**　UHT 读取公开的运行时组件和继承关系。可调用的方法还要满足蓝图可见、原生导出、参数转换和生命周期等要求。角色自带的胶囊体、骨骼网格和移动组件可直接获取。
+- **属性**　支持公开、蓝图可见的普通 `bool`、`int32`、`float` 和 `double` 字段。保留原始名称及布尔字段的 `b` 前缀。只读字段仅生成 getter。写入时检查浮点值及 UE 的 `ClampMin`、`ClampMax`。网络复制、编辑器专用或带专用访问器的字段不会自动绑定。
+- **创建**　`[DefaultComponent]` 与 `AddComponent<T>()` 共用[可创建组件清单](Tools/Generator/ComponentCatalog.cs)。可查询的组件中也有 UE 自行管理的实例，例如角色移动组件。
+- **检查覆盖范围**　搜索项目的 `out/Bindings/index.html` 可以查看绑定签名和跳过原因。搜索 `UPROPERTY` 查看属性读写权限。[独立回归](Tools/Tests/Test-WorldQueries.ps1) 覆盖了组件查询、创建、属性读写和两轮热更。
+
+已有 `Managed/Api.json` 的项目继续使用原清单。要切换为自动发现，将该文件移到项目外备份，关闭编辑器后运行 `./unreal-net.ps1 prepare <游戏目录>`。发布 Shipping 包时重新运行 `build`。升级引擎、增加原生类或改变默认组件声明时也需要重新构建。
 
 ### 查看哪些引擎方法可以直接调用
 
 运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 58 个入口用于对象登记、创建、脚本交互、玩家控制、角色移动、场景查询和重叠订阅等固定操作。
 
-| UE 5.7.4 声明类 | 扫描 | 必选 | 自动 | 跳过 |
+| Orbit 示例 · UE 5.9 声明类 | 扫描 | 必选 | 自动 | 跳过 |
 |---|---:|---:|---:|---:|
-| `AActor` | 124 | 29 | 72 | 23 |
-| `UActorComponent` | 23 | 0 | 21 | 2 |
+| `AActor` | 128 | 29 | 72 | 27 |
+| `UActorComponent` | 26 | 0 | 21 | 5 |
 | `USceneComponent` | 55 | 13 | 39 | 3 |
-| `UPrimitiveComponent` | 157 | 0 | 144 | 13 |
+| `UPrimitiveComponent` | 159 | 0 | 146 | 13 |
 | `UStaticMeshComponent` | 12 | 0 | 11 | 1 |
 | `UMaterialInstanceDynamic` | 26 | 0 | 10 | 16 |
 | `UBoxComponent` | 3 | 0 | 3 | 0 |
 | `UCameraComponent` | 25 | 0 | 21 | 4 |
 | `UPhysicsHandleComponent` | 13 | 0 | 13 | 0 |
-| 合计 | 438 | 42 | 334 | 62 |
+| 合计 | 447 | 42 | 336 | 69 |
 
-统计只覆盖上述九类被 UHT 导出的候选方法。跳过的 62 项中，35 项缺少类型转换，19 项未向蓝图公开调用，5 项已弃用，另有 3 项由注册表或手写代理处理。例如 `GetComponentsByInterface` 需要 `TSubclassOf<UInterface>`，`GetCameraView` 需要 `FMinimalViewInfo` 转换。UMG 的 13 个控件、13 个方法和 5 种事件单独计数。
+统计只覆盖上述九类被 UHT 导出的候选方法。跳过的 69 项中，35 项缺少类型转换，26 项未向蓝图公开调用，5 项已弃用，另有 3 项由注册表或手写代理处理。例如 `GetComponentsByInterface` 需要 `TSubclassOf<UInterface>`，`GetCameraView` 需要 `FMinimalViewInfo` 转换。UMG 的 13 个控件、13 个方法和 5 种事件单独计数。
 
 `UActorComponent` 的 21 个生成方法由场景组件和非场景组件共享。查询到网格时可以直接用 C# 类型匹配，从父节点或按名字查到的同一组件会复用仍存活的代理。
 
@@ -1170,7 +1209,7 @@ if (target.FindSceneComponent("SignalMesh") is UStaticMeshComponent mesh)
 
 [FTransform](Managed/Bindings/FTransform.cs) 按位置、XYZW 四元数、缩放传递 10 个 double。无旋转用 `FQuat.Identity`，默认的全零四元数会被拒绝。移动时省略 `out FHitResult` 沿用原有行为，传入时请求 UE 执行 Sweep。UE 对纯旋转的扫掠有限制。调用 `GetActorBounds` 等方法时可直接使用 `out`。
 
-[扫描业务](Managed/Game/ScanScreen.cs) 在两个版本中都调用自动生成的 `SetRelativeTransform`。[实包检查](Managed/Host/AutomaticBindingProbe.cs) 抽测 22 个自动方法，覆盖大坐标、视点、包围盒、网格层级、材质数量和碰撞配置。生成测试覆盖全部 376 个方法的双端槽位。生成器重排 UHT 输入后，双端代码、UIKit 表和报告须保持逐字节一致。
+[扫描业务](Managed/Game/ScanScreen.cs) 在两个版本中都调用自动生成的 `SetRelativeTransform`。[实包检查](Managed/Host/AutomaticBindingProbe.cs) 抽测 22 个自动方法，覆盖大坐标、视点、包围盒、网格层级、材质数量和碰撞配置。生成测试覆盖全部 378 个方法的双端槽位。生成器重排 UHT 输入后，双端代码、UIKit 表和报告须保持逐字节一致。
 
 ### 游戏线程与异步等待
 
@@ -1284,7 +1323,7 @@ if (target.FindSceneComponent("SignalMesh") is UStaticMeshComponent mesh)
 
 ## 构建和复验
 
-本机使用 UE 5.7.4、VS 2026 的 MSVC 14.44、Windows SDK 10.0.26100、.NET SDK 11.0.100 x64。默认 UE 根目录是 `C:\Program Files\Epic Games\UE_5.7`，可传入 `-Engine` 更改。普通启动进入引擎自带的 Entry，怪物测试进入 MonsterLab。
+本机使用 UE 5.9、VS 2026 的 MSVC 14.44、Windows SDK 10.0.26100、.NET SDK 11.0.100 x64。可用 `./Tools/CLI/DefaultEngine.ps1` 查看默认路径，用 `-Engine` 指定其他安装位置。普通启动进入引擎自带的 Entry，怪物测试进入 MonsterLab。
 
 | 命令 | 用途 |
 |---|---|
@@ -1307,7 +1346,7 @@ if (target.FindSceneComponent("SignalMesh") is UStaticMeshComponent mesh)
 下面的命令可单独复验编辑器模块。在 PowerShell 中从项目根目录执行。
 
 ```powershell
-$ue = 'C:\Program Files\Epic Games\UE_5.7'
+$ue = & ./Tools/CLI/DefaultEngine.ps1
 ./Generate.ps1 -Engine $ue
 & "$ue\Engine\Build\BatchFiles\Build.bat" OrbitEditor Win64 Development "-Project=$PWD\Orbit.uproject" -WaitMutex -NoHotReloadFromIDE
 & "$ue\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\Orbit.uproject" -unattended -nop4 -nosound -NullRHI -nosplash "-ExecCmds=Automation RunTests Orbit.Editor." "-TestExit=Automation Test Queue Empty" -stdout

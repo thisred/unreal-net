@@ -35,6 +35,15 @@ public sealed partial class AQueryLabPawn : APawn
     [DefaultComponent]
     public USceneComponent ProbeMarker { get; private set; } = null!;
 
+    [DefaultComponent(Parent = nameof(ProbeMarker))]
+    public USpringArmComponent ProbeArm { get; private set; } = null!;
+
+    [DefaultComponent(Parent = nameof(ProbeArm))]
+    public UCameraComponent ProbeCamera { get; private set; } = null!;
+
+    [DefaultComponent(Parent = nameof(ProbeMarker))]
+    public UPointLightComponent ProbeLight { get; private set; } = null!;
+
     public override void BeginPlay() => PlayerProbes.Register(this, false);
     public override void OnReload() => PlayerProbes.Register(this, true);
     public override void Tick(float deltaSeconds) => PlayerProbes.Ticked(this);
@@ -115,13 +124,26 @@ internal static class PlayerProbes
         if (world.FindActor(other.Id) is not APawn pawn || pawn is ACharacter || other.IsPlayerControlled() ||
             pawn.GetRootComponent() is not { } root || other.ProbeMarker.GetAttachParent() != root)
             throw new InvalidOperationException("Expected a separate unpossessed pawn with a scene root.");
-        var capsule = hero.GetCapsuleComponent();
-        var mesh = hero.GetMesh();
-        if (capsule == null || mesh == null || capsule == mesh || capsule.GetOwner()?.Id != hero.Id ||
+        USkeletalMeshComponent mesh = hero.GetMesh();
+        UCapsuleComponent capsule = hero.GetCapsuleComponent();
+        UCharacterMovementComponent movement = hero.GetCharacterMovement();
+        if (capsule.Id == mesh.Id || capsule.GetOwner()?.Id != hero.Id ||
             mesh.GetOwner()?.Id != hero.Id || player.GetRootComponent() != capsule ||
             player.GetCapsuleComponent() != capsule || player.GetMesh() != mesh ||
-            player.GetCharacterMovement().GetOwner()?.Id != hero.Id)
-            throw new InvalidOperationException("Expected the original UE character capsule and mesh.");
+            player.GetCharacterMovement() != movement || movement.GetOwner()?.Id != hero.Id ||
+            hero.GetComponent<UCapsuleComponent>() != capsule ||
+            hero.GetComponent<UCharacterMovementComponent>() != movement ||
+            player.GetComponent<UMovementComponent>() != movement)
+            throw new InvalidOperationException("Expected the original UE capsule, mesh and movement proxies.");
+        WorldQueries.VerifyCapsule(capsule);
+        if (other.ProbeArm.GetAttachParent() != other.ProbeMarker ||
+            other.ProbeLight.GetAttachParent() != other.ProbeMarker ||
+            pawn.GetComponent<ULightComponent>() != other.ProbeLight ||
+            pawn.GetComponent<USpringArmComponent>() != other.ProbeArm)
+            throw new InvalidOperationException("Default components did not retain their inherited types or attachments.");
+        other.ProbeLight.SetIntensity(120);
+        other.ProbeLight.SetAttenuationRadius(300);
+        WorldQueries.VerifyProperties(other, movement, previous);
 
         float walk = hero.MaxWalkSpeed, jump = hero.JumpZVelocity;
         try
@@ -142,11 +164,15 @@ internal static class PlayerProbes
             throw new InvalidOperationException("Expected a grounded, possessed character.");
         double start = player.GetActorLocation().X;
         controller.Drive = true;
-        for (int i = 0; i < 24 && (controller.MovementEvents == 0 || player.GetActorLocation().X <= start); ++i)
+        for (int i = 0; i < 24 && (controller.MovementEvents == 0 || player.GetActorLocation().X <= start ||
+            player.GetVelocity().X <= 0); ++i)
             await world.NextFrameAsync();
         controller.Drive = false;
-        if (controller.MovementEvents == 0 || player.GetActorLocation().X <= start)
+        if (controller.MovementEvents == 0 || player.GetActorLocation().X <= start || player.GetVelocity().X <= 0)
             throw new InvalidOperationException($"Expected controller-driven character movement, events={controller.MovementEvents}.");
+        movement.StopMovementImmediately();
+        if (player.GetVelocity() != default)
+            throw new InvalidOperationException("Expected StopMovementImmediately to zero the player's velocity.");
         double ground = player.GetActorLocation().Z;
         player.Jump();
         for (int i = 0; i < 12 && !player.IsFalling(); i++) await world.NextFrameAsync();

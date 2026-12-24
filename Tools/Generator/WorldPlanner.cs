@@ -1,25 +1,16 @@
 namespace Orbit.Generator;
 
-internal sealed record WorldBinding(Method Method, string Proxy, ActorEmitter.Conversion Code);
+internal sealed record WorldBinding(Method Method, string Proxy, ActorEmitter.Conversion Code, ComponentProperty? Property = null);
 internal sealed record CoverageRow(string Owner, string Name, string Signature, string Status,
     string Reason, string? Proxy = null, string? Declaration = null, int? Slot = null, string? GenericDeclaration = null);
 internal sealed record BindingPlan(WorldBinding[] Bindings, CoverageRow[] Coverage);
 
 internal static class WorldPlanner
 {
-    private static readonly HashSet<string> Proxies = new(StringComparer.Ordinal)
-    {
-        "AActor", "UActorComponent", "USceneComponent", "UPrimitiveComponent", "UBoxComponent", "UCameraComponent",
-        "UStaticMeshComponent", "UPhysicsHandleComponent", "UMaterialInstanceDynamic"
-    };
-
-    internal static bool IsWorld(Method method)
-    {
-        return Proxies.Contains(method.Owner);
-    }
+    internal static bool IsPanel(string owner) => owner is "UWidget" or "UButton" or "UProgressBar" or "UTextBlock";
 
     internal static BindingPlan Create(IEnumerable<Method> methods, IEnumerable<Method> required, string[] owners,
-        EnumCatalog enums, ComponentDefinition[] componentTypes)
+        EnumCatalog enums, ComponentDefinition[] componentTypes, ComponentProperty[] properties, bool automaticComponents)
     {
         var ancestry = new Dictionary<string, string[]>(StringComparer.Ordinal)
         {
@@ -31,20 +22,20 @@ internal static class WorldPlanner
         {
             ancestry[type.Name] = [type.Name, .. ancestry[type.Parent]];
         }
-        foreach (string proxy in Proxies)
+        ancestry.Remove("UObject");
+        var candidates = methods.Where(m => !IsPanel(m.Owner)).ToArray();
+        foreach (var method in candidates)
         {
-            if (!ancestry.ContainsKey(proxy))
+            if (!ancestry.ContainsKey(method.Owner))
             {
-                throw new InvalidDataException($"Missing component proxy {proxy}. Run Export-Uht.ps1.");
+                throw new InvalidDataException($"Missing component proxy {method.Owner}. Run Export-Uht.ps1.");
             }
         }
 
         var enabled = new HashSet<string>(StringComparer.Ordinal);
-        var candidates = methods.Where(IsWorld).OrderBy(m => ancestry[m.Owner].Length).ThenBy(m => m.Key, StringComparer.Ordinal)
-            .ThenBy(Signature, StringComparer.Ordinal).ToArray();
         foreach (string owner in owners)
         {
-            if (!Proxies.Contains(owner) || !enabled.Add(owner) || !candidates.Any(m => m.Owner == owner))
+            if (!ancestry.ContainsKey(owner) || !enabled.Add(owner) || !candidates.Any(m => m.Owner == owner))
             {
                 throw new InvalidDataException($"Unknown, missing or repeated automatic owner {owner}. Run Export-Uht.ps1.");
             }
@@ -59,30 +50,42 @@ internal static class WorldPlanner
             "AActor.GetRootComponent", "AActor.IsValid", "AActor.Destroy", "AActor.GetClassPath",
             "AActor.FindSceneComponent", "AActor.TakeDamage", "AActor.Id", "AActor.AddComponent", "AActor.FindComponent",
             "UActorComponent.IsValid", "UActorComponent.NativeKey", "UActorComponent.GetNativeKey",
-            "UActorComponent.GetName", "UActorComponent.Id",
+            "UActorComponent.GetName", "UActorComponent.Id", "UActorComponent.Check", "UActorComponent.CreateProxy",
+            "UActorComponent.ReadBool", "UActorComponent.ReadVector", "UActorComponent.WriteVector", "USceneComponent.WriteVisibility",
             "UActorComponent.DestroyComponent", "USceneComponent.AttachTo", "UStaticMeshComponent.GetStaticMesh",
             "UPrimitiveComponent.SubscribeOverlap"
         };
         // A pinned derived method can precede its base. Siblings may still declare the same name.
-        var related = Proxies.ToDictionary(proxy => proxy, proxy => Proxies.Where(other =>
-            ancestry[proxy].Contains(other) || ancestry[other].Contains(proxy)).ToArray());
+        var related = ancestry.ToDictionary(pair => pair.Key, pair => pair.Value.ToHashSet(StringComparer.Ordinal));
+        foreach (var (proxy, parents) in ancestry)
+        {
+            foreach (var parent in parents) related[parent].Add(proxy);
+        }
+        var components = componentTypes.Select(type => type.Name).ToHashSet(StringComparer.Ordinal);
+        if (automaticComponents)
+            enabled.UnionWith(components);
+        bool Conflicts(string proxy, string name) =>
+            name == proxy || name is "GetType" or "ToString" or "GetHashCode" or "Equals" or "MemberwiseClone" or "Finalize" or "ReferenceEquals" ||
+            related[proxy].Any(owner => names.Contains(owner + "." + name));
 
         // The required API keeps its declared order. Discovery must be independent of UHT iteration order.
-        foreach (var method in pinned.Concat(candidates.Where(m => !keys.Contains(m.Key))))
+        var discovered = candidates.Where(m => !keys.Contains(m.Key)).OrderBy(m => ancestry[m.Owner].Length)
+            .ThenBy(m => m.Key, StringComparer.Ordinal).ThenBy(Signature, StringComparer.Ordinal);
+        foreach (var method in pinned.Concat(discovered))
         {
             bool explicitBinding = keys.Contains(method.Key);
             string proxy = method.Owner;
             int slot = ActorEmitter.Adapters.Length + bindings.Count;
             string? reason = Policy(method, enabled, ambiguous, explicitBinding);
-            var code = reason == null ? ActorEmitter.TryConvert(method, slot, enums) : null;
+            var code = reason == null ? ActorEmitter.TryConvert(method, slot, enums, components) : null;
             if (reason == null && code == null)
             {
-                reason = DirectEmitter.Explain(method, enums);
+                reason = DirectEmitter.Explain(method, enums, components);
             }
             if (reason == null)
             {
                 string name = code!.Declaration.Split('(')[0].Split(' ')[^1];
-                if (related[proxy].Any(owner => names.Contains(owner + "." + name)))
+                if (Conflicts(proxy, name))
                 {
                     reason = "与代理已有成员同名 · " + name;
                 }
@@ -106,6 +109,34 @@ internal static class WorldPlanner
                 proxy, code!.Declaration, slot, code.GenericDeclaration));
         }
 
+        var methodKeys = candidates.Select(m => m.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var field in properties)
+        {
+            string signature = $"UPROPERTY {field.Type} {field.Name}";
+            if (automaticComponents && field.Key is
+                "UCharacterMovementComponent.bIgnoreClientMovementErrorChecksAndCorrection" or
+                "UCharacterMovementComponent.bServerAcceptClientAuthoritativePosition" or
+                "UCharacterMovementComponent.bClientIgnoreMovementCorrections" or
+                "UDecalComponent.bDestroyOwnerAfterFade")
+            {
+                coverage.Add(new(field.Owner, field.Name, signature, "skipped", "涉及网络移动校验或所属 Actor 的生命周期"));
+                continue;
+            }
+            if (Conflicts(field.Owner, field.Name) || methodKeys.Contains(field.Key))
+            {
+                if (!automaticComponents)
+                    throw new InvalidDataException($"Conflicting component property {field.Key}.");
+                coverage.Add(new(field.Owner, field.Name, signature, "skipped", "与代理已有成员同名 · " + field.Name));
+                continue;
+            }
+            names.Add(field.Key);
+            int slot = ActorEmitter.Adapters.Length + bindings.Count;
+            var binding = field.Bind(slot);
+            bindings.Add(binding);
+            string access = field.Writable ? "{ get; set; }" : "{ get; }";
+            coverage.Add(new(field.Owner, field.Name, signature, automaticComponents ? "automatic" : "required",
+                "", field.Owner, binding.Code.Declaration + " " + access, slot));
+        }
         return new(bindings.ToArray(), coverage.OrderBy(r => r.Owner, StringComparer.Ordinal)
             .ThenBy(r => r.Name, StringComparer.Ordinal).ThenBy(r => r.Signature, StringComparer.Ordinal).ToArray());
     }
@@ -122,6 +153,14 @@ internal static class WorldPlanner
         if (!method.Exposed) return "未确认原生导出或内联定义";
         if (method.Name is "K2_DestroyActor" or "K2_DestroyComponent")
             return "销毁操作由对象注册表管理";
+        if (method is { Owner: "UMovementComponent", Name: "SetUpdatedComponent" })
+            return "切换移动目标需校验角色及所属组件";
+        if (method is { Owner: "UProjectileMovementComponent", Name: "SetInterpolatedComponent" })
+            return "插值目标不能是当前模拟组件";
+        if (method is { Owner: "UFXSystemComponent", Name: "ReleaseToPool" })
+            return "组件池回收需要同步对象注册表";
+        if (method is { Owner: "UDecalComponent", Name: "SetFadeOut" })
+            return "淡出后销毁所属 Actor 需要所有权检查";
         if (method.Name == "K2_GetRootComponent") return "已有手写代理 GetRootComponent";
         return null;
     }

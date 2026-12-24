@@ -13,6 +13,10 @@ function Assert-UnrealNetPackage {
     $repair = if ($editorMode) { 'Close the editor and run prepare.' } else { 'Rebuild the game.' }
     if (!(Test-Path -LiteralPath $stateFile)) { throw "Missing build manifest. $repair" }
     $manifest = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
+    # A project may contain a byte-for-byte copy of the SDK list. Its presence changes discovery.
+    if ($manifest.PSObject.Properties['AutomaticComponents'] -and $manifest.AutomaticComponents -ne $automaticComponents) {
+        throw "Component discovery mode changed. $repair"
+    }
     $checks = @{
         Player = $player
         Header = "$root/$header"

@@ -1,6 +1,6 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([string] $Engine = 'C:\Program Files\Epic Games\UE_5.7')
+param([string] $Engine = (& "$PSScriptRoot/Tools/CLI/DefaultEngine.ps1"))
 $ErrorActionPreference = 'Stop'
 & dotnet run --project "$PSScriptRoot\Tools\ScriptExport\Orbit.ScriptExport.csproj" -c Release -- $PSScriptRoot
 if ($LASTEXITCODE) { throw 'C# script export failed.' }

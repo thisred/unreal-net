@@ -87,7 +87,24 @@ internal static class ManagedEmitter
             code.AppendLine("}");
         }
 
+        // Narrow APIs (including the panel project) retain their original base return types.
+        string TypeFor(string type, string fallback) => components.Any(c => c.Name == type) ? type : fallback;
+        string capsule = TypeFor("UCapsuleComponent", "UPrimitiveComponent");
+        string mesh = TypeFor("USkeletalMeshComponent", "UPrimitiveComponent");
+        string movement = TypeFor("UCharacterMovementComponent", "UActorComponent");
+        code.AppendLine("\npublic partial class ACharacter\n{");
+        code.AppendLine($"    public {capsule} GetCapsuleComponent() => Body<{capsule}>(0);");
+        code.AppendLine($"    public {mesh} GetMesh() => Body<{mesh}>(1);");
+        code.AppendLine($"    public {movement} GetCharacterMovement() => Body<{movement}>(2);");
+        code.AppendLine("}");
         code.AppendLine("\ninternal static class ComponentTypes\n{");
+        code.AppendLine("    internal static readonly Dictionary<Type, string> CreationHeaders = new()\n    {");
+        foreach (var type in components)
+        {
+            if (type.CreationHeader is { } header)
+                code.AppendLine($"        [typeof({type.Name})] = \"{header}\",");
+        }
+        code.AppendLine("    };");
         code.AppendLine("    internal static UActorComponent Create(ActorWorld world, ulong key, ushort kind)\n    {");
         code.AppendLine("        return kind switch\n        {");
         for (int i = 0; i < components.Length; i++)

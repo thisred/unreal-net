@@ -1,6 +1,6 @@
 {
     "FileVersion": 3,
-    "EngineAssociation": "5.7",
+    "EngineAssociation": "5.9",
     "Category": "Labs",
     "Description": "Strongly typed UMG bindings for CoreCLR 11",
     "Modules": [

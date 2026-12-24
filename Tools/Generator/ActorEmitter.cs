@@ -120,7 +120,7 @@ internal static class ActorEmitter
             """);
     }
 
-    internal static Conversion? TryConvert(Method method, int slot, EnumCatalog enums)
+    internal static Conversion? TryConvert(Method method, int slot, EnumCatalog enums, IReadOnlySet<string> components)
     {
         if (method.Owner == "AActor" && method.Args.Contains("TSubclassOf<UActorComponent>"))
         {
@@ -128,7 +128,7 @@ internal static class ActorEmitter
         }
         if (method.Owner == "UMaterialInstanceDynamic")
         {
-            return DirectEmitter.TryConvert(method, slot, enums);
+            return DirectEmitter.TryConvert(method, slot, enums, components);
         }
         if (method.Owner == "UBoxComponent" && method.Name == "SetBoxExtent")
         {
@@ -153,7 +153,7 @@ internal static class ActorEmitter
                 "    const FName Name(Length, Text, FNAME_Find);\n" +
                 $"    *Out = !Name.IsNone() && Target->{name}(Name) ? 1 : 0;",
                 $"bool {managed}(string name)", $"return _world.QueryName({slot}, {key}, name);"),
-            ("float" or "int32", []) => ReadNumber(name, result, key, slot),
+            ("float" or "int32", []) => ReadNumber(name, managed, result, key, slot),
             ("void", ["float"]) when owner == "AActor" => new("float Value", $"Target->{name}(Value);",
                 $"void {managed}(float value)", $"WriteFloat({slot}, value);"),
             ("FVector", []) => new("FOrbitVector* Out", $"*Out = FromVector(Target->{name}());",
@@ -181,7 +181,7 @@ internal static class ActorEmitter
                 $"    *Out = Target->{name}(Other);", $"float {managed}(AActor other)",
                 $"return ReadFloat({slot}, other);"),
             _ => MotionEmitter.TryConvert(method, slot) ?? ArrayEmitter.TryConvert(method, slot) ??
-                DirectEmitter.TryConvert(method, slot, enums)
+                DirectEmitter.TryConvert(method, slot, enums, components)
         };
     }
 
@@ -198,10 +198,10 @@ internal static class ActorEmitter
             "        Check(call(_key, &extent, updateOverlaps ? (byte)1 : (byte)0));");
     }
 
-    private static Conversion ReadNumber(string name, string result, string key, int slot)
+    private static Conversion ReadNumber(string name, string managed, string result, string key, int slot)
     {
         string type = result == "int32" ? "int" : "float";
         return new($"{result}* Out", $"*Out = Target->{name}();",
-            $"{type} {name}()", $"return _world.ReadValue<{type}>({slot}, {key});");
+            $"{type} {managed}()", $"return _world.ReadValue<{type}>({slot}, {key});");
     }
 }

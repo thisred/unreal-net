@@ -117,6 +117,6 @@ void UOrbitPanel::BuildView()
     Swap = MakeButton(TEXT("Swap"), TEXT("SwapLabel"), SwapLabel, 703, 481, EOrbitButton::Compact);
 
     Label(NAME_None, TEXT("TELEMETRY"), 74, 657, 175, 10, 125, Silver);
-    Label(NAME_None, TEXT("UNREAL ENGINE  5.7     /     .NET  11"), 717, 657, 490, 10, 125, Silver,
+    Label(NAME_None, TEXT("UNREAL ENGINE  5.9     /     .NET  11"), 717, 657, 490, 10, 125, Silver,
           ETextJustify::Right);
 }

@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory,Position=0)]
     [ValidateSet('init','generate','build','run','hotfix','verify','stop','prepare','actor','compile','patch')] [string] $Command,
     [Parameter(Position=1)] [string] $Project = '.',
-    [string] $Engine = 'C:\Program Files\Epic Games\UE_5.7',
+    [string] $Engine = (& "$PSScriptRoot/Tools/CLI/DefaultEngine.ps1"),
     [switch] $Restore,
     [string] $ActorName,
     [ValidatePattern('^[A-Fa-f0-9]{32}$')] [string] $Candidate,
@@ -31,7 +31,8 @@ $root = $uproject.DirectoryName
 $name = $uproject.BaseName
 $gameProject = "$root/Managed/$name.csproj"
 $api = "$root/Managed/Api.json"
-if (!(Test-Path -LiteralPath $api -PathType Leaf)) { $api = "$sdkRoot/Tools/Generator/Api.json" }
+$automaticComponents = ![IO.File]::Exists($api)
+if ($automaticComponents) { $api = "$sdkRoot/Tools/Generator/Api.json" }
 $work = "$root/Intermediate/UnrealNet"
 $bindings = "$root/Intermediate/Bindings/OrbitBindings.g.cs"
 $bridge = "$root/Plugins/OrbitBridge"

@@ -1,8 +1,29 @@
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace Orbit.Generator;
 
-internal sealed record ComponentDefinition(string Name, string Parent);
+internal sealed record ComponentDefinition(string Name, string Parent)
+{
+    // Existing proxies have their includes in OrbitBridge.cpp. Keep old surface hashes stable.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Header { get; init; }
+
+    // A proxy can represent a component owned by UE without allowing arbitrary construction.
+    // Use one policy for both [DefaultComponent] and AddComponent<T>.
+    [JsonIgnore]
+    public string? CreationHeader => Name switch
+    {
+        "USceneComponent" => "Components/SceneComponent.h",
+        "UStaticMeshComponent" => "Components/StaticMeshComponent.h",
+        "UBoxComponent" => "Components/BoxComponent.h",
+        "UCameraComponent" => "Camera/CameraComponent.h",
+        "UChildActorComponent" => "Components/ChildActorComponent.h",
+        "UPhysicsHandleComponent" => "PhysicsEngine/PhysicsHandleComponent.h",
+        "UCapsuleComponent" or "USphereComponent" or "UPointLightComponent" or "USpringArmComponent" => Header,
+        _ => null
+    };
+}
 
 internal static class ComponentCatalog
 {
@@ -21,6 +42,11 @@ internal static class ComponentCatalog
                 !classes.TryAdd(type.Name, type))
             {
                 throw new InvalidDataException($"Invalid or duplicate component type '{type?.Name}'.");
+            }
+            if (type.Header is { } header &&
+                !Regex.IsMatch(header, @"\A(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.h\z"))
+            {
+                throw new InvalidDataException($"Invalid component header for {type.Name}: {header}.");
             }
         }
 

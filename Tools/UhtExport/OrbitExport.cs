@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -19,7 +20,8 @@ public static class OrbitExport
     private sealed record Widget(string Name, string Type);
     private sealed record EnumValue(string Name, int Value);
     private sealed record EnumDefinition(string Type, EnumValue[] Values);
-    private sealed record Component(string Name, string Parent);
+    private sealed record Component(string Name, string Parent, string? Header = null);
+    private sealed record ComponentProperty(string Owner, string Name, string Type, bool Writable, double? Min, double? Max);
 
     private static readonly string[] WidgetClasses = ["UButton", "UProgressBar", "UTextBlock"];
     private static readonly string[] WorldClasses =
@@ -35,6 +37,8 @@ public static class OrbitExport
     {
         UhtSession session = factory.Session;
         bool standalone = Environment.GetEnvironmentVariable("ORBIT_UHT_STANDALONE") == "1";
+        string root = session.ProjectDirectory ?? throw new InvalidOperationException("UHT requires a .uproject file.");
+        bool automatic = standalone && !File.Exists(Path.Combine(root, "Managed", "Api.json"));
         var methods = new List<Method>();
         var events = new List<Event>();
         Widget[] widgets = standalone ? [] : ReadPanel(session, methods, events);
@@ -44,6 +48,15 @@ public static class OrbitExport
         {
             methods.AddRange(ReadFunctions(FindClass(session, "Engine", owner), enums));
         }
+        var componentRoot = FindClass(session, "Engine", "UActorComponent");
+        var (additional, properties) = automatic
+            ? DiscoverComponentApi(session, componentRoot)
+            : ReadComponentApi(session, componentRoot);
+        var components = ReadComponents(session, componentRoot, additional).ToArray();
+        foreach (var owner in additional)
+        {
+            methods.AddRange(ReadFunctions(owner, enums, includeInlineParameters: true));
+        }
 
         var surface = new
         {
@@ -51,7 +64,9 @@ public static class OrbitExport
             events = events.OrderBy(e => e.Owner, StringComparer.Ordinal).ThenBy(e => e.Name, StringComparer.Ordinal),
             widgets,
             enums = ReadEnums(enums),
-            components = ReadComponents(session)
+            components,
+            properties,
+            automaticComponents = automatic ? true : (bool?)null
         };
         var options = new JsonSerializerOptions
         {
@@ -59,7 +74,6 @@ public static class OrbitExport
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
             WriteIndented = true
         };
-        string root = session.ProjectDirectory ?? throw new InvalidOperationException("UHT requires a .uproject file.");
         string run = Environment.GetEnvironmentVariable("ORBIT_UHT_RUN") ?? throw new InvalidOperationException("Use Export-Uht.ps1.");
         string output = Path.Combine(root, "Intermediate", "Bindings", $"surface.{Guid.ParseExact(run, "N"):N}.json");
         File.WriteAllText(output, JsonSerializer.Serialize(surface, options) + "\n");
@@ -96,12 +110,163 @@ public static class OrbitExport
         return session.Modules.Single(m => m.ShortName == module)
             .Headers.SelectMany(h => h.Children).OfType<UhtClass>()
             .SingleOrDefault(c => c.SourceName == name)
-            ?? throw new InvalidOperationException($"UHT did not find {module}.{name}.");
+            ?? throw new UhtException($"UHT did not find {module}.{name}.");
     }
 
-    private static IEnumerable<Component> ReadComponents(UhtSession session)
+    private static Dictionary<string, string[]> ReadApi()
     {
-        var root = FindClass(session, "Engine", "UActorComponent");
+        string path = Environment.GetEnvironmentVariable("ORBIT_UHT_API") ?? throw new UhtException("Use Export-Uht.ps1.");
+        var api = new Dictionary<string, string[]>(StringComparer.Ordinal);
+        try
+        {
+            using var source = JsonDocument.Parse(File.ReadAllText(path));
+            if (source.RootElement.ValueKind != JsonValueKind.Object)
+                throw new UhtException($"Expected an API object in {path}.");
+            foreach (var entry in source.RootElement.EnumerateObject())
+            {
+                var values = entry.Value.Deserialize<string[]>() ?? throw new UhtException($"Expected an array for {entry.Name} in {path}.");
+                if (!api.TryAdd(entry.Name, values))
+                    throw new UhtException($"Duplicate API entry '{entry.Name}' in {path}.");
+            }
+        }
+        catch (JsonException ex)
+        {
+            throw new UhtException($"Invalid API specification in {path}: {ex.Message}");
+        }
+        return api;
+    }
+
+    // Discover the same surface before and after a game edit. IDE completion and hot reload
+    // must not depend on which members happened to be used by the first game DLL.
+    private static (UhtClass[] Additional, ComponentProperty[]? Properties) DiscoverComponentApi(UhtSession session, UhtClass root)
+    {
+        var supported = new Dictionary<UhtClass, bool>();
+        var classes = session.Modules.Single(m => m.ShortName == "Engine").Headers
+            .SelectMany(h => h.Children).OfType<UhtClass>()
+            .Where(c => c.IsChildOf(root) && CanBind(c))
+            .OrderBy(c => c.SourceName, StringComparer.Ordinal).ToArray();
+        var additional = classes.Where(c => !WorldClasses.Contains(c.SourceName)).ToArray();
+        var properties = classes.SelectMany(c => c.Children.OfType<UhtProperty>()
+                .Where(p => Regex.IsMatch(p.SourceName, @"\A[A-Za-z][A-Za-z0-9_]*\z"))
+                .Select(p => ReadComponentProperty(c, p, required: false)))
+            .OfType<ComponentProperty>().OrderBy(p => p.Owner, StringComparer.Ordinal)
+            .ThenBy(p => p.Name, StringComparer.Ordinal).ToArray();
+        return (additional, properties);
+
+        bool CanBind(UhtClass type)
+        {
+            if (supported.TryGetValue(type, out bool result)) return result;
+            // C++ class annotations can be absent from reflection flags (e.g. the experimental
+            // instanced skinned mesh in 5.7, whose public header also fails MSVC C3837).
+            string annotation = @"\b(?:class\s+)?UE_(?:DEPRECATED|EXPERIMENTAL)\([^\r\n]+\)\s+(?:class\s+)?(?:\w+_API\s+)?" +
+                Regex.Escape(type.SourceName) + @"\b";
+            return supported[type] = type.DefineScope == UhtDefineScope.None && ComponentHeader(type) != null &&
+                !Regex.IsMatch(type.HeaderFile.Data.Span, annotation, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)) &&
+                (type == root || type.SuperClass != null && CanBind(type.SuperClass));
+        }
+    }
+
+    private static (UhtClass[] Additional, ComponentProperty[]? Properties) ReadComponentApi(UhtSession session, UhtClass root)
+    {
+        var api = ReadApi();
+        api.Remove("$auto", out var automatic);
+        api.Remove("$properties", out var fields);
+        var properties = new List<ComponentProperty>();
+        var requested = new HashSet<string>(StringComparer.Ordinal);
+        var owners = new Dictionary<string, UhtClass>(StringComparer.Ordinal);
+        foreach (string key in fields ?? [])
+        {
+            if (string.IsNullOrEmpty(key) || !Regex.IsMatch(key, @"\AU[A-Za-z0-9_]+\.[A-Za-z][A-Za-z0-9_]*\z", RegexOptions.CultureInvariant))
+                throw new UhtException($"Expected UComponentClass.FieldName in $properties, found '{key}'.");
+            if (!requested.Add(key))
+                throw new UhtException($"Duplicate property '{key}' in $properties.");
+            int dot = key.IndexOf('.');
+            string name = key[..dot];
+            if (!owners.TryGetValue(name, out var owner))
+            {
+                owner = FindClass(session, "Engine", name);
+                if (!owner.IsChildOf(root))
+                    throw new UhtException($"Expected an Engine component for $properties entry '{key}'.");
+                owners.Add(name, owner);
+            }
+            string fieldName = key[(dot + 1)..];
+            var field = owner.Children.OfType<UhtProperty>().SingleOrDefault(p => p.SourceName == fieldName)
+                ?? throw new UhtException($"No directly declared UPROPERTY '{key}'. Use the component that declares the field.");
+            properties.Add(ReadComponentProperty(owner, field, required: true)!);
+        }
+        // An owner with an empty method list still requests its proxy. Only scan selected
+        // owners; their intermediate bases are needed for the proxy hierarchy, not for calls.
+        var additional = api.Keys.Concat(automatic ?? []).Concat(owners.Keys).Except(WorldClasses, StringComparer.Ordinal)
+            .Except(WidgetClasses.Append("UWidget"), StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal).Select(name => owners.GetValueOrDefault(name) ?? FindClass(session, "Engine", name)).ToArray();
+        return (additional, properties.Count == 0 ? null : properties.OrderBy(p => p.Owner, StringComparer.Ordinal)
+            .ThenBy(p => p.Name, StringComparer.Ordinal).ToArray());
+    }
+
+    private static ComponentProperty? ReadComponentProperty(UhtClass owner, UhtProperty field, bool required)
+    {
+        string name = field.SourceName;
+        string key = $"{owner.SourceName}.{name}";
+        ComponentProperty? Reject(string message) => required ? throw new UhtException(message) : null;
+        const EPropertyFlags visible = EPropertyFlags.BlueprintVisible | EPropertyFlags.NativeAccessSpecifierPublic;
+        const EPropertyFlags excluded = EPropertyFlags.EditorOnly | EPropertyFlags.Deprecated | EPropertyFlags.Net | EPropertyFlags.RepNotify;
+        if (field.DefineScope != UhtDefineScope.None || field.ArrayDimensions != null || field.PropertyCategory != UhtPropertyCategory.Member ||
+            !field.PropertyFlags.HasFlag(visible) || (field.PropertyFlags & excluded) != 0 ||
+            field.MetaData.ContainsKey("DeprecatedProperty") || field.MetaData.ContainsKey("DeprecationMessage") ||
+            HasDeprecatedDeclaration(field) ||
+            field.MetaData.ContainsKey("BlueprintProtected") || field.MetaData.ContainsKey("BlueprintInternalUseOnly"))
+            return Reject($"'{key}' must be a public, runtime, Blueprint-visible, non-replicated scalar property.");
+        // Accept plain public fields only. A direct access must never bypass native accessors,
+        // Blueprint accessors or field notification hooks.
+        if (field.PropertyExportFlags != UhtPropertyExportFlags.Public || field.Getter != null || field.Setter != null ||
+            field.MetaData.ContainsKey("BlueprintGetter") || field.MetaData.ContainsKey("BlueprintSetter"))
+            return Reject($"'{key}' has accessors or special export flags. Bind its functions instead.");
+        string? type = field switch
+        {
+            UhtBoolProperty => "bool",
+            UhtIntProperty => "int32",
+            UhtFloatProperty => "float",
+            UhtDoubleProperty => "double",
+            _ => null
+        };
+        if (type == null)
+            return Reject($"Unsupported type for '{key}'. Expected bool, int32, float or double.");
+        if (!TryBound("ClampMin", out double? min) || !TryBound("ClampMax", out double? max) || min > max)
+            return Reject($"Invalid clamp range for '{key}'.");
+        return new ComponentProperty(owner.SourceName, name, type, !field.PropertyFlags.HasFlag(EPropertyFlags.BlueprintReadOnly), min, max);
+
+        bool TryBound(string metadata, out double? bound)
+        {
+            bound = null;
+            if (!field.MetaData.TryGetValue(metadata, out string? value))
+                return true;
+            string text = value.Trim();
+            if (text.EndsWith('f') || text.EndsWith('F')) text = text[..^1];
+            if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) ||
+                !double.IsFinite(number) || type == "bool" || type == "float" && !float.IsFinite((float)number) ||
+                type == "int32" && (number is < int.MinValue or > int.MaxValue || number != Math.Truncate(number)))
+                return false;
+            bound = number;
+            return true;
+        }
+    }
+
+    private static string? ComponentHeader(UhtClass type)
+    {
+        var file = type.HeaderFile;
+        string path = file.IncludeFilePath.Replace('\\', '/');
+        if (file.Module.ShortName != "Engine" || file.HeaderFileType is not (UhtHeaderFileType.Classes or UhtHeaderFileType.Public) ||
+            (type.ClassFlags & (EClassFlags.RequiredAPI | EClassFlags.MinimalAPI)) == 0 ||
+            type.ClassFlags.HasFlag(EClassFlags.Deprecated) ||
+            !Regex.IsMatch(path, @"\A(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.h\z", RegexOptions.CultureInvariant))
+        {
+            return null;
+        }
+        return path;
+    }
+
+    private static IEnumerable<Component> ReadComponents(UhtSession session, UhtClass root, UhtClass[] additional)
+    {
         var script = FindClass(session, "OrbitBridge", "UOrbitScriptComponent");
         var generated = script.HeaderFile.Module.Headers
             .Where(h => h.FileNameWithoutExtension == "OrbitScriptTypes")
@@ -111,8 +276,19 @@ public static class OrbitExport
         {
             Include(type);
         }
+        var builtIn = depths.Keys.Except(additional).ToHashSet();
+        foreach (var type in additional)
+        {
+            if (!type.IsChildOf(root))
+            {
+                throw new UhtException($"Expected a runtime UActorComponent subclass, found Engine.{type.SourceName}.");
+            }
+            Include(type);
+        }
         return depths.OrderBy(p => p.Value).ThenBy(p => p.Key.SourceName, StringComparer.Ordinal)
-            .Select(p => new Component(p.Key.SourceName, p.Key.SuperClass!.SourceName));
+            .Select(p => new Component(p.Key.SourceName, p.Key.SuperClass!.SourceName,
+                builtIn.Contains(p.Key) ? null : ComponentHeader(p.Key) ??
+                    throw new UhtException($"Expected an exported runtime Engine component in a public header, found {p.Key.SourceName}.")));
 
         int Include(UhtClass type)
         {
@@ -122,7 +298,7 @@ public static class OrbitExport
             }
             if (type.SuperClass == null || type.DefineScope != UhtDefineScope.None)
             {
-                throw new InvalidOperationException($"Expected a runtime UActorComponent subclass, found {type.SourceName}.");
+                throw new UhtException($"Expected a runtime UActorComponent subclass, found {type.SourceName}.");
             }
             depth = type == root ? 0 : Include(type.SuperClass) + 1;
             depths.Add(type, depth);
@@ -162,7 +338,7 @@ public static class OrbitExport
         }
     }
 
-    private static IEnumerable<Method> ReadFunctions(UhtClass owner, HashSet<UhtEnum>? enums = null)
+    private static IEnumerable<Method> ReadFunctions(UhtClass owner, HashSet<UhtEnum>? enums = null, bool includeInlineParameters = false)
     {
         const EFunctionFlags required = EFunctionFlags.Public | EFunctionFlags.Native;
         const EFunctionFlags excluded = EFunctionFlags.Static | EFunctionFlags.EditorOnly | EFunctionFlags.Delegate;
@@ -176,8 +352,8 @@ public static class OrbitExport
                 continue;
             }
 
-            var parameters = method.ParameterProperties.ToArray();
-            string[] args = parameters.Cast<UhtProperty>().Select(typeName).ToArray();
+            var parameters = method.ParameterProperties.ToArray().Cast<UhtProperty>();
+            string[] args = parameters.Select(typeName).ToArray();
             string result = method.ReturnProperty is { } value ? typeName(value) : "void";
             if (enums == null)
             {
@@ -200,15 +376,34 @@ public static class OrbitExport
             }
             var flags = method.FunctionFlags;
             bool exposed = owner.ClassFlags.HasFlag(EClassFlags.RequiredAPI) || flags.HasFlag(EFunctionFlags.RequiredAPI) ||
-                inline!.Contains(method) || args.Length == 0 && HasInlineGetter(owner, method);
+                inline!.Contains(method) || (args.Length == 0 || includeInlineParameters) && HasInlineDefinition(owner, method, parameters);
             yield return new Method(owner.SourceName, method.SourceName, result, args,
                 parameters.Select(p => p.SourceName).ToArray(), flags.HasFlag(EFunctionFlags.BlueprintCallable),
                 IsMarked(method, "BlueprintInternalUseOnly") || IsMarked(method, "BlueprintProtected") ||
                     method.MetaData.GetValueOrDefault("Category").Equals("Editor", StringComparison.OrdinalIgnoreCase),
-                IsMarked(method, "DeprecatedFunction") ||
+                IsMarked(method, "DeprecatedFunction") || HasDeprecatedDeclaration(method) ||
                     method.MetaData.GetValueOrDefault("DisplayName").Contains("(Deprecated)", StringComparison.OrdinalIgnoreCase),
                 flags.HasFlag(EFunctionFlags.Net), exposed);
         }
+    }
+
+    // Native deprecation attributes immediately before UPROPERTY/UFUNCTION do not set reflection flags.
+    private static bool HasDeprecatedDeclaration(UhtType type)
+    {
+        ReadOnlySpan<char> header = type.HeaderFile.Data.Span;
+        if (!header.Contains("UE_DEPRECATED(", StringComparison.Ordinal)) return false;
+        int line = 0;
+        bool deprecated = false;
+        foreach (var text in header.EnumerateLines())
+        {
+            if (++line < type.LineNumber - 2) continue;
+            if (line > type.LineNumber) break;
+            var declaration = text.TrimStart();
+            if (declaration.StartsWith("UE_DEPRECATED(")) deprecated = true;
+            else if (deprecated && (declaration.StartsWith("UPROPERTY(") || declaration.StartsWith("UFUNCTION(")))
+                return true;
+        }
+        return false;
     }
 
     private static bool IsMarked(UhtFunction method, string key)
@@ -232,13 +427,19 @@ public static class OrbitExport
         return functions;
     }
 
-    // UHT does not mark out-of-class inline definitions as RequiredAPI. Match only the exact nullary getter.
-    private static bool HasInlineGetter(UhtClass owner, UhtFunction method)
+    // UHT does not mark out-of-class inline definitions as RequiredAPI. Match only the exact signature.
+    private static bool HasInlineDefinition(UhtClass owner, UhtFunction method, IEnumerable<UhtProperty> arguments)
     {
         // Legacy enum returns use TEnumAsByte in the thunk and the enum name in the C++ signature.
         string nativeResult = method.ReturnProperty?.AppendText(new StringBuilder(), UhtPropertyTextType.ClassFunctionArgOrRetVal).ToString() ?? "void";
         string signature = Regex.Escape($"{nativeResult} {owner.SourceName}::{method.SourceName}");
-        string pattern = $@"(?m)^[\t ]*(?:inline|FORCEINLINE)[\t ]+{signature}\(\)\s*(?:const\s*)?\{{";
+        string parameters = string.Join(@",\s*", arguments.Select(p =>
+        {
+            var text = new StringBuilder();
+            p.AppendFullDecl(text, UhtPropertyTextType.ClassFunctionArgOrRetVal, skipParameterName: true);
+            return Regex.Escape(text.ToString().TrimEnd()) + @"\s+" + Regex.Escape(p.SourceName);
+        }));
+        string pattern = $@"(?m)^[\t ]*(?:inline|FORCEINLINE)[\t ]+{signature}\({parameters}\)\s*(?:const\s*)?\{{";
         return Regex.IsMatch(owner.HeaderFile.Data.Span, pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
     }
 

@@ -93,10 +93,7 @@ public unsafe partial class APlayerController
 
 public unsafe partial class ACharacter
 {
-    public UPrimitiveComponent GetCapsuleComponent() => Body<UPrimitiveComponent>(0);
-    public UPrimitiveComponent GetMesh() => Body<UPrimitiveComponent>(1);
-    public UActorComponent GetCharacterMovement() => Body<UActorComponent>(2);
-
+    // The generator uses the most specific available return types for these three accessors.
     private T Body<T>(byte part) where T : UActorComponent
     {
         var read = (delegate* unmanaged[Cdecl]<ulong, byte, ulong*, int>)World.Function(ActorWorld.CharacterBodySlot);

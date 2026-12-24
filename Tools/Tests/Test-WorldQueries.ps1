@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param(
-    [string] $Engine = 'C:\Program Files\Epic Games\UE_5.7',
+    [string] $Engine = (& "$PSScriptRoot/../CLI/DefaultEngine.ps1"),
     [switch] $InitOnly
 )
 $ErrorActionPreference = 'Stop'
@@ -10,6 +10,10 @@ $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $cli = Join-Path $root 'unreal-net.ps1'
 $game = Join-Path $root "out/Queries-$([guid]::NewGuid().ToString('N').Substring(0,8))/QueryLab"
 & $cli init $game -Engine $Engine
+
+# Exercise the same automatic bindings as a new standalone game.
+$projectApi = "$game/Managed/Api.json"
+if (Test-Path -LiteralPath $projectApi) { throw "Expected a new game without $projectApi." }
 
 # The disposable game drives real Enhanced Input events. No test assets, bindings or
 # input settings are installed in the SDK, the FirstGame template or the user's game.
@@ -62,5 +66,14 @@ Copy-Item -LiteralPath "$PSScriptRoot/WorldQueries.cs","$PSScriptRoot/PlayerProb
 if ($InitOnly) { return $game }
 
 & $cli build $game -Engine $Engine
+if (Test-Path -LiteralPath $projectApi) { throw "Build unexpectedly created $projectApi." }
+$coverage = Get-Content -LiteralPath "$game/out/Bindings/coverage.json" -Raw | ConvertFrom-Json
+$automatic = foreach ($row in $coverage.methods) {
+    if ($row.status -eq 'automatic' -and $null -ne $row.slot) { "$($row.owner).$($row.name)" }
+}
+foreach ($member in 'UMovementComponent.StopMovementImmediately', 'UCharacterMovementComponent.MaxAcceleration',
+                    'UCapsuleComponent.SetCapsuleSize', 'USphereComponent.SetSphereRadius', 'USpringArmComponent.TargetArmLength') {
+    if ($member -cnotin $automatic) { throw "Missing automatic binding for $member in the coverage report." }
+}
 & $cli verify $game -Engine $Engine
-Write-Host "PASS V1 -> V2 -> V1 player classes, movement, queries, default components, overlap events, Enhanced Input and physics handle. Report at $game/out/Verify.json"
+Write-Host "PASS V1 -> V2 -> V1 player classes, automatic component methods and properties without Managed/Api.json, queries, default components, overlap events, Enhanced Input and physics handle. Report at $game/out/Verify.json"

@@ -17,6 +17,7 @@ internal static class WorldQueries
         Reject<NotSupportedException>(beacon.Grabber.DestroyComponent);
         if (beacon.DistanceMoved == 0) beacon.Marker.SetRelativeLocation(markerOffset);
         Require(beacon.Marker.GetRelativeTransform().Translation == markerOffset, "default component survives reload");
+        VerifySphere(beacon);
         var start = new FVector(0, 10000, 2000);
         var end = start with { X = 400 };
         var center = start with { X = 100 };
@@ -89,6 +90,88 @@ internal static class WorldQueries
         await VerifyOverlapsAsync(beacon);
         await VerifyEnhancedInputAsync(world);
         await QueryLab.PlayerProbes.VerifyAsync(beacon);
+    }
+
+    internal static void VerifyProperties(QueryLab.AQueryLabPawn pawn, UCharacterMovementComponent movement, int visit)
+    {
+        var camera = pawn.ProbeCamera;
+        var arm = pawn.ProbeArm;
+        Require(camera.GetAttachParent() == arm, "camera attached to spring arm");
+#if GAME_PATCH
+        // These members are absent from the original DLL. A patch can use them without rebuilding UE.
+        arm.CameraLagSpeed = 14;
+        Require(arm.CameraLagSpeed == 14 && movement.GetWalkableFloorAngle() > 0, "new API calls in V2");
+#endif
+        if (visit > 0)
+            Require(arm.TargetArmLength == 300 + visit - 1 && camera.bUsePawnControlRotation == (visit == 1) &&
+                movement.MaxAcceleration == 3000 + visit - 1, "component properties preserved across reload");
+        arm.TargetArmLength = 300 + visit;
+        camera.bUsePawnControlRotation = visit % 2 == 0;
+        movement.MaxAcceleration = 3000 + visit;
+        movement.BrakingDecelerationWalking = 3000;
+        movement.MaxStepHeight = 15;
+        movement.bOrientRotationToMovement = false;
+        movement.MaxSimulationIterations = 10;
+        Reject<ArgumentOutOfRangeException>(() => movement.MaxAcceleration = -1);
+        Reject<ArgumentOutOfRangeException>(() => movement.MaxStepHeight = float.NaN);
+        Reject<ArgumentOutOfRangeException>(() => movement.MaxSimulationIterations = 26);
+        Reject<ArgumentOutOfRangeException>(() => movement.MaxSimulationIterations = 0);
+        Require(camera.bUsePawnControlRotation == (visit % 2 == 0) && arm.TargetArmLength == 300 + visit &&
+            movement.MaxAcceleration == 3000 + visit && movement.BrakingDecelerationWalking == 3000 &&
+            movement.MaxStepHeight == 15 && !movement.bOrientRotationToMovement &&
+            movement.MaxSimulationIterations == 10 && !movement.bWantsToCrouch, "component property access and limits");
+    }
+
+    internal static void VerifyCapsule(UCapsuleComponent capsule)
+    {
+        float radius = capsule.GetUnscaledCapsuleRadius(), halfHeight = capsule.GetUnscaledCapsuleHalfHeight();
+        capsule.GetUnscaledCapsuleSize(out float actualRadius, out float actualHalfHeight);
+        Require(actualRadius == radius && actualHalfHeight == halfHeight, "inline capsule size outputs");
+        Require(radius > 0 && halfHeight >= radius && capsule.GetScaledCapsuleHalfHeight() > 0,
+            "character capsule dimensions");
+        Reject<ArgumentOutOfRangeException>(() => capsule.SetCapsuleSize(-1, halfHeight, false));
+        Reject<ArgumentOutOfRangeException>(() => capsule.SetCapsuleSize(radius, -1, false));
+        Reject<ArgumentOutOfRangeException>(() => capsule.SetCapsuleHalfHeight(-1));
+        Reject<ArgumentOutOfRangeException>(() => capsule.SetCapsuleRadius(float.NaN));
+        try
+        {
+            capsule.SetCapsuleSize(radius / 2, halfHeight, false);
+            Require(capsule.GetUnscaledCapsuleRadius() == radius / 2 && capsule.GetUnscaledCapsuleHalfHeight() == halfHeight,
+                "character capsule resize");
+        }
+        finally
+        {
+            capsule.SetCapsuleSize(radius, halfHeight, false);
+        }
+    }
+
+    private static void VerifySphere(QueryLab.AQueryLabBeacon beacon)
+    {
+        Reject<NotSupportedException>(() => beacon.AddComponent<UMovementComponent>());
+        Reject<NotSupportedException>(() => beacon.AddComponent<UCharacterMovementComponent>());
+        // Keep one dynamically created sphere across both reloads. The beacon itself moves between versions.
+        var sphere = beacon.DistanceMoved == 0 ? beacon.AddComponent<USphereComponent>() :
+            beacon.GetComponent<USphereComponent>() ?? throw new InvalidOperationException("Sphere lost on reload.");
+        if (beacon.DistanceMoved == 0)
+        {
+            sphere.SetWorldLocation(new FVector(0, 30000, 2000));
+            sphere.SetCollisionResponseToAllChannels(ECollisionResponse.ECR_Ignore);
+            sphere.SetCollisionResponseToChannel(ECollisionChannel.ECC_Visibility, ECollisionResponse.ECR_Block);
+            sphere.SetCollisionEnabled(ECollisionEnabled.QueryOnly);
+        }
+        else
+            Require(sphere.GetUnscaledSphereRadius() == (beacon.DistanceMoved == 10 ? 24 : 32), "sphere size survived reload");
+        Require(beacon.GetComponents<USphereComponent>() is [var single] && single == sphere &&
+            beacon.FindComponent<USphereComponent>(sphere.Id) == sphere, "sphere proxy identity");
+        Reject<ArgumentOutOfRangeException>(() => sphere.SetSphereRadius(-1, true));
+        float radius = beacon.DistanceMoved switch { 0 => 24, 10 => 32, 35 => 40, _ => throw new InvalidOperationException() };
+        sphere.SetSphereRadius(radius, true);
+        Require(sphere.GetUnscaledSphereRadius() == radius && sphere.GetScaledSphereRadius() == radius, "sphere radius");
+        var center = sphere.GetComponentLocation();
+        var offset = new FVector(100, 0, 0);
+        Require(beacon.World.LineTraceSingleByChannel(center - offset, center + offset, out var hit) &&
+            hit.Actor?.Id == beacon.Id && hit.Component == sphere && Math.Abs(hit.Distance - (100 - radius)) < 0.1,
+            "line trace reflects the updated sphere radius");
     }
 
     private static async Task VerifyEnhancedInputAsync(ActorWorld world)

@@ -20,12 +20,12 @@ function New-UnrealNetProject([string] $Path, [string] $EngineRoot) {
         (!(Test-Path -LiteralPath $destination -PathType Container) -or (Get-ChildItem -LiteralPath $destination -Force))) {
         throw "Refusing to overwrite a nonempty path: $destination"
     }
-    $association = '5.7'
+    $legacy57 = $false
     $engineOption = ''
     if ($EngineRoot) {
         $EngineRoot = (Get-Item -LiteralPath $EngineRoot).FullName
         $version = Get-Content -LiteralPath "$EngineRoot/Engine/Build/Build.version" -Raw | ConvertFrom-Json
-        $association = "$($version.MajorVersion).$($version.MinorVersion)"
+        $legacy57 = $version.MajorVersion -eq 5 -and $version.MinorVersion -eq 7
         $engineOption = " -Engine '$($EngineRoot.Replace("'","''"))'"
     }
     $template = "$sdkRoot/Samples/FirstGame"
@@ -37,27 +37,16 @@ function New-UnrealNetProject([string] $Path, [string] $EngineRoot) {
         $target = Join-Path $destination $relative.Replace('FirstGame',$title)
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
         $text = [IO.File]::ReadAllText("$template/$relative").Replace('FirstGame',$title).Replace('1425166D4E174B99AE17B78FA0505AA8',$guid)
-        if ($association -eq '5.9') {
+        # The template targets 5.9. Preserve the previous settings for an explicitly selected 5.7 installation.
+        if ($legacy57) {
             if ($relative -eq 'FirstGame.uproject') {
-                $text = $text.Replace('"EngineAssociation": "5.7"', '"EngineAssociation": "5.9"')
+                $text = $text.Replace('"EngineAssociation": "5.9"', '"EngineAssociation": "5.7"')
             } elseif ($relative.EndsWith('.Target.cs')) {
-                $text = $text.Replace('BuildSettingsVersion.V6', 'BuildSettingsVersion.V8').Replace('Unreal5_7', 'Unreal5_9')
+                $text = $text.Replace('BuildSettingsVersion.V8', 'BuildSettingsVersion.V6').Replace('Unreal5_9', 'Unreal5_7')
             } elseif ($relative -eq 'Config/DefaultGame.ini') {
-                # UE 5.9 loads BrushBounds and M_BrushSprite_01 at startup even on the empty Entry map.
-                # Both reference editor-only packages. Limit this workaround to newly created blank projects.
-                $text = $text.TrimEnd() + [Environment]::NewLine + (@(
-                    '; UE 5.9 Landmass brush previews reference editor content. Revisit these exclusions if using Landmass.'
-                    '+DirectoriesToNeverCook=(Path="/Landmass/Landscape/BlueprintBrushes/Materials/Internal")'
-                    '+DirectoriesToNeverCook=(Path="/Landmass/Landscape/BlueprintBrushes/Materials/Sprite")'
-                    ''
-                ) -join [Environment]::NewLine)
+                $text = $text -creplace '(?m)^(?:; UE 5\.9 Landmass |\+DirectoriesToNeverCook=\(Path="/Landmass/)[^\r\n]*\r?\n?', ''
             } elseif ($relative -eq 'README.md') {
-                $text = $text.Replace('UE 5.7.4', 'UE 5.9').Replace('UE_5.7', 'UE_5.9')
-                $text = $text.Replace('把第一行改为 SDK 中脚本的实际位置。', '把脚本和引擎路径改为本机的实际位置。')
-                foreach ($commandName in 'prepare','generate','build') {
-                    $commandText = '& $net ' + $commandName + ' .'
-                    $text = $text.Replace($commandText, $commandText + " -Engine 'D:\Epic\UE_5.9'")
-                }
+                $text = $text.Replace('UE 5.9', 'UE 5.7.4').Replace('UE_5.9', 'UE_5.7')
             }
         }
         [IO.File]::WriteAllText($target,$text)

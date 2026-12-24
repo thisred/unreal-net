@@ -1,6 +1,6 @@
 namespace Orbit.Generator;
 
-internal sealed class DirectEmitter(EnumCatalog enums)
+internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> components)
 {
     private static readonly HashSet<string> Keywords = new((
         "abstract as base bool break byte case catch char checked class const continue decimal default delegate do " +
@@ -8,6 +8,8 @@ internal sealed class DirectEmitter(EnumCatalog enums)
         "interface internal is lock long namespace new null object operator out override params private protected " +
         "public readonly ref return sbyte sealed short sizeof stackalloc static string struct switch this throw " +
         "true try typeof uint ulong unchecked unsafe ushort using virtual void volatile while").Split(' '), StringComparer.Ordinal);
+
+    internal static string EscapeName(string name) => Keywords.Contains(name) ? "@" + name : name;
 
     private readonly List<string> _parameters = [];
     private readonly List<string> _types = ["ulong"];
@@ -20,11 +22,13 @@ internal sealed class DirectEmitter(EnumCatalog enums)
     private readonly List<string> _native = [];
     private readonly List<string> _outputs = [];
 
-    internal static ActorEmitter.Conversion? TryConvert(Method method, int slot, EnumCatalog enums)
+    internal static ActorEmitter.Conversion? TryConvert(Method method, int slot, EnumCatalog enums, IReadOnlySet<string> components)
     {
-        var emitter = new DirectEmitter(enums);
+        var emitter = new DirectEmitter(enums, components);
         emitter._values.Add(method.Owner == "AActor" ? "Id.Key" : "_key");
-        var used = new HashSet<string>();
+        var used = new HashSet<string>(StringComparer.Ordinal) { "_key", "_world" };
+        bool dimension = method is { Owner: "UCapsuleComponent", Name: "SetCapsuleSize" or "SetCapsuleRadius" or "SetCapsuleHalfHeight" }
+            or { Owner: "USphereComponent", Name: "SetSphereRadius" };
         for (int i = 0; i < method.Args.Length; i++)
         {
             string raw = method.ParameterNames![i];
@@ -34,7 +38,7 @@ internal sealed class DirectEmitter(EnumCatalog enums)
             }
             string parameter = raw.Length > 0 ? char.ToLowerInvariant(raw[0]) + raw[1..] : $"arg{i}";
             if (parameter.StartsWith("__", StringComparison.Ordinal) || !used.Add(parameter) ||
-                !emitter.AddArgument(method.Args[i], i, parameter))
+                !emitter.AddArgument(method.Args[i], i, parameter, dimension))
             {
                 return null;
             }
@@ -60,9 +64,9 @@ internal sealed class DirectEmitter(EnumCatalog enums)
             string.Join("\n        ", emitter._before.Concat(emitter._after)));
     }
 
-    internal static string Explain(Method method, EnumCatalog enums)
+    internal static string Explain(Method method, EnumCatalog enums, IReadOnlySet<string> components)
     {
-        var unsupported = method.Args.Append(method.Result).Where(t => ManagedType(t, enums) == null).Distinct().ToArray();
+        var unsupported = method.Args.Append(method.Result).Where(t => ManagedType(t, enums, components) == null).Distinct().ToArray();
         return unsupported.Length == 0 ? "参数方向或组合尚未适配" : "缺少类型转换 · " + string.Join("、", unsupported);
     }
 
@@ -72,12 +76,14 @@ internal sealed class DirectEmitter(EnumCatalog enums)
             or "UStaticMesh*" or "UTexture*";
     }
 
-    private static string? ManagedType(string type, EnumCatalog catalog)
+    private static string? ManagedType(string type, EnumCatalog catalog, IReadOnlySet<string> components)
     {
         return type switch
         {
             "void" => "void",
             "int32" or "out int32&" => "int",
+            "out float&" => "float",
+            "out double&" => "double",
             "bool" or "float" or "double" => type,
             "FName" or "const FName" or "FName const&" => "string",
             "FVector2D" or "FVector4" or "FLinearColor" => type,
@@ -85,10 +91,8 @@ internal sealed class DirectEmitter(EnumCatalog enums)
             "FRotator" or "out FRotator&" => "FRotator",
             "FTransform" => "FTransform",
             "AActor*" or "const AActor*" => "AActor",
-            "UActorComponent*" => "UActorComponent",
-            "UChildActorComponent*" => "UChildActorComponent",
-            "USceneComponent*" => "USceneComponent",
-            "UPrimitiveComponent*" or "const UPrimitiveComponent*" => "UPrimitiveComponent",
+            "const UPrimitiveComponent*" => "UPrimitiveComponent",
+            _ when type.EndsWith('*') && components.Contains(type[..^1]) => type[..^1],
             _ when IsObjectPointer(type) => type[..^1],
             _ => catalog.ManagedType(type)
         };
@@ -101,9 +105,9 @@ internal sealed class DirectEmitter(EnumCatalog enums)
         _values.Add(value);
     }
 
-    private bool AddArgument(string type, int i, string name)
+    private bool AddArgument(string type, int i, string name, bool dimension)
     {
-        string? managed = ManagedType(type, enums);
+        string? managed = ManagedType(type, enums, components);
         if (managed == null || managed == "void")
         {
             return false;
@@ -111,12 +115,10 @@ internal sealed class DirectEmitter(EnumCatalog enums)
         string arg = $"Arg{i}";
         string local = $"__arg{i}";
         string direction = type.StartsWith("out ", StringComparison.Ordinal) ? "out " : "";
-        if (Keywords.Contains(name))
-        {
-            name = "@" + name;
-        }
+        name = EscapeName(name);
         string nullable = IsObjectPointer(type) ? "?" : "";
-        _declarations.Add($"{direction}{managed}{nullable} {name}");
+        string defaultValue = dimension && type == "bool" && name == "updateOverlaps" ? " = true" : "";
+        _declarations.Add($"{direction}{managed}{nullable} {name}{defaultValue}");
         switch (type)
         {
             case "bool":
@@ -128,7 +130,9 @@ internal sealed class DirectEmitter(EnumCatalog enums)
             case "double":
                 if (type != "int32")
                 {
-                    _before.Add($"if (!{type}.IsFinite({name})) throw new ArgumentOutOfRangeException(nameof({name}));");
+                    string range = dimension ? $" || {name} < 0" : "";
+                    _before.Add($"if (!{type}.IsFinite({name}){range}) throw new ArgumentOutOfRangeException(nameof({name}));");
+                    if (dimension) _native.Add($"if (!FMath::IsFinite({arg}) || {arg} < 0) return -2;");
                 }
                 Wire(type + " " + arg, managed, name);
                 _arguments.Add(arg);
@@ -150,8 +154,8 @@ internal sealed class DirectEmitter(EnumCatalog enums)
                 _before.Add($"{name}.Validate();");
                 string scalar = type == "FLinearColor" ? "float" : "double";
                 Wire($"const {scalar}* {arg}", managed + "*", "&" + name);
-                string components = string.Join(", ", Enumerable.Range(0, type == "FVector2D" ? 2 : 4).Select(j => $"{arg}[{j}]"));
-                _arguments.Add($"{type}({components})");
+                string channels = string.Join(", ", Enumerable.Range(0, type == "FVector2D" ? 2 : 4).Select(j => $"{arg}[{j}]"));
+                _arguments.Add($"{type}({channels})");
                 break;
             case "FVector":
             case "FVector const&":
@@ -171,29 +175,31 @@ internal sealed class DirectEmitter(EnumCatalog enums)
                     $"{arg}[0] = Value{i}.Pitch; {arg}[1] = Value{i}.Yaw; {arg}[2] = Value{i}.Roll;");
                 break;
             case "out int32&":
-                _before.Add($"int {local};");
+            case "out float&":
+            case "out double&":
+                string native = managed == "int" ? "int32" : managed;
+                string initial = managed == "int" ? "INDEX_NONE" : "0";
+                _before.Add($"{managed} {local};");
                 _after.Add($"{name} = {local};");
-                Wire("int32* " + arg, "int*", "&" + local);
-                _native.Add($"int32 Value{i} = INDEX_NONE;");
+                Wire($"{native}* {arg}", managed + "*", "&" + local);
+                _native.Add($"{native} Value{i} = {initial};");
                 _arguments.Add($"Value{i}");
                 _outputs.Add($"*{arg} = Value{i};");
                 break;
             case "AActor*":
             case "const AActor*":
-            case "UActorComponent*":
-            case "USceneComponent*":
-            case "UPrimitiveComponent*":
-            case "const UPrimitiveComponent*":
+            case var _ when components.Contains(managed):
                 string resolve = managed switch
                 {
-                    "AActor" => "ResolveActor",
-                    "UActorComponent" => "ResolveActorComponent",
-                    "UPrimitiveComponent" => "ResolvePrimitiveComponent",
-                    _ => "ResolveSceneComponent"
+                    "AActor" => $"ResolveActor({arg})",
+                    "UActorComponent" => $"ResolveActorComponent({arg})",
+                    "UPrimitiveComponent" => $"ResolvePrimitiveComponent({arg})",
+                    "USceneComponent" => $"ResolveSceneComponent({arg})",
+                    _ => $"Cast<{managed}>(ResolveActorComponent({arg}))"
                 };
                 _before.Add($"ArgumentNullException.ThrowIfNull({name});");
                 Wire("uint64 " + arg, "ulong", name + (managed == "AActor" ? ".Id.Key" : ".GetNativeKey(_world)"));
-                _native.Add($"auto* Object{i} = {resolve}({arg});");
+                _native.Add($"auto* Object{i} = {resolve};");
                 _native.Add($"if (!Object{i}) return -1;");
                 _arguments.Add($"Object{i}");
                 break;
@@ -218,7 +224,7 @@ internal sealed class DirectEmitter(EnumCatalog enums)
 
     private string? AddResult(string type, string call)
     {
-        string? managed = ManagedType(type, enums);
+        string? managed = ManagedType(type, enums, components);
         switch (type)
         {
             case "void":
@@ -273,10 +279,7 @@ internal sealed class DirectEmitter(EnumCatalog enums)
                 _after.Add("return new string(__text, 0, __length);");
                 break;
             case "AActor*":
-            case "UActorComponent*":
-            case "UChildActorComponent*":
-            case "USceneComponent*":
-            case "UPrimitiveComponent*":
+            case var _ when managed != null && components.Contains(managed):
                 _before.Add("ulong __key;");
                 Wire("uint64* Out", "ulong*", "&__key");
                 if (type == "AActor*")
