@@ -44,6 +44,13 @@ struct FUnrealNetStructSpec
     bool operator==(const FUnrealNetStructSpec&) const = default;
 };
 
+enum class EUnrealNetClassKind : uint8
+{
+    Actor,
+    ActorComponent,
+    SceneComponent
+};
+
 struct FUnrealNetClassSpec
 {
     FString ManagedName;
@@ -54,4 +61,8 @@ struct FUnrealNetClassSpec
     TArray<FUnrealNetFunctionSpec> Functions = {};
     TArray<FUnrealNetEnumSpec> Enums = {};
     TArray<FUnrealNetStructSpec> Structs = {};
+    EUnrealNetClassKind Kind = EUnrealNetClassKind::Actor;
+
+    UClass* ParentClass() const;
+    bool IsComponent() const { return Kind != EUnrealNetClassKind::Actor; }
 };

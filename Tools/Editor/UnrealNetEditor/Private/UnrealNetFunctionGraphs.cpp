@@ -7,7 +7,6 @@
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_FunctionResult.h"
 #include "Kismet2/BlueprintEditorUtils.h"
-#include "OrbitManagedActor.h"
 #include "UnrealNetClassSpec.h"
 #include "UnrealNetDelegateGraphs.h"
 #include "UnrealNetFrameGraphs.h"
@@ -58,9 +57,10 @@ bool Connect(UEdGraphNode* From, FName Output, UEdGraphNode* To, FName Input)
     return Out && In && From->GetSchema()->TryCreateConnection(Out, In);
 }
 
-UK2Node_CallFunction* AddDispatch(UEdGraph* Graph, UK2Node_FunctionEntry* Entry, const FUnrealNetFunctionSpec& Fn)
+UK2Node_CallFunction* AddDispatch(UEdGraph* Graph, UClass* Parent, UK2Node_FunctionEntry* Entry,
+                                  const FUnrealNetFunctionSpec& Fn)
 {
-    UFunction* Dispatch = AOrbitBlueprintActor::StaticClass()->FindFunctionByName(TEXT("DispatchManagedFunction"));
+    UFunction* Dispatch = Parent->FindFunctionByName(TEXT("DispatchManagedFunction"));
     if (!Dispatch)
         return nullptr;
     FGraphNodeCreator<UK2Node_CallFunction> Creator(*Graph);
@@ -83,7 +83,7 @@ UK2Node_CallFunction* AddDispatch(UEdGraph* Graph, UK2Node_FunctionEntry* Entry,
     return Call;
 }
 
-bool AddScalarBody(UEdGraph* Graph, UK2Node_FunctionEntry* Entry, const FUnrealNetFunctionSpec& Fn)
+bool AddScalarBody(UEdGraph* Graph, UClass* Parent, UK2Node_FunctionEntry* Entry, const FUnrealNetFunctionSpec& Fn)
 {
     FEdGraphPinType Integer;
     Integer.PinCategory = K2::PC_Int;
@@ -97,7 +97,7 @@ bool AddScalarBody(UEdGraph* Graph, UK2Node_FunctionEntry* Entry, const FUnrealN
     UK2Node_CallFunction* Call = nullptr;
     if (Fn.Kind != TEXT("BlueprintImplementableEvent"))
     {
-        Call = AddDispatch(Graph, Entry, Fn);
+        Call = AddDispatch(Graph, Parent, Entry, Fn);
         if (!Call)
             return false;
     }
@@ -148,7 +148,13 @@ bool AddGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const FUn
     if (bDelegate)
         bBuilt = UnrealNetDelegates::Build(*Blueprint, Entry, Fn);
     else
-        bBuilt = Fn.Result.IsEmpty() ? AddScalarBody(Graph, Entry, Fn) : UnrealNetFrames::Build(*Graph, Entry, Fn);
+    {
+        // K2 binds the self pin to the UFunction's declaring class. The three native hosts
+        // expose the same dispatch signatures, but their instances are not interchangeable.
+        UClass* Parent = Blueprint->ParentClass.Get();
+        bBuilt = Fn.Result.IsEmpty() ? AddScalarBody(Graph, Parent, Entry, Fn)
+                                     : UnrealNetFrames::Build(*Graph, Parent, Entry, Fn);
+    }
     if (!bBuilt)
         return false;
     Graph->bEditable = false;

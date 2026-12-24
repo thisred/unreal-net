@@ -209,6 +209,7 @@ internal static class Program
             "OrbitManagedPawn", "OrbitManagedCharacter",
             "OrbitManagedPlayerController", "OrbitPlayerGameMode", "OrbitHUD", "OrbitScenePreview",
             "OrbitManagedObject", "OrbitWorldSubsystem", "OrbitBlueprintActor", "OrbitBlueprintCalls", "OrbitComponentReference",
+            "OrbitBlueprintComponent", "OrbitBlueprintSceneComponent",
             "Actor", "ActorComponent", "SceneComponent", "Pawn", "Character", "Controller", "PlayerController",
             "None", "Object", "Class", "Field", "Struct",
             "ScriptStruct", "Enum", "Function", "Interface", "Package", "World", "Engine", "GameInstance", "Subsystem"
@@ -218,7 +219,6 @@ internal static class Program
         var enums = new Dictionary<Type, ScriptEnum>();
         var structs = new Dictionary<Type, ScriptStruct>();
         var orderedTypes = types.OrderBy(t => t.FullName, StringComparer.Ordinal).ToArray();
-        var baseTypes = orderedTypes.Select(t => t.BaseType).OfType<Type>().ToHashSet();
         var previews = PreviewExport.Collect(orderedTypes);
         foreach (var type in orderedTypes)
         {
@@ -265,12 +265,8 @@ internal static class Program
                     defaultController = SelectDefault(defaultController, type, nameof(UClassAttribute.DefaultPlayerController));
                 }
                 actors.Add(type);
-                // A generated subclass needs its native parent even when the parent has no members.
-                if (!type.IsAbstract && surface.ManagedBase == null && !baseTypes.Contains(type) &&
-                    !previews.ContainsKey(type) && !type.IsDefined(typeof(ActorDefaultsAttribute), false) &&
-                    surface.ActorClasses.Count == 0 && !surface.Properties.Any(PropertyOptions.HasMetadata))
-                    editor?.IncludeActor(type, surface);
             }
+            if (editor != null && !previews.ContainsKey(type)) editor.Include(type, surface);
             foreach (var enumeration in surface.Enumerations.Values)
             {
                 enums.TryAdd(enumeration.Type, enumeration);
@@ -287,12 +283,19 @@ internal static class Program
         var exportedClasses = entries.Where(entry => entry.Surface.IsUClass).Select(entry => entry.Type).ToHashSet();
         foreach (var entry in entries)
         {
-            if (entry.Surface.ManagedBase is { } parent && !exportedClasses.Contains(parent))
-                throw new InvalidDataException($"Managed {ClassKind(parent)} base {parent.FullName} of {entry.Type.FullName} is not included in this export.");
+            if (entry.Surface.ManagedBase is { } parent)
+            {
+                if (!exportedClasses.Contains(parent))
+                    throw new InvalidDataException($"Managed {ClassKind(parent)} base {parent.FullName} of {entry.Type.FullName} is not included in this export.");
+                editor?.RequireNative(parent);
+            }
             foreach (var component in entry.Surface.Components)
             {
-                if (component.IsManaged && !exportedClasses.Contains(component.Property.PropertyType))
-                    throw new InvalidDataException($"Managed component {component.Property.PropertyType.FullName} on {entry.Type.FullName}.{component.Name} is not included in this export.");
+                if (!component.IsManaged) continue;
+                Type target = component.Property.PropertyType;
+                if (!exportedClasses.Contains(target))
+                    throw new InvalidDataException($"Managed component {target.FullName} on {entry.Type.FullName}.{component.Name} is not included in this export.");
+                editor?.RequireNative(target);
             }
         }
         if (objects.Count != 0) code.AppendLine("#include \"OrbitManagedObject.h\"");

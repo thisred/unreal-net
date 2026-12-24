@@ -53,6 +53,11 @@ function Assert-UnrealNetBlueprints {
     if (!$assets.Count) { return }
 
     $types = Get-Content -LiteralPath "$work/EditorTypes.json" -Raw | ConvertFrom-Json
+    $componentTypes = @()
+    if ($types.PSObject.Properties['components']) { $componentTypes = $types.components }
+    if ($types.actors -isnot [array] -or $componentTypes -isnot [array]) {
+        throw 'Invalid Actor or component declarations in EditorTypes.json.'
+    }
     foreach ($asset in $assets) {
         $base = $asset.BaseName
         try {
@@ -60,35 +65,56 @@ function Assert-UnrealNetBlueprints {
                 throw 'The .uasset and .json files must be saved together.'
             }
             $saved = Get-Content -LiteralPath "$folder/$base.json" -Raw | ConvertFrom-Json
-            $nativeName = 'A' + $base.Substring(3)
-            $matchesByName = @($types.actors | Where-Object nativeName -CEQ $nativeName)
-            if ($matchesByName.Count -ne 1 -or $saved.actors -isnot [array] -or $saved.actors.Count -ne 1) {
-                throw "Expected one matching C# Actor $nativeName."
+            $savedComponents = @()
+            if ($saved.PSObject.Properties['components']) { $savedComponents = $saved.components }
+            # UE drops the A/U prefix and ignores case. A saved parent must identify exactly one class.
+            $suffix = $base.Substring(3)
+            $actors = @($types.actors | Where-Object nativeName -EQ "A$suffix")
+            $components = @($componentTypes | Where-Object nativeName -EQ "U$suffix")
+            if ($saved.actors -isnot [array] -or $savedComponents -isnot [array] -or
+                ($saved.actors.Count + $savedComponents.Count) -ne 1 -or
+                $actors.Count -ne $saved.actors.Count -or $components.Count -ne $savedComponents.Count) {
+                throw "Expected one matching C# Actor or component for $base."
             }
-            $expected = $matchesByName[0]
-            $actor = $saved.actors[0]
-            if (![object]::Equals($actor.nativeName, $expected.nativeName) -or
-                ![object]::Equals($actor.managedName, $expected.managedName) -or
-                $actor.schema -isnot [string] -or $actor.schema -notmatch '\A[0-9a-f]{16}\z' -or $actor.schema -ne $expected.schema) {
-                throw 'The saved Actor type or schema has changed.'
+            if ($components.Count) {
+                $expected = $components[0]
+                $layout = $savedComponents[0]
+                $nativeName = "U$suffix"
+                if (!$layout.PSObject.Properties['kind'] -or !$expected.PSObject.Properties['kind'] -or
+                    $layout.kind -isnot [string] -or $layout.kind -cnotin 'ActorComponent','SceneComponent' -or
+                    ![object]::Equals($layout.kind, $expected.kind)) {
+                    throw 'The saved component kind has changed.'
+                }
+            } else {
+                $expected = $actors[0]
+                $layout = $saved.actors[0]
+                $nativeName = "A$suffix"
+                if ($layout.PSObject.Properties['kind'] -or $expected.PSObject.Properties['kind']) {
+                    throw 'An Actor cannot declare a component kind.'
+                }
             }
-            Assert-UnrealNetSlots Property $actor.fields $expected.fields
-            if ($actor.PSObject.Properties['structs'] -or $expected.PSObject.Properties['structs']) {
-                if (!$actor.PSObject.Properties['structs'] -or !$expected.PSObject.Properties['structs']) {
+            if (![object]::Equals($nativeName, $expected.nativeName) -or ![object]::Equals($layout.nativeName, $expected.nativeName) -or
+                ![object]::Equals($layout.managedName, $expected.managedName) -or
+                $layout.schema -isnot [string] -or $layout.schema -notmatch '\A[0-9a-f]{16}\z' -or $layout.schema -ne $expected.schema) {
+                throw 'The saved class type or schema has changed.'
+            }
+            Assert-UnrealNetSlots Property $layout.fields $expected.fields
+            if ($layout.PSObject.Properties['structs'] -or $expected.PSObject.Properties['structs']) {
+                if (!$layout.PSObject.Properties['structs'] -or !$expected.PSObject.Properties['structs']) {
                     throw 'Struct declarations have changed.'
                 }
-                Assert-UnrealNetSlots Struct $actor.structs $expected.structs
+                Assert-UnrealNetSlots Struct $layout.structs $expected.structs
                 foreach ($struct in $expected.structs) {
                     if (![IO.File]::Exists("$folder/Structs/UE_$($struct.name).uasset")) {
                         throw "Missing generated Blueprint struct $($struct.name)."
                     }
                 }
             }
-            if ($actor.PSObject.Properties['enums'] -or $expected.PSObject.Properties['enums']) {
-                if (!$actor.PSObject.Properties['enums'] -or !$expected.PSObject.Properties['enums']) {
+            if ($layout.PSObject.Properties['enums'] -or $expected.PSObject.Properties['enums']) {
+                if (!$layout.PSObject.Properties['enums'] -or !$expected.PSObject.Properties['enums']) {
                     throw 'Enum declarations have changed.'
                 }
-                Assert-UnrealNetSlots Enum $actor.enums $expected.enums
+                Assert-UnrealNetSlots Enum $layout.enums $expected.enums
                 foreach ($enum in $expected.enums) {
                     if (![IO.File]::Exists("$folder/Enums/UE_$($enum.name).uasset")) {
                         throw "Missing generated Blueprint enum $($enum.name)."
@@ -97,7 +123,7 @@ function Assert-UnrealNetBlueprints {
             }
             $savedFunctions = @()
             $expectedFunctions = @()
-            if ($actor.PSObject.Properties['functions']) { $savedFunctions = $actor.functions }
+            if ($layout.PSObject.Properties['functions']) { $savedFunctions = $layout.functions }
             if ($expected.PSObject.Properties['functions']) { $expectedFunctions = $expected.functions }
             Assert-UnrealNetSlots Function $savedFunctions $expectedFunctions
         } catch {

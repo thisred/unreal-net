@@ -9,10 +9,12 @@
 #include "Serialization/SerializedPropertyScope.h"
 #include "Serialization/StructuredArchiveAdapters.h"
 
+#include "ComponentTypeRegistry.h"
 #include "EdGraphSchema_K2.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
+#include "OrbitBlueprintComponent.h"
 #include "OrbitManagedActor.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectHash.h"
@@ -21,6 +23,18 @@
 
 namespace
 {
+void HideGeneratedComponent(UClass* Class)
+{
+    // Kismet adds this metadata on every component Blueprint compile. Only a user's
+    // persistent child belongs in Add Component, never the transient or generated parent.
+    if (Class && Class->IsChildOf<UActorComponent>() &&
+        Class->HasMetaData(FBlueprintMetadata::MD_BlueprintSpawnableComponent))
+    {
+        Class->RemoveMetaData(FBlueprintMetadata::MD_BlueprintSpawnableComponent);
+        FComponentTypeRegistry::Get().Invalidate();
+    }
+}
+
 bool IsScalar(const FString& Kind)
 {
     return Kind == TEXT("int32") || Kind == TEXT("float") || Kind == TEXT("bool");
@@ -230,7 +244,11 @@ bool ValidateGeneratedVariables(const UBlueprint& Asset, const FUnrealNetClassSp
 TArray<UObject*> InstancesAndDefaults(UClass* Type)
 {
     TArray<UObject*> Objects;
-    GetObjectsOfClass(Type, Objects, false, RF_ClassDefaultObject | RF_ArchetypeObject);
+    // A component added in an Actor Blueprint stores its edited values in an SCS template.
+    // UE reinstantiates these archetypes as well as the live components during compilation.
+    const EObjectFlags Exclude = Type->IsChildOf<UActorComponent>() ? RF_ClassDefaultObject
+                                                                  : RF_ClassDefaultObject | RF_ArchetypeObject;
+    GetObjectsOfClass(Type, Objects, false, Exclude);
     Objects.Insert(Type->GetDefaultObject(), 0);
     return Objects;
 }
@@ -339,7 +357,8 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
                 continue;
             const bool bDefaults = Object->HasAnyFlags(RF_ClassDefaultObject);
             // Reinstancing strips this flag, but the level serializer requires it to copy a transient actor into PIE.
-            if (!bDefaults && Class->GetOutermost() == GetTransientPackage() && Object->HasAnyFlags(RF_Transient))
+            if (!Object->IsTemplate() && Class->GetOutermost() == GetTransientPackage() &&
+                Object->HasAnyFlags(RF_Transient))
                 Object->SetFlags(RF_NonPIEDuplicateTransient);
             const UObject* Defaults = !bDefaults
                                           ? Type->GetDefaultObject()
@@ -369,8 +388,22 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
                 else if (!IsScalar(Field.Kind))
                     Property->ClearValue_InContainer(Object);
             }
-            CastChecked<AOrbitBlueprintActor>(Object)->ConfigureScript(Spec.ManagedName, Spec.Schema, Slots, Functions,
-                                                                       Enums);
+            auto Configure = [&](auto* Host)
+            {
+                Host->ConfigureScript(Spec.ManagedName, Spec.Schema, Slots, Functions, Enums);
+            };
+            switch (Spec.Kind)
+            {
+            case EUnrealNetClassKind::Actor:
+                Configure(CastChecked<AOrbitBlueprintActor>(Object));
+                break;
+            case EUnrealNetClassKind::ActorComponent:
+                Configure(CastChecked<UOrbitBlueprintComponent>(Object));
+                break;
+            case EUnrealNetClassKind::SceneComponent:
+                Configure(CastChecked<UOrbitBlueprintSceneComponent>(Object));
+                break;
+            }
         }
         // The managed descriptor is installed after Blueprint compilation has cached the native CDO differences.
         CastChecked<UBlueprintGeneratedClass>(Type)->UpdateCustomPropertyListForPostConstruction();
@@ -383,6 +416,7 @@ bool CompileLayout(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, FStri
     FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
     FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipSave |
                                                             EBlueprintCompileOptions::SkipFiBSearchMetaUpdate);
+    HideGeneratedComponent(Blueprint->GeneratedClass.Get());
     if (!Blueprint->GeneratedClass || Blueprint->Status == BS_Error ||
         Blueprint->GeneratedClass->HasAnyClassFlags(CLASS_Abstract))
     {
@@ -437,6 +471,7 @@ void FUnrealNetDynamicClass::Attach(UBlueprint* Asset, const FUnrealNetClassSpec
     check(IsInGameThread() && !Pending);
     Blueprint.Reset(Asset);
     Active = Previous;
+    HideGeneratedComponent(GetClass());
 }
 
 UBlueprint* FUnrealNetDynamicClass::GetBlueprint() const
@@ -457,13 +492,18 @@ bool FUnrealNetDynamicClass::Update(const FUnrealNetClassSpec& Spec, FString& Er
         Error = TEXT("Another edit is pending for ") + Spec.ManagedName;
         return false;
     }
+    UClass* Parent = Spec.ParentClass();
+    if (!Parent)
+    {
+        Error = TEXT("Unknown managed Blueprint parent for ") + Spec.ManagedName;
+        return false;
+    }
     if (!Blueprint.IsValid())
     {
         UPackage* Outer = GetTransientPackage();
         const FName BaseName(*(TEXT("UnrealNet_") + Spec.NativeName.RightChop(1)));
         const FName UniqueName = MakeUniqueObjectName(Outer, UBlueprint::StaticClass(), BaseName);
-        Blueprint.Reset(FKismetEditorUtilities::CreateBlueprint(AOrbitBlueprintActor::StaticClass(), Outer, UniqueName,
-                                                                BPTYPE_Normal));
+        Blueprint.Reset(FKismetEditorUtilities::CreateBlueprint(Parent, Outer, UniqueName, BPTYPE_Normal));
         if (!GetClass())
         {
             Blueprint.Reset();
@@ -472,12 +512,14 @@ bool FUnrealNetDynamicClass::Update(const FUnrealNetClassSpec& Spec, FString& Er
         }
         Blueprint->SetFlags(RF_Transient);
         Blueprint->ClearFlags(RF_Standalone);
+        HideGeneratedComponent(GetClass());
     }
 
-    if (!GetClass() || Blueprint->ParentClass != AOrbitBlueprintActor::StaticClass() ||
-        !Cast<UBlueprintGeneratedClass>(GetClass()) || !GetClass()->IsChildOf(AOrbitBlueprintActor::StaticClass()))
+    if (!Cast<UBlueprintGeneratedClass>(GetClass()) || Blueprint->ParentClass != Parent ||
+        GetClass()->GetSuperClass() != Parent)
     {
-        Error = TEXT("Expected a managed Blueprint derived directly from AOrbitBlueprintActor: ") + Spec.ManagedName;
+        Error = FString::Printf(TEXT("Expected a managed Blueprint derived directly from %s: %s"),
+                                *Parent->GetName(), *Spec.ManagedName);
         return false;
     }
     if (Blueprint->GetOutermost() != GetTransientPackage() &&

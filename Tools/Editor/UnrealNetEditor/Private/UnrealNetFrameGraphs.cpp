@@ -2,13 +2,13 @@
 
 #include "EdGraph/EdGraph.h"
 #include "EdGraphSchema_K2.h"
+#include "GameFramework/Actor.h"
 #include "K2Node_CallFunction.h"
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_FunctionResult.h"
 #include "K2Node_MakeArray.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "OrbitBlueprintCalls.h"
-#include "OrbitManagedActor.h"
 #include "UnrealNetClassSpec.h"
 #include "UnrealNetContainers.h"
 #include "UnrealNetEnums.h"
@@ -182,7 +182,7 @@ bool PinType(const FString& Name, bool bRef, FEdGraphPinType& Out)
     return !Out.PinCategory.IsNone();
 }
 
-bool Build(UEdGraph& Graph, UK2Node_FunctionEntry* Entry, const FUnrealNetFunctionSpec& Fn)
+bool Build(UEdGraph& Graph, UClass* Parent, UK2Node_FunctionEntry* Entry, const FUnrealNetFunctionSpec& Fn)
 {
     if (Fn.Parameters.Num() > ReturnIndex)
         return false;
@@ -219,7 +219,7 @@ bool Build(UEdGraph& Graph, UK2Node_FunctionEntry* Entry, const FUnrealNetFuncti
     UEdGraphNode* Tail = Entry;
     if (Fn.Kind != TEXT("BlueprintImplementableEvent"))
     {
-        Dispatch = Call(Graph, AOrbitBlueprintActor::StaticClass(), TEXT("DispatchManagedFrame"), 1024, 0);
+        Dispatch = Call(Graph, Parent, TEXT("DispatchManagedFrame"), 1024, 0);
         if (!Dispatch || !SetLiteral(Dispatch, TEXT("Method"), Fn.Name.ToString()) ||
             !Connect(Entry, K2::PN_Then, Dispatch, K2::PN_Execute) ||
             !PackInputs(Graph, Entry, Dispatch, Fn, InputCount))

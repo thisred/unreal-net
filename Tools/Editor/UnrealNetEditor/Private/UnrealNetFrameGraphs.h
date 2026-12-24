@@ -9,5 +9,5 @@ struct FUnrealNetFunctionSpec;
 namespace UnrealNetFrames
 {
 bool PinType(const FString& Name, bool bRef, FEdGraphPinType& Out);
-bool Build(UEdGraph& Graph, UK2Node_FunctionEntry* Entry, const FUnrealNetFunctionSpec& Fn);
+bool Build(UEdGraph& Graph, UClass* Parent, UK2Node_FunctionEntry* Entry, const FUnrealNetFunctionSpec& Fn);
 }

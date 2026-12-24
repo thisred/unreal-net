@@ -7,6 +7,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
+#include "OrbitBlueprintComponent.h"
 #include "OrbitManagedActor.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
@@ -40,15 +41,21 @@ UBlueprint* OpenParent(const FUnrealNetClassSpec& Saved, FString& Error)
     const FString ObjectPath = Path + TEXT(".") + FPackageName::GetLongPackageAssetName(Path);
     UBlueprint* Asset = LoadObject<UBlueprint>(nullptr, *ObjectPath, nullptr, LOAD_NoWarn);
     if (Asset && Asset->GetOutermost()->GetName() == Path &&
-        Asset->ParentClass == AOrbitBlueprintActor::StaticClass() && Asset->GeneratedClass &&
+        Asset->ParentClass == Saved.ParentClass() && Asset->GeneratedClass &&
         Asset->GeneratedClass->GetSuperClass() == Asset->ParentClass)
     {
-        const auto* Defaults = Asset->GeneratedClass->GetDefaultObject<AOrbitBlueprintActor>();
+        const auto Matches = [&Saved](const auto* Defaults)
+        {
+            return Defaults && Defaults->GetManagedName() == Saved.ManagedName &&
+                   Defaults->GetManagedSchema() == Saved.Schema;
+        };
+        const UObject* Defaults = Asset->GeneratedClass->GetDefaultObject();
         int32 NumVariables = Saved.Fields.Num();
         for (const auto& Method : Saved.Functions)
             NumVariables += Method.Kind == TEXT("Delegate");
-        if (Defaults && Defaults->GetManagedName() == Saved.ManagedName &&
-            Defaults->GetManagedSchema() == Saved.Schema && Asset->NewVariables.Num() == NumVariables)
+        if (Asset->NewVariables.Num() == NumVariables &&
+            (Matches(Cast<AOrbitBlueprintActor>(Defaults)) || Matches(Cast<UOrbitBlueprintComponent>(Defaults)) ||
+             Matches(Cast<UOrbitBlueprintSceneComponent>(Defaults))))
             return Asset;
     }
     Error = TEXT("Generated Blueprint does not match its C# description. Restore both files: ") + Path;

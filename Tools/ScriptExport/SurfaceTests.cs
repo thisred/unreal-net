@@ -56,6 +56,7 @@ internal static partial class SurfaceTests
         VerifyBufferAndDelegateExports();
         VerifyFunctionFrames();
         VerifyEditorFunctions();
+        VerifyEditorComponents();
         VerifyStructProperties();
         VerifyDefaultComponents();
         VerifyManagedComponents();
@@ -269,7 +270,8 @@ internal static partial class SurfaceTests
             using var manifest = JsonDocument.Parse(editor.Serialize(mixed));
             var actors = manifest.RootElement.GetProperty("actors");
             string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Program.Generate(native, report: false))));
-            if (actors.GetArrayLength() != 1 || actors[0].GetProperty("nativeName").GetString() != nameof(AEditorFields) ||
+            if (manifest.RootElement.TryGetProperty("components", out _) ||
+                actors.GetArrayLength() != 1 || actors[0].GetProperty("nativeName").GetString() != nameof(AEditorFields) ||
                 manifest.RootElement.GetProperty("staticHash").GetString() != hash)
                 throw new InvalidDataException($"Incorrect native editor dependencies for {native[0].FullName}.");
         }

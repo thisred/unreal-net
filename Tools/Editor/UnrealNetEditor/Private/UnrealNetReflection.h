@@ -9,5 +9,5 @@ class FUnrealNetReflection
     static UClass* Find(const FString& ManagedName);
     static bool Publish(const FString& Candidate, FString& Error);
     static bool Preview(const FString& ActorName, FString& Error);
-    static bool Persist(const FString& ActorName, FString& Error);
+    static bool Persist(const FString& ClassName, FString& Error);
 };

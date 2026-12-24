@@ -7,6 +7,7 @@
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "OrbitBlueprintComponent.h"
 #include "OrbitBridge.h"
 #include "OrbitManagedActor.h"
 #include "Serialization/JsonSerializer.h"
@@ -16,6 +17,20 @@
 #include "UnrealNetDynamicClass.h"
 #include "UnrealNetEnums.h"
 #include "UnrealNetStructs.h"
+#include "UObject/UObjectHash.h"
+
+UClass* FUnrealNetClassSpec::ParentClass() const
+{
+    switch (Kind)
+    {
+    case EUnrealNetClassKind::ActorComponent:
+        return UOrbitBlueprintComponent::StaticClass();
+    case EUnrealNetClassKind::SceneComponent:
+        return UOrbitBlueprintSceneComponent::StaticClass();
+    default:
+        return AOrbitBlueprintActor::StaticClass();
+    }
+}
 
 namespace
 {
@@ -185,8 +200,8 @@ bool ReadFunctions(const FJsonObject& Actor, FUnrealNetClassSpec& Spec, TSet<FNa
         }
         Entry.Name = FName(*Name);
         if (Entry.Name.IsNone() || Entry.Name == TEXT("ExecuteUbergraph") || Names.Contains(Entry.Name) ||
-            AOrbitBlueprintActor::StaticClass()->FindPropertyByName(Entry.Name) ||
-            AOrbitBlueprintActor::StaticClass()->FindFunctionByName(Entry.Name))
+            Spec.ParentClass()->FindPropertyByName(Entry.Name) ||
+            Spec.ParentClass()->FindFunctionByName(Entry.Name))
         {
             Error = FString::Printf(TEXT("Conflicting K2 function: %s.%s"), *Spec.ManagedName, *Name);
             return false;
@@ -208,30 +223,47 @@ bool ReadLayouts(const FString& Path, FLayoutMap& Layouts, FString& Error)
         return false;
     }
     const TArray<TSharedPtr<FJsonValue>>* Actors = nullptr;
-    if (!Data->TryGetArrayField(TEXT("actors"), Actors))
+    const TArray<TSharedPtr<FJsonValue>>* Components = nullptr;
+    if (!Data->TryGetArrayField(TEXT("actors"), Actors) ||
+        (Data->HasField(TEXT("components")) && !Data->TryGetArrayField(TEXT("components"), Components)))
     {
         Error = TEXT("Invalid C# type manifest.");
         return false;
     }
 
     TSet<FName> Names;
-    for (const auto& Entry : *Actors)
+    const int32 Count = Actors->Num() + (Components ? Components->Num() : 0);
+    for (int32 Index = 0; Index < Count; ++Index)
     {
+        const bool bComponent = Index >= Actors->Num();
+        const auto& Entry = bComponent ? (*Components)[Index - Actors->Num()] : (*Actors)[Index];
         const TSharedPtr<FJsonObject>& Item = Entry->AsObject();
         FUnrealNetClassSpec Spec;
         FString Hash;
         const TArray<TSharedPtr<FJsonValue>>* Fields = nullptr;
         if (!Item.IsValid() || !Item->TryGetStringField(TEXT("nativeName"), Spec.NativeName) ||
-            !Item->TryGetStringField(TEXT("managedName"), Spec.ManagedName) ||
+            !Item->TryGetStringField(TEXT("managedName"), Spec.ManagedName) || Spec.ManagedName.IsEmpty() ||
             !Item->TryGetStringField(TEXT("schema"), Hash) || Hash.Len() != 16 ||
             !Item->TryGetArrayField(TEXT("fields"), Fields) || Spec.NativeName.Len() < 2 ||
-            Spec.NativeName.Len() >= NAME_SIZE - 64 || Spec.NativeName[0] != 'A' ||
-            Names.Contains(FName(*Spec.NativeName)) || Layouts.Contains(Spec.ManagedName))
+            Spec.NativeName.Len() >= NAME_SIZE - 64 || Spec.NativeName[0] != (bComponent ? 'U' : 'A') ||
+            Names.Contains(FName(*Spec.NativeName.RightChop(1))) || Layouts.Contains(Spec.ManagedName))
         {
-            Error = TEXT("Invalid or duplicate C# Actor description.");
+            Error = TEXT("Invalid or duplicate C# class description.");
             return false;
         }
-        Names.Add(FName(*Spec.NativeName));
+        if (bComponent || Item->HasField(TEXT("kind")))
+        {
+            FString Kind;
+            if (!bComponent || !Item->TryGetStringField(TEXT("kind"), Kind) ||
+                (Kind != TEXT("ActorComponent") && Kind != TEXT("SceneComponent")))
+            {
+                Error = TEXT("Invalid C# component kind on ") + Spec.ManagedName;
+                return false;
+            }
+            Spec.Kind = Kind == TEXT("ActorComponent") ? EUnrealNetClassKind::ActorComponent
+                                                       : EUnrealNetClassKind::SceneComponent;
+        }
+        Names.Add(FName(*Spec.NativeName.RightChop(1)));
         Spec.Schema = FCString::Strtoui64(*Hash, nullptr, 16);
         if (!ReadEnums(*Item, Spec) || !ReadStructs(*Item, Spec))
         {
@@ -256,8 +288,8 @@ bool ReadLayouts(const FString& Path, FLayoutMap& Layouts, FString& Error)
             }
             Member.Name = FName(*Name);
             if (Member.Name.IsNone() || FieldNames.Contains(Member.Name) ||
-                AOrbitBlueprintActor::StaticClass()->FindPropertyByName(Member.Name) ||
-                AOrbitBlueprintActor::StaticClass()->FindFunctionByName(Member.Name))
+                Spec.ParentClass()->FindPropertyByName(Member.Name) ||
+                Spec.ParentClass()->FindFunctionByName(Member.Name))
             {
                 Error = FString::Printf(TEXT("Conflicting field %s.%s"), *Spec.ManagedName, *Name);
                 return false;
@@ -267,13 +299,28 @@ bool ReadLayouts(const FString& Path, FLayoutMap& Layouts, FString& Error)
         }
         if (!ReadFunctions(*Item, Spec, FieldNames, Error))
             return false;
-        FString ActorJson;
-        FJsonSerializer::Serialize(Item.ToSharedRef(), TJsonWriterFactory<>::Create(&ActorJson));
-        Spec.Description = TEXT("{\"actors\":[") + ActorJson + TEXT("]}");
+        FString ClassJson;
+        FJsonSerializer::Serialize(Item.ToSharedRef(), TJsonWriterFactory<>::Create(&ClassJson));
+        Spec.Description = (bComponent ? TEXT("{\"actors\":[],\"components\":[") : TEXT("{\"actors\":[")) +
+                           ClassJson + TEXT("]}");
         const FString Key = Spec.ManagedName;
         Layouts.Add(Key, MoveTemp(Spec));
     }
     return true;
+}
+
+bool HasEditorInstances(UClass* Class, UWorld* World)
+{
+    if (Class->IsChildOf<AActor>())
+        return World && TActorIterator<AActor>(World, Class);
+
+    // Component templates in loaded Actor Blueprints can spawn more instances even in an empty level.
+    TArray<UObject*> Components;
+    GetObjectsOfClass(Class, Components, true, RF_ClassDefaultObject);
+    return Components.ContainsByPredicate([World](const UObject* Component)
+    {
+        return Component->IsTemplate() || (World && Component->GetWorld() == World);
+    });
 }
 
 bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
@@ -282,10 +329,15 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
     {
         if (!Proposed.Contains(Pair.Key))
         {
-            Error = TEXT("Removing or renaming an Actor requires prepare: ") + Pair.Key;
+            Error = TEXT("Removing or renaming a C# class requires prepare: ") + Pair.Key;
             return false;
         }
         const auto& Next = Proposed.FindChecked(Pair.Key);
+        if (Pair.Value.Kind != Next.Kind || Pair.Value.NativeName != Next.NativeName)
+        {
+            Error = TEXT("Changing a C# class name or base requires prepare: ") + Pair.Key;
+            return false;
+        }
         for (const auto& Enum : Pair.Value.Enums)
         {
             if (!Next.Enums.Contains(Enum))
@@ -329,15 +381,15 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
             }
             continue;
         }
-        if (Native->Schema == Pair.Value.Schema || !GEditor)
+        if ((Native->Schema == Pair.Value.Schema && Native->Kind == Pair.Value.Kind) || !GEditor)
             continue;
         // A map may contain instances of the old cooked class. Never silently reinterpret those instances.
         const FString Path = TEXT("/Script/OrbitBridge.") + Native->NativeName.RightChop(1);
         UClass* Old = FindObject<UClass>(nullptr, *Path);
         UWorld* World = GEditor->GetEditorWorldContext().World();
-        if (Old && World && TActorIterator<AActor>(World, Old))
+        if (Old && HasEditorInstances(Old, World))
         {
-            Error = TEXT("This level uses the native class. Run prepare to migrate: ") + Pair.Key;
+            Error = TEXT("A level or Blueprint uses the native class. Run prepare to migrate: ") + Pair.Key;
             return false;
         }
     }
@@ -355,7 +407,7 @@ bool LoadParents(const FLayoutMap& Proposed, FString& Error)
         if (!ReadLayouts(Json, Saved, Error))
             return false;
         const auto* Old = Saved.Find(Pair.Key);
-        if (!Old || Saved.Num() != 1 || Old->NativeName != Pair.Value.NativeName)
+        if (!Old || Saved.Num() != 1 || Old->NativeName != Pair.Value.NativeName || Old->Kind != Pair.Value.Kind)
         {
             Error = TEXT("Conflicting generated C# description: ") + Json;
             return false;
@@ -435,6 +487,7 @@ void RestoreLayouts(const TSet<FString>& Created)
 void FUnrealNetReflection::Initialize()
 {
     FOrbitBridge::EditorActorResolver().BindStatic(&FUnrealNetReflection::Find);
+    FOrbitBridge::EditorComponentResolver().BindStatic(&FUnrealNetReflection::Find);
     if (!FPaths::FileExists(ManagedRoot() / TEXT("NativeTypes.json")))
         return;
     FString Error;
@@ -463,6 +516,7 @@ void FUnrealNetReflection::Initialize()
 void FUnrealNetReflection::Shutdown()
 {
     FOrbitBridge::EditorActorResolver().Unbind();
+    FOrbitBridge::EditorComponentResolver().Unbind();
     DynamicClasses.Empty();
     UnrealNetEnums::Reset();
     UnrealNetStructs::Reset();
@@ -525,7 +579,7 @@ bool FUnrealNetReflection::Publish(const FString& Candidate, FString& Error)
     return true;
 }
 
-bool FUnrealNetReflection::Persist(const FString& ActorName, FString& Error)
+bool FUnrealNetReflection::Persist(const FString& ClassName, FString& Error)
 {
     check(IsInGameThread());
     if (!GEditor || GEditor->IsPlaySessionInProgress() || GEditor->PlayWorld)
@@ -536,7 +590,7 @@ bool FUnrealNetReflection::Persist(const FString& ActorName, FString& Error)
     for (const auto& Pair : ActiveLayouts)
     {
         const FUnrealNetClassSpec& Spec = Pair.Value;
-        if (Spec.NativeName != ActorName)
+        if (Spec.NativeName != ClassName)
             continue;
         const FString ParentPath = UnrealNetAssets::ParentPath(Spec);
         const FString ChildPath = UnrealNetAssets::ChildPath(Spec);
@@ -552,7 +606,7 @@ bool FUnrealNetReflection::Persist(const FString& ActorName, FString& Error)
         if (!bSaved)
         {
             UWorld* World = GEditor->GetEditorWorldContext().World();
-            if (Current && World && TActorIterator<AActor>(World, Current))
+            if (Current && HasEditorInstances(Current, World))
             {
                 Error = TEXT("请先移除该类型的临时预览实例，再创建持久化蓝图。");
                 return false;
@@ -564,7 +618,7 @@ bool FUnrealNetReflection::Persist(const FString& ActorName, FString& Error)
             }
             if (!EnsureTypes(Spec, true, Writes, Error))
                 return false;
-            UBlueprint* Asset = UnrealNetAssets::Create(ParentPath, AOrbitBlueprintActor::StaticClass(), Error);
+            UBlueprint* Asset = UnrealNetAssets::Create(ParentPath, Spec.ParentClass(), Error);
             if (!Asset)
                 return false;
             Parent = MakeUnique<FUnrealNetDynamicClass>();
@@ -584,7 +638,7 @@ bool FUnrealNetReflection::Persist(const FString& ActorName, FString& Error)
         }
         return true;
     }
-    Error = TEXT("请先编译 C# Actor，并输入完整类名，例如 AMyPickup。");
+    Error = TEXT("请先编译 C# Actor 或组件，并输入完整类名，例如 AMyPickup 或 UMyComponent。");
     return false;
 }
 
@@ -603,7 +657,7 @@ bool FUnrealNetReflection::Preview(const FString& ActorName, FString& Error)
     }
     for (const auto& Pair : ActiveLayouts)
     {
-        if (Pair.Value.NativeName != ActorName)
+        if (Pair.Value.IsComponent() || Pair.Value.NativeName != ActorName)
             continue;
         UClass* Class = Find(Pair.Key);
         if (!Class)
