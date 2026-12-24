@@ -189,7 +189,9 @@ $work = [IO.Path]::Combine($parent, $leaf)
 $environment = @{
     TEMP = "$work/tmp"; TMP = "$work/tmp"; DOTNET_CLI_HOME = "$work/home"; NUGET_PACKAGES = "$work/packages"
     DOTNET_CLI_TELEMETRY_OPTOUT = '1'; DOTNET_NOLOGO = '1'; DOTNET_GENERATE_ASPNET_CERTIFICATE = 'false'
-    MSBUILDDISABLENODEREUSE = '1'
+    # VBCSCompiler keeps analyzer shadow copies open under TEMP after MSBuild exits.
+    # Isolate this suite without stopping compiler servers used by other projects.
+    MSBUILDDISABLENODEREUSE = '1'; DOTNET_CLI_USE_MSBUILD_SERVER = '0'; UseSharedCompilation = 'false'
 }
 $previous = @{}
 New-Item -ItemType Directory -Path $work | Out-Null

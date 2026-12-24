@@ -2,6 +2,25 @@
 
 以 UE 5.9 Win64 的 [PowerShiftManaged](../../Samples/PowerShiftManaged/) 为基准。每次升级插件先把示例的受版本控制文件复制到独立的 `out/…/PowerShiftManaged`，在该副本执行一次 `prepare`。同一轮可复用副本和编译缓存。各项测试增加的脚本和资产仅供测试，不能带入正式地图和发行包。运行前关闭该副本的编辑器。
 
+## 一次运行整体验收
+
+在源码仓库用 PowerShell 7、Git 和 .NET 11 执行。将 `$engine` 指向已安装的 UE 5.9 根目录。
+
+```powershell
+./Tools/Tests/Test-SdkCompatibility.ps1
+./Tools/Tests/Run-PowerShiftAcceptance.ps1 -Engine $engine
+```
+
+第一条命令无需 UE，检查 SDK 可重复打包、文件清单、原生与托管调用表、独立编译以及方法、启动更新和多玩法测试。第二条命令从 Git 跟踪的示例输入创建一份副本，依次运行准备、原图蓝图和 PIE、方法增量、Shipping 打包以及 44 步热更回放。每阶段核对输入哈希，全部通过后仅清理本次创建的目录。失败时保留目录供定位。
+
+`-Phase Inputs` 只验证复制、文件一致性和清理。可以用 `-Phase Editor` 或 `-Phase Shipping` 单跑一个阶段。复用已有干净副本时额外传 `-Project <out 下的 PowerShiftManaged 路径>`，编辑器验收还需在工程同级保留 `PowerShiftShared/TestRules.py`。脚本不会删除传入的工程。专服需要额外的测试控制器和 Server 目标，使用支持 Win64 Shipping Server 的引擎单跑以下命令。它会构建服务器和客户端，再执行断开和重连验收。
+
+```powershell
+./Tools/Tests/Run-PowerShiftAcceptance.ps1 -Engine $engine -Phase Dedicated
+```
+
+下面的分项检查用于开发时定位具体功能。多玩法使用另一套入口和分块设置，见[后台下载与挂载](../GameplayFeatures.md)。
+
 ## P0-1　Actor 默认值
 
 ```powershell
@@ -282,3 +301,17 @@ $bin = "$game/out/Package/Windows/PowerShiftManaged/Binaries/Win64"
 测试目录中的 `Stress.json` 记录每轮调用耗时、游戏线程托管分配、GC 次数与托管堆快照。复合调用含多次跨语言操作。计时用于相同机器和工作负载之间的比较，单次堆快照不能证明不存在泄漏。
 
 本轮 UE 5.9 Win64 的原图验收运行 150 秒、3 轮，通过 9,107,456 次标量调用、569,216 次复合调用和 78 次 UE GC。三轮均值范围分别为 1.933–2.306 和 7.519–9.074 微秒，游戏线程每次托管分配约 104 和 1,083 字节。第一轮与其他测试进程并行运行，这组结果用于功能回归和定位分配，未做独占机器基准或跨语言排名。
+
+## 本轮 UE 5.9 Win64 回归记录
+
+| 验收项 | 结果 |
+| --- | --- |
+| 原版 PowerShiftManaged | 重新准备后五个业务类型全部进入编辑器清单。Calibration、BP_Calibration、BP_Rules、BP_Lift 和增量编译通过，受版本控制的输入哈希一致。 |
+| 无额外测试模块的自动代理 | 88 个模块、815 个类、2,872 个方法、1,933 个属性。该数量随项目和启用插件变化。 |
+| 单入口 Shipping | 44 步用时 37.59 秒。箱子压住开关时同一 PID 内完成 V1 → V2 → V1，最终状态 0，13 张截图、8 个音效对象。 |
+| 启动更新 | 9 次 Shipping 冷启动通过。实际运行版本依次为 1、2、2、2、2、2、4、4、2。 |
+| 多入口 Shipping | 后台 HTTP 交付与本地安装分别用时 35.93、35.92 秒完成 44 步回放。下载测试覆盖损坏拒绝、中断、续传、首次挂载和返回后免下载。 |
+| 网络与专服 | 双世界 PIE、动态 RPC、组件及子对象通过。独立编辑器专服与前后两个客户端完成连接和断开。安装版 UBT 拒绝编译 Server 目标，未验证独立 Shipping 专服二进制。 |
+| SDK | Windows 本地兼容性测试通过。源码 ZIP 共 333 个文件，两次打包字节一致。 |
+
+上述测试覆盖 Windows 客户端和编辑器。没有在这轮重跑 iOS，也没有验证外网 CDN、跨地域联机或商店交付。
