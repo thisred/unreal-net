@@ -66,9 +66,9 @@ bool OverrideAdjustment(UClass* Parent, UBlueprint* Child, UFunction* Add)
            Connect(Sum, K2::PN_ReturnValue, Results[0], K2::PN_ReturnValue);
 }
 
-bool CheckGrant(AActor* Actor, int32 ExpectedGrant, int32 ExpectedReward, FString& Error)
+bool CheckGrant(UObject* Instance, int32 ExpectedGrant, int32 ExpectedReward, FString& Error)
 {
-    UClass* Class = Actor->GetClass();
+    UClass* Class = Instance->GetClass();
     UFunction* Acknowledge = Class->FindFunctionByName(TEXT("Acknowledge"));
     UFunction* Grant = Class->FindFunctionByName(TEXT("Grant"));
     const auto* Result = Grant ? CastField<FIntProperty>(Grant->GetReturnProperty()) : nullptr;
@@ -79,17 +79,17 @@ bool CheckGrant(AActor* Actor, int32 ExpectedGrant, int32 ExpectedReward, FStrin
             FString::Printf(TEXT("%s expected void Acknowledge(), int Grant() and int LastReward."), *Class->GetName());
         return false;
     }
-    LastReward->SetPropertyValue_InContainer(Actor, -1);
-    Actor->ProcessEvent(Acknowledge, nullptr);
-    if (LastReward->GetPropertyValue_InContainer(Actor) != 0)
+    LastReward->SetPropertyValue_InContainer(Instance, -1);
+    Instance->ProcessEvent(Acknowledge, nullptr);
+    if (LastReward->GetPropertyValue_InContainer(Instance) != 0)
     {
         Error = FString::Printf(TEXT("%s.Acknowledge did not clear LastReward."), *Class->GetName());
         return false;
     }
     FStructOnScope Parameters(Grant);
-    Actor->ProcessEvent(Grant, Parameters.GetStructMemory());
+    Instance->ProcessEvent(Grant, Parameters.GetStructMemory());
     const int32 Value = Result->GetPropertyValue_InContainer(Parameters.GetStructMemory());
-    const int32 Reward = LastReward->GetPropertyValue_InContainer(Actor);
+    const int32 Reward = LastReward->GetPropertyValue_InContainer(Instance);
     if (Value != ExpectedGrant || Reward != ExpectedReward)
     {
         Error = FString::Printf(TEXT("%s expected Grant/LastReward %d/%d, observed %d/%d."), *Class->GetName(),
@@ -142,17 +142,16 @@ bool AddOverrides(UClass* Parent, UBlueprint* Child, FString& Error)
     return true;
 }
 
-bool Verify(AActor* BaseActor, AActor* ChildActor, int32 Revision, FString& Error)
+bool Verify(UObject* Base, UObject* Child, int32 Revision, FString& Error)
 {
-    if (!IsValid(BaseActor) || !IsValid(ChildActor) || ChildActor->GetClass()->GetSuperClass() != BaseActor->GetClass())
+    if (!IsValid(Base) || !IsValid(Child) || Child->GetClass()->GetSuperClass() != Base->GetClass())
     {
-        Error = TEXT("Expected live actors of the C# parent and the derived Blueprint.");
+        Error = TEXT("Expected live instances of the C# parent and the derived Blueprint.");
         return false;
     }
     const int32 BaseGrant = 7 * Revision;
     const int32 ChildGrant = BaseGrant + 5;
-    return CheckGrant(BaseActor, BaseGrant, 0, Error) &&
-           CheckGrant(ChildActor, ChildGrant, ChildGrant + 100 * Revision, Error);
+    return CheckGrant(Base, BaseGrant, 0, Error) && CheckGrant(Child, ChildGrant, ChildGrant + 100 * Revision, Error);
 }
 } // namespace UnrealNetFunctionTest
 

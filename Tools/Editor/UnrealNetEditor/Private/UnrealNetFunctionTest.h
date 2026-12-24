@@ -4,13 +4,12 @@
 
 #include "CoreMinimal.h"
 
-class AActor;
 class UBlueprint;
 
 namespace UnrealNetFunctionTest
 {
 bool AddOverrides(UClass* Parent, UBlueprint* Child, FString& Error);
-bool Verify(AActor* BaseActor, AActor* ChildActor, int32 Revision, FString& Error);
+bool Verify(UObject* Base, UObject* Child, int32 Revision, FString& Error);
 } // namespace UnrealNetFunctionTest
 
 #endif

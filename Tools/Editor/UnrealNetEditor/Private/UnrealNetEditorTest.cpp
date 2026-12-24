@@ -1,13 +1,16 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "UnrealNetActions.h"
+#include "UnrealNetFunctionTest.h"
 #include "UnrealNetReflection.h"
 
 #include "Editor.h"
+#include "Engine/Blueprint.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "FileHelpers.h"
 #include "HAL/FileManager.h"
+#include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
@@ -17,6 +20,7 @@
 #include "OrbitManagedActor.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "ToolMenus.h"
+#include "UObject/StrongObjectPtr.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
@@ -99,9 +103,12 @@ FString CheckFriendCalls(AActor* Owner, int32 Revision, int32 Visit)
     Receipt->SetPropertyValue_InContainer(Friend, 0);
     FScriptDelegate Listener;
     Listener.BindUFunction(Friend, Handler->GetFName());
-    Signal->AddDelegate(Listener, Friend);
+    // Bind once. The same native subscription must invoke the new DLL after each replacement.
+    if (Visit == 1)
+        Signal->AddDelegate(Listener, Friend);
     Friend->ProcessEvent(Describe, Data);
-    Signal->RemoveDelegate(Listener, Friend);
+    if (Visit == 3)
+        Signal->RemoveDelegate(Listener, Friend);
     if (Total->GetPropertyValue_InContainer(Data) != Expected - 9 ||
         Peer->GetObjectPropertyValue_InContainer(Data) != Friend ||
         Summary->GetPropertyValue_InContainer(Data) != Label + FString::Printf(TEXT("/%d"), Visit))
@@ -132,8 +139,58 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
     TWeakObjectPtr<AActor> Beacon;
     TWeakObjectPtr<AActor> Probe;
     TWeakObjectPtr<AActor> CollectedFor;
+    TStrongObjectPtr<UBlueprint> RulesBlueprint;
     EPhase Phase = EPhase::Compile;
     double Deadline = FPlatformTime::Seconds() + 90.0;
+
+    bool PrepareObjectOverrides(FString& Error)
+    {
+        UClass* Parent = FindObject<UClass>(nullptr, TEXT("/Script/OrbitBridge.FriendRules"));
+        if (!Parent || !FKismetEditorUtilities::CanCreateBlueprintOfClass(Parent))
+        {
+            Error = TEXT("UFriendRules must be a Blueprintable UObject.");
+            return false;
+        }
+        UPackage* Outer = GetTransientPackage();
+        FName Name = MakeUniqueObjectName(Outer, UBlueprint::StaticClass(), TEXT("BP_OrbitFriendRules"));
+        RulesBlueprint.Reset(FKismetEditorUtilities::CreateBlueprint(Parent, Outer, Name, BPTYPE_Normal));
+        if (!RulesBlueprint.IsValid())
+        {
+            Error = TEXT("Could not create the UObject child Blueprint.");
+            return false;
+        }
+        RulesBlueprint->SetFlags(RF_Transient);
+        RulesBlueprint->ClearFlags(RF_Standalone);
+        if (!UnrealNetFunctionTest::AddOverrides(Parent, RulesBlueprint.Get(), Error))
+            return false;
+        FKismetEditorUtilities::CompileBlueprint(RulesBlueprint.Get(), EBlueprintCompileOptions::SkipSave);
+        if (!RulesBlueprint->GeneratedClass || RulesBlueprint->Status == BS_Error)
+        {
+            Error = TEXT("Could not compile UObject event overrides.");
+            return false;
+        }
+        return true;
+    }
+
+    bool CheckObjectOverrides(AActor* Owner, int32 Revision, int32 Visit, FString& Error)
+    {
+        const auto* Base = FindFProperty<FObjectProperty>(BeaconClass, TEXT("BaseRules"));
+        const auto* Child = FindFProperty<FObjectProperty>(BeaconClass, TEXT("ChildRules"));
+        if (!RulesBlueprint.IsValid() || !Base || !Child ||
+            Base->PropertyClass != RulesBlueprint->ParentClass || Child->PropertyClass != RulesBlueprint->ParentClass)
+        {
+            Error = TEXT("Missing typed UFriendRules properties.");
+            return false;
+        }
+        if (Visit == 1)
+        {
+            // Enter the managed registry through a UE call, without C# NewObject or a prior property read.
+            Base->SetObjectPropertyValue_InContainer(Owner, NewObject<UObject>(Owner, Base->PropertyClass, NAME_None, RF_Transient));
+            Child->SetObjectPropertyValue_InContainer(Owner, NewObject<UObject>(Owner, RulesBlueprint->GeneratedClass, NAME_None, RF_Transient));
+        }
+        return UnrealNetFunctionTest::Verify(Base->GetObjectPropertyValue_InContainer(Owner),
+                                             Child->GetObjectPropertyValue_InContainer(Owner), Revision, Error);
+    }
 
     bool Advance(EPhase Next)
     {
@@ -233,10 +290,10 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
         {
             const int32 Revision = Phase == EPhase::Patch ? 2 : 1;
             const int32 Visit = Phase == EPhase::Patch ? 2 : Phase == EPhase::Restore ? 3 : 1;
-            const FString Error = CheckFriendCalls(Current, Revision, Visit);
-            if (!Error.IsEmpty())
+            FString Error = CheckFriendCalls(Current, Revision, Visit);
+            if (!Error.IsEmpty() || !CheckObjectOverrides(Current, Revision, Visit, Error))
                 return Fail(Error);
-            Test.AddInfo(FString::Printf(TEXT("UFriendState ProcessEvent and multicast V%d visit %d"), Revision, Visit));
+            Test.AddInfo(FString::Printf(TEXT("UObject ProcessEvent, Blueprint overrides and multicast V%d visit %d"), Revision, Visit));
         }
 
         if (ProbeClass && Phase != EPhase::Restart)
@@ -299,6 +356,9 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
         }
         if (Phase == EPhase::Compile)
         {
+            FString Error;
+            if (FParse::Param(FCommandLine::Get(), TEXT("UnrealNetObjectCalls")) && !PrepareObjectOverrides(Error))
+                return Fail(Error);
             const FString Project(FApp::GetProjectName());
             if (UClass* Current = FUnrealNetReflection::Find(Project + TEXT(".A") + Project + TEXT("Beacon")))
                 BeaconClass = Current;

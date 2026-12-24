@@ -121,7 +121,7 @@ public sealed partial class UFriendState : UObject
         int total = 13;
         string summary = DescribeFriend("好友", ref total, out var peer);
         if (total != 1000 * GameEntry.Revision + 100 + visit + 13 || !ReferenceEquals(peer, this) ||
-            summary != $"好友/{visit}" || LastSignal != previous)
+            summary != $"好友/{visit}" || LastSignal != (previous == 0 ? 0 : total))
             throw new InvalidOperationException("UObject event dispatch, proxy identity or ref/out transfer failed.");
     }
 
@@ -227,9 +227,53 @@ $probe = @'
 '@
 $check = 'VerifyFriendState();'
 if ($Editor) {
+    # Reuse the Actor fixture's actual K2 graph. The override calls its C# parent and
+    # adds five. The Blueprint event calls RecordReward on the same instance.
+    @'
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+namespace __GAME__;
+
+[UClass]
+public sealed partial class UFriendRules : UObject
+{
+    [UProperty(0, BlueprintReadWrite = true)]
+    public partial int LastReward { get; set; }
+
+    [UFunction]
+    public void Acknowledge() => LastReward = 0;
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial int AdjustReward(int points);
+
+    private int AdjustReward_Implementation(int points) => points * GameEntry.Revision;
+
+    [UFunction(BlueprintImplementableEvent = true)]
+    public partial void OnReward(int amount);
+
+    [UFunction]
+    public void RecordReward(int amount) => LastReward = amount + 100 * GameEntry.Revision;
+
+    [UFunction]
+    public int Grant()
+    {
+        int reward = AdjustReward(7);
+        OnReward(reward);
+        return reward;
+    }
+}
+'@.Replace('__GAME__', $name) | Set-Content -LiteralPath "$game/Managed/UFriendRules.cs" -Encoding utf8NoBOM
+
     # The automation command collects after RetainedState becomes non-null. Create more
     # temporary instances than a single sweep can visit, then stop allocating UObjects.
     $probe += @'
+
+    [UProperty(VisibleInstanceOnly = true)]
+    public partial UFriendRules? BaseRules { get; set; }
+
+    [UProperty(VisibleInstanceOnly = true)]
+    public partial UFriendRules? ChildRules { get; set; }
 
     private async Task CheckCollectionAsync()
     {
@@ -348,7 +392,7 @@ if ($run.Count -ne 1 -or $run[0].state -ne 'Success' -or $run[0].errors -or $run
     throw "PIE failed. Inspect $trace and $log."
 }
 $calls = @($run[0].entries | ForEach-Object {
-    if ($_.event.message -match '^UFriendState ProcessEvent and multicast V(\d+) visit (\d+)$') {
+    if ($_.event.message -match '^UObject ProcessEvent, Blueprint overrides and multicast V(\d+) visit (\d+)$') {
         "$($Matches[1])/$($Matches[2])"
     }
 })
@@ -357,4 +401,4 @@ $rows = @(Get-Content -LiteralPath $trace | ConvertFrom-Csv -Header PID,Phase,Ve
 if ($rows.Count -ne 4 -or ($rows.Distance -join ',') -cne '10,35,45,10' -or ($rows.Version -join ',') -cne '1,2,1,1') {
     throw "Incomplete PIE reload and restart. Inspect $trace."
 }
-Write-Host "PASS PIE UFriendState ProcessEvent and multicast dispatch V1 -> V2 -> V1 and a fresh world. Report at $report/index.json"
+Write-Host "PASS PIE UObject calls, Blueprint overrides and multicast V1 -> V2 -> V1 and a fresh world. Report at $report/index.json"
