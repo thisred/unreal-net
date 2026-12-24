@@ -7,7 +7,7 @@ namespace Orbit.Host;
 internal sealed partial class WorldSession
 {
     private readonly ActorWorld? _world = WidgetHandle.World;
-    private GameModule _module = GameModule.Create(1);
+    private GameModule _module = GameModule.CreateInitial();
     internal ActorScripts? Scripts { get; private set; }
 
     private void UseBindings(ActorScripts? scripts)
@@ -19,6 +19,21 @@ internal sealed partial class WorldSession
     }
 
     internal void Start()
+    {
+        try
+        {
+            StartGame();
+            _module.FinishStartup(true);
+        }
+        catch
+        {
+            // Gameplay may already have changed the world. Only roll back on a fresh start.
+            _module.FinishStartup(false);
+            throw;
+        }
+    }
+
+    private void StartGame()
     {
         using var scope = _world?.EnterCallback();
         if (_world != null)

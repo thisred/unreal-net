@@ -87,7 +87,7 @@ internal sealed partial class GameModule : AssemblyLoadContext
 
     static partial void ResolveDirectory(int version, ref string directory);
 
-    private Assembly LoadGame(int version)
+    private Assembly LoadGame(int version, Stream? startup)
     {
 #if ORBIT_STANDALONE
         if (WidgetHandle.World is { } world && GameplayCatalog.Current is { } catalog &&
@@ -107,7 +107,7 @@ internal sealed partial class GameModule : AssemblyLoadContext
         var directory = Path.GetDirectoryName(typeof(GameModule).Assembly.Location)!;
         ResolveDirectory(version, ref directory);
         string path = Path.Combine(directory, version == 2 ? "Patch" : "", "Orbit.Game.dll");
-        using var stream = File.OpenRead(path);
+        using var stream = startup ?? File.OpenRead(path);
 #if ORBIT_EDITOR
         // A later compile may replace the file. Always build deltas against the loaded image.
         var image = new byte[stream.Length];
@@ -121,12 +121,50 @@ internal sealed partial class GameModule : AssemblyLoadContext
         return game;
     }
 
-    internal static GameModule Create(int version)
+#if ORBIT_STANDALONE && !ORBIT_EDITOR && !ORBIT_SERVER
+    private StartupUpdate? _startup;
+#endif
+
+    internal static GameModule CreateInitial()
+    {
+#if ORBIT_STANDALONE && !ORBIT_EDITOR && !ORBIT_SERVER
+        if (WidgetHandle.World is { } world && GameplayCatalog.Current?.Resolve(world) == null)
+        {
+            string saved = world.GetSavedDirectory();
+            while (StartupUpdate.Open(saved, Console.Error.WriteLine) is { } candidate)
+            {
+                try
+                {
+                    var loaded = Create(candidate.Version, candidate.OpenImage());
+                    loaded._startup = candidate;
+                    return loaded;
+                }
+                catch (Exception error)
+                {
+                    Console.Error.WriteLine($"Orbit update could not load version {candidate.Version}: {error.Message}");
+                    candidate.Reject(Console.Error.WriteLine);
+                }
+            }
+        }
+#endif
+        return Create(1);
+    }
+
+    internal void FinishStartup(bool success)
+    {
+#if ORBIT_STANDALONE && !ORBIT_EDITOR && !ORBIT_SERVER
+        if (success) _startup?.Confirm(Console.Error.WriteLine);
+        else _startup?.Reject(Console.Error.WriteLine);
+        _startup = null;
+#endif
+    }
+
+    internal static GameModule Create(int version, Stream? startup = null)
     {
         var context = new GameModule();
         try
         {
-            var game = context.LoadGame(version);
+            var game = context.LoadGame(version, startup);
 #if ORBIT_STANDALONE
             var types = game.GetExportedTypes().Where(type => type.IsClass && !type.IsAbstract &&
                 !type.ContainsGenericParameters && type.IsAssignableTo(typeof(IGameEntry))).ToArray();

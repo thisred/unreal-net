@@ -253,3 +253,14 @@
 默认用 `UnrealEditor-Cmd` 运行独立 `-server` 进程，分别启动两个 `-game` 客户端。每轮检查连接票号、RepNotify、双向 RPC、多播及双方退出记录。服务端确认第一次 EndPlay 后才启动第二个客户端。仅绑定回环地址。
 
 要验收独立二进制，使用支持 Win64 Server 的引擎，对同一个带探针的副本运行 `server` 和 `build`，在最后一条命令增加 `-ServerExe` 和 `-ClientExe`，传入各自 Binaries/Win64 下的实际进程路径。
+
+## Shipping 启动更新
+
+在验收副本中构建内置版本 1，再用相同绑定生成 `Revision` 为 2 和 4 的两份 DLL。测试仅在原包没有更新配置时运行。
+
+```powershell
+$bin = "$game/out/Package/Windows/PowerShiftManaged/Binaries/Win64"
+./Tools/Tests/Test-ShiftStartup.ps1 -Project $game -Player "$bin/PowerShiftManaged-Win64-Shipping.exe" -Managed "$bin/Managed" -UpdatedGame $v2 -ThirdGame $v4
+```
+
+本地回环 HTTP 驱动九次冷启动，逐次读取游戏入口写出的实际版本。检查原包、安装、离线、错误签名、下载损坏、签名正确但 DLL 版本错误、更高版本、旧清单和本地缓存损坏。成功后清除测试密钥、隔离用户目录和未被外部改动的测试配置。

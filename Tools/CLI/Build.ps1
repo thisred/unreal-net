@@ -429,7 +429,8 @@ function Build-UnrealNetGame([switch] $Server) {
     # UAT merges archives. An old monolithic pak can hide missing assets, or cause UE
     # to auto-mount a previous feature before the new catalog is even consulted.
     $windows = [IO.Path]::GetFullPath("$root/out/Package/$platform")
-    if ([IO.Directory]::Exists($windows) -and ($features.Count -or [IO.File]::Exists("$managed/Orbit.Features.json"))) {
+    if ([IO.Directory]::Exists($windows) -and ($features.Count -or [IO.File]::Exists("$managed/Orbit.Features.json") -or
+        [IO.File]::Exists("$managed/Orbit.Update.json"))) {
         $previous = [IO.Path]::GetFullPath("$root/out/Previous-$([guid]::NewGuid().ToString('N'))")
         if ((Get-Item -LiteralPath $windows).Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw "Refusing to rotate a linked archive: $windows"
