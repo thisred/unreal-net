@@ -32,6 +32,7 @@
 #include "OrbitMapping.h"
 #include "OrbitPlayers.h"
 #include "OrbitQueries.h"
+#include "OrbitReflectedCall.h"
 #include "OrbitScriptComponent.h"
 #include "OrbitScriptTypes.h"
 #include "OrbitTravel.h"

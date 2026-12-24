@@ -435,6 +435,14 @@ function Assert-AutomaticComponents($Root, $Tool, $Api, $Surface) {
     $external = @{ name = 'UGameProbeComponent'; parent = 'USyntheticProbeComponent'; module = 'GameProbe'; runtimeSpawnable = $true }
     $model.components += $external
     $model.properties += @{ owner = $external.name; name = 'bEnabled'; type = 'bool'; writable = $true }
+    $model.methods += @(
+        @{ owner = $external.name; name = 'Amplify'; result = 'FVector'; args = @('FVector const&', 'const float')
+           parameterNames = @('Point', 'Factor'); exposed = $true; blueprintCallable = $true }
+        @{ owner = $external.name; name = 'ServerAmplify'; result = 'void'; args = @(); parameterNames = @()
+           exposed = $true; blueprintCallable = $true; networked = $true }
+        @{ owner = $external.name; name = 'MutateArray'; result = 'void'; args = @('out TArray<int32>&')
+           parameterNames = @('Values'); exposed = $true; blueprintCallable = $true }
+    )
     $model | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$game/$Surface"
     $details = & dotnet $Tool $game --standalone $PSScriptRoot 2>&1 | Out-String
     if ($LASTEXITCODE) { throw "Module discovery failed. $details" }
@@ -443,11 +451,18 @@ function Assert-AutomaticComponents($Root, $Tool, $Api, $Surface) {
         $native.Contains('UGameProbeComponent::StaticClass') -or $native.Contains('Cast<UGameProbeComponent>')) {
         throw 'External components must use UE reflection without linking to the project.'
     }
+    $managed = Get-Content -Raw -LiteralPath "$game/Intermediate/Bindings/OrbitBindings.g.cs"
+    if (!$managed.Contains('FVector Amplify(FVector point, float factor)') -or $managed.Contains('ServerAmplify(') -or
+        $managed.Contains('MutateArray(') -or !$native.Contains('ReflectedCall::Input<FStructProperty>') -or
+        !$native.Contains('Target->ProcessEvent(Function, Data)') -or $native.Contains('Target->Amplify(')) {
+        throw 'External functions must use checked reflected frames and skip RPCs and unsupported signatures.'
+    }
     $external.module = '../Invalid'
     $model | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath "$game/$Surface"
     $details = & dotnet $Tool $game --standalone $PSScriptRoot 2>&1 | Out-String
     if (!$LASTEXITCODE -or !$details.Contains('Invalid reflected component')) { throw "Accepted invalid module name. $details" }
     $model.components = @($model.components | Where-Object name -CNE $external.name)
+    $model.methods = @($model.methods | Where-Object owner -CNE $external.name)
     $model.properties = $fields
 
     # The same conflict is fatal when the game explicitly requires the property.

@@ -54,9 +54,10 @@ public static class OrbitExport
             ? DiscoverComponentApi(session, componentRoot)
             : ReadComponentApi(session, componentRoot);
         var components = ReadComponents(session, componentRoot, additional).ToArray();
-        foreach (var owner in additional.Where(c => c.HeaderFile.Module.ShortName == "Engine"))
+        foreach (var owner in additional)
         {
-            methods.AddRange(ReadFunctions(owner, enums, includeInlineParameters: true));
+            methods.AddRange(ReadFunctions(owner, enums, includeInlineParameters: true,
+                reflected: owner.HeaderFile.Module.ShortName != "Engine"));
         }
 
         var surface = new
@@ -358,11 +359,12 @@ public static class OrbitExport
         }
     }
 
-    private static IEnumerable<Method> ReadFunctions(UhtClass owner, HashSet<UhtEnum>? enums = null, bool includeInlineParameters = false)
+    private static IEnumerable<Method> ReadFunctions(UhtClass owner, HashSet<UhtEnum>? enums = null,
+        bool includeInlineParameters = false, bool reflected = false)
     {
         const EFunctionFlags required = EFunctionFlags.Public | EFunctionFlags.Native;
         const EFunctionFlags excluded = EFunctionFlags.Static | EFunctionFlags.EditorOnly | EFunctionFlags.Delegate;
-        var inline = enums != null ? InlineDefinitions(owner) : null;
+        var inline = enums != null && !reflected ? InlineDefinitions(owner) : null;
         Func<UhtProperty, string> typeName = enums != null ? FunctionType : TypeName;
         foreach (UhtFunction method in owner.Children.OfType<UhtFunction>())
         {
@@ -389,17 +391,19 @@ public static class OrbitExport
                     UhtByteProperty b => b.Enum,
                     _ => null
                 };
-                if (type != null)
+                if (!reflected && type != null)
                 {
                     enums.Add(type);
                 }
             }
             var flags = method.FunctionFlags;
-            bool exposed = owner.ClassFlags.HasFlag(EClassFlags.RequiredAPI) || flags.HasFlag(EFunctionFlags.RequiredAPI) ||
+            bool exposed = reflected || owner.ClassFlags.HasFlag(EClassFlags.RequiredAPI) || flags.HasFlag(EFunctionFlags.RequiredAPI) ||
                 inline!.Contains(method) || (args.Length == 0 || includeInlineParameters) && HasInlineDefinition(owner, method, parameters);
             yield return new Method(owner.SourceName, method.SourceName, result, args,
                 parameters.Select(p => p.SourceName).ToArray(), flags.HasFlag(EFunctionFlags.BlueprintCallable),
                 IsMarked(method, "BlueprintInternalUseOnly") || IsMarked(method, "BlueprintProtected") ||
+                    reflected && (IsMarked(method, "Latent") || method.FunctionExportFlags.HasFlag(UhtFunctionExportFlags.CustomThunk) ||
+                        method.MetaData.ContainsKey("WorldContext") || method.SourceName != method.EngineName) ||
                     method.MetaData.GetValueOrDefault("Category").Equals("Editor", StringComparison.OrdinalIgnoreCase),
                 IsMarked(method, "DeprecatedFunction") || HasDeprecatedDeclaration(method) ||
                     method.MetaData.GetValueOrDefault("DisplayName").Contains("(Deprecated)", StringComparison.OrdinalIgnoreCase),

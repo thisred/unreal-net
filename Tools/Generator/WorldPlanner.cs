@@ -64,8 +64,12 @@ internal static class WorldPlanner
             foreach (var parent in parents) related[parent].Add(proxy);
         }
         var components = componentTypes.Where(t => t.Module == null).Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        var external = componentTypes.Where(t => t.Module != null).Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
         if (automaticComponents)
+        {
             enabled.UnionWith(components);
+            enabled.UnionWith(external);
+        }
         bool Conflicts(string proxy, string name) =>
             name == proxy || name is "GetType" or "ToString" or "GetHashCode" or "Equals" or "MemberwiseClone" or "Finalize" or "ReferenceEquals" ||
             related[proxy].Any(owner => names.Contains(owner + "." + name));
@@ -79,10 +83,13 @@ internal static class WorldPlanner
             string proxy = method.Owner;
             int slot = ActorEmitter.Adapters.Length + bindings.Count;
             string? reason = Policy(method, enabled, ambiguous, explicitBinding);
-            var code = reason == null ? ActorEmitter.TryConvert(method, slot, enums, components) : null;
+            bool reflected = external.Contains(method.Owner);
+            var code = reason != null ? null : reflected
+                ? DirectEmitter.TryConvert(method, slot, enums, components, reflected: true)
+                : ActorEmitter.TryConvert(method, slot, enums, components);
             if (reason == null && code == null)
             {
-                reason = DirectEmitter.Explain(method, enums, components);
+                reason = reflected ? "跨模块反射调用尚未适配此签名" : DirectEmitter.Explain(method, enums, components);
             }
             if (reason == null)
             {
@@ -133,7 +140,7 @@ internal static class WorldPlanner
             }
             names.Add(field.Key);
             int slot = ActorEmitter.Adapters.Length + bindings.Count;
-            var binding = field.Bind(slot, reflected: !components.Contains(field.Owner));
+            var binding = field.Bind(slot, reflected: external.Contains(field.Owner));
             bindings.Add(binding);
             string access = field.Writable ? "{ get; set; }" : "{ get; }";
             coverage.Add(new(field.Owner, field.Name, signature, automaticComponents ? "automatic" : "required",

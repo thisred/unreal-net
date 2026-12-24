@@ -24,8 +24,12 @@ internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> comp
     private readonly List<string> _native = [];
     private readonly List<string> _outputs = [];
 
-    internal static ActorEmitter.Conversion? TryConvert(Method method, int slot, EnumCatalog enums, IReadOnlySet<string> components)
+    internal static ActorEmitter.Conversion? TryConvert(Method method, int slot, EnumCatalog enums,
+        IReadOnlySet<string> components, bool reflected = false)
     {
+        if (reflected && (!Identifier(method.Name) || method.ParameterNames!.Any(p => !Identifier(p)) ||
+            method.ParameterNames!.Distinct(StringComparer.OrdinalIgnoreCase).Count() != method.Args.Length))
+            return null;
         var emitter = new DirectEmitter(enums, components);
         emitter._values.Add(method.Owner == "AActor" ? "Id.Key" : "_key");
         var used = new HashSet<string>(StringComparer.Ordinal) { "_key", "_world" };
@@ -39,14 +43,21 @@ internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> comp
                 raw = raw[1..];
             }
             string parameter = raw.Length > 0 ? char.ToLowerInvariant(raw[0]) + raw[1..] : $"arg{i}";
+            string type = method.Args[i];
+            if (reflected && type is "const int32" or "const float" or "const double" or "const bool")
+                type = type[6..];
             if (parameter.StartsWith("__", StringComparison.Ordinal) || !used.Add(parameter) ||
-                !emitter.AddArgument(method.Args[i], i, parameter, dimension, InstanceEmitter.HasDefault(method, i)))
+                !emitter.AddArgument(type, i, parameter, dimension, InstanceEmitter.HasDefault(method, i)))
             {
                 return null;
             }
         }
         string call = $"Target->{method.Name}({string.Join(", ", emitter._arguments)})";
-        if (method.Owner == "UInstancedStaticMeshComponent")
+        if (reflected)
+        {
+            if (!emitter.BuildReflectedCall(method, out call)) return null;
+        }
+        else if (method.Owner == "UInstancedStaticMeshComponent")
             call = InstanceEmitter.Guard(method, call, emitter._native);
         string? result = emitter.AddResult(method.Result, call);
         if (result == null)
@@ -66,6 +77,50 @@ internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> comp
         return new(string.Join(", ", emitter._parameters), string.Join("\n    ", emitter._native.Concat(emitter._outputs)),
             $"{result} {name}({string.Join(", ", emitter._declarations)})",
             string.Join("\n        ", emitter._before.Concat(emitter._after)));
+    }
+
+    private static bool Identifier(string name) => !string.IsNullOrEmpty(name) && char.IsAsciiLetter(name[0]) &&
+        name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
+
+    // Reuse direct bindings' argument validation, marshalling and return conversion.
+    // Only the invocation itself depends on whether OrbitBridge links to the owner.
+    private bool BuildReflectedCall(Method method, out string call)
+    {
+        call = "Target->ProcessEvent(Function, Data)";
+        string returns = method.Result == "void" ? "false" : "true";
+        _native.Add($"UFunction* Function = ReflectedCall::Resolve(Target, TEXT(\"{method.Name}\"), {method.Args.Length}, {returns});");
+        _native.Add("if (!Function) return -3;");
+        _native.Add("FStructOnScope Frame(Function);");
+        _native.Add("uint8* Data = Frame.GetStructMemory();");
+        for (int i = 0; i < method.Args.Length; i++)
+        {
+            if (Field(method.Args[i]) is not { } field) return false;
+            _native.Add($"if (!ReflectedCall::Input<{field}>(Function, Data, TEXT(\"{method.ParameterNames![i]}\"), {_arguments[i]})) return -3;");
+        }
+        if (method.Result == "void") return true;
+        if (Field(method.Result) is not { } result) return false;
+        _native.Add($"const auto* Return = CastField<{result}>(Function->GetReturnProperty());");
+        _native.Add("if (!Return || Return->ArrayDim != 1) return -3;");
+        if (result == "FStructProperty")
+            _native.Add($"if (Return->Struct != TBaseStructure<{method.Result}>::Get()) return -3;");
+        _native.Add(call + ";");
+        call = result == "FStructProperty"
+            ? $"(*Return->ContainerPtrToValuePtr<{method.Result}>(Data))"
+            : "Return->GetPropertyValue_InContainer(Data)";
+        return true;
+
+        static string? Field(string type) => type switch
+        {
+            "int32" or "const int32" => "FIntProperty",
+            "float" or "const float" => "FFloatProperty",
+            "double" or "const double" => "FDoubleProperty",
+            "bool" or "const bool" => "FBoolProperty",
+            "FName" or "FName const&" or "const FName" => "FNameProperty",
+            "FText" or "FText const&" or "const FText" => "FTextProperty",
+            "FVector" or "FVector const&" or "FVector2D" or "FVector4" or "FRotator" or "FTransform" or
+                "FTransform const&" or "FColor" or "FColor const&" or "const FColor" or "FLinearColor" => "FStructProperty",
+            _ => null
+        };
     }
 
     internal static string Explain(Method method, EnumCatalog enums, IReadOnlySet<string> components)

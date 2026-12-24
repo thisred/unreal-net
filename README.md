@@ -1312,6 +1312,7 @@ public sealed partial class ARunnerCharacter : ACharacter
 - **类型和方法**　UHT 读取公开的运行时组件和继承关系。可调用的方法还要满足蓝图可见、原生导出、参数转换和生命周期等要求。角色自带的胶囊体、骨骼网格和移动组件可直接获取。
 - **属性**　支持公开、蓝图可见的普通 `bool`、`int32`、`float` 和 `double` 字段。保留原始名称及布尔字段的 `b` 前缀。只读字段仅生成 getter。写入时检查浮点值及 UE 的 `ClampMin`、`ClampMax`。网络复制、编辑器专用或带专用访问器的字段不会自动绑定。
 - **跨模块组件**　组件及其父类需位于 Public 或 Classes 头文件，并声明模块 API 或 MinimalAPI。`Engine` 以外的模块按 `/Script/模块.类型` 解析，支持按类型查询、继承和标量属性读写。由 UE 负责加载所属模块，OrbitBridge 无需依赖游戏模块。可运行 `./Tools/Tests/Test-ModuleBindings.ps1 -Destination ./out/ModuleLab` 在新工程中验证跨模块组件与 PIE 热更。
+- **跨模块方法**　公开且蓝图可调用的原生实例方法通过 `ProcessEvent` 调用。支持标量、名称、向量和部分常用结构体等签名，例如 `GetComponent<UWidgetComponent>()?.SetManuallyRedraw(true)`。调用时检查参数类型、方向和返回值。RPC、潜在挂起的调用、需要世界上下文的函数及尚未适配的引用和容器参数都会跳过。原有 Engine 组件继续使用直接调用。
 - **创建**　`[DefaultComponent]` 和 Engine 的 `AddComponent<T>()` 使用[可创建组件清单](Tools/Generator/ComponentCatalog.cs)。外部模块中显式声明 `BlueprintSpawnableComponent`、非抽象且没有特殊外部对象要求的组件可用 `AddComponent<T>()` 动态创建，暂不支持 `[DefaultComponent]`。
 - **检查覆盖范围**　搜索项目的 `out/Bindings/index.html` 可以查看绑定签名和跳过原因。搜索 `UPROPERTY` 查看属性读写权限。[独立回归](Tools/Tests/Test-WorldQueries.ps1) 覆盖了组件查询、创建、属性读写和两轮热更。
 

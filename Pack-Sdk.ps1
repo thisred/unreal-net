@@ -15,7 +15,7 @@ $sample = 'Samples/FirstGame'
 $files = [ordered]@{
     '' = @('unreal-net.ps1','Export-Uht.ps1','Test-Editor.ps1')
     'Tools/Benchmarks' = @('ActorBenchmark.cs','ContainerBenchmark.cs','ElementBenchmark.cs','NestedBenchmark.cs','OperationTiming.cs')
-    'Tools/Tests' = @('Test-WorldQueries.ps1','WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
+    'Tools/Tests' = @('Test-WorldQueries.ps1','Test-ModuleBindings.ps1','WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
     'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1','Features.ps1','Chunks.ps1')
     'Tools/Editor/UnrealNetEditor' = @(
         'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
@@ -65,7 +65,7 @@ $files = [ordered]@{
     $plugin = @('OrbitBridge.uplugin')
     $runtime = @('OrbitBridge.Build.cs')
     "$runtime/Private" = @(
-        'OrbitTravel.cpp','OrbitTravel.h',
+        'OrbitTravel.cpp','OrbitTravel.h','OrbitReflectedCall.h',
         'OrbitActors.cpp','OrbitActors.h','OrbitBridge.cpp','OrbitClick.h','OrbitHost.cpp','OrbitHost.h',
         'OrbitHUD.cpp','OrbitScenePreview.cpp',
         'OrbitElementCodec.h','OrbitElements.cpp','OrbitInput.cpp','OrbitInput.h','OrbitMapping.cpp','OrbitMapping.h',

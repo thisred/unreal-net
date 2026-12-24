@@ -107,6 +107,18 @@ public:
 
     UFUNCTION(BlueprintCallable, Category="Probe")
     bool IsProbeReady() const { return bProbeReady && bLatched; }
+
+    UFUNCTION(BlueprintCallable, Category="Probe")
+    FVector ScaleProbe(FName Label, const FVector& Point, float Factor, bool bEnabled) const
+    {
+        return bEnabled && Label == TEXT("Probe") ? Point * Factor : FVector::ZeroVector;
+    }
+
+    UFUNCTION(BlueprintCallable, Category="Probe")
+    void SetProbeRatio(float Value) { Ratio = Value; }
+
+    UFUNCTION(BlueprintCallable, Category="Probe")
+    void UnsupportedArray(const TArray<float>& Values) {}
 };
 "@ | Set-Content -LiteralPath "$source/Public/ProbeDerivedComponent.h" -Encoding utf8NoBOM
 
@@ -142,9 +154,18 @@ internal static class ModuleProbe
             probe.bLatched != (visit % 2 == 1) || probe.bProbeReady != (visit % 2 == 0))
             throw new InvalidOperationException("Unexpected initial or restored component state.");
 
-        parent.Counter = visit + 1;
+        parent.Counter = 0;
+        if (parent.Increment(visit + 1) != visit + 1 || probe.IsProbeReady())
+            throw new InvalidOperationException("Invalid method dispatch across component modules.");
+        parent.bLatched = true;
+        probe.bProbeReady = true;
+        if (!probe.IsProbeReady() || probe.ScaleProbe("Probe", new FVector(1, 2, 3), 2, true) != new FVector(2, 4, 6) ||
+            probe.ScaleProbe("Other", new FVector(1, 2, 3), 2, true) != default ||
+            typeof(UProbeDerivedComponent).GetMethod("UnsupportedArray") != null)
+            throw new InvalidOperationException("Invalid reflected signature or structure conversion.");
         parent.bLatched = visit % 2 == 0;
-        probe.Ratio = (visit + 1) * 0.25f;
+        probe.Ratio = 1;
+        probe.SetProbeRatio((visit + 1) * 0.25f);
         probe.bProbeReady = visit % 2 == 1;
         Reject(() => probe.Counter = -1);
         Reject(() => probe.Counter = 11);
