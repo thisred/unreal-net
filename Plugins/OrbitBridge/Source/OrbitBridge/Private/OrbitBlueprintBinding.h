@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Components/ActorComponent.h"
 #include "OrbitManagedActor.h"
 #include "OrbitScriptBuffer.h"
 #include "UObject/UnrealType.h"
@@ -12,18 +13,21 @@ struct FOrbitBlueprintBinding
     template <typename T>
     static const FString& Configure(T* Instance, const FString& Name, uint64 Schema, const TArray<FName>& Slots,
                                     const TArray<FOrbitBlueprintFunction>& Functions,
-                                    const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass)
+                                    const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass,
+                                    int32 DefaultComponentCount = 0)
     {
         // Parent recompilation visits every descendant. Keep each generated class's own flattened
         // layout and refresh the script bridge from the nearest generated CDO on descendants.
         UClass* Type = Instance->GetClass();
-        const UClass* Base = T::StaticClass();
-        if (Type == Base || (DeclaringClass ? Type != DeclaringClass : Type->GetSuperClass() != Base))
+        if (Type->HasAnyClassFlags(CLASS_Native) ||
+            (DeclaringClass ? Type != DeclaringClass : !Type->GetSuperClass()->HasAnyClassFlags(CLASS_Native)))
             return Instance->GetManagedName();
         Instance->ManagedDeclaringClass = Type;
         Instance->ManagedClassName = Name;
         Instance->ManagedSchema = Schema;
         Instance->ManagedPropertySlots = Slots;
+        if constexpr (std::is_base_of_v<AActor, T>)
+            Instance->ManagedDefaultComponentCount = DefaultComponentCount;
 #if !WITH_EDITORONLY_DATA
         Instance->CookedProperties.Reset();
 #endif
@@ -53,7 +57,20 @@ struct FOrbitBlueprintBinding
             Out = GetManagedSchema(Instance);
             return Out ? 0 : -2;
         }
-        return ReadProperty(Instance, FindProperty(FindDefaults(Instance), Slot), Out);
+        bool bComponent = false;
+        const FProperty* Field = FindProperty(FindDefaults(Instance), Slot, &bComponent);
+        if constexpr (std::is_base_of_v<AActor, T>)
+        {
+            if (bComponent)
+            {
+                const auto* Property = CastField<FObjectProperty>(Field);
+                if (!Property || !Property->PropertyClass || !Property->PropertyClass->IsChildOf<UActorComponent>())
+                    return -2;
+                auto* Component = Cast<UActorComponent>(Property->GetObjectPropertyValue_InContainer(Instance));
+                return Instance->ReadDefaultComponent(Component, Out);
+            }
+        }
+        return ReadProperty(Instance, Field, Out);
     }
 
     template <typename T> static int32 Write(T* Instance, int32 Slot, uint32 Bits)
@@ -121,8 +138,8 @@ struct FOrbitBlueprintBinding
     {
         // Each generated CDO serializes its own class, distinct from its parent's default.
         // A user Blueprint inherits that pointer and may have stale copies of the other fields.
-        const UClass* Base = T::StaticClass();
-        for (const UClass* Type = Instance->GetClass(); Type && Type != Base; Type = Type->GetSuperClass())
+        for (const UClass* Type = Instance->GetClass(); Type && !Type->HasAnyClassFlags(CLASS_Native);
+             Type = Type->GetSuperClass())
         {
             // Never force CDO construction while Kismet is reinstancing a class.
             const T* Defaults = Type == Instance->GetClass() && Instance->HasAnyFlags(RF_ClassDefaultObject)
@@ -132,7 +149,7 @@ struct FOrbitBlueprintBinding
                 return nullptr;
             // Assets saved before the class marker only supported a single generated layer.
             const UClass* DeclaringClass = Defaults->ManagedDeclaringClass.Get();
-            if (DeclaringClass == Type || (!DeclaringClass && Type->GetSuperClass() == Base))
+            if (DeclaringClass == Type || (!DeclaringClass && Type->GetSuperClass()->HasAnyClassFlags(CLASS_Native)))
                 return Defaults;
         }
         return nullptr;
@@ -151,16 +168,29 @@ struct FOrbitBlueprintBinding
     {
         // Slots are flattened, but inherited properties live on the declaring class. Stop at
         // the native root and let the editor cache track each declaring class's field serial.
-        for (UClass* Type = Defaults->GetClass(); Type && Type != T::StaticClass(); Type = Type->GetSuperClass())
+        for (UClass* Type = Defaults->GetClass(); Type && !Type->HasAnyClassFlags(CLASS_Native);
+             Type = Type->GetSuperClass())
             if (const FProperty* Field = FOrbitScriptBuffer::FindDeclaredProperty(Type, Name))
                 return Field;
         return nullptr;
     }
 
-    template <typename T> static const FProperty* FindProperty(const T* Defaults, int32 Slot)
+    template <typename T>
+    static const FProperty* FindProperty(const T* Defaults, int32 Slot, bool* OutDefaultComponent = nullptr)
     {
         if (!Defaults || !Defaults->ManagedPropertySlots.IsValidIndex(Slot))
             return nullptr;
+        if constexpr (std::is_base_of_v<AActor, T>)
+        {
+            // Only the initial binding may fetch SCS slots. Ordinary component references keep
+            // their usual live transfer path, even when both properties have the same UE class.
+            if (Slot >= Defaults->ManagedPropertySlots.Num() - Defaults->ManagedDefaultComponentCount)
+            {
+                if (!OutDefaultComponent)
+                    return nullptr;
+                *OutDefaultComponent = true;
+            }
+        }
 #if !WITH_EDITORONLY_DATA
         if (IsInGameThread())
         {

@@ -27,6 +27,8 @@ internal static class ActorDefaultsEmitter
                 throw new InvalidDataException($"RootName requires a plain AActor on {type.FullName}.");
             if (surface.ManagedBase != null)
                 throw new InvalidDataException($"Declare RootName on the first [UClass] in the hierarchy of {type.FullName}.");
+            if (surface.Components.Any(c => c.IsRoot))
+                throw new InvalidDataException($"RootName conflicts with [DefaultComponent(Root = true)] on {type.FullName}.");
             if (!ValidName(name, tag: false) || name.Equals("OrbitActorBridge", StringComparison.OrdinalIgnoreCase) ||
                 surface.Components.Any(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidDataException($"Invalid or conflicting RootName on {type.FullName}.");
@@ -48,6 +50,9 @@ internal static class ActorDefaultsEmitter
 
     internal static string Initializer(Type type, ScriptSurface surface)
     {
+        // Suppress the native OrbitRoot only in the constructor that creates its replacement.
+        if (surface.Components.Any(c => c.IsRoot && c.Property.DeclaringType == type))
+            return " : Super(NAME_None)";
         return surface.IsActor && type.GetCustomAttribute<ActorDefaultsAttribute>(false)?.RootName is { } root
             ? $" : Super(FName(TEXT(\"{root}\")))" : "";
     }

@@ -175,6 +175,12 @@ function Assert-UnrealNetBlueprints {
                 throw 'The saved class type or schema has changed.'
             }
             Assert-UnrealNetSlots Property $layout.fields $expected.fields
+            if ($layout.PSObject.Properties['defaultComponents'] -or $expected.PSObject.Properties['defaultComponents']) {
+                if (!$layout.PSObject.Properties['defaultComponents'] -or !$expected.PSObject.Properties['defaultComponents']) {
+                    throw 'Default component declarations have changed.'
+                }
+                Assert-UnrealNetSlots DefaultComponent $layout.defaultComponents $expected.defaultComponents
+            }
             if ($layout.PSObject.Properties['structs'] -or $expected.PSObject.Properties['structs']) {
                 if (!$layout.PSObject.Properties['structs'] -or !$expected.PSObject.Properties['structs']) {
                     throw 'Struct declarations have changed.'

@@ -34,6 +34,7 @@ $Source = $Source.Replace('__GAME__', $name)
 $added = '[UProperty(30, BlueprintReadWrite = true)] public partial int Capacity { get; set; }'
 if ($Kind -eq 'Hierarchy') { $added += "`n    [UFunction] public int Available() => Capacity - Points;" }
 $nextSource = $Source.Replace('// NEW_FIELD', $added)
+if ($Kind -eq 'Hierarchy') { $nextSource = $nextSource.Replace('// NEXT: ', '') }
 if ($Kind -eq 'References') {
     $nextSource = $nextSource.Replace('// NEW_STRUCT_FIELD', '[UProperty] public int Bonus { get; set; }')
 }

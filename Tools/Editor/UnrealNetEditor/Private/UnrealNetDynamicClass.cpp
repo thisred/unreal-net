@@ -1,4 +1,5 @@
 #include "UnrealNetDynamicClass.h"
+#include "UnrealNetDefaultComponents.h"
 #include "UnrealNetFunctionGraphs.h"
 #include "UnrealNetEnums.h"
 #include "UnrealNetFrameGraphs.h"
@@ -204,6 +205,17 @@ bool ValidateDerivedNames(const TArray<UClass*>& Types, const FUnrealNetClassSpe
     {
         const UClass* Type = Types[Index];
         const auto* Child = CastChecked<UBlueprint>(Type->ClassGeneratedBy);
+        for (const auto& Part : Spec.Components)
+        {
+            const FProperty* Property = Type->FindPropertyByName(Part.Name);
+            if ((Property && Property->GetOwnerClass() == Type) ||
+                Type->FindFunctionByName(Part.Name, EIncludeSuperFlag::ExcludeSuper))
+            {
+                Error = TEXT("New component conflicts with derived Blueprint member ") + Child->GetPathName() +
+                        TEXT(".") + Part.Name.ToString();
+                return false;
+            }
+        }
         for (const FUnrealNetFunctionSpec& Method : Spec.Functions)
         {
             // Existing overrides are expected. A newly introduced member must not hide a child declaration.
@@ -320,6 +332,16 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
     TArray<FName> Slots;
     for (const FUnrealNetFieldSpec& Field : Spec.Fields)
         Slots.Add(Field.Name);
+    for (const auto& Part : Spec.Components)
+    {
+        const auto* Property = FindFProperty<FObjectProperty>(Class, Part.Name);
+        if (!Property || !Property->PropertyClass->IsChildOf<UActorComponent>())
+        {
+            Error = TEXT("Missing compiled component property on ") + Spec.ManagedName + TEXT(".") + Part.Name.ToString();
+            return false;
+        }
+        Slots.Add(Part.Name);
+    }
     auto ResolveEnum = [&Spec](const FString& Type, FOrbitBlueprintEnum& Out)
     {
         for (const auto& Enum : Spec.Enums)
@@ -430,7 +452,8 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
             switch (Spec.Kind)
             {
             case EUnrealNetClassKind::Actor:
-                Configure(CastChecked<AOrbitBlueprintActor>(Object));
+                CastChecked<AOrbitBlueprintActor>(Object)->ConfigureScript(
+                    Spec.ManagedName, Spec.Schema, Slots, Functions, Enums, Class, Spec.Components.Num());
                 break;
             case EUnrealNetClassKind::ActorComponent:
                 Configure(CastChecked<UOrbitBlueprintComponent>(Object));
@@ -584,7 +607,8 @@ bool FUnrealNetDynamicClass::PrepareUpdate(const FUnrealNetClassSpec& Spec, FStr
         !ValidateGeneratedVariables(*Blueprint.Get(), Previous, Error))
         return false;
     const TArray<UClass*> Types = LoadedHierarchy(GetClass());
-    if (!ValidateDerivedNames(Types, Declared, Error))
+    if (!ValidateDerivedNames(Types, Declared, Error) ||
+        !UnrealNetDefaults::Validate(Blueprint.Get(), Previous, Declared, Error))
         return false;
     Pending = MakeUnique<FUnrealNetDynamicUpdate>();
     Pending->Candidate = Spec;
@@ -601,7 +625,9 @@ bool FUnrealNetDynamicClass::ApplyUpdate(FString& Error)
 {
     check(Pending);
     const auto& Spec = Pending->Candidate;
-    return UnrealNetFunctions::Sync(Blueprint.Get(), Active.Declared(), Spec.Declared(), Error) &&
+    return ((Active.Components.IsEmpty() && Spec.Components.IsEmpty()) ||
+            UnrealNetDefaults::Sync(Blueprint.Get(), Spec, Error)) &&
+           UnrealNetFunctions::Sync(Blueprint.Get(), Active.Declared(), Spec.Declared(), Error) &&
            ApplyLayout(Blueprint.Get(), Spec, Pending->OriginalVariables, Pending->OriginalInstances, Error);
 }
 
@@ -619,7 +645,9 @@ bool FUnrealNetDynamicClass::Rollback(FString& Error)
     if (!Pending)
         return true;
     if (Active.Schema &&
-        (!UnrealNetFunctions::Sync(Blueprint.Get(), Pending->Candidate.Declared(), Active.Declared(), Error) ||
+        ((!Active.Components.IsEmpty() || !Pending->Candidate.Components.IsEmpty()) &&
+             !UnrealNetDefaults::Sync(Blueprint.Get(), Active, Error) ||
+         !UnrealNetFunctions::Sync(Blueprint.Get(), Pending->Candidate.Declared(), Active.Declared(), Error) ||
          !ApplyLayout(Blueprint.Get(), Active, Pending->OriginalVariables, Pending->OriginalInstances, Error)))
         return false;
     Pending.Reset();

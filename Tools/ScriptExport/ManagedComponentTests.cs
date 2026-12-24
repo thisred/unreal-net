@@ -69,7 +69,7 @@ internal static partial class SurfaceTests
         using var manifest = JsonDocument.Parse(editor.Serialize(mixed));
         if (manifest.RootElement.GetProperty("actors").GetArrayLength() != 1 ||
             manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))))
-            throw new InvalidDataException("Component hierarchies and their default subobjects must remain native.");
+            throw new InvalidDataException("VisibleInstanceOnly on UChargeCounter must keep both component families and their owners native.");
 
         Reject("Missing [UClass]", Program.SelectScripts([typeof(UUnmarkedComponent)]));
         Reject("Missing [UClass]", typeof(UIndirectComponent));

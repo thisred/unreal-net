@@ -209,7 +209,7 @@ internal static class Program
             "OrbitManagedPawn", "OrbitManagedCharacter",
             "OrbitManagedPlayerController", "OrbitPlayerGameMode", "OrbitHUD", "OrbitScenePreview",
             "OrbitManagedObject", "OrbitWorldSubsystem", "OrbitBlueprintActor", "OrbitBlueprintCalls", "OrbitComponentReference",
-            "OrbitBlueprintComponent", "OrbitBlueprintSceneComponent", "OrbitBlueprintObject",
+            "OrbitBlueprintComponent", "OrbitBlueprintSceneComponent", "OrbitBlueprintObject", "OrbitBlueprintRootActor",
             "Actor", "ActorComponent", "SceneComponent", "Pawn", "Character", "Controller", "PlayerController",
             "None", "Object", "Class", "Field", "Struct",
             "ScriptStruct", "Enum", "Function", "Interface", "Package", "World", "Engine", "GameInstance", "Subsystem"
@@ -293,7 +293,6 @@ internal static class Program
                 Type target = component.Property.PropertyType;
                 if (!exportedClasses.Contains(target))
                     throw new InvalidDataException($"Managed component {target.FullName} on {entry.Type.FullName}.{component.Name} is not included in this export.");
-                editor?.RequireNative(target);
             }
         }
         if (objects.Count != 0) code.AppendLine("#include \"OrbitManagedObject.h\"");
@@ -542,7 +541,9 @@ internal static class Program
         foreach (var component in surface.Components.Where(c => c.Property.DeclaringType == type))
         {
             code.AppendLine($"        this->{component.Name} = CreateDefaultSubobject<{component.NativeType}>(TEXT(\"{component.Name}\"));");
-            if (component.IsScene)
+            if (component.IsRoot)
+                code.AppendLine($"        AActor::SetRootComponent(this->{component.Name}.Get());");
+            else if (component.IsScene)
             {
                 string parent = component.Parent == null ? "GetRootComponent()" : $"this->{component.Parent}.Get()";
                 code.AppendLine($"        this->{component.Name}->SetupAttachment({parent});");

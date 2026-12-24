@@ -14,7 +14,7 @@ internal sealed class EditorSchema
     private readonly Dictionary<Type, ScriptSurface> _classes = [];
     private readonly HashSet<Type> _nativeClasses = [];
 
-    // Shared reflected members of the four Blueprint roots and reserved K2 pins in ReadSignature.
+    // Shared reflected members of Blueprint roots and reserved K2 pins in ReadSignature.
     private static readonly HashSet<string> BlueprintMembers = new(StringComparer.OrdinalIgnoreCase)
     {
         "DispatchManagedFunction", "DispatchManagedFrame", "ManagedClassName", "ManagedDeclaringClass", "ManagedSchema",
@@ -35,27 +35,31 @@ internal sealed class EditorSchema
         }
         _classes.Add(type, surface);
         if (hasPreview || (surface.IsActor && surface.ActorBase != ScriptActorBase.Actor) || surface.OverridesDamage ||
-            type.IsDefined(typeof(ActorDefaultsAttribute), false) || surface.Components.Count != 0 ||
+            type.IsDefined(typeof(ActorDefaultsAttribute), false) ||
             surface.ActorClasses.Count != 0 || !CanDescribe(type, surface))
-            RequireNative(type);
+            _nativeClasses.Add(type);
     }
 
     private static bool CanDescribe(Type type, ScriptSurface surface)
     {
+        bool Reserved(string name) => BlueprintMembers.Contains(name) || surface.IsActor &&
+            (name.Equals("ManagedDefaultComponentCount", StringComparison.OrdinalIgnoreCase) ||
+             name.Equals("DefaultSceneRoot", StringComparison.OrdinalIgnoreCase));
+
         // Blueprint asset names and generated struct members need suffix space in FName.
         const int nameSize = 1024;
         if (type.Name.Length >= nameSize - 64 ||
+            surface.Components.Any(c => c.Name.Length >= nameSize - 64 || Reserved(c.Name) ||
+                c.Property.IsDefined(typeof(CameraDefaultsAttribute), false)) ||
             surface.Enumerations.Values.Any(e => e.Entries.Any(item => e.Type.Name.Length + item.Name.Length >= nameSize - 128)) ||
             surface.Structures.Values.Any(s => s.Type.Name.Length >= nameSize - 128 || s.Fields.Any(f => f.Name.Length >= nameSize - 128)))
             return false;
-        return surface.Properties.All(p => !BlueprintMembers.Contains(p.Name) && !PropertyOptions.HasMetadata(p) &&
+        return surface.Properties.All(p => !Reserved(p.Name) && !PropertyOptions.HasMetadata(p) &&
                 (p.Buffered || p.NativeType is "int32" or "float" or "bool")) &&
-            !surface.Functions.Any(f => BlueprintMembers.Contains(f.Name) ||
+            !surface.Functions.Any(f => Reserved(f.Name) ||
                 f.Name.Equals("ExecuteUbergraph", StringComparison.OrdinalIgnoreCase) ||
                 f.GetParameters().Any(p => ReservedPins.Contains(ScriptSurface.ParameterName(p))));
     }
-
-    internal void RequireNative(Type type) => _nativeClasses.Add(type);
 
     private HashSet<Type> NativeClosure()
     {
@@ -72,7 +76,7 @@ internal sealed class EditorSchema
         foreach (var (type, surface) in _classes)
         {
             if (surface.ManagedBase is { } parent) Link(type, parent);
-            // ScriptSurface includes references from nested struct members and their containers.
+            // Includes default subobjects, nested struct members and their containers.
             foreach (var target in surface.ObjectReferences) Link(type, target);
         }
         var native = new HashSet<Type>(_nativeClasses);
@@ -152,6 +156,15 @@ internal sealed class EditorSchema
                 kind = property.NativeType,
                 defaultValue = property.NativeType == "float" ? property.Default.TrimEnd('f', 'F') : property.Default,
                 live = property.Live
+            }),
+            // Component slots follow ALL properties on the concrete class, including inherited ones.
+            defaultComponents = pair.Value.Components.Count == 0 ? null : pair.Value.Components.Select(component => new
+            {
+                name = component.Name,
+                type = component.NativeType,
+                parent = component.Parent ?? "",
+                root = component.IsRoot,
+                scene = component.IsScene
             }),
             // Omitting empty arrays preserves the original manifest bytes for property-only Actors.
             functions = pair.Value.Functions.Count == 0 ? null : pair.Value.Functions.Select(DescribeFunction)

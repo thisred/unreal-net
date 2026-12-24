@@ -172,9 +172,11 @@ class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
     GENERATED_BODY()
 
   public:
+    AOrbitBlueprintActor();
     void ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
                          const TArray<FOrbitBlueprintFunction>& Functions,
-                         const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass = nullptr);
+                         const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass = nullptr,
+                         int32 DefaultComponentCount = 0);
     const FString& GetManagedName() const;
     uint64 GetManagedSchema() const;
 
@@ -186,6 +188,7 @@ class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
     FOrbitBlueprintPacket DispatchManagedFrame(FName Method, const TArray<FOrbitBlueprintValue>& Inputs);
 
   protected:
+    explicit AOrbitBlueprintActor(FName RootName);
     virtual void PostInitializeComponents() override;
     virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite) override;
     virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override;
@@ -208,6 +211,10 @@ class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
     UPROPERTY()
     TArray<FName> ManagedPropertySlots;
 
+    // The tail of the flattened slot list binds SCS components, including inherited nodes.
+    UPROPERTY()
+    int32 ManagedDefaultComponentCount = 0;
+
 #if !WITH_EDITORONLY_DATA
     // Only the generated parent CDO populates this table. Cooked classes cannot be recompiled by Kismet.
     mutable TArray<const FProperty*> CookedProperties;
@@ -218,4 +225,14 @@ class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
 
     UPROPERTY()
     TArray<FOrbitBlueprintFunction> ManagedFunctionSlots;
+};
+
+// A Blueprint with an explicit C# scene root must enter SCS construction without a native root.
+UCLASS(Abstract, Blueprintable, BlueprintType)
+class ORBITBRIDGE_API AOrbitBlueprintRootActor : public AOrbitBlueprintActor
+{
+    GENERATED_BODY()
+
+  public:
+    AOrbitBlueprintRootActor();
 };

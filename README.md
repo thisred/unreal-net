@@ -72,7 +72,8 @@ public partial int StackCount { get; set; }
 | 新增直接继承 [UObject](#不重启编辑器添加-uobject) 的简单类或修改其反射属性 | 停止 PIE，点「编译 C#」。用 `World.NewObject<T>()` 创建，使用 `T?` 或 `UObject?` 反射属性持有 |
 | 新建 [C# 继承链](#在编辑器里添加子类)、扩展已有基类，或给父类增加属性、函数、事件和委托 | 支持以 `AActor`、`AActor<TState>`、`UObject`、`UActorComponent` 和 `USceneComponent` 为根的简单类。停止 PIE，点「编译 C#」 |
 | 新增直接继承 [UActorComponent 或 USceneComponent](#用-c-定义-actorcomponent-和-scenecomponent) 的简单组件，修改其反射属性 | 停止 PIE，点「编译 C#」。需要在「添加组件」里使用时，再点「创建 C# 派生蓝图…」 |
-| 新增默认挂接、原生属性元数据或组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
+| 给 Actor [声明默认组件](#在-c-里声明默认组件和绑定-enhanced-input)、调整 `Parent` 挂点 | 停止 PIE，点「编译 C#」。创建 Actor 时可以用 `Root = true` 指定场景根 |
+| 新增原生属性元数据、`[ActorDefaults]`、`[CameraDefaults]` 或组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
 | 反射属性、函数、事件、委托、[结构体](#用结构体保存好友分组)或容器引用 [自定义 Actor](#直接引用自定义-actor)、[组件](#直接引用自定义组件) 或 [UObject](#让蓝图直接引用具体的-uobject-类型) | 简单类停止 PIE 后点「编译 C#」，支持嵌套结构体、自引用和双向引用。关联到必须由 UHT 注册的类时仍需 `prepare` |
 | 新增或改动 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 的原生声明、默认玩家标记 | 关闭编辑器，运行 `prepare -Open`。只改方法体仍可热更 |
 | 重写原生伤害，删除或改名已有类，更换父类，切换抽象与具体类，改变绑定范围 | 关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
@@ -116,7 +117,7 @@ var score = pickup.GetScript<ARewardBase>()?.Score(3);
 - 用 `SpawnActor<T>`、`World.NewObject<T>` 或 `AddComponent<T>` 创建实例时选具体类。查询脚本或组件时可以用抽象基类。
 - 修改父类后再次编译，插件按父类到子类的顺序更新蓝图。已编辑的同名同类型属性保留原值，新增属性使用声明的默认值。已发布函数要改引脚时，先增加新函数并迁移调用方。
 - 点 **创建 C# 派生蓝图…**，输入 `AScorePickup`。插件保存 `Generated/CS_RewardBase` 和 `Generated/CS_ScorePickup`，并创建可编辑的 `BP_ScorePickup`。将生成的两组 `.uasset` 和 `.json` 连同子蓝图一起提交。无需为抽象类或其他分支单独创建子蓝图。
-- 同一棵继承树中只要有一个类需要原生注册，例如声明了 [默认组件](#让多个-actor-共用业务基类)，整棵树及与它通过反射强类型引用相连的类都要运行 `prepare`。仅在普通 C# 方法中使用具体类型不受此限制。发布前重新 `build`。
+- 同一棵继承树中只要有一个类需要原生注册，例如使用了 `[ActorDefaults]`，整棵树及与它通过反射强类型引用相连的类都要运行 `prepare`。仅在普通 C# 方法中使用具体类型不受此限制。发布前重新 `build`。
 
 [Test-DynamicHierarchy.ps1](Tools/Tests/Test-DynamicHierarchy.ps1) 覆盖四类继承树、父类字段迁移、PIE 换版、蓝图保存和冷启动。加 `-WithNativeBase` 会先用 `prepare` 生成两层 Actor 父类，再在编辑器中添加第三层。加 `-WithShipping` 还会打包 Win64 Shipping，加载烘焙后的子蓝图并验证 `V1 → V2 → V1`。
 
@@ -919,7 +920,7 @@ public sealed partial class UFriendList : UObject
 
 - **保存**　为 `UFriendList` 创建派生蓝图，插件会一并保存 `CS_FriendState`、`CS_FriendList`、`Generated/Structs/UE_FFriendGroup` 和枚举资产。把这些文件及自动生成的类描述一起提交。Win64 Shipping 中可以直接把 `World.NewObject<UFriendState>()` 的结果加入分组。
 - **引用范围**　结构体成员、数组元素、字典的值、集合元素都可以指向自定义类。嵌套结构体也会收集这些依赖。类可以通过结构体引用自身，结构体之间按值递归仍会被拒绝。
-- **修改已有分组**　[增删成员](#修改已有结构体)时，类型不变的 `Members` 数组保留原有引用。若引用目标或所属类使用默认组件等原生声明，关闭编辑器运行 `prepare -Open`。只改方法体仍可热更。
+- **修改已有分组**　[增删成员](#修改已有结构体)时，类型不变的 `Members` 数组保留原有引用。若引用目标或所属类使用 `[ActorDefaults]` 等原生声明，关闭编辑器运行 `prepare -Open`。只改方法体仍可热更。
 
 ### 让蓝图调用 C# 对象并接收通知
 
@@ -1092,7 +1093,7 @@ if (actor.GetScript<AWeaponBase>() is { } weapon)
 - 每层都标记 `[UClass]`，使用公开、非泛型的类。抽象类可以声明受保护的无参构造，具体类需要公开无参构造。只用具体类创建实例或指定默认玩家。
 - `[UFunction]` 只标在首次声明的方法上。子类使用 `override`，需要父类逻辑时调用 `base`。蓝图原生事件沿用 [UObject 的覆盖方式](#让多种对象共享基类)，重写 `方法名_Implementation`。生命周期方法同样遵循 C# 的覆盖规则。
 - 父类的属性、组件、类选择器和委托直接复用。子组件可用 `Parent = nameof(父类组件)` 指定挂点。如果需要自定义 `RootName`，在直接继承 `AActor` 或 `AActor<TState>` 的类上设置。
-- 这里的武器使用了 `[DefaultComponent]`，整棵继承树由 UHT 注册。修改方法体可以热更。加入派生类、更换基类或改变反射成员后，关闭编辑器并重新运行 `prepare`。普通 Actor 可以直接[在编辑器里添加子类](#在编辑器里添加子类)。
+- 在编辑器里添加武器子类、默认组件或修改挂点，停止 PIE 后点「编译 C#」。父类上的 `MountPoint` 可以直接作为子类的挂点。更换基类仍需运行 `prepare`。
 
 ### 直接引用自定义 Actor
 
@@ -1394,7 +1395,11 @@ public sealed partial class ALampSwitch : AActor
 }
 ```
 
-**组件**　给碰撞盒配置与 Pawn 的重叠响应，双方启用 Generate Overlap Events。默认组件由 UE 构造，在蓝图中可见。默认支持 `USceneComponent`、`UBoxComponent`、`UStaticMeshComponent`、`UCameraComponent`、`UChildActorComponent` 和 `UPhysicsHandleComponent`。[独立项目](#直接用-c-调用引擎组件)默认还可创建胶囊体、球体、弹簧臂、点光源、[实例化网格和文字组件](#批量生成场景和文字标牌)。场景组件默认挂接到根节点，可用 `Parent` 指定同一类中的另一个场景组件。物理手柄没有场景层级。声明用公开的非空自动属性和私有 setter。新增、重命名、改变类型或父级后，重新运行 `prepare` 或 `build`。仅修改处理逻辑时可热更，`OnReload` 执行前已经绑定原来的组件实例。
+**组件**　给碰撞盒配置与 Pawn 的重叠响应，双方启用 Generate Overlap Events。默认组件由 UE 构造，在蓝图中可见。默认支持 `USceneComponent`、`UBoxComponent`、`UStaticMeshComponent`、`UCameraComponent`、`UChildActorComponent` 和 `UPhysicsHandleComponent`。[独立项目](#直接用-c-调用引擎组件)默认还可创建胶囊体、球体、弹簧臂、点光源、[实例化网格和文字组件](#批量生成场景和文字标牌)。物理手柄没有场景层级。使用公开的非空自动属性和私有 setter。
+
+- **挂接**　场景组件默认挂到根节点。用 `Parent = nameof(Sensor)` 指向本类或父类的场景组件。停止 PIE，点「编译 C#」即可新增默认组件或调整挂点。派生蓝图保留组件模板，Actor 在 `BeginPlay` 和 `OnReload` 前能读到组件。
+- **根组件**　把上例 `Sensor` 的标记换成 `[DefaultComponent(Root = true)]`，碰撞盒就成为根组件，`Lamp` 挂在碰撞盒下。显式根只能在继承树顶端的 `AActor` 或 `AActor<TState>` 脚本声明一次，不能再指定 `Parent` 或自定义 `RootName`。省略时沿用 `OrbitRoot`。
+- **保存与迁移**　创建派生蓝图时，C# 组件类和关联的宿主会一起保存。已发布组件的删除、改名、换类型或切换根需要迁移蓝图引用，编辑器会拒绝直接覆盖。修改方法体仍可在 PIE 中热更。
 
 **动作**　[BindInputAction](Managed/Bindings/EnhancedInput.cs) 支持 `Started`、`Triggered`、`Ongoing`、`Canceled`、`Completed`，每次绑定一个阶段。帧末回调收到 UE 处理后的值，数字键和一维轴读 `X`，移动轴读 `X`、`Y`，三维轴读 `Vector`。玩家控制器或 Pawn 的 Enhanced Input 组件已绑定某个动作时，可用唯一短名，如 `"IA_Move"`。同名动作使用完整路径。路径首次使用可能同步加载资源。
 
@@ -1538,13 +1543,13 @@ public sealed partial class UChargeCell : UActorComponent
 2. 要把电池保存到 Actor 蓝图或关卡里，选择 **创建 C# 派生蓝图…**，输入 `UChargeCell`。在「添加组件」里搜索 `BP_ChargeCell`，挂到 Actor 上，再保存 Actor 蓝图或关卡。临时类和生成的父蓝图不会出现在菜单中。把 `Content/UnrealNet/` 下的 `BP_ChargeCell.uasset`、`Generated/CS_ChargeCell.uasset` 和 `Generated/CS_ChargeCell.json` 一起提交。描述文件由插件自动维护。
 3. 再加一个反射属性，停止 PIE 后重新编译。原有同名同类型的属性保留实例值，新属性使用声明的默认值。保存有改动的蓝图和关卡。已经发布的函数和委托需要保留原有签名，改引脚时先用新名字迁移调用方。
 
-该流程也支持两种组件的 [C# 继承链](#在编辑器里添加子类)和[强类型引用](#直接引用自定义组件)。组件作为 `[DefaultComponent]` 目标、使用 `VisibleInstanceOnly` 或数值范围元数据、使用组件选择器时，需要重新运行 `prepare`。在方法里调用 `GetComponent<T>()` 或 `AddComponent<T>()` 不会引入这种反射依赖。发布前重新 `build`，确保引用的子蓝图纳入烘焙。
+该流程也支持两种组件的 [C# 继承链](#在编辑器里添加子类)和[强类型引用](#直接引用自定义组件)。也可将具体组件声明为 `[DefaultComponent]`。使用 `VisibleInstanceOnly` 或数值范围元数据、使用组件选择器时，需要重新运行 `prepare`。在方法里调用 `GetComponent<T>()` 或 `AddComponent<T>()` 不会引入这种反射依赖。发布前重新 `build`，确保引用的子蓝图纳入烘焙。
 
 [Test-DynamicComponents.ps1](Tools/Tests/Test-DynamicComponents.ps1) 从没有自定义组件的项目开始，验证两类组件注册、属性迁移、场景挂接、蓝图调用、委托、PIE 换版和冷启动后的「添加组件」菜单，并检查原生模块和生成头的哈希。
 
 #### 让机器人自带电池和支架
 
-下面是另一种用法。机器人把电池和支架声明为默认组件，运行时创建探头并保存在 `CurrentProbe` 中。换版后可以直接读取这个属性。将下面的代码和上面的 `UChargeCell` 类放在一起即可。这个例子直接使用原生组件类，无需创建 `BP_ChargeCell`。如果之前已经保存过动态蓝图，请先迁移引用，动态父蓝图不会自动转换为原生类。
+下面是另一种用法。机器人把电池和支架声明为默认组件，运行时创建探头并保存在 `CurrentProbe` 中。换版后可以直接读取这个属性。将下面的代码和上面的 `UChargeCell` 类放在一起即可。默认组件可以直接用 C# 定义的类型，无需先创建 `BP_ChargeCell`。
 
 ```csharp
 [UClass]
@@ -1583,7 +1588,7 @@ public sealed partial class AScannerBot : AActor
 }
 ```
 
-1. 关闭项目编辑器，运行 `prepare -Open`。蓝图可以从具体组件类派生，也可以在「添加组件」中搜索原生类 `Charge Cell`。组件支持抽象基类、继承的 `[UProperty]`、`[UFunction]`、蓝图事件和 `[UDelegate]`。抽象类只用作基类或查询条件。
+1. 停止 PIE，点「编译 C#」。如需手动添加组件，可以先创建组件派生蓝图，再到「添加组件」里搜索该蓝图。组件支持抽象基类、继承的 `[UProperty]`、`[UFunction]`、蓝图事件和 `[UDelegate]`。抽象类只用作基类或查询条件。
 2. Actor 的 `BeginPlay` 开始时已绑定默认组件。组件可以通过 `Owner` 和 `World` 访问所属 Actor 和世界，重写 `BeginPlay()`、`Tick(float)`、`OnReload()`、`EndPlay(int)`。组件可能比 Actor 的 C# 脚本先启动，避免在组件的 `BeginPlay` 中依赖 `Owner.GetScript<AScannerBot>()`。
 3. `GetComponents<UScannerMount>()` 可以找到支架和派生的探头。按标签查找可用 `FindComponentByTag<UScannerProbe>("Scanner")`，先给探头添加对应标签。拿到 UE 组件代理时，用 `proxy.GetScript<UScannerMount>()` 取当前脚本，类型不符、未激活或已销毁时返回 `null`。需要保存已有组件的引用时，使用下面的可空 `[UProperty]`。
 4. 替换 DLL 时会先按原有 UE 实例重建组件脚本，再绑定 Actor 的默认组件。上例换版后电量仍为 95，`CurrentProbe` 返回新 DLL 中对应原探头的脚本。使用 `AActor<TState>` 时，也可以在共享值类型状态中保存 `ComponentId`，需要时用 `FindComponent<UScannerProbe>(id)` 取回探头。`TSubclassOf<UActorComponent>` 也能保存到该状态中，类标识仅在当前进程有效。
@@ -1860,11 +1865,11 @@ public sealed partial class ARunnerCharacter : ACharacter
 - **创建**　`[DefaultComponent]` 和 Engine 的 `AddComponent<T>()` 使用[可创建组件清单](Tools/Generator/ComponentCatalog.cs)。外部模块中显式声明 `BlueprintSpawnableComponent`、非抽象且没有特殊外部对象要求的组件可用 `AddComponent<T>()` 动态创建，暂不支持 `[DefaultComponent]`。
 - **检查覆盖范围**　打开项目的 `out/Bindings/index.html`，先选择 UE 模块，再选择其中的声明类，查看 C# 签名和跳过原因。搜索 `UPROPERTY` 查看属性读写权限，搜索 `函数库` 查看静态方法。列表只统计有候选成员的模块。[独立回归](Tools/Tests/Test-WorldQueries.ps1) 覆盖了组件查询、创建、属性读写和两轮热更。
 
-已有 `Managed/Api.json` 的项目继续使用原清单。要切换为自动发现，将该文件移到项目外备份，关闭编辑器后运行 `./unreal-net.ps1 prepare <游戏目录>`。发布 Shipping 包时重新运行 `build`。升级引擎、增加原生类或改变默认组件声明时也需要重新构建。
+已有 `Managed/Api.json` 的项目继续使用原清单。要切换为自动发现，将该文件移到项目外备份，关闭编辑器后运行 `./unreal-net.ps1 prepare <游戏目录>`。发布 Shipping 包时重新运行 `build`。升级引擎、增加原生类或改变引擎绑定范围时也需要重新构建。
 
 ### 批量生成场景和文字标牌
 
-在独立项目的 `Managed` 目录添加一个 C# Actor。下例用同一个立方体网格摆放一排路标，并给它们添加一块文字标牌。首次添加类和默认组件后运行 `prepare`，把该类拖入关卡即可。Shipping 包需要包含示例网格，可以在项目的 `DefaultGame.ini` 的 `[/Script/UnrealEd.ProjectPackagingSettings]` 下添加 `+DirectoriesToAlwaysCook=(Path="/Engine/BasicShapes")`。
+在独立项目的 `Managed` 目录添加一个 C# Actor。下例用同一个立方体网格摆放一排路标，并给它们添加一块文字标牌。首次添加类和默认组件后点「编译 C#」，创建派生蓝图并将其拖入关卡。Shipping 包需要包含示例网格，可以在项目的 `DefaultGame.ini` 的 `[/Script/UnrealEd.ProjectPackagingSettings]` 下添加 `+DirectoriesToAlwaysCook=(Path="/Engine/BasicShapes")`。
 
 ```csharp
 using Orbit.Bindings;

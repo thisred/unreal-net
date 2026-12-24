@@ -5,7 +5,7 @@ using Orbit.Bindings;
 
 namespace Orbit.Contracts;
 
-internal sealed record ScriptComponent(PropertyInfo Property, string? Parent, string? Header)
+internal sealed record ScriptComponent(PropertyInfo Property, string? Parent, string? Header, bool IsRoot)
 {
     internal string Name => Property.Name;
     internal string NativeType => Property.PropertyType.Name;
@@ -89,7 +89,18 @@ internal sealed partial class ScriptSurface
         {
             throw new InvalidDataException($"Expected a non-null public auto-property with a private setter on {member}.");
         }
-        Components.Add(new ScriptComponent(property, attribute.Parent, header));
+        var component = new ScriptComponent(property, attribute.Parent, header, attribute.Root);
+        if (component.IsRoot)
+        {
+            if (ActorBase != ScriptActorBase.Actor || ManagedBase != null)
+                throw new InvalidDataException($"Root requires a direct subclass of AActor or AActor<TState> on {member}.");
+            if (!component.IsScene || component.Parent != null)
+                throw new InvalidDataException($"Root requires a scene component without Parent on {member}.");
+            if (Components.Any(c => c.IsRoot))
+                throw new InvalidDataException($"Only one default component can be the root on {property.DeclaringType!.FullName}.");
+        }
+        if (component.IsManaged) ObjectReferences.Add(property.PropertyType);
+        Components.Add(component);
     }
 
     private void OrderDefaultComponents(StringBuilder shape, int inheritedCount)
@@ -102,7 +113,8 @@ internal sealed partial class ScriptSurface
         // The parent constructor has already created these attachment targets in its own slot order.
         var emitted = Components.Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
 
-        // Start in ordinal member order and emit parents first, independent of source order.
+        // Unparented scene components attach to the root even if it sorts after them.
+        if (declarations.Find(c => c.IsRoot) is { } root) Visit(root);
         foreach (var component in declarations) Visit(component);
 
         void Visit(ScriptComponent component)
@@ -133,6 +145,7 @@ internal sealed partial class ScriptSurface
             Components.Add(component);
             shape.Append("|component:").Append(component.NativeType).Append(':').Append(component.Name)
                 .Append(':').Append(component.Parent);
+            if (component.IsRoot) shape.Append("|root");
             if (component.IsManaged)
                 shape.Append(component.IsScene ? "|managed-scene:" : "|managed-component:").Append(component.Property.PropertyType.FullName);
         }

@@ -21,6 +21,7 @@ namespace __GAME__;
 public partial class AHiUnit : AHiRoot
 {
     [UProperty(3, BlueprintReadWrite = true)] public partial int Factor { get; set; }
+    [DefaultComponent] public USceneComponent Guide { get; private set; } = null!;
 }
 '@
 $family = @'
@@ -60,7 +61,30 @@ foreach ($row in 'AActor AHiRoot AHiUnit AHiPawnItem', 'UObject UHiBase UHiBase 
     'UActorComponent UHiPower UHiPower UHiBattery', 'USceneComponent UHiNode UHiNode UHiMount') {
     $root, $base, $parent, $leaf = $row.Split(' ')
     $eventCode = $handler = ''
-    if ($root -eq 'UObject') {
+    if ($root -eq 'AActor') {
+        $eventCode = @'
+[DefaultComponent(Root = true)] public USceneComponent BasePlate { get; private set; } = null!;
+'@
+        $handler = @'
+[DefaultComponent] public UHiCell Cell { get; private set; } = null!;
+    [DefaultComponent(Parent = nameof(Guide))] public UHiHinge Hinge { get; private set; } = null!;
+    // NEXT: [DefaultComponent(Parent = nameof(Hinge))] public USceneComponent Pointer { get; private set; } = null!;
+
+    internal void CheckDefaults(int expected)
+    {
+        if (GetRootComponent() != BasePlate || BasePlate.GetAttachParent() != null ||
+            GetActorLocation() != new FVector(0, 500, 0) || Guide.GetAttachParent() != BasePlate ||
+            Hinge.GetAttachParent() != Guide || Hinge.GetOwner()?.Id != Id || Cell.Owner.Id != Id)
+            throw new InvalidDataException("Incorrect root, spawn transform or inherited default component parent.");
+        if (GetComponents<UHiCell>() is not [var cell] || cell != Cell ||
+            GetComponents<UHiHinge>() is not [var hinge] || hinge != Hinge || Cell.Charge != expected)
+            throw new InvalidDataException("Missing, duplicate or reset managed default component.");
+        // NEXT: if (Pointer.GetAttachParent()?.Id != Hinge.Id) throw new InvalidDataException("Missing new attachment.");
+        Cell.Charge++;
+    }
+'@
+    }
+    elseif ($root -eq 'UObject') {
         $eventCode = @'
 [UDelegate] public partial void PointsChanged(int amount);
     [UFunction] public int Notify(int delta) { PointsChanged(Points + delta); return Points + delta; }
@@ -75,6 +99,25 @@ foreach ($row in 'AActor AHiRoot AHiUnit AHiPawnItem', 'UObject UHiBase UHiBase 
         Replace('__LEAF__', $leaf).Replace('__EVENT__', $eventCode).Replace('__HANDLER__', $handler)
 }
 
+$source += @'
+
+[UClass]
+public sealed partial class UHiCell : UActorComponent
+{
+    [UProperty(17, BlueprintReadWrite = true)] public partial int Charge { get; set; }
+}
+
+[UClass] public sealed class UHiHinge : USceneComponent { }
+
+// Share a component type but retain the native root on this Actor.
+[UClass]
+public sealed class AHiStand : AActor
+{
+    [DefaultComponent] public UHiCell Cell { get; private set; } = null!;
+    [DefaultComponent] public USceneComponent Marker { get; private set; } = null!;
+}
+'@
+
 $probe = @'
 int expected = DistanceMoved switch { 0 => 17, 10 => 18, 35 => 19, _ => -1 };
             if (DistanceMoved == 0)
@@ -83,6 +126,10 @@ int expected = DistanceMoved switch { 0 => 17, 10 => 18, 35 => 19, _ => -1 };
                 RetainedState = World.NewObject<UHiWallet>();
                 AddComponent<UHiBattery>();
                 AddComponent<UHiMount>();
+                var stand = World.SpawnActor<AHiStand>(new FVector(0, 700, 0)).GetScript<AHiStand>();
+                if (stand?.GetRootComponent() is not { } root || stand.Marker.GetAttachParent() != root ||
+                    stand.Cell.Owner.Id != stand.Id)
+                    throw new InvalidDataException("Missing implicit root attachment.");
             }
             if (__CLASS_CHECK__ActiveUnit?.GetScript<AHiRoot>() is not AHiPawnItem actor ||
                 !ReferenceEquals(actor, ActiveUnit.GetScript<AHiUnit>()) || actor.Factor != 3 ||
@@ -90,6 +137,7 @@ int expected = DistanceMoved switch { 0 => 17, 10 => 18, 35 => 19, _ => -1 };
                 GetComponent<UHiPower>() is not UHiBattery battery ||
                 GetComponent<UHiNode>() is not UHiMount mount || mount.GetAttachParent() != GetRootComponent())
                 throw new InvalidDataException("Dynamic base lookup lost a derived class.");
+            actor.CheckDefaults(expected);
             __CHECKS__
             var before = GetActorLocation();
 '@

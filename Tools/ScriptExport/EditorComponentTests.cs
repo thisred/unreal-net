@@ -72,7 +72,8 @@ internal static partial class SurfaceTests
         VerifyDynamicReferences(typeof(UEditorTypedCall), typeof(UEditorEmpty));
         VerifyDynamicReferences(typeof(UEditorTypedActor), typeof(ARefTarget));
         VerifyUnusedStruct(typeof(FEditorComponentLinks), typeof(UEditorEmpty));
-        VerifyNativeReferences([typeof(ADefaultSocketOwner), typeof(UEditorSocket)], [typeof(UEditorSelector)], [typeof(UEditorLimits)]);
+        VerifyDynamicReferences(typeof(ADefaultSocketOwner), typeof(UEditorSocket));
+        VerifyNativeReferences([typeof(UEditorSelector)], [typeof(UEditorLimits)]);
         Reject("Duplicate generated UE class", typeof(UOrbitBlueprintComponent));
         Reject("Duplicate generated UE class", typeof(UOrbitBlueprintSceneComponent));
         Console.WriteLine("PASS  dynamic component manifest, reflected slots, native dependencies and byte-compatible actor layouts.");

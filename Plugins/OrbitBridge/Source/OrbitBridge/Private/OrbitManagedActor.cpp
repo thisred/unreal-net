@@ -11,7 +11,7 @@
 static UOrbitScriptComponent* CreateOrbitScriptBridge(AActor& Owner, FName RootName = TEXT("OrbitRoot"))
 {
     // Characters own a capsule and controllers own a transform. Never replace a native root.
-    if (!Owner.GetRootComponent())
+    if (!RootName.IsNone() && !Owner.GetRootComponent())
         Owner.SetRootComponent(Owner.CreateDefaultSubobject<USceneComponent>(RootName));
     // A registered native component gets BeginPlay before the owning Blueprint's ReceiveBeginPlay.
     auto* Bridge = Owner.CreateDefaultSubobject<UOrbitScriptComponent>(TEXT("OrbitActorBridge"));
@@ -204,11 +204,25 @@ bool FOrbitBlueprintFunction::Matches(const UFunction* Function) const
                        : Function->GetReturnProperty() == nullptr;
 }
 
+AOrbitBlueprintActor::AOrbitBlueprintActor() = default;
+
+AOrbitBlueprintActor::AOrbitBlueprintActor(FName RootName)
+    : Super(RootName)
+{
+}
+
+AOrbitBlueprintRootActor::AOrbitBlueprintRootActor()
+    : Super(NAME_None)
+{
+}
+
 void AOrbitBlueprintActor::ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
                                            const TArray<FOrbitBlueprintFunction>& Functions,
-                                           const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass)
+                                           const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass,
+                                           int32 DefaultComponentCount)
 {
-    SetScriptType(*FOrbitBlueprintBinding::Configure(this, Name, Schema, Slots, Functions, Enums, DeclaringClass));
+    SetScriptType(*FOrbitBlueprintBinding::Configure(this, Name, Schema, Slots, Functions, Enums, DeclaringClass,
+                                                      DefaultComponentCount));
 }
 
 const FString& AOrbitBlueprintActor::GetManagedName() const

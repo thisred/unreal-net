@@ -15,6 +15,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "UnrealNetClassSpec.h"
 #include "UnrealNetContainers.h"
+#include "UnrealNetDefaultComponents.h"
 #include "UnrealNetDynamicActor.h"
 #include "UnrealNetDynamicClass.h"
 #include "UnrealNetEnums.h"
@@ -47,7 +48,7 @@ UClass* FUnrealNetClassSpec::NativeRoot() const
     case EUnrealNetClassKind::Object:
         return UOrbitBlueprintObject::StaticClass();
     default:
-        return AOrbitBlueprintActor::StaticClass();
+        return HasExplicitRoot() ? AOrbitBlueprintRootActor::StaticClass() : AOrbitBlueprintActor::StaticClass();
     }
 }
 
@@ -64,7 +65,8 @@ FUnrealNetClassSpec FUnrealNetClassSpec::Declared() const
     FUnrealNetClassSpec Local = *this;
     Local.Fields.RemoveAt(0, InheritedFieldCount);
     Local.Functions.RemoveAt(0, InheritedFunctionCount);
-    Local.InheritedFieldCount = Local.InheritedFunctionCount = 0;
+    Local.Components.RemoveAt(0, InheritedComponentCount);
+    Local.InheritedFieldCount = Local.InheritedFunctionCount = Local.InheritedComponentCount = 0;
     return Local;
 }
 
@@ -340,6 +342,8 @@ bool ReadClassGroup(const FJsonObject& Data, const FString& Group, TSet<FName>& 
         if (!UnrealNetStructs::Validate(Spec, Error))
             return false;
         TSet<FName> FieldNames;
+        if (!UnrealNetDefaults::Read(*Item, Spec, FieldNames, Error))
+            return false;
         for (const auto& Value : *Fields)
         {
             const TSharedPtr<FJsonObject>& Field = Value->AsObject();
@@ -393,13 +397,15 @@ bool LinkLayout(FUnrealNetClassSpec& Spec, const FLayoutMap& Parents, FString& E
         return true;
     const auto* Parent = Parents.Find(Spec.ManagedParent);
     if (!Parent || Parent->Kind != Spec.Kind || !HasPrefix(Spec.Fields, Parent->Fields) ||
-        !HasPrefix(Spec.Functions, Parent->Functions))
+        !HasPrefix(Spec.Functions, Parent->Functions) || !HasPrefix(Spec.Components, Parent->Components) ||
+        Spec.HasExplicitRoot() != Parent->HasExplicitRoot())
     {
         Error = TEXT("Mismatched C# class or inherited slots: ") + Spec.ManagedName + TEXT(" -> ") + Spec.ManagedParent;
         return false;
     }
     Spec.InheritedFieldCount = Parent->Fields.Num();
     Spec.InheritedFunctionCount = Parent->Functions.Num();
+    Spec.InheritedComponentCount = Parent->Components.Num();
     return true;
 }
 
@@ -449,6 +455,9 @@ bool OrderLayouts(FLayoutMap& Layouts, FString& Error)
         Error = TEXT("A C# base class is missing or the inheritance hierarchy contains a cycle.");
         return false;
     }
+    // SCS creates real component templates from the class defaults. Finish compiling
+    // component hierarchies before any Actor can instantiate one of those templates.
+    Ordered.ValueStableSort([](const auto& A, const auto& B) { return A.IsComponent() && !B.IsComponent(); });
     Layouts = MoveTemp(Ordered);
     return true;
 }
@@ -479,7 +488,7 @@ bool ReadLayouts(const FString& Path, FLayoutMap& Layouts, FString& Error, bool 
     return true;
 }
 
-bool HasEditorInstances(UClass* Class, UWorld* World)
+bool HasEditorInstances(UClass* Class, UWorld* World, const TSet<FString>& Replacing)
 {
     if (Class->IsChildOf<AActor>())
         return World && TActorIterator<AActor>(World, Class);
@@ -489,8 +498,19 @@ bool HasEditorInstances(UClass* Class, UWorld* World)
     GetObjectsOfClass(Class, Instances, true, RF_ClassDefaultObject);
     if (Class->IsChildOf<UOrbitManagedObject>())
         return !Instances.IsEmpty();
-    return Instances.ContainsByPredicate([World](const UObject* Component)
+    return Instances.ContainsByPredicate([&](const UObject* Component)
     {
+        // The preview and its own SCS templates are promoted to saved classes
+        // together. Templates in unrelated Blueprints must still block promotion.
+        if (Component->IsTemplate() && Component->GetOutermost() == GetTransientPackage())
+        {
+            for (const FString& Key : Replacing)
+            {
+                const UClass* Owner = FUnrealNetReflection::Find(Key);
+                if (Owner && Component->GetOuter() == Owner && Owner->IsChildOf<AOrbitBlueprintActor>())
+                    return false;
+            }
+        }
         return Component->IsTemplate() || (World && Component->GetWorld() == World);
     });
 }
@@ -716,7 +736,7 @@ bool ApplyLayouts(FLayoutMap& Proposed, FClassMap& Replaced, FUnrealNetAssetWrit
         {
             const FString Path = TEXT("/Script/OrbitBridge.") + Native->NativeName.RightChop(1);
             UClass* Old = FindObject<UClass>(nullptr, *Path);
-            if (Old && HasEditorInstances(Old, World))
+            if (Old && HasEditorInstances(Old, World, {}))
             {
                 Error = TEXT("A level or Blueprint uses the native class. Run prepare to migrate: ") + Pair.Key;
                 return false;
@@ -744,7 +764,7 @@ bool ApplyLayouts(FLayoutMap& Proposed, FClassMap& Replaced, FUnrealNetAssetWrit
         if (Replace.Contains(Pair.Key))
         {
             UClass* Old = FUnrealNetReflection::Find(Pair.Key);
-            if (Old && HasEditorInstances(Old, World))
+            if (Old && HasEditorInstances(Old, World, Replace))
             {
                 Error = TEXT("Remove temporary instances before saving the referenced class: ") + Pair.Key;
                 return false;

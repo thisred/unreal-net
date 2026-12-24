@@ -57,13 +57,17 @@ internal static partial class SurfaceTests
         Type[] related = [typeof(ASimpleParent), typeof(ASimpleChild), typeof(ASimpleSibling),
             typeof(UEditorEmpty), typeof(UEditorChild), typeof(UTypedSibling)];
         VerifyDynamicReferences(related);
+        Type[] withDefault = [typeof(ASimpleParent), typeof(ASimpleChild), typeof(ADefaultSibling),
+            typeof(UEditorEmpty), typeof(UEditorChild), typeof(UEditorSibling)];
+        VerifyDynamicReferences(withDefault);
         VerifyUnusedStruct(typeof(FEditorHostTarget), typeof(AZEditorHost), typeof(AMiddleEditorHost), typeof(ALeafEditorHost));
         // Block both trees when a single sibling needs native code, including incoming dependencies.
         VerifyNativeReferences(
             [typeof(ASimpleParent), typeof(ASimpleChild), typeof(AMetadataSibling)],
             [typeof(ASimpleParent), typeof(ASimpleChild), typeof(ADamageSibling)],
             [typeof(ASimpleParent), typeof(ASimpleChild), typeof(APreviewSibling)],
-            [typeof(ASimpleParent), typeof(ASimpleChild), typeof(ADefaultSibling), typeof(UEditorEmpty), typeof(UEditorChild), typeof(UEditorSibling)],
+            [.. withDefault, typeof(AMetadataSibling)],
+            [.. withDefault, typeof(UNativeComponentSibling)],
             [.. related, typeof(AMetadataSibling)],
             [typeof(UEditorNotebook), typeof(UChildNotebook), typeof(UClampedNotebook)],
             [typeof(ADeclaringClassCollision)], [typeof(UDeclaringObjectCollision)],
@@ -96,6 +100,10 @@ internal static partial class SurfaceTests
 [UClass] public sealed class UEditorSceneLeaf : UEditorAbstract { }
 [UClass] public sealed class ASimpleSibling : ASimpleParent { }
 [UClass] public sealed class UEditorSibling : UEditorEmpty { }
+[UClass] public sealed class UNativeComponentSibling : UEditorEmpty
+{
+    [UProperty] public USceneComponent? Anchor { get; private set; }
+}
 [UClass, ActorDefaults] public sealed class AMetadataSibling : ASimpleParent { }
 [UClass] public sealed class ADamageSibling : ASimpleParent
 {

@@ -50,6 +50,17 @@ struct FUnrealNetStructSpec
     bool operator==(const FUnrealNetStructSpec&) const = default;
 };
 
+struct FUnrealNetComponentSpec
+{
+    FName Name;
+    FString Type;
+    FName Parent;
+    bool bRoot = false;
+    bool bScene = false;
+
+    bool operator==(const FUnrealNetComponentSpec&) const = default;
+};
+
 enum class EUnrealNetClassKind : uint8
 {
     Actor,
@@ -76,6 +87,10 @@ struct FUnrealNetClassSpec
     TWeakObjectPtr<UBlueprint> ParentBlueprint = {};
     // Keyed by the exported C++ class token, with the CLR identity as the value.
     TMap<FString, FString> References = {};
+    TArray<FUnrealNetComponentSpec> Components = {};
+    int32 InheritedComponentCount = 0;
+
+    bool HasExplicitRoot() const { return !Components.IsEmpty() && Components[0].bRoot; }
 
     static FString ReferenceName(const FString& Type, bool bFunction);
     bool IsReference(const FString& Type, bool bFunction) const;

@@ -49,11 +49,19 @@ internal static partial class SurfaceTests
             last = create;
         }
         using var manifest = JsonDocument.Parse(editor.Serialize(types));
-        if (manifest.RootElement.GetProperty("actors").GetArrayLength() != 0 ||
-            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))))
+        var actor = manifest.RootElement.GetProperty("actors")[0];
+        var parts = actor.GetProperty("defaultComponents").EnumerateArray().ToArray();
+        if (actor.GetProperty("fields").GetArrayLength() != 1 ||
+            !parts.Select(p => p.GetProperty("name").GetString()).SequenceEqual(surface.Components.Select(c => c.Name)) ||
+            !parts.Select(p => p.GetProperty("type").GetString()).SequenceEqual(surface.Components.Select(c => c.NativeType)) ||
+            !parts.Select(p => p.GetProperty("parent").GetString()).SequenceEqual(surface.Components.Select(c => c.Parent ?? "")) ||
+            !parts.Select(p => p.GetProperty("scene").GetBoolean()).SequenceEqual(surface.Components.Select(c => c.IsScene)) ||
+            parts.Any(p => p.GetProperty("root").GetBoolean()))
         {
-            throw new InvalidDataException("Actors with native component constructors must be in the static editor schema.");
+            throw new InvalidDataException("Editor default components must follow the native slot and attachment order.");
         }
+        VerifyDynamicReferences(types);
+        VerifyComponentRoot();
         Reject("requires a [UClass]", typeof(InvalidComponentScript));
         Reject("Unsupported default component", typeof(AInvalidPartType));
         Reject("private setter", typeof(AWritablePart));
@@ -65,7 +73,44 @@ internal static partial class SurfaceTests
         Reject("Only scene components", typeof(AAttachedHandle));
         Reject("must be a scene component", typeof(AHandleAsParent));
         VerifyActorClassProperties();
-        Console.WriteLine("PASS  native default components, attachment order, component slots, schema and invalid declarations.");
+        Console.WriteLine("PASS  dynamic and native default components, inherited roots, attachment order, slots and invalid declarations.");
+    }
+
+    private static void VerifyComponentRoot()
+    {
+        Type[] types = [typeof(ARootParts), typeof(ARootLeaf), typeof(UEditorSocket)];
+        VerifyDynamicReferences(types);
+        using var manifest = JsonDocument.Parse(Manifest(types));
+        var actors = manifest.RootElement.GetProperty("actors");
+        var parts = actors[0].GetProperty("defaultComponents");
+        var inherited = actors[1].GetProperty("defaultComponents");
+        string header = Program.Generate(types, report: false);
+        const string shape = "orbit-actor-v2/Orbit.ScriptExport.ARootParts|abstract" +
+            "|component:UEditorSocket:Pivot:|root|managed-scene:Orbit.ScriptExport.UEditorSocket" +
+            "|component:UCameraComponent:Eye:";
+        ulong schema = BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape)));
+        if (actors[1].GetProperty("schema").GetString() != schema.ToString("X16") ||
+            actors[0].GetProperty("references")[0].GetString() != typeof(UEditorSocket).FullName ||
+            parts.GetArrayLength() != 3 || inherited.GetArrayLength() != 2 ||
+            parts[0].GetRawText() != inherited[0].GetRawText() || parts[1].GetRawText() != inherited[1].GetRawText() ||
+            parts[0].GetRawText() != """{"name":"Pivot","type":"UEditorSocket","parent":"","root":true,"scene":true}""" ||
+            parts[2].GetProperty("parent").GetString() != "Eye" ||
+            !header.Contains("ARootParts() : Super(NAME_None)") || header.Contains("ARootLeaf() : Super(") ||
+            header.Split("AActor::SetRootComponent(this->Pivot.Get());").Length != 2 ||
+            header.Contains("this->Pivot->SetupAttachment(") ||
+            header.IndexOf("AActor::SetRootComponent(", StringComparison.Ordinal) >=
+                header.IndexOf("this->Eye->SetupAttachment(GetRootComponent());", StringComparison.Ordinal) ||
+            !header.Contains("case 1: return this->ReadDefaultComponent(this->Pivot.Get(),") ||
+            !header.Contains("case 3: return this->ReadDefaultComponent(this->Sensor.Get(),"))
+            throw new InvalidDataException("Explicit scene root, inherited components or child property slots diverged between editor and native code.");
+        Reject("Only one default component", typeof(ADoubleRoot));
+        Reject("scene component without Parent", typeof(ANonSceneRoot));
+        Reject("scene component without Parent", typeof(AParentedRoot));
+        Reject("direct subclass", typeof(APawnRoot));
+        Reject("direct subclass", typeof(ASimpleParent), typeof(ALeafRoot));
+        Reject("RootName conflicts", typeof(ANamedRoot));
+        Reject("Duplicate generated UE class", typeof(AOrbitBlueprintRootActor));
+        VerifyNativeReferences([typeof(ACameraWithDefaults)], [typeof(ASceneNameConflict)], [typeof(ASlotCountConflict)]);
     }
 
     private static void VerifyActorClassProperties()
@@ -78,7 +123,8 @@ internal static partial class SurfaceTests
         const string shape = "orbit-actor-v2/Orbit.ScriptExport.AClassPicker|read:int32:Amount=2" +
             "|actor-class:Any:|actor-class:Part:Orbit.ScriptExport.ADefaultParts";
         if (picker.Schema != BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape))) ||
-            manifest.RootElement.GetProperty("actors").GetArrayLength() != 0 ||
+            manifest.RootElement.GetProperty("actors").GetArrayLength() != 1 ||
+            manifest.RootElement.GetProperty("actors")[0].GetProperty("nativeName").GetString() != nameof(ADefaultParts) ||
             !header.Contains("TSubclassOf<AActor> Any;") || !header.Contains("TSubclassOf<AActor> Part;") ||
             !header.Contains("case 0: Out = static_cast<uint32>(Amount);"))
             throw new InvalidDataException("Actor class pickers need native fields and stable property slots.");
@@ -89,6 +135,56 @@ internal static partial class SurfaceTests
         Console.WriteLine("PASS  nullable actor class pickers, type constraints and invalid declarations.");
     }
 }
+
+[UClass] public abstract class ARootParts : AActor<int>
+{
+    [DefaultComponent] public UCameraComponent Eye { get; private set; } = null!;
+    [DefaultComponent(Root = true)] public UEditorSocket Pivot { get; private set; } = null!;
+}
+[UClass] public sealed class ARootLeaf : ARootParts
+{
+    [UProperty(2)] public int Charges { get; private set; }
+    [DefaultComponent(Parent = nameof(Eye))] public UBoxComponent Sensor { get; private set; } = null!;
+}
+[UClass] public sealed class ADoubleRoot : AActor
+{
+    [DefaultComponent(Root = true)] public UBoxComponent First { get; private set; } = null!;
+    [DefaultComponent(Root = true)] public USceneComponent Second { get; private set; } = null!;
+}
+[UClass] public sealed class ANonSceneRoot : AActor
+{
+    [DefaultComponent(Root = true)] public UPhysicsHandleComponent Handle { get; private set; } = null!;
+}
+[UClass] public sealed class AParentedRoot : AActor
+{
+    [DefaultComponent] public USceneComponent Pivot { get; private set; } = null!;
+    [DefaultComponent(Root = true, Parent = nameof(Pivot))] public UBoxComponent Sensor { get; private set; } = null!;
+}
+[UClass] public sealed class APawnRoot : APawn
+{
+    [DefaultComponent(Root = true)] public USceneComponent Pivot { get; private set; } = null!;
+}
+[UClass] public sealed class ALeafRoot : ASimpleParent
+{
+    [DefaultComponent(Root = true)] public USceneComponent Pivot { get; private set; } = null!;
+}
+[UClass, ActorDefaults(RootName = "Other")] public sealed class ANamedRoot : AActor
+{
+    [DefaultComponent(Root = true)] public USceneComponent Pivot { get; private set; } = null!;
+}
+[UClass] public sealed class ACameraWithDefaults : AActor
+{
+    [DefaultComponent, CameraDefaults(Z = 1)] public UCameraComponent Eye { get; private set; } = null!;
+}
+[UClass] public sealed class ASceneNameConflict : AActor
+{
+    [DefaultComponent] public USceneComponent DefaultSceneRoot { get; private set; } = null!;
+}
+[UClass] public sealed class ASlotCountConflict : AActor
+{
+    [UProperty(0)] public int ManagedDefaultComponentCount { get; private set; }
+}
+[UClass] public sealed class AOrbitBlueprintRootActor : AActor { }
 
 [UClass]
 public sealed class AClassPicker : AActor

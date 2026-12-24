@@ -4,8 +4,11 @@
 #include "UnrealNetDynamicActor.h"
 #include "UnrealNetReflection.h"
 
+#include "Components/SceneComponent.h"
 #include "Dom/JsonObject.h"
 #include "Engine/Blueprint.h"
+#include "Engine/SCS_Node.h"
+#include "Engine/SimpleConstructionScript.h"
 #include "GameFramework/Actor.h"
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
@@ -54,6 +57,53 @@ bool ReadSchemas(FSchemas& Schemas)
     return true;
 }
 
+bool CheckDefaultComponents(UClass* Leaf, bool bSaved, FString& Error)
+{
+    // Saving AHiPawnItem should also save both component classes and the
+    // unrelated Stand that shares its Cell class, without creating BP_ children.
+    const FString Prefix = FString(FApp::GetProjectName()) + TEXT(".");
+    for (const TCHAR* Name : {TEXT("UHiCell"), TEXT("UHiHinge"), TEXT("AHiStand")})
+    {
+        FUnrealNetClassSpec Spec;
+        Spec.NativeName = Name;
+        UClass* Type = FUnrealNetReflection::Find(Prefix + Name);
+        const FString Path = UnrealNetAssets::ParentPath(Spec);
+        if (!IsValid(Type) ||
+            (bSaved ? Type->GetOutermost()->GetName() != Path : Type->GetOutermost() != GetTransientPackage()) ||
+            FPackageName::DoesPackageExist(Path) != bSaved ||
+            FPaths::FileExists(UnrealNetAssets::DescriptionPath(Spec)) != bSaved ||
+            UnrealNetAssets::Exists(UnrealNetAssets::ChildPath(Spec)))
+        {
+            Error = TEXT("Invalid default component dependency at ") + Path;
+            return false;
+        }
+    }
+    const auto Check = [&Error](UClass* Owner, FName Name, UClass* Type)
+    {
+        const auto* Blueprint = Cast<UBlueprint>(Owner->ClassGeneratedBy);
+        const auto* Script = Blueprint ? Blueprint->SimpleConstructionScript.Get() : nullptr;
+        const auto* Node = Script ? Script->FindSCSNode(Name) : nullptr;
+        const auto* Field = FindFProperty<FObjectProperty>(Owner, Name);
+        if (!Node || Node->ComponentClass != Type || !IsValid(Node->ComponentTemplate) ||
+            Node->ComponentTemplate->GetClass() != Type || !Field || Field->GetOwnerClass() != Owner ||
+            Field->PropertyClass != Type)
+        {
+            Error = TEXT("Invalid SCS template or reflected field for ") + Owner->GetName() + TEXT(".") + Name.ToString();
+            return false;
+        }
+        return true;
+    };
+    UClass* Stand = FUnrealNetReflection::Find(Prefix + TEXT("AHiStand"));
+    UClass* Cell = FUnrealNetReflection::Find(Prefix + TEXT("UHiCell"));
+    UClass* Hinge = FUnrealNetReflection::Find(Prefix + TEXT("UHiHinge"));
+    UClass* Unit = Leaf->GetSuperClass();
+    return Check(Unit->GetSuperClass(), TEXT("BasePlate"), USceneComponent::StaticClass()) &&
+           Check(Unit, TEXT("Guide"), USceneComponent::StaticClass()) &&
+           Check(Leaf, TEXT("Cell"), Cell) && Check(Leaf, TEXT("Hinge"), Hinge) &&
+           Check(Leaf, TEXT("Pointer"), USceneComponent::StaticClass()) &&
+           Check(Stand, TEXT("Cell"), Cell) && Check(Stand, TEXT("Marker"), USceneComponent::StaticClass());
+}
+
 template <typename THost>
 bool CheckLayer(UClass* Type, UClass* Parent, UClass* Root, UClass* Leaf, const FUnrealNetClassSpec& Spec)
 {
@@ -85,7 +135,7 @@ bool CheckLayer(UClass* Type, UClass* Parent, UClass* Root, UClass* Leaf, const 
 
     // The actor bridge exposes slots through a live owner. Components and objects can also
     // exercise the inherited slot prefix directly on the CDO, before a PIE world exists.
-    if constexpr (std::is_same_v<THost, AOrbitBlueprintActor>)
+    if constexpr (std::is_base_of_v<AOrbitBlueprintActor, THost>)
     {
         if (Type != Root && !HasField(TEXT("Factor"), Leaf ? Leaf->GetSuperClass() : Type, 3))
             return false;
@@ -133,7 +183,10 @@ bool CheckFamily(const FSchemas& Schemas, bool bReopen, const TArray<FString>& N
             }
             Parent = Type;
         }
-        return true;
+        if constexpr (std::is_base_of_v<AOrbitBlueprintActor, THost>)
+            return CheckDefaultComponents(Parent, bSaved, Error);
+        else
+            return true;
     };
 
     const auto& Spec = Family.Last();
@@ -294,8 +347,8 @@ bool FUnrealNetSavedHierarchyTest::RunTest(const FString&)
     }
     const bool bReopen = FParse::Param(FCommandLine::Get(), TEXT("UnrealNetReopenHierarchy"));
     FString Error;
-    if (!CheckFamily<AOrbitBlueprintActor>(Schemas, bReopen,
-                                          {TEXT("AHiRoot"), TEXT("AHiUnit"), TEXT("AHiPawnItem")}, Error) ||
+    if (!CheckFamily<AOrbitBlueprintRootActor>(Schemas, bReopen,
+                                              {TEXT("AHiRoot"), TEXT("AHiUnit"), TEXT("AHiPawnItem")}, Error) ||
         !CheckFamily<UOrbitBlueprintObject>(Schemas, bReopen, {TEXT("UHiBase"), TEXT("UHiWallet")}, Error) ||
         !CheckFamily<UOrbitBlueprintComponent>(Schemas, bReopen, {TEXT("UHiPower"), TEXT("UHiBattery")}, Error) ||
         !CheckFamily<UOrbitBlueprintSceneComponent>(Schemas, bReopen, {TEXT("UHiNode"), TEXT("UHiMount")}, Error))
