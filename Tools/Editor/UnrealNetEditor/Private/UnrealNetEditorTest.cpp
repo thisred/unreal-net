@@ -52,7 +52,8 @@ bool CheckUnrealNetMenu(FAutomationTestBase& Test)
     }
     for (const TCHAR* Name :
          {TEXT("UnrealNet.CreateActor"), TEXT("UnrealNet.OpenProject"), TEXT("UnrealNet.Compile"),
-          TEXT("UnrealNet.Manual"), TEXT("UnrealNet.Restore"), TEXT("UnrealNet.Preview"), TEXT("UnrealNet.Persist")})
+          TEXT("UnrealNet.Manual"), TEXT("UnrealNet.Restore"), TEXT("UnrealNet.Preview"), TEXT("UnrealNet.Persist"),
+          TEXT("UnrealNet.Browser"), TEXT("UnrealNet.AutoCompile")})
     {
         if (!Section->FindEntry(Name))
         {
@@ -68,7 +69,7 @@ bool CheckUnrealNetMenu(FAutomationTestBase& Test)
         Test.AddError(TEXT("Expected both C# update overrides in the Manual submenu only."));
         return false;
     }
-    Test.AddInfo(TEXT("Found all eight C# actions in the Tools menu."));
+    Test.AddInfo(TEXT("Found all ten C# actions in the Tools menu."));
     return true;
 }
 

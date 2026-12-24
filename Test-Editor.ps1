@@ -43,7 +43,13 @@ function Invoke-EditorTest([string] $Phase, [string[]] $Flags, [string] $TestNam
     if ($Phase -eq 'Methods' -and $messages -notcontains 'Verified unified compile with two method edits, no-op, StopPIE, Prepare, DLL cancellation, replacement and restore.') {
         throw "The unified compile test was skipped or incomplete. Inspect $log."
     }
-    if ($TestName -eq $test -and $messages -notcontains 'Found all eight C# actions in the Tools menu.') {
+    if ($Phase -eq 'Browser' -and $messages -notcontains 'Verified Slate type search and selection.') {
+        throw 'The C# type browser was not tested.'
+    }
+    if ($Phase -eq 'SourceTools' -and $messages -notcontains 'Verified C# type navigation, dependencies, CS1029 and debounced auto compile recovery.') {
+        throw 'Missing C# editor tool verification.'
+    }
+    if ($TestName -eq $test -and $messages -notcontains 'Found all ten C# actions in the Tools menu.') {
         throw "The Tools menu was not verified. Inspect $log."
     }
     if ($TestName -eq $dynamic -and !($messages -match 'PID \d+ verified new and changed C# Actor layouts')) {
@@ -260,6 +266,8 @@ if (Compare-Object $original (Get-FileHash -LiteralPath $userAssets).Hash) { thr
 $assets += $userAssets
 $before = (Get-FileHash -LiteralPath $assets).Hash
 Invoke-EditorTest 'ReopenMap' '-UnrealNetPersistence=Reload' $persistent
+Invoke-EditorTest 'SourceTools' '-UnrealNetSourceTools' 'UnrealNet.Editor.SourceTools'
+Invoke-EditorTest 'Browser' @() 'UnrealNet.Editor.TypeBrowser'
 if (Compare-Object $before (Get-FileHash -LiteralPath $assets).Hash) { throw 'Reopening modified saved assets.' }
 if (Compare-Object $native (Get-FileHash -LiteralPath $files).Hash) { throw 'Native modules or header changed.' }
 Write-Host "PASS: Dynamic classes, saved Blueprint inheritance, property migration and PIE reload without a native rebuild. Reports: $folder"

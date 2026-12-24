@@ -14,6 +14,7 @@ internal static class Program
         {
             Type[] types;
             string root;
+            string? indexRoot = null;
             switch (args)
             {
                 case ["--empty", var project]:
@@ -22,6 +23,11 @@ internal static class Program
                     break;
                 case ["--assembly" or "--previews", var file, var project, .. var modules]:
                     root = project;
+                    if (args[0] == "--assembly" && modules is ["--index", var sourceRoot, .. var remaining])
+                    {
+                        indexRoot = sourceRoot;
+                        modules = remaining;
+                    }
                     types = modules is ["--entry" or "--shared", ..]
                         ? LoadFeatures(file, modules)
                         : LoadTypes([file, .. modules]);
@@ -41,7 +47,7 @@ internal static class Program
                     break;
 #endif
                 default:
-                    throw new InvalidDataException("Expected --assembly or --previews <game.dll> <destination> [module.dll ...], or --empty <project-root>.");
+                    throw new InvalidDataException("Expected --assembly or --previews <game.dll> <destination> [--index <source-root>] [module.dll ...], or --empty <project-root>.");
             }
             var scripts = SelectScripts(types);
             var editor = args[0] == "--assembly" ? new EditorSchema() : null;
@@ -49,6 +55,8 @@ internal static class Program
             if (editor != null)
             {
                 WriteIfChanged(Path.Combine(root, "Intermediate/UnrealNet/EditorTypes.json"), editor.Serialize(scripts));
+                if (indexRoot != null)
+                    WriteIfChanged(Path.Combine(root, "Intermediate/UnrealNet/EditorIndex.json"), EditorIndex.Serialize(scripts, indexRoot));
             }
             WriteIfChanged(Path.Combine(root, "Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h"), output);
             return 0;

@@ -72,6 +72,7 @@ internal static partial class SurfaceTests
         VerifyManagedObjectFunctions();
         VerifyEditorObjects();
         VerifyEditorInheritance();
+        VerifyEditorIndex();
         VerifyEditorReferences();
         VerifyEditorStructReferences();
         VerifyTypedObjectProperties();

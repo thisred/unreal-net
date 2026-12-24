@@ -335,7 +335,7 @@ function Install-UnrealNetHost {
     Copy-Item -LiteralPath "${gameBuild}1/bin/$name/release/Orbit.Game.dll" -Destination $managed -Force
     Install-UnrealNetRuntime
     Publish-UnrealNetFeatures
-    [ordered]@{
+    $manifest = [ordered]@{
         Player = (Get-FileHash -LiteralPath $player).Hash
         Header = (Get-FileHash -LiteralPath "$root/$header").Hash
         Api = (Get-FileHash -LiteralPath $api).Hash
@@ -343,5 +343,7 @@ function Install-UnrealNetHost {
         Bindings = (Get-FileHash -LiteralPath "$managed/Orbit.Bindings.dll").Hash
         Contracts = (Get-FileHash -LiteralPath "$managed/Orbit.Contracts.dll").Hash
         Game = (Get-FileHash -LiteralPath "$managed/Orbit.Game.dll").Hash
-    } | ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding utf8NoBOM
+    }
+    if ($editorMode) { $manifest.EditorIndexVersion = 1 }
+    $manifest | ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding utf8NoBOM
 }

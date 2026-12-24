@@ -9,6 +9,11 @@
   <PropertyGroup Condition="'$(OrbitStandalone)' == 'true'">
     <DefineConstants>$(DefineConstants);ORBIT_STANDALONE</DefineConstants>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Source navigation runs only in the SDK exporter. The game never references Roslyn. -->
+    <Reference Include="Microsoft.CodeAnalysis" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.dll" />
+    <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll" />
+  </ItemGroup>
   <ItemGroup Condition="'$(OrbitStandalone)' == 'true'">
     <Compile Remove="SurfaceTests.cs;FrameTests.cs" />
     <ProjectReference Include="../../Managed/Bindings/Orbit.Bindings.csproj" />

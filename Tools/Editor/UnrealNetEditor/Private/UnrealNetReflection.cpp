@@ -1163,6 +1163,11 @@ bool FUnrealNetReflection::Publish(const FString& Candidate, FString& Error)
     }
     Writes.Commit();
     CommitLayouts(MoveTemp(Proposed));
+    // Navigation data never changes the reflection schema. Install it only
+    // after activation and do not expose the locations of a rejected build.
+    const FString Index = TEXT("EditorIndex.json");
+    if (!Files.FileExists(*(Stage / Index)) || !Files.Move(*(Root / Index), *(Stage / Index), true))
+        Files.Delete(*(Root / Index));
     Files.Delete(*(Stage / TEXT("Previous.json")));
     if (bFeatures) Files.Delete(*(Stage / TEXT("PreviousFeatures.json")));
     Files.DeleteDirectory(*Stage, false, false);

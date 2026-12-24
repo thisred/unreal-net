@@ -1,4 +1,6 @@
 #include "UnrealNetActions.h"
+#include "UnrealNetAutoCompile.h"
+#include "UnrealNetBrowser.h"
 #include "UnrealNetReflection.h"
 
 #include "Containers/Ticker.h"
@@ -107,6 +109,7 @@ void StartMethodUpdate(bool bAutomatic)
                 return true;
             }
             PendingTick.Reset();
+            UnrealNetBrowser::Report(Status == 0 || Status == 2 ? FString() : Error);
             if (Status == 0)
                 Finish(EResult::MethodsUpdated, LOCTEXT("MethodsUpdated", "已更新 C# 方法，保留当前脚本实例。"));
             else if (Status == 2)
@@ -304,6 +307,7 @@ namespace
 {
 void ReportBuildFailure(const FString& Output)
 {
+    UnrealNetBrowser::Report(Output);
     TArray<FString> Lines;
     Output.ParseIntoArrayLines(Lines);
     for (FString& Line : Lines)
@@ -321,7 +325,9 @@ void ReportBuildFailure(const FString& Output)
             return;
         }
     }
-    Finish(EResult::Failed, LOCTEXT("BuildError", "C# 编译失败，请查看输出日志中的 LogUnrealNetEditor。"));
+    Finish(EResult::Failed, UnrealNetBrowser::Diagnostics().IsEmpty()
+        ? LOCTEXT("BuildError", "C# 编译失败，请查看输出日志中的 LogUnrealNetEditor。")
+        : LOCTEXT("SourceError", "C# 编译失败，请在「工具 → C# 类型与编译诊断」中点击文件名定位错误。"));
 }
 
 void ApplyPatch(const FString& Stage, const TWeakObjectPtr<UWorld>& OriginalWorld, bool bAutomatic)
@@ -392,6 +398,10 @@ bool StartBuild(const FString& Command, const FString& ActorName, bool bAutomati
         return Finish(EResult::Failed, LOCTEXT("LaunchError", "无法启动 PowerShell 7，请检查输出日志。"));
     }
 
+    if (bActor)
+        UnrealNetAutoCompile::AcknowledgeActor(ActorName);
+    else if (!bPatch)
+        UnrealNetAutoCompile::Acknowledge();
     Notify(bAutomaticPatch ? LOCTEXT("CheckingPatch", "正在编译并检查 DLL 兼容性…") :
            bActor ? LOCTEXT("Creating", "正在创建 C# Actor…") : LOCTEXT("Building", "正在编译 C#…"),
            SNotificationItem::CS_Pending);
@@ -426,6 +436,8 @@ bool StartBuild(const FString& Command, const FString& ActorName, bool bAutomati
                 else
                     Finish(EResult::Compiled, LOCTEXT("Compiled", "已编译 C# 并更新反射类型。"));
             }
+            if (Code == 0)
+                UnrealNetBrowser::Report(FString());
             // Preserve the backup for manual recovery if restoring the old patch failed.
             if (!IFileManager::Get().FileExists(*(Stage / TEXT("Previous.dll"))))
                 IFileManager::Get().DeleteDirectory(*Stage, false, true);
@@ -445,11 +457,14 @@ class FUnrealNetEditorModule final : public IModuleInterface
     void StartupModule() override
     {
         FUnrealNetReflection::Initialize();
+        UnrealNetAutoCompile::Initialize();
         UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FUnrealNetEditorModule::RegisterMenu));
     }
 
     void ShutdownModule() override
     {
+        UnrealNetAutoCompile::Shutdown();
+        UnrealNetBrowser::Shutdown();
         UToolMenus::UnRegisterStartupCallback(this);
         UToolMenus::UnregisterOwner(this);
         if (PendingTick.IsValid())
@@ -468,6 +483,13 @@ class FUnrealNetEditorModule final : public IModuleInterface
             LOCTEXT("CompileTip", "播放时优先更新方法，需要替换 DLL 时先确认。停止播放后编译原版并更新反射类型。"), FSlateIcon(),
             FUIAction(FExecuteAction::CreateLambda([] { FUnrealNetActions::Start(TEXT("compile")); }),
                       FCanExecuteAction::CreateLambda([] { return CanCompile() || CanPatch(); })));
+        Section.AddMenuEntry(TEXT("UnrealNet.Browser"), LOCTEXT("Browser", "C# 类型与编译诊断…"),
+            LOCTEXT("BrowserTip", "查找反射类型、源文件、依赖与引用，定位最近一次编译的错误。"), FSlateIcon(),
+            FUIAction(FExecuteAction::CreateStatic(&UnrealNetBrowser::Open)));
+        Section.AddMenuEntry(TEXT("UnrealNet.AutoCompile"), LOCTEXT("Watch", "保存后自动编译 C#"),
+            LOCTEXT("WatchTip", "监视当前项目的 C# 源码，停止播放并空闲后自动编译。"), FSlateIcon(),
+            FUIAction(FExecuteAction::CreateStatic(&UnrealNetAutoCompile::Toggle), FCanExecuteAction(),
+                      FIsActionChecked::CreateStatic(&UnrealNetAutoCompile::IsEnabled)), EUserInterfaceActionType::ToggleButton);
         Section.AddMenuEntry(TEXT("UnrealNet.CreateActor"), LOCTEXT("NewActor", "创建 C# Actor…"),
             LOCTEXT("NewTip", "创建 C# 脚本并在当前编辑器注册类型。"), FSlateIcon(),
             FUIAction(FExecuteAction::CreateStatic(&CreateActorFile), FCanExecuteAction::CreateStatic(&CanCompile)));

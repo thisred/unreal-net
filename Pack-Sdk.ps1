@@ -23,6 +23,8 @@ $files = [ordered]@{
     'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1','Features.ps1','Chunks.ps1')
     'Tools/Editor/UnrealNetEditor' = @(
         'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
+        'Private/UnrealNetBrowser.h','Private/UnrealNetBrowser.cpp','Private/UnrealNetBrowserIndex.cpp',
+        'Private/UnrealNetBrowserTest.cpp','Private/UnrealNetAutoCompile.h','Private/UnrealNetAutoCompile.cpp',
         'Private/UnrealNetComponentTest.cpp','Private/UnrealNetObjectTest.cpp','Private/UnrealNetHierarchyTest.cpp',
         'Private/UnrealNetReferenceTest.cpp','Private/UnrealNetPlayerTest.cpp',
         'Private/UnrealNetDefaultComponents.cpp','Private/UnrealNetDefaultComponents.h',
@@ -50,7 +52,7 @@ $files = [ordered]@{
         'ManagedEmitter.cs','MotionEmitter.cs','NativeEmitter.cs','WorldPlanner.cs','ComponentProperty.cs',
         'InstanceEmitter.cs','InstanceQueries.cs'
     )
-    'Tools/ScriptExport' = @('Orbit.ScriptExport.csproj','Program.cs','FunctionEmitter.cs','EditorSchema.cs','PreviewExport.cs','CharacterDefaults.cs','ActorDefaults.cs','PropertyOptions.cs')
+    'Tools/ScriptExport' = @('Orbit.ScriptExport.csproj','Program.cs','FunctionEmitter.cs','EditorSchema.cs','EditorIndex.cs','PreviewExport.cs','CharacterDefaults.cs','ActorDefaults.cs','PropertyOptions.cs')
     'Managed' = @('Directory.Build.props')
     'Managed/Bindings' = @(
         'WorldTravel.cs','GameplayFeatures.cs',

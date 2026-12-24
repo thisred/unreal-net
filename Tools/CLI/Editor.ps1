@@ -33,7 +33,7 @@ function Build-UnrealNetEditor {
     }
     Install-UnrealNetHost
     Copy-Item -LiteralPath "$work/EditorTypes.json" -Destination "$managed/NativeTypes.json" -Force
-    Copy-Item -LiteralPath "$work/EditorTypes.json" -Destination "$managed/EditorTypes.json" -Force
+    Copy-Item -LiteralPath "$work/EditorTypes.json","$work/EditorIndex.json" -Destination $managed -Force
     $cli = [IO.Path]::GetFullPath("$sdkRoot/unreal-net.ps1")
     $shell = (Get-Command pwsh.exe -CommandType Application | Select-Object -First 1).Source
     [IO.File]::WriteAllText("$work/EditorCli.txt",$cli)

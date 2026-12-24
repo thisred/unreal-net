@@ -29,13 +29,19 @@ Copy-Item -LiteralPath "$artifacts/bin/Orbit.BehaviorGenerator/release/Orbit.Beh
 foreach ($dir in "$work/References", $managed) {
     Copy-Item -LiteralPath "$export/Orbit.Bindings.dll","$export/Orbit.Contracts.dll" -Destination $dir
 }
-& dotnet build "$game/Managed" -c Release --artifacts-path "$work/EditorGame1" --nologo -v:q
+& dotnet build "$game/Managed" -c Release -p:DebugType=embedded -p:EmbedAllSources=true --artifacts-path "$work/EditorGame1" --nologo -v:q
 if ($LASTEXITCODE) { throw 'Game build failed.' }
 Copy-Item -LiteralPath "$work/EditorGame1/bin/CandidateLab/release/Orbit.Game.dll" -Destination $managed
 & dotnet "$export/Orbit.ScriptExport.dll" --assembly "$managed/Orbit.Game.dll" $game
 if ($LASTEXITCODE) { throw 'Script export failed.' }
+if (Test-Path -LiteralPath "$work/EditorIndex.json") { throw 'Normal assembly export produced an editor-only index.' }
+$layout = (Get-FileHash -LiteralPath "$work/EditorTypes.json",$header).Hash
+& dotnet "$export/Orbit.ScriptExport.dll" --assembly "$managed/Orbit.Game.dll" $game --index $game
+if ($LASTEXITCODE -or (Compare-Object $layout (Get-FileHash -LiteralPath "$work/EditorTypes.json",$header).Hash)) {
+    throw 'Generating an editor index changed reflection or the native header.'
+}
 Copy-Item -LiteralPath "$work/EditorTypes.json" -Destination "$managed/NativeTypes.json"
-Copy-Item -LiteralPath "$work/EditorTypes.json" -Destination "$managed/EditorTypes.json"
+Copy-Item -LiteralPath "$work/EditorTypes.json","$work/EditorIndex.json" -Destination $managed
 [IO.File]::WriteAllText($player, 'native module')
 [IO.File]::WriteAllText("$managed/Patch/Orbit.Game.dll", 'previous patch')
 @{
@@ -48,7 +54,8 @@ Copy-Item -LiteralPath "$work/EditorTypes.json" -Destination "$managed/EditorTyp
 } | ConvertTo-Json | Set-Content -LiteralPath "$work/Editor.json"
 
 function Test-Candidate([string] $Mode, [string] $Expected, [string] $Id = [guid]::NewGuid().ToString('N')) {
-    $live = @("$managed/Orbit.Game.dll","$managed/Patch/Orbit.Game.dll","$managed/NativeTypes.json","$managed/EditorTypes.json")
+    $live = @("$managed/Orbit.Game.dll","$managed/Patch/Orbit.Game.dll","$managed/NativeTypes.json",
+        "$managed/EditorTypes.json","$managed/EditorIndex.json")
     $before = (Get-FileHash -LiteralPath $live).Hash
     $stage = "$managed/Stage/$Id"
     $log = & "$PSHOME/pwsh.exe" -NoProfile -NonInteractive -File $cli $Mode $game -Candidate $Id 2>&1
@@ -70,6 +77,7 @@ function Test-Candidate([string] $Mode, [string] $Expected, [string] $Id = [guid
     $version = if ($Mode -eq 'compile') { 1 } else { 2 }
     if ($status -or $hints.Count -or
         (Get-FileHash "$stage/Orbit.Game.dll").Hash -ne (Get-FileHash "$work/EditorGame$version/bin/CandidateLab/release/Orbit.Game.dll").Hash -or
+        (Get-FileHash "$stage/EditorIndex.json").Hash -ne (Get-FileHash "$work/Check/Intermediate/UnrealNet/EditorIndex.json").Hash -or
         (Get-FileHash "$stage/EditorTypes.json").Hash -ne (Get-FileHash "$work/Check/Intermediate/UnrealNet/EditorTypes.json").Hash) {
         throw "Bad staged $Mode. $log"
     }
@@ -79,12 +87,35 @@ function Publish-TestLayout {
     $id = [guid]::NewGuid().ToString('N')
     Test-Candidate compile '' $id
     # Simulate editor publication. PIE must compare with the active dynamic layout.
-    Copy-Item -LiteralPath "$managed/Stage/$id/EditorTypes.json" -Destination "$managed/EditorTypes.json" -Force
+    Copy-Item -LiteralPath "$managed/Stage/$id/EditorTypes.json","$managed/Stage/$id/EditorIndex.json" -Destination $managed -Force
 }
 
+# A pre-index prepare cache must suggest the upgrade step instead of treating --index as a DLL.
+Test-Candidate compile '[UnrealNet:Prepare] Editor tools changed. Close the editor and run prepare.'
+$prepared = Get-Content -LiteralPath "$work/Editor.json" -Raw | ConvertFrom-Json -AsHashtable
+$prepared.EditorIndexVersion = 1
+$prepared | ConvertTo-Json | Set-Content -LiteralPath "$work/Editor.json"
 Test-Candidate patch
 $source = "$game/Managed/ACandidateLabBeacon.cs"
 $original = [IO.File]::ReadAllText($source)
+# A source-only move leaves the schema intact. The staged patch must choose the active conditional declaration.
+$declaration = 'public sealed partial class ACandidateLabBeacon : AActor'
+$conditional = @"
+#if GAME_PATCH
+$declaration
+#else
+$declaration
+#endif
+"@
+$patch = [guid]::NewGuid().ToString('N')
+[IO.File]::WriteAllText($source, $original.Replace($declaration, $conditional))
+Test-Candidate patch '' $patch
+$staged = (Get-Content -Raw -LiteralPath "$managed/Stage/$patch/EditorIndex.json" | ConvertFrom-Json).types
+$line = [Array]::IndexOf([IO.File]::ReadAllLines($source), '#if GAME_PATCH') + 2
+if ($staged.Count -ne 1 -or $staged[0].name -cne 'CandidateLab.ACandidateLabBeacon' -or
+    $staged[0].file -cne 'Managed/ACandidateLabBeacon.cs' -or $line -lt 2 -or $staged[0].line -ne $line) {
+    throw 'The editor index did not track the patch declaration in the original project.'
+}
 [IO.File]::WriteAllText($source, "$original`n#error invalid source")
 Test-Candidate patch CompilerError
 [IO.File]::WriteAllText($source, $original.Replace('UProperty(0,', 'UProperty(20,'))
@@ -133,6 +164,19 @@ $owner
 }
 Set-CandidateEnum 'Rare = 7, Common = 0'
 Publish-TestLayout
+$entries = (Get-Content -Raw -LiteralPath "$managed/EditorIndex.json" | ConvertFrom-Json).types
+$lines = [IO.File]::ReadAllLines($source)
+if ($entries.Count -ne 4) { throw 'Missing types in published editor index.' }
+foreach ($row in 'ACandidateLabBeacon Actor FBag','FBag Struct FItem','FItem Struct ECandidateTier','ECandidateTier Enum') {
+    $type, $kind, $target = $row.Split(' ')
+    $match = @($entries | Where-Object name -CEQ "CandidateLab.$type")
+    $expectedDependency = if ($target) { "CandidateLab.$target" } else { '' }
+    if ($match.Count -ne 1 -or $match[0].kind -cne $kind -or $match[0].file -cne 'Managed/ACandidateLabBeacon.cs' -or
+        $match[0].line -lt 1 -or $match[0].line -gt $lines.Count -or !$lines[$match[0].line - 1].Contains(" $type ") -or
+        ($match[0].dependencies -join ',') -cne $expectedDependency) {
+        throw "Wrong source or dependency for $type."
+    }
+}
 Set-CandidateEnum 'Legendary = 254, Common = 0, Rare = 7'
 Test-Candidate patch '[UnrealNet:StopPIE] ECandidateTier.Legendary'
 Publish-TestLayout

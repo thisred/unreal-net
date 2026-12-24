@@ -7,7 +7,7 @@ public class UnrealNetEditor : ModuleRules
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PrivateDependencyModuleNames.AddRange(new[]
         {
-            "Core", "CoreUObject", "Engine", "OrbitBridge", "Slate", "SlateCore",
+            "Core", "CoreUObject", "Engine", "OrbitBridge", "Slate", "SlateCore", "DirectoryWatcher", "InputCore",
             "ToolMenus", "ToolWidgets", "UnrealEd", "BlueprintGraph", "Json", "Kismet", "KismetCompiler", "AssetRegistry"
         });
     }

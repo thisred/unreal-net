@@ -20,6 +20,12 @@ function Assert-UnrealNetPackage {
     $repair = if ($editorMode) { 'Close the editor and run prepare.' } else { 'Rebuild the game.' }
     if (!(Test-Path -LiteralPath $stateFile)) { Stop-UnrealNetBuild "Missing build manifest. $repair" }
     $manifest = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
+    # Old exporters interpret --index as an assembly path. Diagnose the stale
+    # prepare cache before building or installing any new managed output.
+    if ($editorMode -and (!$manifest.PSObject.Properties['EditorIndexVersion'] -or
+            $manifest.EditorIndexVersion -ne 1 -or ![IO.File]::Exists($exporter))) {
+        Stop-UnrealNetBuild "Editor tools changed. $repair"
+    }
     # A project may contain a byte-for-byte copy of the SDK list. Its presence changes discovery.
     if ($manifest.PSObject.Properties['AutomaticComponents'] -and $manifest.AutomaticComponents -ne $automaticComponents) {
         Stop-UnrealNetBuild "Component discovery mode changed. $repair"
@@ -188,6 +194,7 @@ function Publish-UnrealNetModule([int] $Version, [string] $Destination) {
     Export-UnrealNetScripts $Version "$work/Check" | Out-Host
     if ($editorMode) {
         $types = "$work/Check/Intermediate/UnrealNet/EditorTypes.json"
+        $index = "$work/Check/Intermediate/UnrealNet/EditorIndex.json"
         if ($Candidate) {
             if (![IO.File]::Exists("$managed/NativeTypes.json") -or ![IO.File]::Exists("$managed/EditorTypes.json")) {
                 Stop-UnrealNetBuild 'Missing editor type descriptions. Close the editor and run prepare.'
@@ -213,7 +220,7 @@ function Publish-UnrealNetModule([int] $Version, [string] $Destination) {
             $Destination = "$managed/Stage/$Candidate"
             if (Test-Path -LiteralPath $Destination) { throw 'This editor candidate already exists.' }
             [IO.Directory]::CreateDirectory($Destination) | Out-Null
-            Copy-Item -LiteralPath $types -Destination "$Destination/EditorTypes.json"
+            Copy-Item -LiteralPath $types,$index -Destination $Destination
         }
         if ($Version -eq 1) {
             Export-UnrealNetPreviews
@@ -227,6 +234,9 @@ function Publish-UnrealNetModule([int] $Version, [string] $Destination) {
     try {
         [IO.File]::Copy("$gameBuild$Version/bin/$name/release/Orbit.Game.dll", $temp)
         [IO.File]::Move($temp, "$Destination/Orbit.Game.dll", $true)
+        if ($editorMode -and !$Candidate -and $Version -eq 1) {
+            Copy-Item -LiteralPath $index -Destination "$Destination/EditorIndex.json" -Force
+        }
     } finally { [IO.File]::Delete($temp) }
 }
 

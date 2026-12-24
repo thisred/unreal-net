@@ -14,6 +14,7 @@ function Build-UnrealNetModule([int] $Version) {
 function Export-UnrealNetScripts([int] $Version, [string] $Destination) {
     $dll = "$gameBuild$Version/bin/$name/release/Orbit.Game.dll"
     $other = @(Get-UnrealNetFeatureAssemblies $Version)
+    if ($editorMode) { $other = @('--index', $root) + $other }
     & dotnet $exporter --assembly $dll $Destination @other
     if ($LASTEXITCODE) { throw "Could not export the project's C# types." }
 }
