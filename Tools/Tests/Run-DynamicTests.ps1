@@ -115,6 +115,7 @@ if ($Kind -eq 'References') {
         $work = $managed
         $folder = "$root/Content/UnrealNet/Generated"
         [IO.Directory]::CreateDirectory($folder) | Out-Null
+        Copy-Item -LiteralPath "$game/Content/UnrealNet/Generated/Structs" -Destination "$folder/Structs" -Recurse
         $files = Get-ChildItem "$game/Content/UnrealNet/Generated/CS_Dr*" -File
         $files | Where-Object BaseName -NotIn 'CS_DrRecord','CS_DrObserver','CS_DrMonitor' | Copy-Item -Destination $folder
         try {

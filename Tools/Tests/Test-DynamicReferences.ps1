@@ -27,6 +27,31 @@ public sealed partial class ADrUnit : AActor
 [UClass] public sealed class UDrCell : UActorComponent { }
 [UClass] public sealed class UDrMount : USceneComponent { }
 
+[UStruct]
+public struct FDrMember
+{
+    [UProperty] public ADrUnit? Unit { get; set; }
+    [UProperty] public UDrRecord? Contact { get; set; }
+    [UProperty] public UDrCell? Cell { get; set; }
+    [UProperty] public UDrMount? Mount { get; set; }
+}
+
+[UStruct]
+public struct FDrRoster
+{
+    [UProperty] public FDrMember Current { get; set; }
+    [UProperty] public FDrMember[] Members { get; set; }
+    [UProperty] public ADrUnit?[] Units { get; set; }
+    [UProperty] public Dictionary<int, UDrRecord?> Contacts { get; set; }
+    [UProperty] public HashSet<UDrCell?> Cells { get; set; }
+}
+
+[UStruct]
+public struct FDrWatch
+{
+    [UProperty] public UDrHub?[] Targets { get; set; }
+}
+
 [UClass]
 public sealed partial class UDrHub : UObject
 {
@@ -41,6 +66,17 @@ public sealed partial class UDrHub : UObject
     [UProperty(BlueprintReadWrite = true)] public partial ADrUnit?[] Units { get; set; }
     [UProperty(BlueprintReadWrite = true)] public partial Dictionary<int, UDrRecord?> Contacts { get; set; }
     [UProperty(BlueprintReadWrite = true)] public partial HashSet<UDrCell?> Cells { get; set; }
+    [UProperty(BlueprintReadWrite = true)] public partial FDrRoster Roster { get; set; }
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial FDrMember InspectRoster(FDrRoster snapshot);
+
+    private FDrMember InspectRoster_Implementation(FDrRoster snapshot) =>
+        snapshot.Current.Unit == Unit && snapshot.Current.Contact == Contact &&
+        snapshot.Current.Mount == Mount && snapshot.Current.Cell == Cell &&
+        snapshot.Units is [null, ADrUnit actor] && actor == Unit &&
+        snapshot.Contacts[0] == null && snapshot.Contacts[1] == Contact &&
+        snapshot.Cells.SetEquals([null, Cell]) ? snapshot.Members[1] : default;
 
     [UDelegate] public partial void Linked(ADrUnit? target, UDrCell? source);
     [UFunction] public void ReceiveLink(ADrUnit? target, UDrCell? source) =>
@@ -78,7 +114,8 @@ public sealed partial class UDrRecord : UObject
 [UClass]
 public abstract partial class UDrObserver : UObject
 {
-    [UProperty(BlueprintReadWrite = true)] public partial UDrHub? Observed { get; set; }
+    // This hierarchy is linked to the hub only by a collection inside a struct.
+    [UProperty(BlueprintReadWrite = true)] public partial FDrWatch Watch { get; set; }
 }
 
 [UClass] public sealed class UDrMonitor : UDrObserver { }
@@ -101,6 +138,15 @@ int expected = DistanceMoved switch { 0 => 17, 10 => 18, 35 => 19, _ => -1 };
                 state.Units = [null, state.Unit];
                 state.Contacts = new() { [0] = null, [1] = contact };
                 state.Cells = [null, state.Cell];
+                var member = new FDrMember
+                    { Unit = state.Unit, Contact = contact, Cell = state.Cell, Mount = state.Mount };
+                state.Roster = new FDrRoster
+                {
+                    Current = member, Members = [default, member], Units = [null, null],
+                    Contacts = state.Contacts, Cells = state.Cells
+                };
+                if (!state.RosterLive.Units.TrySet(1, state.Unit))
+                    throw new InvalidDataException("Could not update a live struct reference.");
             }
             if (RetainedState is not UDrHub hub || hub.Coins != expected || hub.Peer != hub ||
                 hub.Contact?.Hub != hub || hub.Unit == null || hub.Mount == null || hub.Cell == null ||
@@ -109,8 +155,15 @@ int expected = DistanceMoved switch { 0 => 17, 10 => 18, 35 => 19, _ => -1 };
                 hub.Contacts[0] != null || hub.Contacts[1] != hub.Contact || !hub.Cells.SetEquals([null, hub.Cell]))
                 throw new InvalidDataException("Lost a typed property, cyclic link or container element.");
             var monitor = World.NewObject<UDrMonitor>();
-            monitor.Observed = hub;
-            if (monitor.Observed != hub) throw new InvalidDataException("Lost an inherited typed reference.");
+            monitor.Watch = new FDrWatch { Targets = [null, hub] };
+            if (monitor.Watch.Targets is not [null, UDrHub observed] || observed != hub)
+                throw new InvalidDataException("Lost a typed reference in an inherited struct.");
+            var roster = hub.Roster;
+            var inspected = hub.InspectRoster(roster);
+            if (roster.Members is not [{ Unit: null, Cell: null, Contact: null, Mount: null }, _] ||
+                inspected.Unit != unit || inspected.Mount != hub.Mount ||
+                inspected.Contact != hub.Contact || inspected.Cell != hub.Cell)
+                throw new InvalidDataException("Nested struct references did not survive the property and event round-trip.");
             var selected = hub.Mount;
             if (hub.Route(hub.Units, ref selected, out var record) != hub.Cell || selected != null || record != hub.Contact)
                 throw new InvalidDataException("Typed BlueprintNativeEvent did not round-trip its arguments.");

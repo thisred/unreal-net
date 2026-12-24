@@ -15,6 +15,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
 #include "UObject/Package.h"
+#include "UObject/StrongObjectPtr.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
@@ -31,7 +32,54 @@ bool IsTyped(const FProperty* Field, UClass* Target)
     return Reference && Reference->PropertyClass == Target;
 }
 
-// Reacquire all five UClasses after persistence and again after a cold editor
+const FProperty* Member(const UScriptStruct* Struct, const TCHAR* Name)
+{
+    for (TFieldIterator<FProperty> It(Struct); It; ++It)
+        if (Struct->GetAuthoredNameForField(*It) == Name)
+            return *It;
+    return nullptr;
+}
+
+bool CheckStructs(UClass* Hub, UClass* Unit, UClass* Record, UClass* Cell, UClass* Mount)
+{
+    UClass* Monitor = Lookup(TEXT("UDrMonitor"));
+    const auto* Watch = Monitor ? FindFProperty<FStructProperty>(Monitor, TEXT("Watch")) : nullptr;
+    const auto* Roster = FindFProperty<FStructProperty>(Hub, TEXT("Roster"));
+    if (!Watch || !Watch->Struct || !Roster || !Roster->Struct)
+        return false;
+    const auto* Targets = CastField<FArrayProperty>(Member(Watch->Struct, TEXT("Targets")));
+    const auto* Units = CastField<FArrayProperty>(Member(Roster->Struct, TEXT("Units")));
+    const auto* Contacts = CastField<FMapProperty>(Member(Roster->Struct, TEXT("Contacts")));
+    const auto* Cells = CastField<FSetProperty>(Member(Roster->Struct, TEXT("Cells")));
+    const auto* Current = CastField<FStructProperty>(Member(Roster->Struct, TEXT("Current")));
+    const auto* Members = CastField<FArrayProperty>(Member(Roster->Struct, TEXT("Members")));
+    const auto* Item = Members ? CastField<FStructProperty>(Members->Inner) : nullptr;
+    if (!Targets || !IsTyped(Targets->Inner, Hub) || !Units || !IsTyped(Units->Inner, Unit) ||
+        !Contacts || !IsTyped(Contacts->ValueProp, Record) || !Cells || !IsTyped(Cells->ElementProp, Cell) ||
+        !Current || !Current->Struct || !Item || Item->Struct != Current->Struct ||
+        !IsTyped(Member(Current->Struct, TEXT("Unit")), Unit) ||
+        !IsTyped(Member(Current->Struct, TEXT("Contact")), Record) ||
+        !IsTyped(Member(Current->Struct, TEXT("Cell")), Cell) ||
+        !IsTyped(Member(Current->Struct, TEXT("Mount")), Mount))
+        return false;
+    const UFunction* Inspect = Hub->FindFunctionByName(TEXT("InspectRoster"));
+    const auto* Input = Inspect ? FindFProperty<FStructProperty>(Inspect, TEXT("Snapshot")) : nullptr;
+    const auto* Result = Inspect ? CastField<FStructProperty>(Inspect->GetReturnProperty()) : nullptr;
+    if (!Input || Input->Struct != Roster->Struct || !Result || Result->Struct != Current->Struct)
+        return false;
+    if (Hub->GetOutermost() != GetTransientPackage())
+    {
+        for (const UScriptStruct* Struct : {Watch->Struct.Get(), Roster->Struct.Get(), Current->Struct.Get()})
+        {
+            const FString Path = TEXT("/Game/UnrealNet/Generated/Structs/") + Struct->GetName();
+            if (Struct->GetOutermost()->GetName() != Path || !FPackageName::DoesPackageExist(Path))
+                return false;
+        }
+    }
+    return true;
+}
+
+// Reacquire all UClasses after persistence and again after a cold editor
 // startup. A pin pointing at an obsolete transient class must fail this check.
 FString CheckLayout(UClass* Hub)
 {
@@ -57,6 +105,8 @@ FString CheckLayout(UClass* Hub)
     if (!Units || !IsTyped(Units->Inner, Unit) || !Cells || !IsTyped(Cells->ElementProp, Cell) ||
         !Contacts || !Contacts->KeyProp->IsA<FIntProperty>() || !IsTyped(Contacts->ValueProp, Record))
         return TEXT("The typed array, map or set lost its element class.");
+    if (!CheckStructs(Hub, Unit, Record, Cell, Mount))
+        return TEXT("A nested struct member, container or event pin references the wrong generated type.");
 
     UFunction* Select = Hub->FindFunctionByName(TEXT("SelectUnit"));
     const auto* Selected = Select ? FindFProperty<FObjectProperty>(Select, TEXT("Selected")) : nullptr;
@@ -188,6 +238,29 @@ bool FUnrealNetSavedReferencesTest::RunTest(const FString&)
     UClass* Created = nullptr;
     if (!bReopen)
     {
+        // Fail after the inner struct was created. The original transient graph
+        // must remain usable and its package names immediately available for retry.
+        {
+            const FString Folder = TEXT("/Game/UnrealNet/Generated/Structs/");
+            const FString Reserved = Folder + TEXT("UE_FDrRoster");
+            if (UnrealNetAssets::Exists(Reserved))
+            {
+                AddError(TEXT("Expected a fresh struct fixture."));
+                return false;
+            }
+            FUnrealNetAssetWrites Conflict;
+            // The Kismet compiler may run GC while building the first member.
+            TStrongObjectPtr<UPackage> Occupied(Conflict.NewPackage(Reserved));
+            FString Rejection;
+            if (!Occupied.IsValid() || FUnrealNetReflection::Persist(TEXT("UDrHub"), Rejection) ||
+                !Rejection.Contains(Reserved) || UnrealNetAssets::Exists(Folder + TEXT("UE_FDrMember")) ||
+                !CheckLayout(Lookup(TEXT("UDrHub"))).IsEmpty())
+            {
+                AddError(TEXT("Failed struct save left a partial graph. ") + Rejection);
+                return false;
+            }
+            AddInfo(TEXT("Recovered the typed preview after a rejected outer struct."));
+        }
         // Abandon a successful write before commit. The real save must be able
         // to reuse the same package immediately, without a GC or editor restart.
         {
