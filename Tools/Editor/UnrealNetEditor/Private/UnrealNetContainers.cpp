@@ -49,6 +49,7 @@ bool FType::IsSupported(const FUnrealNetClassSpec& Spec, bool bFunction, int32* 
     {
         const bool bKey =
             Element == TEXT("int32") || Element == TEXT("FString") ||
+            Element == TEXT("FName") || Element == TEXT("FGameplayTag") ||
             Spec.Enums.ContainsByPredicate([this](const auto& Enum)
                                            { return Enum.Name.Equals(Element, ESearchCase::CaseSensitive); });
         if (Kind == EPinContainerType::Set)
@@ -59,7 +60,8 @@ bool FType::IsSupported(const FUnrealNetClassSpec& Spec, bool bFunction, int32* 
     else if (Kind != EPinContainerType::Array)
         return false;
     const FString& Item = Kind == EPinContainerType::Map ? Value : Element;
-    if (Item == TEXT("int32") || Spec.IsReference(Item, bFunction) || UnrealNetStructs::MathType(Item))
+    if (Item == TEXT("int32") || Item == TEXT("FName") || Item == TEXT("FText") ||
+        Spec.IsReference(Item, bFunction) || UnrealNetStructs::BuiltinType(Item))
         return true;
     const int32 Index = Spec.Structs.IndexOfByPredicate(
         [&Item](const auto& Struct) { return Struct.Name.Equals(Item, ESearchCase::CaseSensitive); });

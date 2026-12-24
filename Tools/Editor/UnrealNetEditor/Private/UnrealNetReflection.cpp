@@ -334,7 +334,8 @@ bool IsManagedType(const FString& Type, const FUnrealNetClassSpec& Spec, bool bF
     UnrealNetContainers::FType Container;
     if (Container.Parse(Type))
         return Container.IsSupported(Spec, bFunction);
-    return Spec.IsReference(Type, bFunction) || UnrealNetStructs::MathType(Type) ||
+    return Type == TEXT("FName") || Type == TEXT("FText") || Spec.IsReference(Type, bFunction) ||
+           UnrealNetStructs::BuiltinType(Type) ||
            Spec.Structs.ContainsByPredicate([&Type](const auto& Struct)
                                             { return Struct.Name.Equals(Type, ESearchCase::CaseSensitive); }) ||
            Spec.Enums.ContainsByPredicate([&Type](const auto& Enum)

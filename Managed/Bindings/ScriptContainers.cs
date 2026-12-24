@@ -19,8 +19,11 @@ public abstract partial class ActorBehavior
 public readonly partial struct ScriptValue
 {
     public T ReadContainer<T, TCodec>() where T : class where TCodec : IScriptElement<T>
+        => ReadElementPacket<T, TCodec>(ScriptValueKind.Container);
+
+    private T ReadElementPacket<T, TCodec>(ScriptValueKind kind) where TCodec : IScriptElement<T>
     {
-        return ReadPacket(ScriptValueKind.Container, static (bytes, access) =>
+        return ReadPacket(kind, static (bytes, access) =>
         {
             var reader = new ScriptStructReader(bytes, access);
             var result = TCodec.Read(ref reader);
@@ -87,7 +90,7 @@ public interface IScriptElement<T>
 public static class ScriptContainers
 {
     // UE's FGenericPlatformStricmp and FString hash fold ASCII letters only.
-    private sealed class FStringComparer : IEqualityComparer<string>
+    internal sealed class FStringComparer : IEqualityComparer<string>
     {
         internal static readonly FStringComparer Instance = new();
 
@@ -243,7 +246,9 @@ public static class ScriptContainers
 
         public static T[] Read(ref ScriptStructReader reader)
         {
-            var result = new T[reader.ReadCount(1 + sizeof(ulong))];
+            // Empty names need only two tags and a length. Text has two strings.
+            int minimum = typeof(T) == typeof(FName) ? 6 : typeof(T) == typeof(FText) ? 11 : 1 + sizeof(ulong);
+            var result = new T[reader.ReadCount(minimum)];
             for (int i = 0; i < result.Length; i++)
             {
                 result[i] = TCodec.Read(ref reader);

@@ -17,6 +17,8 @@ const FName IntType(TEXT("int32"));
 const FName FloatType(TEXT("float"));
 const FName BoolType(TEXT("bool"));
 const FName StringType(TEXT("FString"));
+const FName NameType(TEXT("FName"));
+const FName TextType(TEXT("FText"));
 const FName VectorType(TEXT("FVector"));
 const FName VoidType(TEXT("void"));
 const FName ActorType(TEXT("AActor*"));
@@ -36,7 +38,8 @@ const FName ReferenceKind(TEXT("ManagedReference"));
 bool UsesContainer(FName Type)
 {
     if (Type == IntType || Type == FloatType || Type == BoolType || Type == StringType || Type == VectorType ||
-        Type == ActorType || Type == ObjectType || Type == ArrayType || Type == MapType || Type == SetType)
+        Type == NameType || Type == TextType || Type == ActorType || Type == ObjectType ||
+        Type == ArrayType || Type == MapType || Type == SetType)
         return false;
     const FString Name = Type.ToString();
     return Name.StartsWith(TEXT("TMap<")) || Name.StartsWith(TEXT("TSet<")) || Name.StartsWith(TEXT("TArray<"));
@@ -174,6 +177,8 @@ bool HasType(const FProperty* Property, FName Type, const FOrbitBlueprintEnum& E
     return (Type == IntType && Property->IsA<FIntProperty>()) ||
            (Type == FloatType && Property->IsA<FFloatProperty>()) ||
            (Type == BoolType && Property->IsA<FBoolProperty>()) ||
+           (Type == NameType && Property->IsA<FNameProperty>()) ||
+           (Type == TextType && Property->IsA<FTextProperty>()) ||
            (Type == StringType && Property->IsA<FStrProperty>());
 }
 
@@ -235,6 +240,10 @@ bool WriteInput(const FOrbitCallFrame& Frame, int32 Index, const FProperty* Prop
         return Frame.Get(Index, *Property->ContainerPtrToValuePtr<float>(Data));
     if (Property->IsA<FStrProperty>())
         return Frame.Get(Index, *Property->ContainerPtrToValuePtr<FString>(Data));
+    if (Property->IsA<FNameProperty>())
+        return Frame.Get(Index, *Property->ContainerPtrToValuePtr<FName>(Data));
+    if (Property->IsA<FTextProperty>())
+        return Frame.Get(Index, *Property->ContainerPtrToValuePtr<FText>(Data));
     return Frame.Get(Index, *Property->ContainerPtrToValuePtr<FVector>(Data));
 }
 
@@ -267,6 +276,10 @@ bool ReadOutput(FOrbitCallFrame& Frame, int32 Index, const FProperty* Property, 
         return Frame.Put(Index, *Property->ContainerPtrToValuePtr<float>(Data));
     if (Property->IsA<FStrProperty>())
         return Frame.Put(Index, *Property->ContainerPtrToValuePtr<FString>(Data));
+    if (Property->IsA<FNameProperty>())
+        return Frame.Put(Index, *Property->ContainerPtrToValuePtr<FName>(Data));
+    if (Property->IsA<FTextProperty>())
+        return Frame.Put(Index, *Property->ContainerPtrToValuePtr<FText>(Data));
     return Frame.Put(Index, *Property->ContainerPtrToValuePtr<FVector>(Data));
 }
 }
@@ -484,6 +497,10 @@ bool FOrbitBlueprintValue::Put(FOrbitCallFrame& Frame, int32 Index, const FOrbit
         return Frame.Put(Index, Boolean);
     if (Kind == OrbitBlueprint::StringType)
         return Frame.Put(Index, String);
+    if (Kind == OrbitBlueprint::NameType)
+        return Frame.Put(Index, NameValue);
+    if (Kind == OrbitBlueprint::TextType)
+        return Frame.Put(Index, TextValue);
     if (Kind == OrbitBlueprint::VectorType)
         return Frame.Put(Index, Vector);
     return false;
@@ -535,6 +552,10 @@ bool FOrbitBlueprintValue::Get(const FOrbitCallFrame& Frame, int32 Index, FName 
         return Frame.Get(Index, Boolean);
     if (Kind == OrbitBlueprint::StringType)
         return Frame.Get(Index, String);
+    if (Kind == OrbitBlueprint::NameType)
+        return Frame.Get(Index, NameValue);
+    if (Kind == OrbitBlueprint::TextType)
+        return Frame.Get(Index, TextValue);
     if (Kind == OrbitBlueprint::VectorType)
         return Frame.Get(Index, Vector);
     return false;
@@ -577,6 +598,18 @@ struct FWildcardPin
     {
         FOrbitBlueprintValue Input;
         Input.ReferenceClass = ManagedReference(Property);
+        if (Address && Property && Property->IsA<FNameProperty>())
+        {
+            Input.Kind = NameType;
+            Input.NameValue = *static_cast<FName*>(Address);
+            return Input;
+        }
+        if (Address && Property && Property->IsA<FTextProperty>())
+        {
+            Input.Kind = TextType;
+            Input.TextValue = *static_cast<FText*>(Address);
+            return Input;
+        }
         if (const auto* Field = CastField<FObjectProperty>(Property))
         {
             if (Address && Input.ReferenceClass)
@@ -598,6 +631,18 @@ struct FWildcardPin
 
     void Apply(const FOrbitBlueprintPacket& Packet, int32 Index) const
     {
+        if (Address && Property && Property->IsA<FNameProperty>())
+        {
+            if (const auto* Value = Packet.Find(Index, NameType))
+                *static_cast<FName*>(Address) = Value->NameValue;
+            return;
+        }
+        if (Address && Property && Property->IsA<FTextProperty>())
+        {
+            if (const auto* Value = Packet.Find(Index, TextType))
+                *static_cast<FText*>(Address) = Value->TextValue;
+            return;
+        }
         if (const auto* Field = CastField<FObjectProperty>(Property))
         {
             const auto* Value = Packet.Find(Index, ReferenceKind);

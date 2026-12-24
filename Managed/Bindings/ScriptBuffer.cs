@@ -20,10 +20,13 @@ internal enum ScriptValueKind
     Element = 15,
     NestedElement = 16,
     Component = 17,
-    // Body tags inside the existing Struct packet, not additional transfer kinds.
+    // Math and gameplay tag bodies use the existing Struct packet.
     Rotator = 18,
     Transform = 19,
-    LinearColor = 20
+    LinearColor = 20,
+    Name = 21,
+    Text = 22,
+    GameplayTag = 23
 }
 
 internal sealed unsafe partial class ScriptAccess

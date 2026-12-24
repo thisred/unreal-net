@@ -2,6 +2,10 @@
 
 #include "Components/ActorComponent.h"
 #include "GameFramework/Actor.h"
+#include "GameplayTagContainer.h"
+#include "Internationalization/StringTableRegistry.h"
+#include "Internationalization/Text.h"
+#include "Misc/Parse.h"
 #include "OrbitElementCodec.h"
 #include "OrbitManagedObject.h"
 #include "UObject/EnumProperty.h"
@@ -43,6 +47,11 @@ FString KeyName(const FProperty* Field)
         return TEXT("int32");
     if (Field->IsA<FStrProperty>())
         return TEXT("FString");
+    if (Field->IsA<FNameProperty>())
+        return TEXT("FName");
+    if (const auto* Struct = CastField<FStructProperty>(Field);
+        Struct && Struct->Struct == FGameplayTag::StaticStruct())
+        return TEXT("FGameplayTag");
     const UEnum* Type = nullptr;
     if (const auto* Enum = CastField<FEnumProperty>(Field))
         Type = Enum->GetEnum();
@@ -71,6 +80,10 @@ FString ContainerName(const FProperty* Property)
                 return {};
             Value = TEXT("int32");
         }
+        else if (Map->ValueProp->IsA<FNameProperty>())
+            Value = TEXT("FName");
+        else if (Map->ValueProp->IsA<FTextProperty>())
+            Value = TEXT("FText");
         else if (const auto* Field = CastField<FStructProperty>(Map->ValueProp))
         {
             if (!Field->Struct || Field->Struct == TBaseStructure<FVector>::Get())
@@ -96,6 +109,10 @@ FString ContainerName(const FProperty* Property)
     }
     if (const auto* Array = CastField<FArrayProperty>(Property))
     {
+        if (Array->Inner->IsA<FNameProperty>())
+            return TEXT("TArray<FName>");
+        if (Array->Inner->IsA<FTextProperty>())
+            return TEXT("TArray<FText>");
         const FString Element = ObjectName(Array->Inner);
         if (!Element.IsEmpty())
             return FString::Printf(TEXT("TArray<%s>"), *Element);
@@ -158,6 +175,37 @@ struct FOrbitMember
     const FProperty* Field;
 };
 
+// UE can recursively parse formatting expressions and load LOCTABLE assets. Only
+// replay bounded histories referring to string tables already known to this process.
+bool ValidTextHistory(const FString& History)
+{
+    int32 Depth = 0;
+    for (const TCHAR* It = *History; *It; ++It)
+    {
+        if (*It == '"')
+        {
+            FString Literal;
+            int32 Count = 0;
+            if (!FParse::QuotedString(It, Literal, &Count) || Count < 2)
+                return false;
+            It += Count - 1;
+        }
+        else if (*It == '(' && ++Depth > 32)
+            return false;
+        else if (*It == ')' && --Depth < 0)
+            return false;
+        else if (FCString::Strnicmp(It, TEXT("LOCTABLE"), 8) == 0)
+        {
+            FString Id;
+            if (It[8] != '(' || It[9] != '"' || !FParse::QuotedString(It + 9, Id) ||
+                Id.IsEmpty() || Id.Len() >= NAME_SIZE ||
+                !FStringTableRegistry::Get().FindStringTable(FName(*Id, FNAME_Find)).IsValid())
+                return false;
+        }
+    }
+    return Depth == 0;
+}
+
 // ScriptStruct.cs sends fields in ordinal name order, independent of UE offsets, alignment and Blueprint GUIDs.
 class FOrbitStructTransfer
 {
@@ -203,6 +251,73 @@ class FOrbitStructTransfer
         }
         return FOrbitScriptBuffer::Transfer(Value, 1, nullptr, 0, false) == Length &&
                Bytes(Value.GetCharArray().GetData(), Length * sizeof(TCHAR));
+    }
+
+    bool Packet(FName& Value)
+    {
+        FString Name;
+        if (!Source && !Value.IsNone())
+            Name = Value.ToString();
+        if (!Tag(FOrbitScriptBuffer::NameKind) || !TransferString(Name) || Name.Len() >= NAME_SIZE)
+            return false;
+        if (Source)
+            Value = Name.IsEmpty() ? NAME_None : FName(*Name);
+        return true;
+    }
+
+    bool Packet(FText& Value)
+    {
+        FString Display, History;
+        if (!Source)
+        {
+            Display = Value.ToString();
+            if (!Value.IsCultureInvariant())
+            {
+                FTextStringHelper::WriteToBuffer(History, Value, true, false);
+                // Custom histories without a text export fall back to their current display.
+                // Do not silently erase a localization key or a custom generator.
+                if (History.StartsWith(TEXT("\"")) && !Value.IsInitializedFromString() && !Value.IsEmpty())
+                    return false;
+            }
+        }
+        if (!Tag(FOrbitScriptBuffer::TextKind) || !TransferString(Display) || !TransferString(History))
+            return false;
+        if (!Source)
+            return true;
+        if (History.IsEmpty())
+        {
+            Value = FText::AsCultureInvariant(MoveTemp(Display));
+            return true;
+        }
+        if (!ValidTextHistory(History))
+            return false;
+        const TCHAR* End = FTextStringHelper::ReadFromBuffer(*History, Value, nullptr, nullptr, true);
+        return End && !*End;
+    }
+
+    bool TransferGameplayTag(FGameplayTag& Value)
+    {
+        FString Name;
+        if (!Source && Value.IsValid())
+            Name = Value.GetTagName().ToString();
+        if (!TransferString(Name) || Name.Len() >= NAME_SIZE)
+            return false;
+        if (Name.IsEmpty())
+        {
+            if (Source)
+                Value = FGameplayTag();
+            return true;
+        }
+        // A typo must not add a name to the global table or silently follow a redirect.
+        const FName Key(*Name, FNAME_Find);
+        if (Key.IsNone())
+            return false;
+        const FGameplayTag Registered = FGameplayTag::RequestGameplayTag(Key, false);
+        if (!Registered.IsValid() || Registered.GetTagName() != Key)
+            return false;
+        if (Source)
+            Value = Registered;
+        return true;
     }
 
     bool TransferArray(TArray<int32>& Values)
@@ -253,7 +368,7 @@ class FOrbitStructTransfer
     }
 
     template <typename T>
-    bool Collection(T& Value)
+    bool Packet(T& Value)
     {
         constexpr bool bMap = std::is_same_v<T, TMap<int32, int32>>;
         constexpr int32 Stride = bMap ? 8 : 4;
@@ -379,7 +494,9 @@ class FOrbitStructTransfer
         const auto* PropertyArray = CastFieldChecked<FArrayProperty>(Property);
         FScriptArrayHelper Array(PropertyArray, Address);
         int32 Count = Source ? 0 : Array.Num();
-        if (!Bytes(&Count, sizeof(Count)) || Count < 0 || Count > Remaining / 9)
+        // An empty name has two one-byte tags followed by the UTF-16 length.
+        const int32 MinBytes = PropertyArray->Inner->IsA<FNameProperty>() ? 6 : 9;
+        if (!Bytes(&Count, sizeof(Count)) || Count < 0 || Count > Remaining / MinBytes)
             return false;
         if (Source)
             Array.Resize(Count);
@@ -412,6 +529,10 @@ class FOrbitStructTransfer
         }
         if (Field->IsA<FStrProperty>())
             return TransferString(*static_cast<FString*>(Address));
+        if (Field->IsA<FNameProperty>())
+            return Packet(*static_cast<FName*>(Address));
+        if (Field->IsA<FTextProperty>())
+            return Packet(*static_cast<FText*>(Address));
         if (const auto* Enum = CastField<FEnumProperty>(Field))
             return TransferEnum(Enum->GetEnum(), Enum->GetUnderlyingProperty(), Address);
         if (const auto* Byte = CastField<FByteProperty>(Field))
@@ -429,9 +550,9 @@ class FOrbitStructTransfer
             return Tag(14) && TransferContainerBody(Field, Address, Depth);
         if (const auto* Map = CastField<FMapProperty>(Field))
             return Map->KeyProp->IsA<FIntProperty>() && Map->ValueProp->IsA<FIntProperty>() && Tag(12) &&
-                   Collection(*static_cast<TMap<int32, int32>*>(Address));
+                   Packet(*static_cast<TMap<int32, int32>*>(Address));
         if (const auto* Set = CastField<FSetProperty>(Field))
-            return Set->ElementProp->IsA<FIntProperty>() && Tag(13) && Collection(*static_cast<TSet<int32>*>(Address));
+            return Set->ElementProp->IsA<FIntProperty>() && Tag(13) && Packet(*static_cast<TSet<int32>*>(Address));
         if (const auto* Array = CastField<FArrayProperty>(Field))
         {
             if (const auto* Inner = CastField<FStructProperty>(Array->Inner))
@@ -439,7 +560,7 @@ class FOrbitStructTransfer
                 if (!Inner->Struct || !Tag(11))
                     return false;
                 const auto& Members = NestedMembers(Inner->Struct);
-                return (Depth < 16 || Members.MathTag) &&
+                return (Depth < 16 || Members.NativeTag) &&
                        TransferElements(Inner->Struct, static_cast<FScriptArray*>(Address), Members, Depth + 1);
             }
             return Array->Inner->IsA<FIntProperty>() && TransferArray(*static_cast<TArray<int32>*>(Address));
@@ -450,7 +571,7 @@ class FOrbitStructTransfer
         if (Struct->Struct != TBaseStructure<FVector>::Get())
         {
             const auto& Members = NestedMembers(Struct->Struct);
-            return (Depth < 16 || Members.MathTag) && Tag(10) &&
+            return (Depth < 16 || Members.NativeTag) && Tag(10) &&
                    TransferMembers(Members, static_cast<uint8*>(Address), Depth + 1);
         }
         auto& V = *static_cast<FVector*>(Address);
@@ -462,20 +583,23 @@ class FOrbitStructTransfer
     static constexpr uint8 RotatorTag = 18;
     static constexpr uint8 TransformTag = 19;
     static constexpr uint8 LinearColorTag = 20;
+    static constexpr uint8 GameplayTag = 23;
 
     struct FMembers
     {
         TArray<const FProperty*, TInlineAllocator<8>> Fields;
-        uint8 MathTag = 0;
+        uint8 NativeTag = 0;
 
         int32 MinimumBytes() const
         {
-            if (MathTag == RotatorTag)
+            if (NativeTag == RotatorTag)
                 return 1 + 3 * sizeof(double);
-            if (MathTag == TransformTag)
+            if (NativeTag == TransformTag)
                 return 1 + 10 * sizeof(double);
-            if (MathTag == LinearColorTag)
+            if (NativeTag == LinearColorTag)
                 return 1 + 4 * sizeof(float);
+            if (NativeTag == GameplayTag)
+                return 2 + sizeof(int32);
             return 2 * Fields.Num();
         }
     };
@@ -506,12 +630,14 @@ class FOrbitStructTransfer
     {
         auto Members = MakeShared<FMembers, ESPMode::NotThreadSafe>();
         if (Type == TBaseStructure<FRotator>::Get())
-            Members->MathTag = RotatorTag;
+            Members->NativeTag = RotatorTag;
         else if (Type == TBaseStructure<FTransform>::Get())
-            Members->MathTag = TransformTag;
+            Members->NativeTag = TransformTag;
         else if (Type == TBaseStructure<FLinearColor>::Get())
-            Members->MathTag = LinearColorTag;
-        if (Members->MathTag)
+            Members->NativeTag = LinearColorTag;
+        else if (Type == FGameplayTag::StaticStruct())
+            Members->NativeTag = GameplayTag;
+        if (Members->NativeTag)
             return Members;
         // Generated native declarations are already sorted by ordinal C# name. Shipping FNames may lose case.
         if (Type->StructFlags & STRUCT_Native)
@@ -561,17 +687,19 @@ class FOrbitStructTransfer
 
     bool TransferMembers(const FMembers& Members, uint8* Address, int32 Depth = 1)
     {
-        if (Members.MathTag && !Tag(Members.MathTag))
+        if (Members.NativeTag && !Tag(Members.NativeTag))
             return false;
-        if (Members.MathTag == RotatorTag)
+        if (Members.NativeTag == RotatorTag)
         {
             auto& R = *reinterpret_cast<FRotator*>(Address);
             return Bytes(&R.Pitch, sizeof(double)) && Bytes(&R.Yaw, sizeof(double)) &&
                    Bytes(&R.Roll, sizeof(double)) && !R.ContainsNaN();
         }
-        if (Members.MathTag == TransformTag)
+        if (Members.NativeTag == TransformTag)
             return TransferTransform(*reinterpret_cast<FTransform*>(Address));
-        if (Members.MathTag == LinearColorTag)
+        if (Members.NativeTag == GameplayTag)
+            return TransferGameplayTag(*reinterpret_cast<FGameplayTag*>(Address));
+        if (Members.NativeTag == LinearColorTag)
         {
             auto& C = *reinterpret_cast<FLinearColor*>(Address);
             return Bytes(&C.R, sizeof(float)) && Bytes(&C.G, sizeof(float)) && Bytes(&C.B, sizeof(float)) &&
@@ -684,7 +812,7 @@ class FOrbitStructTransfer
     bool Run(UScriptStruct* Type, bool bArray, void* Address)
     {
         const auto& Members = NestedMembers(Type);
-        if (!Members.MathTag && Members.Fields.IsEmpty())
+        if (!Members.NativeTag && Members.Fields.IsEmpty())
             return false;
         if (bArray)
             return TransferElements(Type, static_cast<FScriptArray*>(Address), Members);
@@ -699,17 +827,17 @@ class FOrbitStructTransfer
     }
 
     template <typename T>
-    int32 RunCollection(T& Value, void* Data, int32 Capacity)
+    int32 RunPacket(T& Value, void* Data, int32 Capacity)
     {
         if (Source)
         {
             T Pending;
-            if (!Collection(Pending) || Remaining)
+            if (!Packet(Pending) || Remaining)
                 return -4;
             Value = MoveTemp(Pending);
             return 0;
         }
-        if (!Collection(Value))
+        if (!Packet(Value))
             return -4;
         if (Encoded.Num() <= Capacity)
             FMemory::Memcpy(Data, Encoded.GetData(), Encoded.Num());
@@ -723,12 +851,12 @@ class FOrbitStructTransfer
 };
 
 template <typename T>
-int32 TransferCollection(T& Value, void* Data, int32 Count, bool bWrite)
+int32 TransferPacket(T& Value, void* Data, int32 Count, bool bWrite)
 {
     if (Count < 0 || Count > MaxStructBytes || (Count && !Data) || (bWrite && !Count))
         return -2;
     FOrbitStructTransfer Transfer(bWrite ? Data : nullptr, bWrite ? Count : MaxStructBytes);
-    return Transfer.RunCollection(Value, Data, Count);
+    return Transfer.RunPacket(Value, Data, Count);
 }
 
 int32 TransferValue(UScriptStruct* Type, void* Address, bool bArray, void* Data, int32 Count, bool bWrite)
@@ -823,14 +951,24 @@ int32 FOrbitScriptBuffer::TransferContainer(const FProperty* Property, void* Val
     return Encoded.Num();
 }
 
+int32 FOrbitScriptBuffer::Transfer(FName& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    return Kind == NameKind ? TransferPacket(Value, Data, Count, bWrite) : -2;
+}
+
+int32 FOrbitScriptBuffer::Transfer(FText& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    return Kind == TextKind ? TransferPacket(Value, Data, Count, bWrite) : -2;
+}
+
 int32 FOrbitScriptBuffer::Transfer(TMap<int32, int32>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
 {
-    return Kind == 12 ? TransferCollection(Value, Data, Count, bWrite) : -2;
+    return Kind == 12 ? TransferPacket(Value, Data, Count, bWrite) : -2;
 }
 
 int32 FOrbitScriptBuffer::Transfer(TSet<int32>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
 {
-    return Kind == 13 ? TransferCollection(Value, Data, Count, bWrite) : -2;
+    return Kind == 13 ? TransferPacket(Value, Data, Count, bWrite) : -2;
 }
 
 bool FOrbitScriptBuffer::EncodeStruct(UScriptStruct* Type, bool bArray, const void* Value, TArray<uint8>& Bytes)

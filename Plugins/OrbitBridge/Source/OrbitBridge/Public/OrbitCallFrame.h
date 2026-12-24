@@ -17,6 +17,8 @@ class UOrbitManagedObject;
 struct ORBITBRIDGE_API FOrbitCallFrame
 {
     bool Put(int32 Index, const FString& Value);
+    bool Put(int32 Index, const FName& Value) { return Store(Index, Value); }
+    bool Put(int32 Index, const FText& Value) { return Store(Index, Value); }
     bool Put(int32 Index, const FVector& Value);
     bool Put(int32 Index, const TArray<int32>& Value);
     bool Put(int32 Index, const TMap<int32, int32>& Value);
@@ -168,7 +170,8 @@ struct ORBITBRIDGE_API FOrbitCallFrame
 
     // Kinds 10 and 11 share the struct variant. 15 and 16 are property-only operations.
     using FValue = TVariant<FEmptyVariantState, FString, FVector, TArray<int32>, uint64, FEnumValue, int32, float, bool,
-                            FObjectValue, FStructValue, TMap<int32, int32>, TSet<int32>, FContainerValue, FComponentValue>;
+                            FObjectValue, FStructValue, TMap<int32, int32>, TSet<int32>, FContainerValue,
+                            FComponentValue, FName, FText>;
     FValue Slots[17];
     int32 Error = 0;
 

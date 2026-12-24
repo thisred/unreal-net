@@ -347,6 +347,10 @@ int32 FOrbitBlueprintBinding::TransferProperty(UObject* Instance, const FPropert
                                                      Count, bWrite);
     if (Field->IsA<FStrProperty>())
         return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<FString>(Instance), Kind, Data, Count, bWrite);
+    if (Field->IsA<FNameProperty>())
+        return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<FName>(Instance), Kind, Data, Count, bWrite);
+    if (Field->IsA<FTextProperty>())
+        return FOrbitScriptBuffer::Transfer(*Field->ContainerPtrToValuePtr<FText>(Instance), Kind, Data, Count, bWrite);
     if (const auto* Map = CastField<FMapProperty>(Field))
     {
         if (!Map->KeyProp->IsA<FIntProperty>() || !Map->ValueProp->IsA<FIntProperty>())

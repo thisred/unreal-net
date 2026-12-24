@@ -86,7 +86,7 @@ internal sealed partial class ScriptSurface
             "TickComponent", "BindRegisteredActor", "DetachActor", "ReadReference", "SetScriptType", "ScriptBridge",
             "WriteScriptValue", "TransferScriptValue", "InvokeScriptEvent", "DispatchManagedDamage", "CallParentDamage",
             "CallScriptFrame", "InvokeScriptFrame", "DispatchBlueprintFrame", "ReadDefaultComponent",
-            "GetOrbitScriptBridge", "InvokeOrbitParentDamage", "SetScriptTickGroup"
+            "GetOrbitScriptBridge", "InvokeOrbitParentDamage", "SetScriptTickGroup", "FName", "FText", "FGameplayTag"
         };
         bool script = type.IsDefined(typeof(OrbitScriptAttribute), false);
         var declaration = type.GetCustomAttribute<UClassAttribute>(inherit: false);
@@ -609,9 +609,9 @@ internal sealed partial class ScriptSurface
             {
                 return new(p, p.Name, "FString", "") { Buffered = true };
             }
-            if (type == typeof(FVector) || IsMathStruct(type))
+            if (type == typeof(FVector) || IsNativeText(type) || IsNativeStruct(type))
             {
-                return new(p, p.Name, type.Name, MathDefault(type.Name)!) { Buffered = true };
+                return new(p, p.Name, type.Name, NativeDefault(type.Name)!) { Buffered = true };
             }
             if (type == typeof(int[]))
             {
@@ -654,7 +654,7 @@ internal sealed partial class ScriptSurface
                 };
             }
             var element = StructElement(type);
-            if (element != null || IsMathArray(type))
+            if (element != null || IsNativeStructArray(type))
             {
                 if (type.IsArray && new NullabilityInfoContext().Create(p).ReadState == NullabilityState.Nullable)
                 {

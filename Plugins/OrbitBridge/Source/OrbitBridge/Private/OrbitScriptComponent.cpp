@@ -884,10 +884,24 @@ int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count
             return -1;
         return Store(Index, FComponentValue{Key}) ? 0 : -2;
     }
-    if (Kind < 1 || Kind > 14)
-        return -2;
     FValue& Slot = Slots[Index];
     const bool bEmpty = Slot.IsType<FEmptyVariantState>();
+    auto Buffer = [&]<typename T>() {
+        if (bEmpty ? !bWrite : !Slot.IsType<T>())
+            return -2;
+        if (bEmpty)
+            Slot.Emplace<T>();
+        const int32 Result = FOrbitScriptBuffer::Transfer(Slot.Get<T>(), Kind, Data, Count, bWrite);
+        if (bEmpty && Result < 0)
+            Slot.Emplace<FEmptyVariantState>();
+        return Result;
+    };
+    if (Kind == FOrbitScriptBuffer::NameKind)
+        return Buffer.operator()<FName>();
+    if (Kind == FOrbitScriptBuffer::TextKind)
+        return Buffer.operator()<FText>();
+    if (Kind < 1 || Kind > 14)
+        return -2;
     if (Kind == 14)
     {
         const auto* Previous = Slot.TryGet<FContainerValue>();
@@ -921,14 +935,6 @@ int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count
     if (bEmpty ? !bWrite : Slot.GetIndex() != static_cast<SIZE_T>(Kind >= 12 ? Kind - 1 : Kind))
         return -2;
 
-    auto Buffer = [&]<typename T>() {
-        if (bEmpty)
-            Slot.Emplace<T>();
-        const int32 Result = FOrbitScriptBuffer::Transfer(Slot.Get<T>(), Kind, Data, Count, bWrite);
-        if (bEmpty && Result < 0)
-            Slot.Emplace<FEmptyVariantState>();
-        return Result;
-    };
     if (Kind == 1)
         return Buffer.operator()<FString>();
     if (Kind == 2)

@@ -50,6 +50,8 @@ public sealed partial class BehaviorGenerator
         {
             return ContainerCodecs + "Text";
         }
+        if (type.ToDisplayString() is "Orbit.Bindings.FName" or "Orbit.Bindings.FGameplayTag")
+            return MapValueCodec(type);
         if (type.TypeKind == TypeKind.Enum && Accessor(type) == "EnumByte")
         {
             return $"{ContainerCodecs}Enumeration<{TypeName(type)}>";
@@ -67,7 +69,7 @@ public sealed partial class BehaviorGenerator
         {
             return $"{ContainerCodecs}Structure<{TypeName(type)}, {codec}>";
         }
-        return ReferenceCodec(type);
+        return LiteralCodec(type) ?? ReferenceCodec(type);
     }
 
     private static string? ContainerAccessor(ITypeSymbol type)
@@ -80,7 +82,8 @@ public sealed partial class BehaviorGenerator
     {
         if (type is IArrayTypeSymbol { IsSZArray: true } array)
         {
-            string? codec = live ? MapValueCodec(array.ElementType) : ReferenceCodec(array.ElementType);
+            string? codec = live ? MapValueCodec(array.ElementType) :
+                LiteralCodec(array.ElementType) ?? ReferenceCodec(array.ElementType);
             return codec == null ? null : $"{(live ? "Array" : "References")}<{TypeName(array.ElementType)}, {codec}>";
         }
         if (type is INamedTypeSymbol { IsGenericType: true } generic &&

@@ -296,6 +296,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             _ when type.ToDisplayString() == "System.Collections.Generic.Dictionary<int, int>" => "IntMap",
             _ when type.ToDisplayString() == "System.Collections.Generic.HashSet<int>" => "IntSet",
             _ when type.ToDisplayString() == "Orbit.Bindings.FVector" => "LiveVector",
+            _ when LiteralCodec(type) is { } codec => $"Literal<{TypeName(type)}, {codec}>",
             _ => StructAccessor(type) ?? ContainerAccessor(type)
         };
     }

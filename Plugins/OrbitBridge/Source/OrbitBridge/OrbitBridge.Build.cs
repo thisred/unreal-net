@@ -8,7 +8,7 @@ public class OrbitBridge : ModuleRules
     public OrbitBridge(ReadOnlyTargetRules target) : base(target)
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
-        PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "UMG" });
+        PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "GameplayTags", "UMG" });
         PrivateDependencyModuleNames.AddRange(new[] { "SlateCore", "PhysicsCore", "InputCore", "EnhancedInput", "ApplicationCore" });
 
         if (target.Platform == UnrealTargetPlatform.IOS)

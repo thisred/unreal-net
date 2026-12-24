@@ -83,3 +83,11 @@
 ```
 
 第一次运行在已准备的 PowerShift 副本中动态增加 `AShiftMathProbe`，第二次让 UHT 编译同一份声明。两次都进入 PIE，验证旋转、变换和线性颜色的读写、数组、字典值、结构体嵌套与带 `ref/out` 的蓝图原生事件。另运行 UE 自动化测试 `UnrealNet.Editor.MathTypes` 检查字节顺序、截断数据及非法四元数。
+
+```powershell
+./Tools/Tests/Test-ShiftNames.ps1 -Project $game -Engine $engine
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftNames.ps1 -Project $game -Engine $engine -Prepared
+```
+
+在同一项目的原地图验证 `FName`、`FText` 和 `FGameplayTag`。核对名称后缀、文本命名空间和键、已注册标签、空值、嵌套结构体和容器，以及真实 UE 调用的参数和返回值。脚本只在隔离工程注册 `Orbit.Shift.Probe`。独立自动化用例为 `UnrealNet.Editor.NameTypes`。

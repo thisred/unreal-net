@@ -4,9 +4,16 @@ using System.Text;
 
 namespace Orbit.Bindings;
 
-file static class StructText
+internal static class StructText
 {
     internal static readonly UnicodeEncoding Utf16 = new(bigEndian: false, byteOrderMark: false, throwOnInvalidBytes: true);
+
+    internal static void Validate(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (text.Contains('\0')) throw new ArgumentException("Embedded NUL in UE text.", nameof(text));
+        Utf16.GetByteCount(text);
+    }
 }
 
 // UE user-defined enums store the ordinal, even when the managed enum has gaps.

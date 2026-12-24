@@ -69,6 +69,12 @@ struct ORBITBRIDGE_API FOrbitBlueprintValue
     FString String;
 
     UPROPERTY()
+    FName NameValue;
+
+    UPROPERTY()
+    FText TextValue;
+
+    UPROPERTY()
     FVector Vector = FVector::ZeroVector;
 
     UPROPERTY()

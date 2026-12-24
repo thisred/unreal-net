@@ -1256,6 +1256,9 @@ public partial void LootChanged(int total);
 | C# 实时属性 | UE 属性 | 读写约定 |
 |---|---|---|
 | `string` | `FString` | 空串有效，支持非 BMP 字符，拒绝内嵌 NUL 和孤立代理项 |
+| `FName` | `FName` | `FName.None` 表示空名。比较时忽略 ASCII 字母大小写，可作字典键和集合元素 |
+| `FText` | `FText` | `new FText("文本")` 创建固定文字。返回从 UE 读取的原值可保留可序列化的本地化信息。仅比较当前显示内容用 `HasSameDisplayString`，字符串表须已加载 |
+| `FGameplayTag` | `FGameplayTag` | `FGameplayTag.Empty` 表示空标签。非空标签必须已在 UE 注册，可作字典键和集合元素 |
 | `FVector` | `FVector` | 三个有限的双精度数 |
 | `FRotator` | `FRotator` | 角度顺序为 Pitch、Yaw、Roll，单位为度 |
 | `FTransform` | `FTransform` | 平移、单位四元数和缩放。默认使用 `FTransform.Identity`，不能用全零四元数 |
@@ -1297,7 +1300,7 @@ string display = ResolveLoot("宝箱📦", new FVector(2.25, 3.5, 5.125), source
 | C# → 蓝图 | `DecorateLoot` 是 `BlueprintImplementableEvent`。装甲蓝图拼接总数，未覆盖时 C# 使用原标签 |
 | C# → UE 监听者 | `LootResolved` 广播最终字符串、数量和整数数组。实包用动态委托接收并逐项对照 |
 
-函数签名支持 `int`、`float`、`bool`、`string`、`FVector`、`FRotator`、`FTransform`、`FLinearColor`、`int[]`、`AActor?`、`UObject?`、自定义对象如 `UFriendState?`、标记了 `[UEnum]` 的字节枚举、标记了 `[UStruct]` 的结构体及其数组，以及[字典、集合和对象数组](#按-id名称或品质查道具)。函数可用其中一种作为返回值或返回 `void`。字符串、数组和集合须非空引用。使用公开的 `partial` 类，普通函数保留方法体，事件和委托写成 `public partial` 声明。暂不支持重载、可选参数、泛型函数和 `in`。
+函数签名支持 `int`、`float`、`bool`、`string`、`FName`、`FText`、`FGameplayTag`、`FVector`、`FRotator`、`FTransform`、`FLinearColor`、`int[]`、`AActor?`、`UObject?`、自定义对象如 `UFriendState?`、标记了 `[UEnum]` 的字节枚举、标记了 `[UStruct]` 的结构体及其数组，以及[字典、集合和对象数组](#按-id名称或品质查道具)。函数可用其中一种作为返回值或返回 `void`。字符串、数组和集合须非空引用。使用公开的 `partial` 类，普通函数保留方法体，事件和委托写成 `public partial` 声明。暂不支持重载、可选参数、泛型函数和 `in`。
 
 UHT 不允许参数名与继承的反射属性重名。C# 参数 `tags` 会导出成 `Tags`，与 `AActor.Tags` 冲突，可以改用 `seenCodes`。
 

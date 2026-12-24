@@ -15,7 +15,7 @@ internal sealed partial class ScriptSurface
         }
         if (type.IsSZArray)
         {
-            return IsReference(type.GetElementType()!);
+            return IsReference(type.GetElementType()!) || IsNativeText(type.GetElementType()!);
         }
         if (!type.IsGenericType || type == typeof(Dictionary<int, int>) || type == typeof(HashSet<int>))
         {
@@ -57,7 +57,7 @@ internal sealed partial class ScriptSurface
         var arguments = type.GetGenericArguments();
         var key = arguments[0];
         Type? enumeration = key.IsEnum ? key : null;
-        bool namedKey = key == typeof(string) || key.IsEnum;
+        bool namedKey = key == typeof(string) || key == typeof(FName) || key == typeof(FGameplayTag) || key.IsEnum;
         if (arguments.Length == 1 && (namedKey || IsReference(key)))
         {
             return new($"TSet<{Element(key, metadata?.GenericTypeArguments[0])}>", null, enumeration, Target(key));
@@ -66,7 +66,7 @@ internal sealed partial class ScriptSurface
         {
             var value = arguments[1];
             Type? structure = value.IsDefined(typeof(UStructAttribute), false) ? value : null;
-            if (value == typeof(int) || structure != null || IsMathStruct(value) || IsReference(value))
+            if (value == typeof(int) || structure != null || IsNativeStruct(value) || IsNativeText(value) || IsReference(value))
             {
                 string first = Element(key, metadata?.GenericTypeArguments[0]);
                 string second = Element(value, metadata?.GenericTypeArguments[1]);

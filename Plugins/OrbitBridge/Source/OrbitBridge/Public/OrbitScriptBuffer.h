@@ -8,6 +8,7 @@
 
 class AActor;
 class UActorComponent;
+struct FGameplayTag;
 
 /** Counts are elements. A short read returns the required count without copying. Writes return zero on success. */
 struct ORBITBRIDGE_API FOrbitScriptBuffer
@@ -17,6 +18,10 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
     static bool IsManagedComponentClass(const UClass* Type);
     static bool IsLiveComponent(UActorComponent* Component);
     static constexpr uint8 ComponentKind = 17; // ScriptValueKind.Component
+    static constexpr uint8 NameKind = 21;
+    static constexpr uint8 TextKind = 22;
+    static int32 Transfer(FName& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
+    static int32 Transfer(FText& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(FString& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(FVector& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(TArray<int32>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
@@ -56,14 +61,14 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
     }
 
     template <typename T>
-        requires IsMathStruct<T>
+        requires (IsMathStruct<T> || std::is_same_v<T, FGameplayTag>)
     static int32 Transfer(T& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
     {
         return TransferStruct(StructType<T>(), &Value, Kind, Data, Count, bWrite);
     }
 
     template <typename T>
-        requires IsMathStruct<T>
+        requires (IsMathStruct<T> || std::is_same_v<T, FGameplayTag>)
     static int32 Transfer(TArray<T>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
     {
         return TransferStructArray(StructType<T>(), &Value, Kind, Data, Count, bWrite);

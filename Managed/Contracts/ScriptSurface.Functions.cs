@@ -32,8 +32,8 @@ internal sealed partial class ScriptSurface
         if (type == typeof(int[])) return "TArray<int32>";
         if (type == typeof(Dictionary<int, int>)) return "TMap<int32,int32>";
         if (type == typeof(HashSet<int>)) return "TSet<int32>";
-        if (type == typeof(FVector) || IsMathStruct(type)) return type.Name;
-        if (IsMathArray(type)) return $"TArray<{type.GetElementType()!.Name}>";
+        if (type == typeof(FVector) || IsNativeText(type) || IsNativeStruct(type)) return type.Name;
+        if (IsNativeStructArray(type)) return $"TArray<{type.GetElementType()!.Name}>";
         if (IsReference(type)) return type.Name + "*";
         if (UsesContainer(type)) return DescribeContainer(type, false).NativeType;
         if (StructElement(type) is { } element)

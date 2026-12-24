@@ -61,7 +61,7 @@ struct FFrameType
                 return {};
             Pin.PinSubCategoryObject = Class;
         }
-        else if (bWildcard)
+        else if (bWildcard && Category == K2::PC_Struct)
             Pin.PinSubCategoryObject = UnrealNetStructs::Find(TypeName);
         else if (Category == K2::PC_Real)
             Pin.PinSubCategory = K2::PC_Float;
@@ -79,6 +79,8 @@ const FFrameType* FindType(const FString& Name)
                                        {TEXT("float"), TEXT("Float"), K2::PC_Real},
                                        {TEXT("bool"), TEXT("Bool"), K2::PC_Boolean},
                                        {TEXT("FString"), TEXT("String"), K2::PC_String},
+                                       {TEXT("FName"), TEXT("Struct"), K2::PC_Name, true},
+                                       {TEXT("FText"), TEXT("Struct"), K2::PC_Text, true},
                                        {TEXT("AActor*"), TEXT("Actor"), K2::PC_Object},
                                        {TEXT("UObject*"), TEXT("Object"), K2::PC_Object},
                                        {TEXT("TMap<int32,int32>"), TEXT("Map"), K2::PC_Int},

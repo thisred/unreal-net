@@ -311,6 +311,13 @@ internal static class Program
         code.AppendLine("#include \"GameFramework/GameModeBase.h\"");
         code.AppendLine("#include \"OrbitHUD.h\"");
         var ordered = ScriptSurface.OrderedStructures(structs.Values);
+        static bool UsesGameplayTag(Type type) => type == typeof(FGameplayTag) ||
+            type.HasElementType && UsesGameplayTag(type.GetElementType()!) ||
+            type.IsGenericType && type.GetGenericArguments().Contains(typeof(FGameplayTag));
+        if (ordered.SelectMany(s => s.Fields).Any(f => f.Type.Split('<', ',', '>').Contains(nameof(FGameplayTag))) ||
+            entries.Any(e => e.Surface.Properties.Any(p => UsesGameplayTag(p.Property.PropertyType)) ||
+                e.Surface.Functions.Any(m => UsesGameplayTag(m.ReturnType) || m.GetParameters().Any(p => UsesGameplayTag(p.ParameterType)))))
+            extraHeaders.Add("GameplayTagContainer.h");
         var references = entries.SelectMany(entry => entry.Surface.ObjectReferences)
             .Concat(ordered.SelectMany(s => s.Fields).Select(f => f.ManagedObjectType).OfType<Type>()).ToHashSet();
         // Keep native UObject parent declarations in the shipping header without treating
@@ -499,7 +506,7 @@ internal static class Program
                 "int32" => " = 0",
                 "float" => " = 0.0f",
                 "bool" => " = false",
-                _ when ScriptSurface.MathDefault(field.Type) is { } math => " = " + math,
+                _ when ScriptSurface.NativeDefault(field.Type) is { } value => " = " + value,
                 _ when field.Type.StartsWith("TObjectPtr<", StringComparison.Ordinal) => " = nullptr",
                 _ when field.Enumeration is { } e && e.Type.Name == field.Type => $" = {e.Type.Name}::{e.Entries[0].Name}",
                 _ => ""

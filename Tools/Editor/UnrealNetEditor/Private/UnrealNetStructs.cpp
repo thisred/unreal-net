@@ -1,6 +1,7 @@
 #include "UnrealNetStructs.h"
 
 #include "GameFramework/Actor.h"
+#include "GameplayTagContainer.h"
 #include "Kismet2/StructureEditorUtils.h"
 #include "Misc/PackageName.h"
 #include "StructUtils/UserDefinedStruct.h"
@@ -67,7 +68,8 @@ bool Describe(const FUnrealNetStructSpec& Spec, FString& Signature)
     const auto ValidName = [](const FString& Name)
     {
         return IsIdentifier(Name) && Name.Len() >= 2 && Name[0] == TEXT('F') &&
-               Name != TEXT("FVector") && Name != TEXT("FString") && !MathType(Name);
+               Name != TEXT("FVector") && Name != TEXT("FString") && Name != TEXT("FName") &&
+               Name != TEXT("FText") && !BuiltinType(Name);
     };
     if (!ValidName(Spec.Name) || Spec.Fields.IsEmpty() ||
         (!Spec.DisplayName.IsEmpty() && (!ValidName(Spec.DisplayName) || Spec.Name == Spec.DisplayName)))
@@ -142,7 +144,8 @@ bool BuildOrder(const FUnrealNetClassSpec& Spec, TArray<int32>& Order, TBitArray
             if (Spec.References.Contains(FUnrealNetClassSpec::ReferenceName(Element, false)))
                 HasClassPins[Index] = true;
             if (Type == TEXT("int32") || Type == TEXT("float") || Type == TEXT("bool") || Type == TEXT("FVector") ||
-                Type == TEXT("FString") || MathType(Type) || Spec.IsReference(Type, false) ||
+                Type == TEXT("FString") || Type == TEXT("FName") || Type == TEXT("FText") ||
+                BuiltinType(Type) || Spec.IsReference(Type, false) ||
                 Spec.Enums.ContainsByPredicate([&Type](const auto& Enum)
                                                { return Enum.Name.Equals(Type, ESearchCase::CaseSensitive); }))
                 continue;
@@ -476,7 +479,7 @@ FString ElementName(const FString& Type)
                : Type;
 }
 
-UScriptStruct* MathType(const FString& Name)
+UScriptStruct* BuiltinType(const FString& Name)
 {
     if (Name == TEXT("FRotator"))
         return TBaseStructure<FRotator>::Get();
@@ -484,13 +487,15 @@ UScriptStruct* MathType(const FString& Name)
         return TBaseStructure<FTransform>::Get();
     if (Name == TEXT("FLinearColor"))
         return TBaseStructure<FLinearColor>::Get();
+    if (Name == TEXT("FGameplayTag"))
+        return FGameplayTag::StaticStruct();
     return nullptr;
 }
 
 UScriptStruct* Find(const FString& Name)
 {
     check(IsInGameThread());
-    if (UScriptStruct* Native = MathType(Name))
+    if (UScriptStruct* Native = BuiltinType(Name))
         return Native;
     if (!IsIdentifier(Name) || Name[0] != TEXT('F'))
         return nullptr;
@@ -617,6 +622,8 @@ bool MatchesProperty(const FProperty* Property, const FString& Type)
     return (Type == TEXT("int32") && Property->IsA<FIntProperty>()) ||
            (Type == TEXT("float") && Property->IsA<FFloatProperty>()) ||
            (Type == TEXT("bool") && Property->IsA<FBoolProperty>()) ||
+           (Type == TEXT("FName") && Property->IsA<FNameProperty>()) ||
+           (Type == TEXT("FText") && Property->IsA<FTextProperty>()) ||
            (Type == TEXT("FString") && Property->IsA<FStrProperty>());
 }
 

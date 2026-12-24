@@ -5,12 +5,18 @@ namespace Orbit.BehaviorGenerator;
 
 public sealed partial class BehaviorGenerator
 {
+    private static string? LiteralCodec(ITypeSymbol type) =>
+        type.ToDisplayString() is "Orbit.Bindings.FName" or "Orbit.Bindings.FText"
+            ? $"global::Orbit.Bindings.ScriptText.{type.Name[1..]}" : null;
+
     private static string? StructCodec(ITypeSymbol type)
     {
         if (type.TypeKind != TypeKind.Struct)
             return null;
         if (type.ToDisplayString() is "Orbit.Bindings.FRotator" or "Orbit.Bindings.FTransform" or "Orbit.Bindings.FLinearColor")
             return $"global::Orbit.Bindings.ScriptMath.{type.Name[1..]}";
+        if (type.ToDisplayString() == "Orbit.Bindings.FGameplayTag")
+            return "global::Orbit.Bindings.ScriptText.GameplayTag";
         return type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UStructAttribute")
             ? $"global::{NamespacePrefix(type)}__OrbitCodec_{type.Name}" : null;
     }
