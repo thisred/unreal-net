@@ -64,3 +64,12 @@
 验收脚本核对 5 个 Actor 的声明、`Calibration` 地图和 3 个原蓝图。它临时改变 `APowerLab` 预览工厂并恢复，重开后再次检查预览和资产哈希，再分别在编辑器世界和 PIE 执行 `CheckFacility.py`，在 PIE 执行 `TestRules.py`。原关卡继续使用已保存的原生父类，编辑器不对用户资产执行自动换父类。
 
 最后两条命令单独验证 Win64 Shipping。传入 `-Project` 后，回放的用户数据、截图和结果写入副本的 `out/Play-*/Saved/ShiftTest`。压力板压住箱子时执行 V1 → V2 → V1，要求进程正常退出、两次切换都成功且结果为 `PASS step=44`。
+
+## P0-7　PIE 增量更新
+
+```powershell
+./Tools/Tests/Test-FeatureMethods.ps1
+./Tools/Tests/Test-ShiftMethods.ps1 -Project $game -Engine $engine
+```
+
+先用两份真实程序集验证 Roslyn 增量更新和拒绝条件。之后在已准备的示例副本运行原地图，通过 `RestartChamber` 调用临时测试方法，依次插入普通方法、同文件和独立文件的辅助类，修改私有方法的参数和调用点。用私有计数器、缓存委托、Actor 和规则实例的身份验证连续性。故意产生编译错误或改变反射布局时，原有调用仍能返回上次成功的值。最终停止 PIE，恢复示例源码并重新编译。

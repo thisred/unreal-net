@@ -4,6 +4,7 @@ param()
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $work = "$root/out/FeatureMethods-$([guid]::NewGuid().ToString('N').Substring(0,8))"
+if (Test-Path -LiteralPath $work) { throw "Fixture path already exists: $work" }
 foreach ($folder in 'Entry','Rules','Runner') {
     [IO.Directory]::CreateDirectory("$work/$folder") | Out-Null
 }
@@ -12,7 +13,10 @@ foreach ($folder in 'Entry','Rules','Runner') {
 @'
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><TargetFramework>net11.0</TargetFramework><AssemblyName>Game.Entry</AssemblyName></PropertyGroup>
-  <ItemGroup><ProjectReference Include="../Rules/Rules.csproj" /></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Rules/Rules.csproj" />
+    <Compile Remove="Excluded*.cs" />
+  </ItemGroup>
 </Project>
 '@ | Set-Content -LiteralPath "$work/Entry/Entry.csproj"
 @'
@@ -29,6 +33,15 @@ public static class Extras
     public static System.Collections.Generic.IEnumerable<int> Items() { yield return 8; }
 }
 '@ | Set-Content -LiteralPath "$work/Rules/Extras.cs"
+@'
+public static partial class Shared { private static int Helper(int x) => x + 2; }
+public class Parent { }
+public sealed class Child : Parent { public int ExistingChild() => 9; }
+public static class Extensions { public static int Value(this Parent obj) => 10; }
+'@ | Set-Content -LiteralPath "$work/Rules/Peer.cs"
+@'
+public static partial class Shared { public static int Read() => new Parent().Value() + Helper(3); }
+'@ | Set-Content -LiteralPath "$work/Rules/Caller.cs"
 $options = @('-c', 'Release', '--nologo', '-v:q', '-p:Optimize=false', '-p:DebugType=embedded',
     '-p:EmbedAllSources=true', "-p:CustomAfterMicrosoftCommonTargets=$root/Tools/CLI/EditorMethods.targets")
 & dotnet build "$work/Entry" @options --artifacts-path "$work/artifacts"
@@ -59,4 +72,11 @@ try {
     if ($LASTEXITCODE) { throw 'Applying editor methods failed.' }
 } finally {
     $env:DOTNET_MODIFIABLE_ASSEMBLIES = $previous
+}
+
+# This script owns only its GUID-scoped fixture. Retain failed runs for diagnosis.
+$fixture = (Resolve-Path -LiteralPath $work).Path
+if ((Split-Path $fixture -Parent) -eq [IO.Path]::GetFullPath("$root/out") -and
+    (Split-Path $fixture -Leaf) -cmatch '^FeatureMethods-[a-f0-9]{8}$') {
+    Remove-Item -LiteralPath $fixture -Recurse -Force
 }
