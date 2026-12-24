@@ -30,6 +30,8 @@ public sealed class UEnumAttribute : Attribute
 [AttributeUsage(AttributeTargets.Struct)]
 public sealed class UStructAttribute : Attribute
 {
+    /// <summary>Generate a native FTableRowBase and a typed UDataTable reader on this partial struct.</summary>
+    public bool DataTableRow { get; set; }
 }
 
 /// <summary>

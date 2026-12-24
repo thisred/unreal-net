@@ -36,7 +36,8 @@ internal sealed class EditorSchema
         }
         _classes.Add(type, surface);
         if (surface.NativeObjectHeader != null || surface.NativeActorHeader != null ||
-            surface.OverridesDamage || surface.DeclaresNetworking || surface.InterfaceReferences.Count != 0 || !CanDescribe(type, surface))
+            surface.OverridesDamage || surface.DeclaresNetworking || surface.InterfaceReferences.Count != 0 ||
+            surface.Structures.Values.Any(row => row.IsTableRow) || !CanDescribe(type, surface))
             _nativeClasses.Add(type);
     }
 
@@ -144,7 +145,8 @@ internal sealed class EditorSchema
         // Native owners pull in their full struct graph. An unused struct must not
         // force the classes it can hold into the native registry.
         string header = Program.Generate(scripts.Where(type =>
-            !type.IsEnum && !type.IsDefined(typeof(UStructAttribute), false) && !dynamicClasses.ContainsKey(type)), report: false);
+            !type.IsEnum && type.GetCustomAttribute<UStructAttribute>() is not { DataTableRow: false } &&
+            !dynamicClasses.ContainsKey(type)), report: false);
         string staticHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header)));
         // Blueprint pins, struct members and containers must reference the same persistent
         // asset. Match complete tokens so renaming FItem never rewrites FItemStack.

@@ -336,6 +336,7 @@ internal static class Program
         extraHeaders.Remove("GameFramework/GameModeBase.h");
         code.AppendLine("#include \"OrbitHUD.h\"");
         var ordered = ScriptSurface.OrderedStructures(structs.Values);
+        if (ordered.Any(row => row.IsTableRow)) extraHeaders.Add("Engine/DataTable.h");
         static bool UsesGameplayTag(Type type) => type == typeof(FGameplayTag) ||
             type.HasElementType && UsesGameplayTag(type.GetElementType()!) ||
             type.IsGenericType && type.GetGenericArguments().Contains(typeof(FGameplayTag));
@@ -536,7 +537,8 @@ internal static class Program
     {
         code.AppendLine();
         code.AppendLine("USTRUCT(BlueprintType)");
-        code.AppendLine($"struct ORBITBRIDGE_API {structure.Type.Name}");
+        string parent = structure.IsTableRow ? " : public FTableRowBase" : "";
+        code.AppendLine($"struct ORBITBRIDGE_API {structure.Type.Name}{parent}");
         code.AppendLine("{");
         code.AppendLine("    GENERATED_BODY()");
         foreach (var field in structure.Fields)

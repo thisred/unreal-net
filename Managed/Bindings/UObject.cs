@@ -70,8 +70,8 @@ public abstract unsafe partial class UObject
     internal static NativeObjectKind AssetKind<T>() where T : UObject
     {
         if (typeof(T) == typeof(UObject)) return NativeObjectKind.Object;
-        if (typeof(T) == typeof(UDataAsset)) return NativeObjectKind.DataAsset;
-        if (typeof(T) == typeof(UPrimaryDataAsset)) return NativeObjectKind.PrimaryDataAsset;
+        if (typeof(T).IsAssignableTo(typeof(UPrimaryDataAsset))) return NativeObjectKind.PrimaryDataAsset;
+        if (typeof(T).IsAssignableTo(typeof(UDataAsset))) return NativeObjectKind.DataAsset;
         if (typeof(T) == typeof(UDataTable)) return NativeObjectKind.DataTable;
         if (typeof(T) == typeof(UPhysicalMaterial)) return NativeObjectKind.PhysicalMaterial;
         if (typeof(T) == typeof(UStaticMesh)) return NativeObjectKind.StaticMesh;
@@ -138,13 +138,17 @@ public abstract unsafe partial class UObject
     }
 }
 
+[NativeObjectBase("Engine/DataAsset.h")]
 public partial class UDataAsset : UObject
 {
+    protected UDataAsset() { }
     internal UDataAsset(ActorWorld world, ulong key) : base(world, key) { }
 }
 
-public sealed partial class UPrimaryDataAsset : UDataAsset
+[NativeObjectBase("Engine/DataAsset.h")]
+public partial class UPrimaryDataAsset : UDataAsset
 {
+    protected UPrimaryDataAsset() { }
     internal UPrimaryDataAsset(ActorWorld world, ulong key) : base(world, key) { }
 }
 

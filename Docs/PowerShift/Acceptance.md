@@ -192,3 +192,13 @@
 ```
 
 代理实际的 `BP_Calibration`、`BP_Rules` 和 `BP_Lift`。测试反射属性、别名、驱动升降台的方法以及内存 K2 蓝图定义的函数。错误类型、只读属性写入和错误签名必须失败。验证错误调用未改变升降台进度。
+
+## 数据资产和数据表
+
+```powershell
+./Tools/Tests/Test-ShiftData.ps1 -Project $game -SeedOnly
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftData.ps1 -Project $game -Engine $engine -Prepared
+```
+
+在原地图 PIE 中临时创建 `UPrimaryDataAsset` 子类资产和 `UDataTable`。核对按路径读取的实例、字段变化、行名、中文、大小写、缺失行，以及两个同布局行类型之间的错误读取保护。退出后验证测试资产可回收。

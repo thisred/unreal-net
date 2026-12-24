@@ -1168,6 +1168,20 @@ static int32 RequestAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Len
         return 0;
     }
 
+    // Data assets and tables authored in the editor can be live before their first save.
+    if (AssetClass == UObject::StaticClass() || AssetClass->IsChildOf<UDataAsset>() ||
+        AssetClass == UDataTable::StaticClass())
+    {
+        if (UPackage* Outer = FindPackage(nullptr, *Package))
+        {
+            const FName Id(*FPackageName::GetShortName(Package), FNAME_Find);
+            UObject* Existing = Id.IsNone() ? nullptr : FindObjectFast<UObject>(Outer, Id);
+            if (IsValid(Existing) && (Existing->IsA<UDataAsset>() || Existing->IsA<UDataTable>()) &&
+                !Existing->HasAnyFlags(RF_NeedLoad | RF_NeedPostLoad | RF_NeedPostLoadSubobjects) &&
+                Existing->IsAsset() && Existing->GetPathName().Equals(ObjectPath, ESearchCase::CaseSensitive))
+                return TrackLoadedAsset(Existing, AssetClass, Out);
+        }
+    }
     if (!FPackageName::DoesPackageExist(Package))
         return -4;
 

@@ -1451,6 +1451,34 @@ public sealed partial class LiftProxy : BlueprintProxy
 
 只访问公开的蓝图可见属性和可调用的同步实例函数。禁止直接写入复制字段，不通过此接口调用 RPC。组件可作为代理目标，通用组件类型暂不能作为参数或返回值。
 
+### 从数据资产查找表行
+
+```csharp
+[UClass]
+public sealed partial class UShiftConfig : UPrimaryDataAsset
+{
+    [UProperty(BlueprintReadWrite = true)] public partial FName ItemCode { get; set; }
+}
+
+[UStruct(DataTableRow = true)]
+public partial struct FShiftPrice
+{
+    [UProperty] public int Amount { get; set; }
+    [UProperty] public string Label { get; set; }
+}
+```
+
+用 `prepare` 生成原生数据资产类和继承自 `FTableRowBase` 的行类型。在编辑器里为它们创建资产及数据表，将资产加入烘焙范围。资产基类也可以使用 `UDataAsset`。
+
+```csharp
+var config = World.Load<UShiftConfig>("/Game/Config/DA_Shift");
+var table = World.Load<UDataTable>("/Game/Config/DT_Prices");
+if (table.TryGetRow<FShiftPrice>(config.ItemCode, out var price))
+    ShowPrice(price.Label, price.Amount);
+```
+
+`GetRowNames()` 返回当前表的行名快照。查不到行时 `TryGetRow<T>` 返回 `false`，UE 行类型不一致时抛出 `InvalidCastException`。读取按标记的字段解码，返回结构体副本，修改副本不会改写表。单行沿用结构体的 64 KiB 上限，行名列表最多 1 MiB。
+
 ### 用一个函数传入多个值、返回数组和更新数量
 
 [AMonster.Rewards.cs](Managed/Game/AMonster.Rewards.cs) 定义了 `ResolveLoot`、`RollLoot`、`DecorateLoot` 和 `LootResolved`。以蓝图调用 `ResolveLoot` 为例，输入名称、权重、来源 Actor、姿态和初始数量，可同时得到字符串返回值、更新的数量和奖励明细。下面的调用发生在怪物脚本中，`sourceActor` 是同一世界中另一只已登记的怪物。
@@ -2321,7 +2349,7 @@ if (target.FindSceneComponent("SignalMesh") is UStaticMeshComponent mesh)
 
 - [UObject 代理](Managed/Bindings/UObject.cs) 覆盖关卡、静态网格、纹理、材质、动态材质和物理材质。`GetMaterial` 可以返回 `UMaterialInstanceDynamic`，空对象读为 `null`。同一世界中同一原生对象复用仍存活的代理。托管引用不会阻止 UE 回收对象，跨世界或失效句柄不能继续传给 UE。
 - [ActorWorld.Load<T>](Managed/Bindings/ActorWorld.cs) 在游戏线程同步加载已烘焙的 `UStaticMesh`、`UMaterial`、`UMaterialInterface`、`UTexture`、`UTexture2D`、`USoundBase`、`UPhysicalMaterial`、`UDataAsset`、`UPrimaryDataAsset` 和 `UDataTable`。可用包名或同名完整路径，例如 `/Game/Orbit/Signals/T_SignalB` 和 `/Game/Orbit/Signals/T_SignalB.T_SignalB`。`LoadMaterial` 仍可使用。错误路径格式抛出 `ArgumentException`，缺失或类型不匹配抛出 `TypeLoadException`，不支持的代理类型抛出 `NotSupportedException`。
-- 没有专用代理的普通资产可用 `await World.LoadAsync<UObject>("/Game/UI/MenuFont")` 或 `World.Load<UObject>(path)`。通过 `GetClassPath()` 查询实际 UE 类型，`GetPathName()` 读取对象完整路径。同一对象通过基类和具体类型加载时复用存活的代理。通用加载拒绝地图、关卡、Actor、组件、类和包。当前支持获取和持有数据资产与表对象，尚未生成项目数据字段或表行的读取接口。
+- 没有专用代理的普通资产可用 `await World.LoadAsync<UObject>("/Game/UI/MenuFont")` 或 `World.Load<UObject>(path)`。通过 `GetClassPath()` 查询实际 UE 类型，`GetPathName()` 读取对象完整路径。同一对象通过基类和具体类型加载时复用存活的代理。通用加载拒绝地图、关卡、Actor、组件、类和包。项目声明的 [C# 数据资产和表行](#从数据资产查找表行)可直接读取。
 - [资源探针](Managed/Host/AssetProbe.cs) 在原生目标点上添加网格组件，设置模型、材质和两张纹理，读回后清空模型。结果在 `asset-loads.txt`。`GetStaticMesh()` 通过 UE 属性的 C++ getter 适配，计入固定入口。
 - [示例资产](Content/Orbit/Signals) 已随仓库提供。[打包设置](Config/DefaultGame.ini) 包含静态网格和演示材质目录。需要重建时在 Windows 运行 `./Tools/Assets/New-SignalAssets.ps1 -Replace`，再重新烘焙。切换 DLL 只能选用客户端已有的资产。
 - [数组](Managed/Bindings/WorldArrays.cs) 支持 Actor、场景组件、图元组件的对象数组和名称数组返回。独立的 `out` 数组直接映射为返回值。每次返回快照，栈缓冲不足时至多重取一次，最多 65,536 个句柄或含长度前缀的 UTF-16 单元。自定义图元数据支持有限的 `float[]`，超出 UE 容量时整次拒绝。

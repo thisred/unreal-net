@@ -79,6 +79,8 @@ int32 CDECL ReadManagedObjectType(uint64 Key, TCHAR* Out, int32 Capacity);
 int32 CDECL AddManagedComponent(uint64 ActorKey, const TCHAR* ManagedType, int32 Length, uint64* Out);
 int32 CDECL GetObjectName(uint64 Key, TCHAR* Out, int32 Capacity);
 int32 CDECL LoadAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length, uint64* Out);
+int32 CDECL ReadDataTable(uint64 Key, const TCHAR* Type, int32 TypeLength, const TCHAR* Name, int32 NameLength,
+                          uint8* Data, int32 Capacity);
 int32 CDECL BeginLoadAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length, uint64* Out);
 int32 CDECL PollLoadAsset(uint64 Request, uint64* Out);
 int32 CDECL ReleaseLoadAsset(uint64 Request);

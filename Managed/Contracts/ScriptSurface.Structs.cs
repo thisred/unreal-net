@@ -10,6 +10,7 @@ internal sealed record ScriptStructField(string Name, string Type, ScriptStruct?
 
 internal sealed record ScriptStruct(Type Type, ScriptStructField[] Fields, int Depth, string? FormerName)
 {
+    internal bool IsTableRow => Type.GetCustomAttribute<UStructAttribute>()?.DataTableRow == true;
     internal string EditorName => FormerName ?? Type.Name;
 }
 
@@ -17,7 +18,8 @@ internal sealed partial class ScriptSurface
 {
     private static readonly HashSet<string> ReservedStructNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "FVector", "FRotator", "FTransform", "FLinearColor", "FString", "FName", "FText", "FGameplayTag", "FOrbitComponentReference"
+        "FVector", "FRotator", "FTransform", "FLinearColor", "FString", "FName", "FText", "FGameplayTag", "FOrbitComponentReference",
+        "FTableRowBase"
     };
 
     // Native structs already have UE type descriptors. Names and texts use dedicated scalar properties.
