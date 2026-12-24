@@ -88,6 +88,7 @@ public partial int StackCount { get; set; }
 | 调整 `[UProperty]` 分类、提示、数值范围、编辑条件或实例可见性 | 停止 PIE，点「编译 C#」，保留同名同类型的值 |
 | 新建 `[ActorDefaults]`，修改标签和 Tick 分组 | 停止 PIE，点「编译 C#」。命名根组件 `RootName` 在建类时指定，已有根的变更见[下文](#在-c-里声明默认组件和绑定-enhanced-input) |
 | 新增 `[CharacterDefaults]` 或 `[CameraDefaults]`，调整已有设置 | 停止 PIE，点「编译 C#」，检查角色和相机的蓝图默认值。重新打包使用 `build` |
+| 新增 `[ActorClassProperty]` 或调整父类约束 | 停止 PIE，点「编译 C#」。重新绑定时不符合约束的已有选择会读作 `null` |
 | 新增组件选择器 | 关闭编辑器后运行 `prepare -Open`，发布时重新 `build`。只改方法体仍可热更 |
 | 反射属性、函数、事件、委托、[结构体](#用结构体保存好友分组)或容器引用 [自定义 Actor](#直接引用自定义-actor)、[组件](#直接引用自定义组件) 或 [UObject](#让蓝图直接引用具体的-uobject-类型) | 简单类停止 PIE 后点「编译 C#」，支持嵌套结构体、自引用和双向引用。关联到必须由 UHT 注册的类时仍需 `prepare` |
 | 添加 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 或切换默认玩家 | 停止 PIE，点「编译 C#」，重新播放。原生伤害重写仍需 `prepare` |
@@ -1550,7 +1551,7 @@ public sealed partial class ARoom : AActor
 
 - `[ActorDefaults]` 同时设置 Actor 和脚本组件的 Tick 分组。生成的蓝图继承父类的标签，子类可追加标签、覆盖分组。停止 PIE 后修改标签或分组，点「编译 C#」，再保存受影响的蓝图和地图。实例自行添加的标签和改过的分组会保留。
 - `RootName` 在普通 Actor 的第一个 `[UClass]` 上设置，不能与 `[DefaultComponent(Root = true)]` 同时使用。动态注册时请用不与成员重名的 ASCII 标识符，特殊名称走原生构造。已有蓝图的根不能直接删除、改名或替换。迁移前先备份并处理旧蓝图及引用，重新 `prepare` 不会自动重写这些资产。
-- `[ActorClassProperty]` 生成 `TSubclassOf<AActor>`。绑定和热更时会读取蓝图或实例上的选择。未选择、无法生成或不满足指定父类约束时得到 `null`。
+- `[ActorClassProperty]` 生成 `TSubclassOf<AActor>`。类选择器按名称读取，不会占用反射字段槽位。保存子蓝图和地图后，同名选择器会保留原有选择。绑定和热更时会读取蓝图或实例上的选择。未选择、无法生成或不满足指定父类约束时得到 `null`。
 - `ClampMin` 和 `ClampMax` 控制详情面板中数值的编辑范围。`VisibleInstanceOnly` 让 C# 写入运行状态，蓝图和实例详情面板只读。使用 `[EditorPreview("Room", LightScaleProperty = nameof(LightScale))]` 可按关卡实例调整预览灯光倍率。
 
 ### 调整详情面板里的 C# 属性

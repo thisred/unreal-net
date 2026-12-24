@@ -23,8 +23,32 @@
 #include "UObject/UnrealType.h"
 #include "UnrealNetClassSpec.h"
 
+// Class pickers are read by name through ReadActorClassProperty, never by
+// index. Include them in Blueprint variable migration, but not in managed slots.
+TArray<FUnrealNetFieldSpec> FUnrealNetClassSpec::DeclaredVariables() const
+{
+    TArray<FUnrealNetFieldSpec> Result;
+    Result.Append(MakeArrayView(Fields).RightChop(InheritedFieldCount));
+    for (const auto& Picker : MakeArrayView(ActorClasses).RightChop(InheritedActorClassCount))
+    {
+        auto& Field = Result.AddDefaulted_GetRef();
+        Field.Name = Picker.Name;
+        Field.Kind = TEXT("TSubclassOf<AActor>");
+        Field.Category = TEXT("Orbit|") + NativeName;
+    }
+    return Result;
+}
+
 namespace
 {
+bool MatchesVariable(const FProperty* Property, const FString& Kind)
+{
+    if (Kind != TEXT("TSubclassOf<AActor>"))
+        return UnrealNetStructs::MatchesProperty(Property, Kind);
+    const auto* Picker = CastField<FClassProperty>(Property);
+    return Picker && Picker->MetaClass == AActor::StaticClass();
+}
+
 void HideGeneratedComponent(UClass* Class)
 {
     // Kismet adds this metadata on every component Blueprint compile. Only a user's
@@ -70,7 +94,13 @@ FBPVariableDescription DescribeVariable(const FUnrealNetFieldSpec& Field, const 
     Set(TEXT("ToolTip"), Field.ToolTip);
     Set(TEXT("ClampMin"), Field.ClampMin);
     Set(TEXT("ClampMax"), Field.ClampMax);
-    UnrealNetFrames::PinType(Field.Kind, false, Variable.VarType);
+    if (Field.Kind == TEXT("TSubclassOf<AActor>"))
+    {
+        Variable.VarType.PinCategory = UEdGraphSchema_K2::PC_Class;
+        Variable.VarType.PinSubCategoryObject = AActor::StaticClass();
+    }
+    else
+        UnrealNetFrames::PinType(Field.Kind, false, Variable.VarType);
     Variable.VarGuid = Previous && Previous->VarType == Variable.VarType ? Previous->VarGuid : FGuid::NewGuid();
     if (IsScalar(Field.Kind))
         Variable.DefaultValue = Field.DefaultValue;
@@ -336,7 +366,7 @@ bool CaptureInstances(const TArray<UClass*>& Types, const FUnrealNetClassSpec& S
             for (const FUnrealNetFieldSpec& Field : Spec.Fields)
             {
                 FProperty* Property = Types[0]->FindPropertyByName(Field.Name);
-                if (!UnrealNetStructs::MatchesProperty(Property, Field.Kind) || Property->GetOwnerClass() != Types[0])
+                if (!MatchesVariable(Property, Field.Kind) || Property->GetOwnerClass() != Types[0])
                 {
                     Error = TEXT("Cannot snapshot mismatched C# property ") + Spec.NativeName + TEXT(".") +
                             Field.Name.ToString();
@@ -432,7 +462,7 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
     }
     // The binding uses the complete slot table, but each declaring class owns the
     // migration of its fields across the entire hierarchy, including CDO overrides.
-    const auto LocalFields = MakeArrayView(Spec.Fields).RightChop(Spec.InheritedFieldCount);
+    const auto LocalFields = Spec.DeclaredVariables();
     for (UClass* Type : LoadedHierarchy(Class))
     {
         TArray<UObject*> Objects;
@@ -467,7 +497,7 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
                 if (Saved && !Entry && !Field.FormerName.IsNone())
                     Entry = Saved->Find(Field.FormerName);
                 const bool bRestore = Entry && Entry->Kind == FName(*Field.Kind);
-                if (!UnrealNetStructs::MatchesProperty(Property, Field.Kind) || Property->GetOwnerClass() != Class ||
+                if (!MatchesVariable(Property, Field.Kind) || Property->GetOwnerClass() != Class ||
                     (bRestore && (!Entry->Matches(Property) || !Entry->Restore(Property, Object))) ||
                     (!bRestore && !Defaults && IsScalar(Field.Kind) &&
                      !Property->ImportText_InContainer(*Field.DefaultValue, Object, Object, PPF_None)))
@@ -539,7 +569,7 @@ bool ApplyLayout(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, const T
                  const FPreviewState& State, FString& Error)
 {
     TArray<FBPVariableDescription> Variables;
-    for (const FUnrealNetFieldSpec& Field : MakeArrayView(Spec.Fields).RightChop(Spec.InheritedFieldCount))
+    for (const FUnrealNetFieldSpec& Field : Spec.DeclaredVariables())
     {
         const auto* Previous = Identity.FindByPredicate(
             [&Field](const FBPVariableDescription& Item) { return Item.VarName == Field.Name; });
@@ -585,12 +615,13 @@ bool FUnrealNetClassSpec::MatchesPropertyMetadata(const UBlueprint& Asset) const
     const UClass* Class = Asset.GeneratedClass.Get();
     const EPropertyFlags Mask = CPF_Edit | CPF_BlueprintVisible | CPF_BlueprintReadOnly | CPF_EditConst |
                                 CPF_DisableEditOnTemplate | CPF_DisableEditOnInstance;
-    for (const auto& Field : MakeArrayView(Fields).RightChop(InheritedFieldCount))
+    for (const auto& Field : DeclaredVariables())
     {
         const auto* Variable = Asset.NewVariables.FindByPredicate(
             [&Field](const FBPVariableDescription& Item) { return Item.VarName == Field.Name; });
         const FProperty* Property = Class->FindPropertyByName(Field.Name);
         if (!Variable || !Property || Property->GetOwnerClass() != Class ||
+            (Field.Kind == TEXT("TSubclassOf<AActor>") && !MatchesVariable(Property, Field.Kind)) ||
             (Variable->PropertyFlags & Mask) != VariableFlags(Field) ||
             (Property->GetPropertyFlags() & Mask) != VariableFlags(Field) ||
             !Variable->Category.ToString().Equals(Field.Category, ESearchCase::CaseSensitive) ||

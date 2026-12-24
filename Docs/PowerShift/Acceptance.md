@@ -21,3 +21,12 @@
 ```
 
 从示例的 `AShiftPlayer.cs` 提取角色和相机的原始声明，用新类测试首次注册，避免替换默认 Pawn。验证胶囊、视点、移动参数、控制器旋转、相机相对位置及后处理。再次编译把步速从 400 调到 520、视野从 90 调到 105，核对子蓝图和实例单独设置的步速及视野，保存并重开地图。打包前检查覆盖显式的零值、布尔值和缺少整段配置。
+
+## P0-3　Actor 类选择器
+
+```powershell
+./Tools/Tests/Test-ShiftPicker.ps1 -Project $game -Engine $engine
+./Tools/Tests/Test-PowerShiftCook.ps1 -Project $game -Picker
+```
+
+把示例中的 `BP_Rules`、`BP_Lift` 和 `BP_Calibration` 选入动态 Actor 的三个类属性，分别测试父类约束和自由选择。在关卡实例覆盖、清空或继承选择后新增一个普通属性，重新编译并重开。检查变量 GUID、类属性标记、子类和实例上的选择，以及打包前对错误类型、名称和缺少声明的拒绝。

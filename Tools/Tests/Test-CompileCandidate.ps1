@@ -131,6 +131,11 @@ Test-Candidate patch
 Test-Candidate patch '[UnrealNet:StopPIE] ACandidateLabBeacon.DistanceMoved'
 Test-Candidate compile
 $extra = '[ActorClassProperty] public ActorClass? ExtraValue { get; private set; }'
+$active = $original.Replace('UProperty(0,', 'UProperty(20,')
+[IO.File]::WriteAllText($source, $active.Replace('public override void BeginPlay()', "$extra`n    public override void BeginPlay()"))
+Test-Candidate patch '[UnrealNet:StopPIE] ACandidateLabBeacon.ExtraValue'
+Test-Candidate compile
+$extra = '[UProperty] public USceneComponent? ExtraValue { get; private set; }'
 [IO.File]::WriteAllText($source, $original.Replace('public override void BeginPlay()', "$extra`n    public override void BeginPlay()"))
 Test-Candidate patch '[UnrealNet:Prepare] ACandidateLabBeacon.ExtraValue'
 Test-Candidate compile '[UnrealNet:Prepare] ACandidateLabBeacon.ExtraValue'

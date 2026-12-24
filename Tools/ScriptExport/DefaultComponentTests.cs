@@ -116,24 +116,48 @@ internal static partial class SurfaceTests
 
     private static void VerifyActorClassProperties()
     {
-        Type[] types = [typeof(AClassPicker), typeof(ADefaultParts)];
+        Type[] types = [typeof(AClassPicker), typeof(AClassPickerChild), typeof(ADefaultParts)];
+        VerifyDynamicReferences(types);
         var editor = new EditorSchema();
         string header = Program.Generate(types, editor, report: false);
         using var manifest = JsonDocument.Parse(editor.Serialize(types));
         var picker = new ScriptSurface(typeof(AClassPicker));
+        var actors = manifest.RootElement.GetProperty("actors").EnumerateArray()
+            .ToDictionary(actor => actor.GetProperty("nativeName").GetString()!);
+        var selections = actors[nameof(AClassPicker)].GetProperty("actorClasses");
+        var child = actors[nameof(AClassPickerChild)];
+        var inherited = child.GetProperty("actorClasses");
         const string shape = "orbit-actor-v2/Orbit.ScriptExport.AClassPicker|read:int32:Amount=2" +
             "|actor-class:Any:|actor-class:Part:Orbit.ScriptExport.ADefaultParts";
         if (picker.Schema != BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape))) ||
-            manifest.RootElement.GetProperty("actors").GetArrayLength() != 1 ||
-            manifest.RootElement.GetProperty("actors")[0].GetProperty("nativeName").GetString() != nameof(ADefaultParts) ||
-            !header.Contains("TSubclassOf<AActor> Any;") || !header.Contains("TSubclassOf<AActor> Part;") ||
-            !header.Contains("case 0: Out = static_cast<uint32>(Amount);"))
-            throw new InvalidDataException("Actor class pickers need native fields and stable property slots.");
+            selections.GetRawText() != """[{"name":"Any","baseType":""},{"name":"Part","baseType":"Orbit.ScriptExport.ADefaultParts"}]""" ||
+            inherited.GetArrayLength() != 3 || inherited[0].GetRawText() != selections[0].GetRawText() ||
+            inherited[1].GetRawText() != selections[1].GetRawText() ||
+            inherited[2].GetRawText() != """{"name":"Alternate","baseType":"Orbit.ScriptExport.AClassPicker"}""" ||
+            child.GetProperty("fields").GetArrayLength() != 1 || child.TryGetProperty("references", out _) ||
+            actors[nameof(ADefaultParts)].TryGetProperty("actorClasses", out _) ||
+            header.Split("TSubclassOf<AActor> Any;").Length != 2 || header.Split("TSubclassOf<AActor> Part;").Length != 2 ||
+            !header.Contains("TSubclassOf<AActor> Alternate;") || !header.Contains("case 0: Out = static_cast<uint32>(Amount);") ||
+            !header.Contains("case 1: return this->ReadDefaultComponent(this->Mount.Get(), Out);"))
+            throw new InvalidDataException("Actor class selectors must preserve constraints and inherited order without consuming access slots.");
+
+        // A selector constraint can name a type in either registry, in both directions.
+        using var mixed = JsonDocument.Parse(Manifest(typeof(ANativePicker), typeof(ADynamicPicker)));
+        var dynamicPicker = mixed.RootElement.GetProperty("actors").EnumerateArray().Single();
+        var native = Program.Generate([typeof(ANativePicker)], report: false);
+        if (mixed.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(native))) ||
+            dynamicPicker.GetProperty("nativeName").GetString() != nameof(ADynamicPicker) ||
+            dynamicPicker.GetProperty("actorClasses")[0].GetProperty("baseType").GetString() != typeof(ANativePicker).FullName ||
+            dynamicPicker.TryGetProperty("references", out _))
+            throw new InvalidDataException("A managed ActorClass constraint must not force its owner or target into native registration.");
+        VerifyNativeReferences([typeof(AReservedPicker)]);
         Reject("private setter", typeof(AWritableSelection));
+        Reject("private setter", typeof(ANonNullableSelection));
+        Reject("duplicate UE member", typeof(AClassPicker), typeof(ACollidingSelection));
         Reject("project [UClass]", typeof(ABadSelectionType));
         Reject("without other property markers", typeof(ADoubleSelectionProperty));
         Reject("without other property markers", typeof(ASelectionComponent));
-        Console.WriteLine("PASS  nullable actor class pickers, type constraints and invalid declarations.");
+        Console.WriteLine("PASS  dynamic Actor class selectors, inherited constraints, native/dynamic targets and invalid declarations.");
     }
 }
 
@@ -188,11 +212,49 @@ internal static partial class SurfaceTests
 [UClass] public sealed class AOrbitBlueprintRootActor : AActor { }
 
 [UClass]
-public sealed class AClassPicker : AActor
+public class AClassPicker : AActor
 {
     [ActorClassProperty] public ActorClass? Any { get; private set; }
     [ActorClassProperty(typeof(ADefaultParts))] public ActorClass? Part { get; private set; }
     [UProperty(2)] public int Amount { get; private set; }
+}
+
+[UClass]
+public sealed class AClassPickerChild : AClassPicker
+{
+    [ActorClassProperty(typeof(AClassPicker))] public ActorClass? Alternate { get; private set; }
+    [DefaultComponent] public USceneComponent Mount { get; private set; } = null!;
+}
+
+[UClass]
+public sealed class ANativePicker : AActor
+{
+    [ActorClassProperty(typeof(ADynamicPicker))] public ActorClass? Candidate { get; private set; }
+    public override float TakeDamage(float amount) => base.TakeDamage(amount);
+}
+
+[UClass]
+public sealed class ADynamicPicker : APawn
+{
+    [ActorClassProperty(typeof(ANativePicker))] public ActorClass? Candidate { get; private set; }
+}
+
+[UClass]
+public sealed class AReservedPicker : AActor
+{
+    [ActorClassProperty] public ActorClass? ManagedDefaultComponentCount { get; private set; }
+}
+
+[UClass]
+public sealed class ANonNullableSelection : AActor
+{
+    [ActorClassProperty] public ActorClass Choice { get; private set; } = null!;
+}
+
+[UClass]
+public sealed class ACollidingSelection : AClassPicker
+{
+    [ActorClassProperty] public ActorClass? PART { get; private set; }
 }
 
 [UClass]

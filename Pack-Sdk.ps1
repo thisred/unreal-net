@@ -18,7 +18,7 @@ $files = [ordered]@{
     'Tools/Tests' = @('Test-WorldQueries.ps1','Test-ModuleBindings.ps1','Test-ManagedObjects.ps1','Test-ManagedComponents.ps1',
         'Test-DynamicComponents.ps1','Test-DynamicObjects.ps1','Test-DynamicHierarchy.ps1','Test-DynamicReferences.ps1',
         'Test-DynamicPlayers.ps1','Test-Network.ps1','Run-DynamicTests.ps1','Test-PowerShift.ps1','Test-PowerShiftCook.ps1',
-        'Run-PowerShiftProbe.ps1','Test-ShiftPlayer.ps1',
+        'Run-PowerShiftProbe.ps1','Test-ShiftPlayer.ps1','Test-ShiftPicker.ps1',
         'WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
     'Tools/Tests/Gameplay' = @('Test-Graph.ps1')
     'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1','Features.ps1','Chunks.ps1')
@@ -33,6 +33,7 @@ $files = [ordered]@{
         'Private/UnrealNetDynamicClass.h','Private/UnrealNetDynamicClass.cpp','Private/UnrealNetDynamicTest.cpp',
         'Private/UnrealNetPowerShiftTest.cpp',
         'Private/UnrealNetShiftPlayerTest.cpp','Private/UnrealNetPlayerDefaults.h','Private/UnrealNetPlayerDefaults.cpp',
+        'Private/UnrealNetShiftPickerTest.cpp',
         'Private/UnrealNetReflection.h','Private/UnrealNetReflection.cpp','Private/UnrealNetPersistenceTest.cpp',
         'Private/UnrealNetFunctionGraphs.h','Private/UnrealNetFunctionGraphs.cpp',
         'Private/UnrealNetPinTest.cpp',

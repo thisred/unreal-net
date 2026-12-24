@@ -1029,7 +1029,7 @@ class FUnrealNetMethodCommand final : public IAutomationLatentCommand
                         TEXT("    [Orbit.Contracts.UProperty(17, BlueprintReadWrite = true, ClampMin = 0)] public partial int ExtraValue { get; set; }\n"));
         if (Phase == EPhase::ReflectedField)
             return Edit(EPhase::NativeSelector, EResult::Prepare, TEXT("66"),
-                        TEXT("    [Orbit.Bindings.ActorClassProperty] public Orbit.Bindings.ActorClass? ExtraValue { get; private set; }\n"));
+                        TEXT("    [Orbit.Contracts.UProperty] public Orbit.Bindings.USceneComponent? ExtraValue { get; private set; }\n"));
         if (Phase == EPhase::NativeSelector)
         {
             FUnrealNetActions::SetNextReplacementDecision(false);

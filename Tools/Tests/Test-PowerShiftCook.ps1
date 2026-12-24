@@ -1,6 +1,6 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([Parameter(Mandatory)][string] $Project, [switch] $Player)
+param([Parameter(Mandatory)][string] $Project, [switch] $Player, [switch] $Picker)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -12,7 +12,7 @@ $root = (Resolve-Path -LiteralPath $Project).Path
 $live = "$root/Binaries/UnrealNet/Win64/Managed"
 $work = $live
 $factories = @(Assert-UnrealNetBlueprints)
-$target = if ($Player) { 'AShiftPlayerProbe' } else { 'ADefaultsProbe' }
+$target = if ($Picker) { 'AShiftPickerProbe' } elseif ($Player) { 'AShiftPlayerProbe' } else { 'ADefaultsProbe' }
 if ($target -cnotin $factories.nativeName) { throw "Missing saved $target factory." }
 $manifest = Get-Content -Raw -LiteralPath "$live/EditorTypes.json"
 $work = Join-Path "$root/Intermediate/UnrealNet" "CookCheck-$([guid]::NewGuid().ToString('N'))"
@@ -31,7 +31,11 @@ function Test-RejectedLayout([string] $Reason, [scriptblock] $Edit) {
 }
 
 try {
-    if ($Player) {
+    if ($Picker) {
+        Test-RejectedLayout 'differs in baseType' { param($a) $a.actorClasses[0].baseType = 'PowerShiftManaged.AWrong' }
+        Test-RejectedLayout 'differs in name' { param($a) $a.actorClasses[0].name = 'WrongPicker' }
+        Test-RejectedLayout 'Actor class selectors have changed' { param($a) $a.PSObject.Properties.Remove('actorClasses') }
+    } elseif ($Player) {
         Test-RejectedLayout 'differs in canJump' { param($a) $a.characterDefaults.canJump = $false }
         Test-RejectedLayout 'differs in maxWalkSpeed' { param($a) $a.characterDefaults.maxWalkSpeed = 400 }
         Test-RejectedLayout 'characterDefaults has changed' { param($a) $a.PSObject.Properties.Remove('characterDefaults') }

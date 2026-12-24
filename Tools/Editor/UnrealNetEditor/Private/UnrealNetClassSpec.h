@@ -117,6 +117,17 @@ enum class EUnrealNetActorBase : uint8
     PlayerController
 };
 
+struct FUnrealNetActorClassSpec
+{
+    FName Name;
+    FString BaseType;
+
+    bool operator==(const FUnrealNetActorClassSpec& Other) const
+    {
+        return Name.IsEqual(Other.Name, ENameCase::CaseSensitive) && BaseType.Equals(Other.BaseType, ESearchCase::CaseSensitive);
+    }
+};
+
 struct FUnrealNetClassSpec
 {
     FString ManagedName;
@@ -137,6 +148,9 @@ struct FUnrealNetClassSpec
     TMap<FString, FString> References = {};
     TArray<FUnrealNetComponentSpec> Components = {};
     int32 InheritedComponentCount = 0;
+    TArray<FUnrealNetActorClassSpec> ActorClasses = {};
+    int32 InheritedActorClassCount = 0;
+    TArray<FUnrealNetFieldSpec> DeclaredVariables() const;
     EUnrealNetActorBase ActorBase = EUnrealNetActorBase::Actor;
     bool bDefaultPlayer = false;
     FName RootName = NAME_None;

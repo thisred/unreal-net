@@ -35,8 +35,7 @@ internal sealed class EditorSchema
             return;
         }
         _classes.Add(type, surface);
-        if (hasPreview || surface.OverridesDamage || surface.DeclaresNetworking ||
-            surface.ActorClasses.Count != 0 || !CanDescribe(type, surface))
+        if (hasPreview || surface.OverridesDamage || surface.DeclaresNetworking || !CanDescribe(type, surface))
             _nativeClasses.Add(type);
     }
 
@@ -59,6 +58,7 @@ internal sealed class EditorSchema
             return false;
         if (type.Name.Length >= nameSize - 64 ||
             surface.Components.Any(c => c.Name.Length >= nameSize - 64 || Reserved(c.Name)) ||
+            surface.ActorClasses.Any(c => Reserved(c.Property.Name)) ||
             // UE 5.9 UUserDefinedEnum::SetEnums requires fewer than 255 entries.
             // A sparse enum may still use 254 as its largest explicit byte value.
             surface.Enumerations.Values.Any(e => e.Entries.Length >= byte.MaxValue ||
@@ -210,6 +210,13 @@ internal sealed class EditorSchema
                 root = component.IsRoot,
                 scene = component.IsScene,
                 cameraDefaults = DescribeDefaults(component.CameraDefaults)
+            }),
+            // TSubclassOf<AActor> is read by name. Its managed constraint is
+            // checked on binding and does not link the two class registries.
+            actorClasses = pair.Value.ActorClasses.Count == 0 ? null : pair.Value.ActorClasses.Select(selection => new
+            {
+                name = selection.Property.Name,
+                baseType = selection.BaseType
             }),
             // Omitting empty arrays preserves the original manifest bytes for property-only Actors.
             functions = pair.Value.Functions.Count == 0 ? null : pair.Value.Functions.Select(method => DescribeFunction(method, EditorType))

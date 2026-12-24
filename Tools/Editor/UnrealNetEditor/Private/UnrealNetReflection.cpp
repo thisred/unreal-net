@@ -72,7 +72,9 @@ UClass* FUnrealNetClassSpec::ParentClass() const
 FUnrealNetClassSpec FUnrealNetClassSpec::Declared() const
 {
     FUnrealNetClassSpec Local = *this;
-    Local.Fields.RemoveAt(0, InheritedFieldCount);
+    Local.Fields = DeclaredVariables();
+    Local.ActorClasses.Reset();
+    Local.InheritedActorClassCount = 0;
     Local.Functions.RemoveAt(0, InheritedFunctionCount);
     Local.Components.RemoveAt(0, InheritedComponentCount);
     Local.InheritedFieldCount = Local.InheritedFunctionCount = Local.InheritedComponentCount = 0;
@@ -535,6 +537,33 @@ bool ReadClassGroup(const FJsonObject& Data, const FString& Group, TSet<FName>& 
                 }
             }
         }
+        if (Item->HasField(TEXT("actorClasses")))
+        {
+            const TArray<TSharedPtr<FJsonValue>>* Choices = nullptr;
+            if (Spec.Kind != EUnrealNetClassKind::Actor || !Item->TryGetArrayField(TEXT("actorClasses"), Choices) ||
+                Choices->IsEmpty())
+            {
+                Error = TEXT("Invalid C# actor class selectors on ") + Spec.ManagedName;
+                return false;
+            }
+            for (const auto& Row : *Choices)
+            {
+                const TSharedPtr<FJsonObject>* Choice = nullptr;
+                FString Name, Constraint;
+                if (!Row->TryGetObject(Choice) || !(*Choice)->HasTypedField<EJson::String>(TEXT("name")) ||
+                    !(*Choice)->TryGetStringField(TEXT("name"), Name) || Name.Len() >= NAME_SIZE || FName(*Name).IsNone() ||
+                    !(*Choice)->HasTypedField<EJson::String>(TEXT("baseType")) ||
+                    !(*Choice)->TryGetStringField(TEXT("baseType"), Constraint) || Constraint.Len() >= NAME_SIZE ||
+                    FieldNames.Contains(FName(*Name)) || Spec.NativeRoot()->FindPropertyByName(FName(*Name)) ||
+                    Spec.NativeRoot()->FindFunctionByName(FName(*Name)))
+                {
+                    Error = TEXT("Invalid C# actor class selector on ") + Spec.ManagedName + TEXT(".") + Name;
+                    return false;
+                }
+                FieldNames.Add(FName(*Name));
+                Spec.ActorClasses.Add({FName(*Name), MoveTemp(Constraint)});
+            }
+        }
         if (!ReadFunctions(*Item, Spec, FieldNames, Error))
             return false;
         FString ClassJson;
@@ -565,6 +594,7 @@ bool LinkLayout(FUnrealNetClassSpec& Spec, const FLayoutMap& Parents, FString& E
     const auto* Parent = Parents.Find(Spec.ManagedParent);
     if (!Parent || Parent->Kind != Spec.Kind || Parent->ActorBase != Spec.ActorBase ||
         !HasPrefix(Spec.Fields, Parent->Fields) ||
+        !HasPrefix(Spec.ActorClasses, Parent->ActorClasses) ||
         !HasPrefix(Spec.Functions, Parent->Functions) || !HasPrefix(Spec.Components, Parent->Components) ||
         Spec.HasExplicitRoot() != Parent->HasExplicitRoot() || !UnrealNetDefaults::Inherits(Spec, *Parent))
     {
@@ -572,6 +602,7 @@ bool LinkLayout(FUnrealNetClassSpec& Spec, const FLayoutMap& Parents, FString& E
         return false;
     }
     Spec.InheritedFieldCount = Parent->Fields.Num();
+    Spec.InheritedActorClassCount = Parent->ActorClasses.Num();
     Spec.InheritedFunctionCount = Parent->Functions.Num();
     Spec.InheritedComponentCount = Parent->Components.Num();
     return true;

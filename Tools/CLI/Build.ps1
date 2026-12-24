@@ -225,6 +225,10 @@ function Assert-UnrealNetBlueprints {
                 # Only the declaring Blueprint creates the FProperty. A derived layout cannot
                 # change its flags or metadata even if the two copies of the child JSON agree.
                 Assert-UnrealNetSlots "Inherited property from $parent" $matching[0].Layout.fields $ancestor.Layout.fields -Prefix
+                if ($ancestor.Layout.PSObject.Properties['actorClasses']) {
+                    if (!$matching[0].Layout.PSObject.Properties['actorClasses']) { throw "Missing inherited class pickers from $parent." }
+                    Assert-UnrealNetSlots "Inherited class picker from $parent" $matching[0].Layout.actorClasses $ancestor.Layout.actorClasses -Prefix
+                }
                 $path = "$folder/CS_$($ancestor.Name)"
                 if (![IO.File]::Exists("$path.uasset") -or ![IO.File]::Exists("$path.json")) {
                     throw "Missing generated Blueprint or saved layout for parent $parent."
@@ -239,6 +243,12 @@ function Assert-UnrealNetBlueprints {
                 throw 'The saved class type or schema has changed.'
             }
             Assert-UnrealNetSlots Property $layout.fields $expected.fields
+            if ($layout.PSObject.Properties['actorClasses'] -or $expected.PSObject.Properties['actorClasses']) {
+                if (!$layout.PSObject.Properties['actorClasses'] -or !$expected.PSObject.Properties['actorClasses']) {
+                    throw 'Actor class selectors have changed.'
+                }
+                Assert-UnrealNetSlots ActorClassProperty $layout.actorClasses $expected.actorClasses
+            }
             foreach ($key in 'actorDefaults','characterDefaults') {
                 $savedProperty = $layout.PSObject.Properties[$key]
                 $expectedProperty = $expected.PSObject.Properties[$key]
