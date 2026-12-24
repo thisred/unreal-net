@@ -67,7 +67,7 @@ internal sealed record GameplayCatalog(int Format, string BuildId, string Lobby,
 
     private string DirectoryFor(ActorWorld world, GameplayFeature feature)
     {
-#if ORBIT_EDITOR
+#if ORBIT_EDITOR || ORBIT_SERVER
         return Path.Combine(Root, "Features", BuildId, feature.Id);
 #else
         return Path.Combine(world.GetSavedDirectory(), "Features", BuildId, feature.Id);

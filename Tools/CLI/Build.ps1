@@ -338,35 +338,115 @@ function Write-UnrealNetCookedFactories([string] $Path, [object[]] $Factories) {
     }
 }
 
-function Build-UnrealNetGame {
+function Assert-UnrealNetServerEngine([string] $EngineRoot) {
+    $base = "$EngineRoot/Engine"
+    $hint = 'Use -Engine <UE_5.9_root> with a source build or a custom Installed Build containing Win64 Shipping Dedicated Server support.'
+    if (![IO.File]::Exists("$base/Build/Build.version")) { throw "No UE 5.9 installation at $EngineRoot. $hint" }
+    $version = Get-Content -LiteralPath "$base/Build/Build.version" -Raw | ConvertFrom-Json
+    if ($version.MajorVersion -ne 5 -or $version.MinorVersion -ne 9) {
+        throw "Dedicated server packaging requires UE 5.9. $hint"
+    }
+    if ([IO.File]::Exists("$base/Build/InstalledBuild.txt")) {
+        # Match UBT's InstalledPlatformInfo, including its download receipt. An editor
+        # can simulate -server even when the distribution has no compiled server target.
+        $available = $false
+        $ini = "$base/Config/BaseEngine.ini"
+        if ([IO.File]::Exists($ini)) {
+            foreach ($line in [IO.File]::ReadLines($ini)) {
+                if ($line -notmatch '^\s*\+?InstalledPlatformConfigurations\s*=\s*\(') { continue }
+                $fields = @{}
+                foreach ($pair in [regex]::Matches($line, '(\w+)\s*=\s*"?([^",()]+)"?')) {
+                    $fields[$pair.Groups[1].Value] = $pair.Groups[2].Value.Trim()
+                }
+                if ($fields['PlatformType'] -ne 'Server' -or $fields['PlatformName'] -ne 'Win64' -or
+                    $fields['Configuration'] -ne 'Shipping' -or $fields['Architecture'] -notin $null,'x64' -or
+                    $fields['ProjectType'] -notin $null,'Code','Any') { continue }
+                $receipt = $fields['RequiredFile']
+                if (!$receipt -or [IO.File]::Exists((Join-Path $EngineRoot $receipt))) {
+                    $available = $true
+                    break
+                }
+            }
+        }
+        if (!$available) {
+            throw "This UE 5.9 installation lacks the Win64 Shipping Dedicated Server target. $hint For local testing use UnrealEditor.exe <project.uproject> <map> -server -log."
+        }
+    }
+    foreach ($file in 'Build/BatchFiles/RunUAT.bat','Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll') {
+        if (![IO.File]::Exists("$base/$file")) {
+            throw "Missing $base/$file. Build UE 5.9 and its tools first. $hint"
+        }
+    }
+}
+
+function New-UnrealNetServerTarget {
+    $target = "$root/Source/${name}Server.Target.cs"
+    if ([IO.File]::Exists($target)) { return }
+    $descriptor = Get-Content -LiteralPath $uproject.FullName -Raw | ConvertFrom-Json
+    $modules = @($descriptor.Modules | Where-Object Type -eq 'Runtime' | ForEach-Object Name)
+    $module = if ($name -in $modules) { $name } elseif ($modules.Count -eq 1) { $modules[0] }
+    if ($module -cnotmatch '^[A-Za-z][A-Za-z0-9_]*$') {
+        throw "Cannot determine the primary runtime module. Create $target with Type = TargetType.Server."
+    }
+    $code = @"
+using UnrealBuildTool;
+
+public class ${name}ServerTarget : TargetRules
+{
+    public ${name}ServerTarget(TargetInfo target) : base(target)
+    {
+        Type = TargetType.Server;
+        DefaultBuildSettings = BuildSettingsVersion.V8;
+        IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_9;
+        ExtraModuleNames.Add("$module");
+    }
+}
+"@
+    # This target becomes project source. Never replace a hand-authored target.
+    $stream = [IO.File]::Open($target, 'CreateNew', 'Write', 'None')
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($code + "`n")
+        $stream.Write($bytes, 0, $bytes.Length)
+    } finally { $stream.Dispose() }
+    Write-Host "Created $target"
+}
+
+function Build-UnrealNetGame([switch] $Server) {
     $factories = @(Assert-UnrealNetBlueprints)
     Write-UnrealNetCookedFactories "$bridge/Source/OrbitBridge/Private/OrbitCookedFactories.inl" $factories
     $uat = "$Engine/Engine/Build/BatchFiles/RunUAT.bat"
     $options = @('BuildCookRun', "-project=$($uproject.FullName)", '-nop4','-unattended','-utf8output','-WaitForUATMutex','-UbtArgs=-WaitMutex',
-        '-platform=Win64','-clientconfig=Shipping','-build','-cook','-SkipCookingEditorContent',
+        '-platform=Win64','-build','-cook','-SkipCookingEditorContent',
         '-stage','-pak','-iostore','-package','-archive',"-archivedirectory=$root/out/Package",'-nodebuginfo')
+    if ($Server) {
+        $platform = 'WindowsServer'
+        $options += @("-target=${name}Server",'-server','-noclient','-serverplatform=Win64','-serverconfig=Shipping')
+    } else {
+        $platform = 'Windows'
+        $options += '-clientconfig=Shipping'
+    }
     $lobby = if ($features.Count) { Get-UnrealNetLobbyMap }
     # UAT merges archives. An old monolithic pak can hide missing assets, or cause UE
     # to auto-mount a previous feature before the new catalog is even consulted.
-    $windows = [IO.Path]::GetFullPath("$root/out/Package/Windows")
+    $windows = [IO.Path]::GetFullPath("$root/out/Package/$platform")
     if ([IO.Directory]::Exists($windows) -and ($features.Count -or [IO.File]::Exists("$managed/Orbit.Features.json"))) {
         $previous = [IO.Path]::GetFullPath("$root/out/Previous-$([guid]::NewGuid().ToString('N'))")
         if ((Get-Item -LiteralPath $windows).Attributes -band [IO.FileAttributes]::ReparsePoint) {
             throw "Refusing to rotate a linked archive: $windows"
         }
         [IO.Directory]::Move($windows, $previous)
-        Write-Host "Preserved previous Windows archive at $previous"
+        Write-Host "Preserved previous $platform archive at $previous"
     }
     if ([IO.File]::Exists($stateFile)) { [IO.File]::Delete($stateFile) }
     Invoke-UnrealNetCookWithChunks -ProjectRoot $root -Features $features -LobbyMap $lobby `
         -CookGeneratedClasses:($factories.Count -gt 0) -Cook { & $uat @options }
-    if ($LASTEXITCODE -or !(Test-Path -LiteralPath $player)) { throw 'UE Win64 Shipping build failed.' }
-    Install-UnrealNetHost
+    if ($LASTEXITCODE -or !(Test-Path -LiteralPath $player -PathType Leaf)) { throw "UE $platform Shipping build failed. Expected $player" }
+    Install-UnrealNetHost -Server:$Server
     Write-Host "Ready: $player"
 }
 
-function Install-UnrealNetHost {
-    & dotnet publish "$sdkRoot/Managed/Host/Orbit.Host.csproj" -c Release -p:OrbitStandalone=true "-p:OrbitEditor=$editorMode" `
+function Install-UnrealNetHost([switch] $Server) {
+    & dotnet publish "$sdkRoot/Managed/Host/Orbit.Host.csproj" -c Release -p:OrbitStandalone=true "-p:OrbitEditor=$editorMode" "-p:OrbitServer=$Server" `
         "-p:OrbitHostReferences=$work/References" --artifacts-path $artifacts -o $managed
     if ($LASTEXITCODE) { throw 'Publishing standalone host failed.' }
     foreach ($assembly in 'Orbit.Bindings','Orbit.Contracts') {
@@ -375,7 +455,7 @@ function Install-UnrealNetHost {
     }
     Copy-Item -LiteralPath "${gameBuild}1/bin/$name/release/Orbit.Game.dll" -Destination $managed -Force
     Install-UnrealNetRuntime
-    Publish-UnrealNetFeatures
+    Publish-UnrealNetFeatures -Server:$Server
     $manifest = [ordered]@{
         Player = (Get-FileHash -LiteralPath $player).Hash
         Header = (Get-FileHash -LiteralPath "$root/$header").Hash

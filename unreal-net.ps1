@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('init','generate','build','run','hotfix','verify','stop','prepare','actor','compile','patch')] [string] $Command,
+    [ValidateSet('init','generate','build','server','run','hotfix','verify','stop','prepare','actor','compile','patch')] [string] $Command,
     [Parameter(Position=1)] [string] $Project = '.',
     [string] $Engine = (& "$PSScriptRoot/Tools/CLI/DefaultEngine.ps1"),
     [switch] $Restore,
@@ -42,6 +42,10 @@ if ($editorMode) {
     $bin = "$root/Binaries/UnrealNet/Win64"
     $player = "$bridge/Binaries/Win64/UnrealEditor-OrbitBridge.dll"
     $stateFile = "$work/Editor.json"
+} elseif ($Command -eq 'server') {
+    $bin = "$root/out/Package/WindowsServer/$name/Binaries/Win64"
+    $player = "$bin/${name}Server-Win64-Shipping.exe"
+    $stateFile = "$work/Server.json"
 } else {
     $bin = "$root/out/Package/Windows/$name/Binaries/Win64"
     $player = "$bin/$name-Win64-Shipping.exe"
@@ -52,6 +56,10 @@ $artifacts = & "$sdkRoot/Tools/CLI/BuildCache.ps1" "$work/Build"
 $exporter = "$artifacts/bin/Orbit.ScriptExport/release/Orbit.ScriptExport.dll"
 $properties = @('-p:OrbitStandalone=true', "-p:OrbitBindingsFile=$bindings")
 if (!(Test-Path -LiteralPath $gameProject -PathType Leaf)) { throw "Missing $gameProject. Use init to create a project." }
+if ($Command -eq 'server') {
+    . "$sdkRoot/Tools/CLI/Build.ps1"
+    Assert-UnrealNetServerEngine $Engine
+}
 . "$sdkRoot/Tools/CLI/Features.ps1"
 . "$sdkRoot/Tools/CLI/Chunks.ps1"
 . "$sdkRoot/Tools/CLI/Generate.ps1"
@@ -81,6 +89,12 @@ try {
             Publish-UnrealNetModule 2 $patchDir
         }
         generate { New-UnrealNetBindings }
+        server {
+            if (Get-UnrealNetSession) { throw 'Stop the running dedicated server before rebuilding.' }
+            New-UnrealNetServerTarget
+            New-UnrealNetBindings
+            Build-UnrealNetGame -Server
+        }
         build {
             if (Get-UnrealNetSession) { throw 'Stop the running game before rebuilding.' }
             . "$sdkRoot/Tools/CLI/Build.ps1"

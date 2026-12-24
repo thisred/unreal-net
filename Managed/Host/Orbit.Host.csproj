@@ -3,6 +3,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
     <DefineConstants Condition="'$(OrbitStandalone)' == 'true'">$(DefineConstants);ORBIT_STANDALONE</DefineConstants>
+    <DefineConstants Condition="'$(OrbitServer)' == 'true'">$(DefineConstants);ORBIT_SERVER</DefineConstants>
   </PropertyGroup>
   <PropertyGroup Condition="'$(OrbitEditor)' == 'true'">
     <DefineConstants>$(DefineConstants);ORBIT_EDITOR</DefineConstants>

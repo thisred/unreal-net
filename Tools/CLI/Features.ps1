@@ -118,7 +118,7 @@ function Get-UnrealNetLobbyMap {
 }
 
 # The base client pins all expected bytes. Never take file names or trust decisions from an install.
-function Publish-UnrealNetFeatures([string] $IndexRoot = $managed, [switch] $Refresh) {
+function Publish-UnrealNetFeatures([string] $IndexRoot = $managed, [switch] $Refresh, [switch] $Server) {
     $index = "$IndexRoot/Orbit.Features.json"
     if ($Refresh -and [IO.File]::Exists("$managed/Orbit.Features.json") -ne ($features.Count -gt 0)) {
         throw 'Changing between single-project and multi-entry mode requires prepare.'
@@ -145,12 +145,14 @@ function Publish-UnrealNetFeatures([string] $IndexRoot = $managed, [switch] $Ref
             throw 'Shared libraries changed. Close the editor and run prepare.'
         }
     }
-    $output = if ($editorMode) { "$managed/Features/$buildId" } else { "$root/out/Features/$buildId" }
+    # Dedicated servers ship every gameplay assembly and keep all cooked chunks mounted.
+    $bundled = $editorMode -or $Server
+    $output = if ($bundled) { "$managed/Features/$buildId" } else { "$root/out/Features/$buildId" }
     $plans = foreach ($feature in $features) {
         $target = [IO.Directory]::CreateDirectory("$output/$($feature.Id)").FullName
         $files = [ordered]@{}
         $pak = $null
-        if (!$editorMode -and $feature.Chunk) {
+        if (!$bundled -and $feature.Chunk) {
             Export-UnrealNetChunk -ProjectRoot $root -ChunkId $feature.Chunk -Destination $target -Engine $Engine
             $pak = "pakchunk$($feature.Chunk)-Windows.pak"
             foreach ($ext in 'pak','utoc','ucas') {

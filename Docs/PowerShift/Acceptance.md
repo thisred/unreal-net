@@ -241,3 +241,15 @@
 ```
 
 在双世界中检查权威 Actor、默认组件和动态创建的 UObject 子对象。首次通知的旧值分别为 3、4、5，第二批为 13、14、15。检查 `OwnerOnly`、`SkipOwner`、`InitialOnly` 的客户端结果，确认子对象持续更新、从注册列表移除且客户端引用清空。
+
+## 独立服务器连接和重连
+
+```powershell
+./Tools/Tests/Test-ShiftServer.ps1 -Project $game -SeedOnly
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftServer.ps1 -Project $game -Engine $engine -Prepared
+```
+
+默认用 `UnrealEditor-Cmd` 运行独立 `-server` 进程，分别启动两个 `-game` 客户端。每轮检查连接票号、RepNotify、双向 RPC、多播及双方退出记录。服务端确认第一次 EndPlay 后才启动第二个客户端。仅绑定回环地址。
+
+要验收独立二进制，使用支持 Win64 Server 的引擎，对同一个带探针的副本运行 `server` 和 `build`，在最后一条命令增加 `-ServerExe` 和 `-ClientExe`，传入各自 Binaries/Win64 下的实际进程路径。

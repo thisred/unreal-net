@@ -1,5 +1,11 @@
 # unreal-net · 在 Unreal Engine 中用 C# 写游戏逻辑
 
+
+### Win64 独立服务器
+
+用 `./unreal-net.ps1 server <游戏目录> -Engine <UE_5.9>` 构建 Shipping 专服。使用包含 Win64 Shipping Server 目标的源码版或自建 Installed Build。命令检查安装能力，首次创建 `Source/<项目名>Server.Target.cs`，已有目标会保留。输出在 `out/Package/WindowsServer`，与 Windows 客户端分开。服务器自带完整玩法文件，无需客户端下载目录。部署时客户端和服务器需要使用兼容的网络声明与地图。
+
+缺少预编译 Server 目标时，命令会说明原因。可先使用 UE 编辑器的 `-server` 和独立客户端进程检查网络行为。该方式无法验证 Shipping 专服目标的编译、烹饪和部署。
 **[多玩法接入与本地安装测试](Docs/GameplayFeatures.md)**　UE 5.9 Win64 可以把玩法入口、私有 C# 库和专属 IoStore 分块放到基础包外，在运行中的大厅安装后进入。
 
 **[Power Shift · UE 5.9 双工程对照](Docs/PowerShift/README.md)**　用同一套资源分别运行 [原生 C++](Samples/PowerShiftNative) 和 [C#](Samples/PowerShiftManaged) 三间机关解谜。可以对照门的运动、压力板逻辑和同一局游戏中的 DLL 热更新。

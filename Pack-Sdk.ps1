@@ -25,7 +25,7 @@ $files = [ordered]@{
         'Test-ShiftActorBases.ps1','Test-ShiftSubsystems.ps1','Test-ShiftFramework.ps1',
         'Test-ShiftWidgets.ps1','Test-ShiftProxies.ps1','Test-ShiftData.ps1',
         'Test-ShiftModules.ps1','Test-ShiftWorlds.ps1','Test-ShiftNet.ps1',
-        'Test-ShiftReplication.ps1',
+        'Test-ShiftReplication.ps1','Test-ShiftServer.ps1',
         'WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
     'Tools/Tests/Gameplay' = @('Test-Graph.ps1')
     'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1','Features.ps1','Chunks.ps1')
