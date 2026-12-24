@@ -331,7 +331,7 @@ await modes.InstallAndEnterAsync("powershift", progress, cancellationToken);
 | 任务 | 拟议操作 | 工具承担的工作 |
 |---|---|---|
 | 新建玩法 | `./unreal-net.ps1 feature ./MyGame -Name PowerShift` | 创建 C# 工程、默认入口、资源目录和已登记的稳定 Chunk ID |
-| 改方法逻辑 | PIE「更新 C# 方法」 | 自动定位正在运行的目标程序集，只对该程序集发出差异 |
+| 改方法逻辑 | PIE「编译 C#」 | 自动定位正在运行的目标程序集，只对该程序集发出差异 |
 | 新增项目、修改绑定或反射类型 | 停止 PIE，按变更范围执行「编译 C#」或 `prepare` | 聚合导出、校验布局、必要时 UHT 与原生重编 |
 | 只发布兼容业务代码 | `./unreal-net.ps1 package ./MyGame -Feature PowerShift -CodeOnly` | 编译正式 DLL，对照基包能力表，复用兼容资源，生成待签名清单 |
 | 发布地图或资源 | `./unreal-net.ps1 package ./MyGame -Feature PowerShift` | 复用已验证的基础 Cook 规则，分拣完整分块与依赖，输出差异报告 |
