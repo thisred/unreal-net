@@ -7,11 +7,11 @@
 #include "OrbitScriptComponent.h"
 #include "UObject/UnrealType.h"
 
-static UOrbitScriptComponent* CreateOrbitScriptBridge(AActor& Owner)
+static UOrbitScriptComponent* CreateOrbitScriptBridge(AActor& Owner, FName RootName = TEXT("OrbitRoot"))
 {
     // Characters own a capsule and controllers own a transform. Never replace a native root.
     if (!Owner.GetRootComponent())
-        Owner.SetRootComponent(Owner.CreateDefaultSubobject<USceneComponent>(TEXT("OrbitRoot")));
+        Owner.SetRootComponent(Owner.CreateDefaultSubobject<USceneComponent>(RootName));
     // A registered native component gets BeginPlay before the owning Blueprint's ReceiveBeginPlay.
     auto* Bridge = Owner.CreateDefaultSubobject<UOrbitScriptComponent>(TEXT("OrbitActorBridge"));
     Bridge->bEditableWhenInherited = false;
@@ -19,8 +19,13 @@ static UOrbitScriptComponent* CreateOrbitScriptBridge(AActor& Owner)
 }
 
 AOrbitManagedActor::AOrbitManagedActor()
+    : AOrbitManagedActor(TEXT("OrbitRoot"))
 {
-    ScriptBridge = CreateOrbitScriptBridge(*this);
+}
+
+AOrbitManagedActor::AOrbitManagedActor(FName RootName)
+{
+    ScriptBridge = CreateOrbitScriptBridge(*this, RootName);
 }
 
 AOrbitManagedPawn::AOrbitManagedPawn()
@@ -42,6 +47,13 @@ void IOrbitManagedOwner::SetScriptType(const TCHAR* ManagedType)
 {
     if (auto* ScriptBridge = GetOrbitScriptBridge())
         ScriptBridge->ScriptType = ManagedType;
+}
+
+void IOrbitManagedOwner::SetScriptTickGroup(ETickingGroup Group)
+{
+    // The script's Tick callback runs on the bridge, independently of the owning actor's primary tick.
+    if (auto* ScriptBridge = GetOrbitScriptBridge())
+        ScriptBridge->PrimaryComponentTick.TickGroup = Group;
 }
 
 int32 IOrbitManagedOwner::CallScriptFunction(int32 Index, int32 Value)

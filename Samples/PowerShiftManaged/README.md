@@ -2,6 +2,8 @@
 
 这个项目和 [C++ 版](../PowerShiftNative/) 使用同一份[三间房设计](../../Docs/PowerShift/Rooms-01-03.md)。从 [APowerRules.cs](Managed/APowerRules.cs) 的 `AdvanceFrame` 看关卡规则，从 [GameEntry.cs](Managed/GameEntry.cs) 看宿主版本和绑定校验。
 
+关卡和测试代码全部在 [Managed](Managed/) 中。[Source](Source/) 沿用 CLI 模板，唯一的 C++ 文件是 [3 行模块入口](Source/PowerShiftManaged/PowerShiftManaged.cpp)。插件在构建时生成 UE 的反射类和原生调用，示例无需编写游戏 C++ 或维护 `Managed/Api.json`。
+
 ## 在编辑器里玩
 
 使用 Windows x64、UE 5.9、UE 的 MSVC 工具链、.NET 11 x64 SDK 和 PowerShell 7.2+。在仓库根目录执行以下命令。第一行改为本机安装目录。
@@ -36,7 +38,7 @@ $game = './Samples/PowerShiftManaged'
 
 `UpdateLab` 在物理模拟前读取玩家和箱子状态，检测交互目标，执行抓放并更新场景和 HUD。`AdvanceFrame` 处理采样值，`Advance(int)` 供原有蓝图和 [PIE 回归](../PowerShiftShared/TestRules.py) 调用，两者共用 `Step`。
 
-项目使用插件生成的 `OrbitPlayerGameMode`，自动选择 `AShiftPlayer`、`AShiftController` 和 `AOrbitHUD`。[PowerLab.cpp](Source/PowerShiftManaged/PowerLab.cpp) 保留原有关卡蓝图的父类，负责转交构造预览、选择规则与门蓝图、在物理模拟前调用 C# 以及通知蓝图状态变化。角色和相机的默认配置会生成原生构造代码，修改后请重新 `prepare`。WASD 和鼠标由增强输入系统同帧处理，E 和 R 在 C# 中读取原始键状态。
+项目使用插件生成的 `OrbitPlayerGameMode`，自动选择 `AShiftPlayer`、`AShiftController` 和 `AOrbitHUD`。[APowerLab.cs](Managed/APowerLab.cs) 是 `BP_Calibration` 的父类，保留了原有的 `Facility` 根组件、关卡标签、交互距离和灯光倍率。`RulesClass`、`GateClass` 从关卡实例读取蓝图选择。`Tick` 在物理模拟前调用规则脚本，状态变化后通知 `OnCircuitChanged`。蓝图仍可调用 `RestartChamber`。角色和相机的默认配置会生成原生构造代码，修改后请重新 `prepare`。WASD 和鼠标由增强输入系统同帧处理，E 和 R 在 C# 中读取原始键状态。
 
 移动压力板时，同步修改 `BuildPad` 的位置、`Contacts` 的判定范围、`PadCenter` 的吸附点和 `UpdateVisuals` 的下压位置。状态位集中定义在 [APowerRules.cs](Managed/APowerRules.cs)，回放直接使用相同常量。
 
@@ -46,9 +48,11 @@ $game = './Samples/PowerShiftManaged'
 
 [FacilityPlan.cs](Managed/FacilityPlan.cs) 汇总建筑和设备布局。1,685 个建筑方块按材质与碰撞设置分成 28 批，5 段线槽单独成批。加上 9 块文字牌、17 盏点光源和 245 个设备组件，共 300 个 `FacilityPart` 组件。示例使用 SDK 自动发现的 UE 5.9 接口，无需创建 `Managed/Api.json`。
 
-**编辑器预览**使用同一份 C# 布局。`prepare` 或编辑器的「编译 C#」会运行 [FacilityPreview.cs](Managed/FacilityPreview.cs) 中标有 `[EditorPreview("Facility")]` 的静态方法，生成 `Intermediate/UnrealNet/Facility.preview`。`APowerLab` 在构造时调用插件的 `BuildScenePreview`。无需单独的预览工程，也无需手动编辑或打包预览文件。
+**编辑器预览**使用同一份 C# 布局。`prepare` 或编辑器的「编译 C#」会调用 [APowerLab.cs](Managed/APowerLab.cs) 的 `[EditorPreview]` 工厂，用 [FacilityPreview.cs](Managed/FacilityPreview.cs) 导出 `Intermediate/UnrealNet/Facility.preview`。构造时预览读取当前关卡实例的 `LightScale`。无需单独的预览工程，也无需手动编辑或打包预览文件。
 
 **开始游戏**时清除临时预览。`BuildArchitecture` 通过 `PowerShift.Lab` 找到关卡，在第一次物理模拟前创建所有组件，最后启用箱子的物理模拟、旋转锁定和连续碰撞检测，设置质量为 12 kg。热更新沿用场景组件与动态材质。改完布局后先停止 PIE，编译 C#，再重新打开地图或重新执行构造脚本来刷新预览。
+
+[DefaultEngine.ini](Config/DefaultEngine.ini) 中的 `PackageRedirects` 让已有地图和蓝图能从 `/Script/OrbitBridge` 解析旧的 `/Script/PowerShiftManaged` 引用。此项目的游戏模块已无原生反射类。含其他原生类的项目应按实际迁移范围设置重定向。
 
 在 `Calibration` 地图的编辑器世界和单人 PIE 场景加载完成后，分别用 UE Python 运行 [CheckFacility.py](Tests/CheckFacility.py)。脚本检查组件数量、挂接、碰撞、箱子质量及重复构建，PIE 还会核对玩家与控制器类型、相机、移动速度、四个门和八个声音资产，成功时输出 `POWER SHIFT FACILITY PASSED Editor` 或 `POWER SHIFT FACILITY PASSED PIE`。
 

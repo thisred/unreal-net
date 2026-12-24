@@ -27,6 +27,7 @@
 #include "Sound/SoundBase.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/StrongObjectPtr.h"
+#include "UObject/UnrealType.h"
 
 #if WITH_EDITOR
 FOrbitBridge::FEditorActorResolver& FOrbitBridge::EditorActorResolver()
@@ -356,6 +357,54 @@ uint64 BorrowActor(AActor* Actor)
     return Key;
 }
 
+static int32 TrackActorClass(UClass* Class, const FString& ObjectPath, uint64* Out)
+{
+    if (const uint64* Cached = ClassKeys.Find(ObjectPath))
+    {
+        if (ActorClasses.FindChecked(*Cached).Get() == Class)
+        {
+            *Out = *Cached;
+            return 0;
+        }
+    }
+    const uint64 Key = IssueWorldKey();
+    if (!Key)
+        return -2;
+    ActorClasses.Add(Key, TStrongObjectPtr<UClass>(Class));
+    ClassKeys.Add(ObjectPath, Key);
+    *Out = Key;
+    return 0;
+}
+
+int32 CDECL ReadActorClassProperty(uint64 Owner, const TCHAR* Name, int32 Length, const TCHAR* Base, int32 BaseLength,
+                                   uint64* Out, TCHAR* Path, int32 Capacity)
+{
+    AActor* Actor = ResolveActor(Owner);
+    if (!Actor) return -1;
+    if (!Out || !Path || !Name || Length <= 0 || Length >= NAME_SIZE ||
+        BaseLength < 0 || BaseLength >= NAME_SIZE || (BaseLength && !Base)) return -2;
+    *Out = 0;
+    const auto* Field = FindFProperty<FClassProperty>(Actor->GetClass(), FName(Length, Name, FNAME_Find));
+    if (!Field || Field->MetaClass != AActor::StaticClass()) return -2;
+    UClass* Class = Cast<UClass>(Field->GetObjectPropertyValue_InContainer(Actor));
+    // A Blueprint may retain an old assignment after its managed constraint changes.
+    // Incompatible settings behave like an empty class picker and let game code choose a fallback.
+    if (!IsValid(Class) || !Class->IsChildOf(AActor::StaticClass()) ||
+        Class->IsChildOf(APlayerController::StaticClass()) ||
+        Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists)) return 0;
+    if (BaseLength)
+    {
+        UClass* Required = OrbitFindManagedActorClass(FString(BaseLength, Base));
+        if (!Required) return -2;
+        if (!Class->IsChildOf(Required)) return 0;
+    }
+    const FString ObjectPath = Class->GetPathName();
+    if (ObjectPath.Len() > Capacity) return -2;
+    if (int32 Status = TrackActorClass(Class, ObjectPath, Out)) return Status;
+    FMemory::Memcpy(Path, *ObjectPath, ObjectPath.Len() * sizeof(TCHAR));
+    return ObjectPath.Len();
+}
+
 int32 CDECL LoadActorClass(uint32 Mount, const TCHAR* Path, int32 Length, uint64* Out)
 {
     if (!IsInGameThread() || !Out || !Path || Length <= 0 || Length >= NAME_SIZE)
@@ -411,18 +460,7 @@ int32 CDECL LoadActorClass(uint32 Mount, const TCHAR* Path, int32 Length, uint64
     // GameMode assigns a player connection and performs the controller's login initialization.
     if (Class->IsChildOf(APlayerController::StaticClass()))
         return -3;
-    if (const uint64* Cached = ClassKeys.Find(ObjectPath))
-    {
-        *Out = *Cached;
-        return 0;
-    }
-    const uint64 Key = IssueWorldKey();
-    if (!Key)
-        return -2;
-    ActorClasses.Add(Key, TStrongObjectPtr<UClass>(Class));
-    ClassKeys.Add(ObjectPath, Key);
-    *Out = Key;
-    return 0;
+    return TrackActorClass(Class, ObjectPath, Out);
 }
 
 static int32 SpawnTrackedActor(uint32 Mount, UClass* Class, const FOrbitVector* Position, uint64* Out)

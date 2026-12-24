@@ -13,9 +13,11 @@
 | 灯带、按钮、门和压板反馈 | [PowerLab.cpp](../../Samples/PowerShiftNative/Source/PowerShiftNative/PowerLab.cpp) | [APowerRules.Visuals.cs](../../Samples/PowerShiftManaged/Managed/APowerRules.Visuals.cs) |
 | 准星、交互提示和结算界面 | [ShiftHUD.cpp](../../Samples/PowerShiftNative/Source/PowerShiftNative/ShiftHUD.cpp) | [APowerRules.Hud.cs](../../Samples/PowerShiftManaged/Managed/APowerRules.Hud.cs) |
 
+托管项目的 [Source](../../Samples/PowerShiftManaged/Source/) 只需 UE 模板的 3 行模块入口。`[ActorDefaults]` 保留原生根组件名、标签和脚本 Tick 分组，`[ActorClassProperty]` 接收原有的蓝图子类选择。
+
 ## 一帧交互怎么走
 
-1. [PowerLab.cpp](../../Samples/PowerShiftManaged/Source/PowerShiftManaged/PowerLab.cpp) 在物理模拟前调用规则 Actor 的 `TickLab`。[AShiftPlayer.cs](../../Samples/PowerShiftManaged/Managed/AShiftPlayer.cs) 定义角色与相机默认值，控制器用 `AddRuntimeInputMapping` 创建 WASD、鼠标和退出动作。移动和视角在 Enhanced Input 同帧转发，E/R 由 `UpdateLab` 读取。
+1. [APowerLab.cs](../../Samples/PowerShiftManaged/Managed/APowerLab.cs) 从 `BP_Calibration` 取出规则与门的蓝图类，在物理模拟前调用规则 Actor 的 `TickLab`。[AShiftPlayer.cs](../../Samples/PowerShiftManaged/Managed/AShiftPlayer.cs) 定义角色与相机默认值，控制器用 `AddRuntimeInputMapping` 创建 WASD、鼠标和退出动作。移动和视角在 Enhanced Input 同帧转发，E/R 由 `UpdateLab` 读取。
 2. C# 用 [LineTraceSingleByChannel](../../Managed/Bindings/WorldQueries.cs) 忽略玩家，只检查第一个阻挡组件。按钮由组件标签区分，箱子从标记为 `PowerShift.Lab` 的关卡 Actor 上查找。`Contacts` 和 `Interaction` 决定事件和提示，`Step` 更新关卡状态。默认交互距离为 280 厘米。
 3. 物理手柄通过 `AddComponent<UPhysicsHandleComponent>()` 创建。持有时先扫掠盒体，再检查目标落点是否被阻挡。两项查询都忽略玩家和正在搬运的箱子。切换 DLL 后，C# 通过 `GetComponent<UPhysicsHandleComponent>()` 复用规则 Actor 上的手柄。
 4. 松手后，箱子需要落稳 150 毫秒才能持续供电。C# 更新场景材质和 HUD，[UpdateDevices](../../Samples/PowerShiftManaged/Managed/APowerRules.Devices.cs) 根据状态变化播放音效并驱动门。门脚本通过 `SetActorLocation` 移动根组件。现有老签名不执行扫掠，其他项目需要命中信息时可以使用 `SetActorLocation(position, out var hit)`。

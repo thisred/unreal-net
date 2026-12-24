@@ -5,7 +5,6 @@ namespace PowerShiftManaged;
 internal sealed partial class FacilityLayout
 {
     // The SDK runs this factory when compiling the project, never during PIE or a DLL swap.
-    [EditorPreview("Facility")]
     internal static ScenePreview CreatePreview()
     {
         const string cube = "/Engine/BasicShapes/Cube.Cube";

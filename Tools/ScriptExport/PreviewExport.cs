@@ -1,5 +1,6 @@
 using System.Reflection;
 using Orbit.Bindings;
+using Orbit.Contracts;
 
 namespace Orbit.ScriptExport;
 
@@ -27,12 +28,26 @@ internal static class PreviewExport
                 if (!method.IsStatic || method.ContainsGenericParameters || method.GetParameters().Length != 0 ||
                     method.ReturnType != typeof(ScenePreview))
                     throw new InvalidDataException($"{type.FullName}.{method.Name} must be a static parameterless ScenePreview factory.");
+                if (preview.LightScaleProperty is { } property)
+                {
+                    if (!type.IsDefined(typeof(UClassAttribute), false) || !type.IsAssignableTo(typeof(AActor)) ||
+                        !type.GetProperties(Declared).Any(p => p.Name == property && p.PropertyType == typeof(float) &&
+                            p.IsDefined(typeof(UPropertyAttribute)) && p.GetMethod is { IsStatic: false }))
+                        throw new InvalidDataException($"LightScaleProperty must name a float UProperty on {type.FullName}.");
+                }
                 if (!names.Add(name)) throw new InvalidDataException($"Duplicate editor preview name '{name}'.");
                 if (!factories.TryAdd(type, (name, method)))
                     throw new InvalidDataException($"Only one editor preview factory is allowed on {type.FullName}.");
             }
         }
         return factories;
+    }
+
+    internal static string? Arguments((string Name, MethodInfo Method) factory)
+    {
+        if (factory.Method == null) return null;
+        var scale = factory.Method.GetCustomAttribute<EditorPreviewAttribute>()!.LightScaleProperty;
+        return $"TEXT(\"{factory.Name}\")" + (scale == null ? "" : $", this->{scale}");
     }
 
     internal static void Write(IEnumerable<Type> types, string directory)

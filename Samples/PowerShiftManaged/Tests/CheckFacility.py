@@ -6,10 +6,22 @@ import unreal as ue
 editor = ue.get_editor_subsystem(ue.UnrealEditorSubsystem)
 game = editor.get_game_world()
 world = game or editor.get_editor_world()
-labs = ue.GameplayStatics.get_all_actors_of_class(world, ue.PowerLab)
+parent = ue.load_class(None, "/Script/OrbitBridge.PowerLab")
+assert parent, "Missing generated PowerLab class"
+labs = ue.GameplayStatics.get_all_actors_of_class(world, parent)
 assert len(labs) == 1, len(labs)
 lab = labs[0]
 light_scale = lab.get_editor_property("light_scale")
+assert lab.get_class().get_path_name() == "/Game/PowerShift/Blueprints/BP_Calibration.BP_Calibration_C"
+assert lab.get_editor_property("root_component").get_name() == "Facility"
+assert "PowerShift.Lab" in [str(t) for t in lab.get_editor_property("tags")]
+assert light_scale == 1 and lab.get_editor_property("reach") == 280
+for field, blueprint in (("rules_class", "BP_Rules"), ("gate_class", "BP_Lift")):
+    selected = lab.get_editor_property(field)
+    assert selected and selected.get_path_name() == f"/Game/PowerShift/Blueprints/{blueprint}.{blueprint}_C"
+bridge = lab.get_component_by_class(ue.OrbitScriptComponent)
+assert bridge.get_editor_property("primary_component_tick").get_editor_property("tick_group") == ue.TickingGroup.TG_PRE_PHYSICS
+print("POWER SHIFT BLUEPRINT PASSED", "PIE" if game else "Editor", "Facility, BP_Rules, BP_Lift, PrePhysics")
 
 
 def tagged(components, name, count=1):
@@ -95,6 +107,7 @@ def check_facility():
 before = check_facility()
 if game:
     rules = lab.get_editor_property("logic")
+    assert rules and rules.get_class() == lab.get_editor_property("rules_class")
     pawn = ue.GameplayStatics.get_player_pawn(game, 0)
     controller = ue.GameplayStatics.get_player_controller(game, 0)
     assert pawn.get_class().get_name() == "ShiftPlayer"

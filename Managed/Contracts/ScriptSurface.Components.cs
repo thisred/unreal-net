@@ -15,6 +15,28 @@ internal sealed record ScriptComponent(PropertyInfo Property, string? Parent, st
 internal sealed partial class ScriptSurface
 {
     internal List<ScriptComponent> Components { get; } = [];
+    internal List<(PropertyInfo Property, string BaseType)> ActorClasses { get; } = [];
+
+    private void AddActorClass(PropertyInfo property, ActorClassPropertyAttribute attribute)
+    {
+        string member = $"{property.DeclaringType!.Name}.{property.Name}";
+        if (!IsActor || property.IsDefined(typeof(UPropertyAttribute)) || property.IsDefined(typeof(DefaultComponentAttribute)))
+            throw new InvalidDataException($"[ActorClassProperty] requires a [UClass] member without other property markers on {member}.");
+        if (ReservedComponentNames.Contains(property.Name) || property.Name.Length > 1023)
+            throw new InvalidDataException($"Reserved actor class property name {member}.");
+        if (property.PropertyType != typeof(ActorClass) ||
+            property.GetMethod is not { IsPublic: true, IsStatic: false } ||
+            property.SetMethod is not { IsPrivate: true } || property.GetIndexParameters().Length != 0 ||
+            !property.GetMethod.IsDefined(typeof(CompilerGeneratedAttribute)) ||
+            !property.SetMethod.IsDefined(typeof(CompilerGeneratedAttribute)) ||
+            property.SetMethod.ReturnParameter.GetRequiredCustomModifiers().Contains(typeof(IsExternalInit)) ||
+            new NullabilityInfoContext().Create(property).ReadState != NullabilityState.Nullable)
+            throw new InvalidDataException($"Expected a public ActorClass? auto-property with a private setter on {member}.");
+        if (attribute.BaseType is { } required && (!required.IsAssignableTo(typeof(AActor)) ||
+            !required.IsDefined(typeof(UClassAttribute), false) || required.Assembly != property.DeclaringType.Assembly))
+            throw new InvalidDataException($"Expected a project [UClass] constraint on {member}.");
+        ActorClasses.Add((property, attribute.BaseType?.FullName ?? ""));
+    }
 
     // FName folds case. AOrbitManagedActor has an existing root and a script bridge subobject.
     private static readonly HashSet<string> ReservedComponentNames = new(StringComparer.OrdinalIgnoreCase)

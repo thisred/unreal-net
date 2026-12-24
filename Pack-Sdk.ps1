@@ -42,12 +42,12 @@ $files = [ordered]@{
         'ManagedEmitter.cs','MotionEmitter.cs','NativeEmitter.cs','WorldPlanner.cs','ComponentProperty.cs',
         'InstanceEmitter.cs','InstanceQueries.cs'
     )
-    'Tools/ScriptExport' = @('Orbit.ScriptExport.csproj','Program.cs','FunctionEmitter.cs','EditorSchema.cs','PreviewExport.cs','CharacterDefaults.cs')
+    'Tools/ScriptExport' = @('Orbit.ScriptExport.csproj','Program.cs','FunctionEmitter.cs','EditorSchema.cs','PreviewExport.cs','CharacterDefaults.cs','ActorDefaults.cs','PropertyOptions.cs')
     'Managed' = @('Directory.Build.props')
     'Managed/Bindings' = @(
         'Orbit.Bindings.csproj','AActor.cs','ActorBehavior.cs','ActorClass.cs','ActorWorld.cs','AssetLoading.cs',
         'ComponentLifetime.cs','ComponentQuery.cs','FRotator.cs','FTransform.cs','FVector.cs','MaterialValues.cs',
-        'HudCanvas.cs','ScenePreview.cs','CharacterDefaults.cs','RuntimeInput.cs','GameAutomation.cs',
+        'HudCanvas.cs','ScenePreview.cs','CharacterDefaults.cs','ActorDefaults.cs','RuntimeInput.cs','GameAutomation.cs',
         'ScriptContainers.cs','ScriptElements.cs',
         'ScriptAccess.cs','ScriptBuffer.cs','ScriptCollections.cs','ScriptFrame.cs','ScriptStruct.cs','ScriptValue.cs','StatefulActor.cs','UActorComponent.cs',
         'UObject.cs','UPrimitiveComponent.cs','USceneComponent.cs','WidgetHandle.cs','WorldArrays.cs','WorldTime.cs',

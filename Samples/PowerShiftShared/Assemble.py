@@ -30,7 +30,7 @@ def child(asset, parent):
 
 rules = child("BP_Rules", "OrbitBridge.PowerRules" if managed else name+".NativeRules")
 lift = child("BP_Lift", "OrbitBridge.PowerGate" if managed else name+".NativeGate")
-shell = child("BP_Calibration", name+".PowerLab")
+shell = child("BP_Calibration", "OrbitBridge.PowerLab" if managed else name+".PowerLab")
 lab = next((a for a in actors.get_all_level_actors() if a.get_class()==shell), None)
 if not lab:
     lab = actors.spawn_actor_from_class(shell,ue.Vector(0,0,0))

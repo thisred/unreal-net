@@ -63,11 +63,11 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         if (member is IPropertySymbol property)
         {
             string? accessor = Accessor(property.Type);
-            if (!Flag(attribute, "BlueprintReadWrite") || accessor == null ||
+            if ((!Flag(attribute, "BlueprintReadWrite") && !Flag(attribute, "VisibleInstanceOnly")) || accessor == null ||
                 property.GetMethod?.DeclaredAccessibility != Accessibility.Public ||
                 property.SetMethod is not { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false })
             {
-                Error(context, member, "Expected a public partial BlueprintReadWrite property with get and set. Use a supported scalar, object reference, enum, struct or non-null UE container.");
+                Error(context, member, "Expected a public partial BlueprintReadWrite or VisibleInstanceOnly property with get and set. Use a supported scalar, object reference, enum, struct or non-null UE container.");
                 return;
             }
             suffix = "Property";

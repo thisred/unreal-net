@@ -15,6 +15,9 @@ public sealed partial class APowerRules
 
     [UFunction]
     public int BuildLab(float lightScale, string gateBlueprint)
+        => BuildDevices(lightScale, gateBlueprint.Length == 0 ? null : World.LoadActorClass(gateBlueprint));
+
+    internal int BuildDevices(float lightScale, ActorClass? type)
     {
         int batches = BuildArchitecture(lightScale);
         if (batches <= 0) return 0;
@@ -26,7 +29,6 @@ public sealed partial class APowerRules
         Samples = _samples = sounds;
 
         var lab = World.FindActorByTag("PowerShift.Lab")!;
-        var type = gateBlueprint.Length == 0 ? null : World.LoadActorClass(gateBlueprint);
         var motors = new AActor?[GateFlags.Length];
         var panels = new USceneComponent[GateFlags.Length];
         int attached = 0;

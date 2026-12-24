@@ -8,6 +8,8 @@ namespace Orbit.Bindings;
 public sealed class EditorPreviewAttribute(string name) : Attribute
 {
     public string Name { get; } = name;
+    /// <summary>Name of an optional float UProperty on the actor that scales preview light intensity.</summary>
+    public string? LightScaleProperty { get; set; }
 }
 
 /// <summary>

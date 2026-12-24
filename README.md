@@ -1002,6 +1002,45 @@ World.AddRuntimeInputMapping("IA_Look", EInputActionValueType.Axis2D,
 
 `InputForward.Move` 使用当前 Pawn 的前向和右向，`Look` 转发偏航和俯仰，两者都在输入帧内生效。`Quit` 只响应按下动作，在 PIE 中跳过。其他行为可省略 `forward`，再用 `BindInputAction` 按唯一动作名订阅。控制器支持 `SetInputModeGameOnly()`、`SetIgnoreMoveInput` 和 `SetIgnoreLookInput`。后两项遵循 UE 的计数规则，每次传入 `true` 都要配对一次 `false`。
 
+### 用 C# 接管已有蓝图的父类
+
+[PowerShiftManaged](Samples/PowerShiftManaged/README.md) 的项目 C++ 只剩模板自带的模块入口。原来的关卡父类由 [APowerLab.cs](Samples/PowerShiftManaged/Managed/APowerLab.cs) 声明，蓝图仍能选择规则和门的子类。下面是一个最小的父类示例。
+
+```csharp
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+[UClass]
+public sealed partial class ADoor : AActor { }
+
+[UClass]
+[ActorDefaults(RootName = "RoomRoot", Tags = new[] { "Puzzle.Room" },
+    TickGroup = ScriptTickGroup.PrePhysics)]
+public sealed partial class ARoom : AActor
+{
+    [ActorClassProperty(typeof(ADoor))]
+    public ActorClass? DoorClass { get; private set; }
+
+    [UProperty(1f, BlueprintReadWrite = true, ClampMin = 0, ClampMax = 3)]
+    public partial float LightScale { get; set; }
+
+    [UProperty(VisibleInstanceOnly = true)]
+    public partial AActor? Door { get; set; }
+
+    public override void BeginPlay()
+    {
+        var position = GetActorLocation();
+        Door = DoorClass == null ? World.SpawnActor<ADoor>(position) : World.SpawnActor(DoorClass, position);
+    }
+}
+```
+
+- `[ActorDefaults]` 在 UE 构造时设置标签和 Tick 分组。脚本组件也使用指定的分组。`RootName` 适用于普通 Actor，角色等已有原生根组件的类型保留引擎的根组件。
+- `[ActorClassProperty]` 生成 `TSubclassOf<AActor>`。绑定和热更时会读取蓝图或实例上的选择。未选择、无法生成或不满足指定父类约束时得到 `null`。
+- `ClampMin` 和 `ClampMax` 控制详情面板中数值的编辑范围。`VisibleInstanceOnly` 让 C# 写入运行状态，蓝图和实例详情面板只读。使用 `[EditorPreview("Room", LightScaleProperty = nameof(LightScale))]` 可按关卡实例调整预览灯光倍率。
+
+这些声明会改变原生类，修改后运行 `prepare` 或 `build`。已有蓝图迁移时要保留属性结构、根组件名和事件签名，并根据项目设置 Core Redirects。PowerShift 的全部原生反射类型都已移出游戏模块，因而采用[整个脚本包的重定向](Samples/PowerShiftManaged/Config/DefaultEngine.ini)。混合项目应只重定向迁移的类型，避免改变其他原生类的解析位置。
+
 ### 跨 Actor 调用、音效和自动回放
 
 从关卡或蓝图生成的 Actor 上调用 `actor.GetScript<APowerGate>()`，可以拿到绑定到该对象的当前 C# 类。脚本尚未绑定、类型不符或已结束时返回 `null`。热更期间保留 Actor 引用，换版后再次查询脚本。参见 [PowerShift 的门控和音效](Samples/PowerShiftManaged/Managed/APowerRules.Devices.cs)。

@@ -37,6 +37,11 @@ public sealed class DefaultComponentAttribute : Attribute
 public class UPropertyAttribute : Attribute
 {
     public bool BlueprintReadWrite { get; set; }
+    /// <summary>Keep runtime state writable from C# and read-only on Blueprint instances.</summary>
+    public bool VisibleInstanceOnly { get; set; }
+    /// <summary>Optional numeric limits for editing this field in the UE Details panel.</summary>
+    public double ClampMin { get; set; } = double.NaN;
+    public double ClampMax { get; set; } = double.NaN;
     internal object? DefaultValue { get; }
 
     public UPropertyAttribute()

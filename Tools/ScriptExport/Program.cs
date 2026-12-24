@@ -131,6 +131,7 @@ internal static class Program
                 continue;
             }
             var surface = new ScriptSurface(type);
+            ActorDefaultsEmitter.Validate(type, surface);
             string defaults = CharacterDefaultsEmitter.Generate(type, surface, extraHeaders);
             if (surface.Schema == 0)
             {
@@ -154,7 +155,9 @@ internal static class Program
                 }
                 actors.Add(type);
                 // A preview adds a native construction override, like a native default subobject.
-                if (!previews.ContainsKey(type)) editor?.IncludeActor(type, surface);
+                if (!previews.ContainsKey(type) && !type.IsDefined(typeof(ActorDefaultsAttribute), false) &&
+                    surface.ActorClasses.Count == 0 && !surface.Properties.Any(PropertyOptions.HasMetadata))
+                    editor?.IncludeActor(type, surface);
             }
             foreach (var enumeration in surface.Enumerations.Values)
             {
@@ -231,7 +234,7 @@ internal static class Program
                 code.AppendLine();
                 FunctionEmitter.EmitDelegate(code, method, signature);
             }
-            Emit(code, type, name, surface, previews.GetValueOrDefault(type).Name, defaults);
+            Emit(code, type, name, surface, PreviewExport.Arguments(previews.GetValueOrDefault(type)), defaults);
             if (report)
             {
                 string components = surface.Components.Count == 0 ? "" : $" | {surface.Components.Count} default components";
@@ -335,7 +338,7 @@ internal static class Program
         code.AppendLine("{");
         code.AppendLine("    GENERATED_BODY()");
         code.AppendLine("  public:");
-        code.AppendLine($"    {name}()");
+        code.AppendLine($"    {name}(){ActorDefaultsEmitter.Initializer(type, surface)}");
         code.AppendLine("    {");
         code.AppendLine(surface.IsActor
             ? $"        SetScriptType(TEXT(\"{type.FullName}\"));"
@@ -349,6 +352,7 @@ internal static class Program
                 code.AppendLine($"        this->{component.Name}->SetupAttachment({parent});");
             }
         }
+        code.Append(ActorDefaultsEmitter.Generate(type, surface));
         code.Append(defaults);
         code.AppendLine("    }");
         if (surface.IsActor && preview != null)
@@ -357,7 +361,7 @@ internal static class Program
             code.AppendLine("    virtual void OnConstruction(const FTransform& Transform) override");
             code.AppendLine("    {");
             code.AppendLine("        Super::OnConstruction(Transform);");
-            code.AppendLine($"        UOrbitScenePreview::BuildScenePreview(this, TEXT(\"{preview}\"));");
+            code.AppendLine($"        UOrbitScenePreview::BuildScenePreview(this, {preview});");
             code.AppendLine("    }");
             code.AppendLine("    virtual void BeginPlay() override");
             code.AppendLine("    {");
@@ -372,12 +376,17 @@ internal static class Program
             code.AppendLine($"    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = \"Orbit|{type.Name}\")");
             code.AppendLine($"    TObjectPtr<{component.NativeType}> {component.Name};");
         }
+        foreach (var (property, _) in surface.ActorClasses)
+        {
+            code.AppendLine();
+            code.AppendLine($"    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = \"Orbit|{type.Name}\")");
+            code.AppendLine($"    TSubclassOf<AActor> {property.Name};");
+        }
         foreach (var field in surface.Properties)
         {
             string init = field.Default.Length == 0 ? "" : " = " + field.Default;
             code.AppendLine();
-            string access = field.Live ? "BlueprintReadWrite" : "BlueprintReadOnly";
-            code.AppendLine($"    UPROPERTY(EditAnywhere, {access}, Category = \"Orbit|{type.Name}\")");
+            code.AppendLine($"    UPROPERTY({PropertyOptions.Generate(field)}, Category = \"Orbit|{type.Name}\")");
             code.AppendLine($"    {field.NativeType} {field.Name}{init};");
         }
         for (int i = 0; i < surface.Functions.Count; i++)

@@ -65,7 +65,7 @@ internal sealed partial class ScriptSurface
             "TickComponent", "BindRegisteredActor", "DetachActor", "ReadReference", "SetScriptType", "ScriptBridge",
             "WriteScriptValue", "TransferScriptValue", "InvokeScriptEvent", "DispatchManagedDamage", "CallParentDamage",
             "CallScriptFrame", "InvokeScriptFrame", "DispatchBlueprintFrame", "ReadDefaultComponent",
-            "GetOrbitScriptBridge", "InvokeOrbitParentDamage"
+            "GetOrbitScriptBridge", "InvokeOrbitParentDamage", "SetScriptTickGroup"
         };
         bool component = type.IsDefined(typeof(OrbitScriptAttribute), false);
         if (type.GetCustomAttribute<UClassAttribute>(inherit: false) is { } actor)
@@ -108,6 +108,12 @@ internal sealed partial class ScriptSurface
         }
         foreach (var member in type.GetMembers(flags).OrderBy(m => m.Name, StringComparer.Ordinal))
         {
+            if (member is PropertyInfo selection && selection.GetCustomAttribute<ActorClassPropertyAttribute>() is { } actorClass)
+            {
+                CheckName(names, selection.Name);
+                AddActorClass(selection, actorClass);
+                continue;
+            }
             if (member is PropertyInfo property && property.GetCustomAttribute<DefaultComponentAttribute>() is { } componentAttribute)
             {
                 CheckName(names, property.Name);
@@ -128,7 +134,9 @@ internal sealed partial class ScriptSurface
                     throw new InvalidDataException($"Expected readable and writable instance property {type.Name}.{p.Name}.");
                 }
                 var field = Describe(p, attr);
-                if (attr.BlueprintReadWrite)
+                if (attr.BlueprintReadWrite && attr.VisibleInstanceOnly)
+                    throw new InvalidDataException($"VisibleInstanceOnly and BlueprintReadWrite conflict on {type.Name}.{p.Name}.");
+                if (attr.BlueprintReadWrite || attr.VisibleInstanceOnly)
                 {
                     if (!p.IsDefined(typeof(GeneratedBindingAttribute)) || !p.SetMethod.IsPublic ||
                         field.NativeType == "FOrbitComponentReference")
@@ -199,6 +207,8 @@ internal sealed partial class ScriptSurface
             }
         }
         OrderDefaultComponents(shape);
+        foreach (var selection in ActorClasses)
+            shape.Append("|actor-class:").Append(selection.Property.Name).Append(':').Append(selection.BaseType);
         var nullability = new NullabilityInfoContext();
         foreach (var function in Functions)
         {
@@ -309,7 +319,7 @@ internal sealed partial class ScriptSurface
         {
             return new(p, p.Name, "FOrbitComponentReference", "");
         }
-        if (attribute.BlueprintReadWrite && value == null)
+        if ((attribute.BlueprintReadWrite || attribute.VisibleInstanceOnly) && value == null)
         {
             var type = p.PropertyType;
             if (type.IsEnum)

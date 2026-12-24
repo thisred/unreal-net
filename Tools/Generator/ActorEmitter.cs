@@ -25,7 +25,8 @@ internal static class ActorEmitter
     internal static readonly string[] TrailingAdapters =
         ["UpdateComponentTag", "ReadHudSize", "SubmitHud", "SetPhysicsAxisLocks", "SetNavigationRelevance",
          "PlaySound2D", "AddRuntimeInputMapping", "SetControllerInput",
-         "HasLaunchFlag", "GetSavedDirectory", "RequestGameScreenshot", "SendPlayerKey", "RequestGameExit"];
+         "HasLaunchFlag", "GetSavedDirectory", "RequestGameScreenshot", "SendPlayerKey", "RequestGameExit",
+         "ReadActorClassProperty"];
 
     internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body,
         string? GenericDeclaration = null, string? GenericBody = null);

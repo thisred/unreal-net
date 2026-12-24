@@ -124,6 +124,14 @@ internal static partial class SurfaceTests
             !header.Contains("ClearScenePreview(this)"))
             throw new InvalidDataException("Generated Actor is missing editor preview construction or cleanup.");
         RejectExport(() => Program.Generate([typeof(ABadPreviewName)], report: false));
+        string scaled = Program.Generate([typeof(AScaledPreview)], report: false);
+        if (!scaled.Contains("BuildScenePreview(this, TEXT(\"Lights\"), this->Intensity)") ||
+            !scaled.Contains("meta = (ClampMin = \"0\", ClampMax = \"3.5\")") ||
+            !scaled.Contains("VisibleInstanceOnly, BlueprintReadOnly"))
+            throw new InvalidDataException("Missing instance-specific preview lighting or field metadata.");
+        RejectExport(() => Program.Generate([typeof(AMissingPreviewScale)], report: false));
+        RejectExport(() => Program.Generate([typeof(AReversedLimits)], report: false));
+        RejectExport(() => Program.Generate([typeof(AConflictingVisibility)], report: false));
 
         var temp = Directory.CreateTempSubdirectory("OrbitPreview-");
         try
@@ -151,6 +159,33 @@ internal static partial class SurfaceTests
 public sealed class APreviewProbe : AActor
 {
     [EditorPreview("Beacon")] public static ScenePreview Make() => new();
+}
+
+[UClass]
+public sealed class AScaledPreview : AActor
+{
+    [UProperty(1f, ClampMin = 0, ClampMax = 3.5)] public float Intensity { get; set; }
+    [UProperty(0, VisibleInstanceOnly = true), GeneratedBinding] public int Count { get; set; }
+    [EditorPreview("Lights", LightScaleProperty = nameof(Intensity))] public static ScenePreview Make() => new();
+}
+
+[UClass]
+public sealed class AMissingPreviewScale : AActor
+{
+    [EditorPreview("Lights", LightScaleProperty = "Missing")] public static ScenePreview Make() => new();
+}
+
+[UClass]
+public sealed class AReversedLimits : AActor
+{
+    [UProperty(2, ClampMin = 4, ClampMax = 1)] public int Limits { get; set; }
+}
+
+[UClass]
+public sealed class AConflictingVisibility : AActor
+{
+    [UProperty(0, VisibleInstanceOnly = true, BlueprintReadWrite = true), GeneratedBinding]
+    public int Value { get; set; }
 }
 
 [UClass]

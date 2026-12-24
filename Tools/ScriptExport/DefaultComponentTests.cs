@@ -64,8 +64,62 @@ internal static partial class SurfaceTests
         Reject("attachment cycle", typeof(ACyclicParts));
         Reject("Only scene components", typeof(AAttachedHandle));
         Reject("must be a scene component", typeof(AHandleAsParent));
+        VerifyActorClassProperties();
         Console.WriteLine("PASS  native default components, attachment order, component slots, schema and invalid declarations.");
     }
+
+    private static void VerifyActorClassProperties()
+    {
+        Type[] types = [typeof(AClassPicker), typeof(ADefaultParts)];
+        var editor = new EditorSchema();
+        string header = Program.Generate(types, editor, report: false);
+        using var manifest = JsonDocument.Parse(editor.Serialize(types));
+        var picker = new ScriptSurface(typeof(AClassPicker));
+        const string shape = "orbit-actor-v2/Orbit.ScriptExport.AClassPicker|read:int32:Amount=2" +
+            "|actor-class:Any:|actor-class:Part:Orbit.ScriptExport.ADefaultParts";
+        if (picker.Schema != BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape))) ||
+            manifest.RootElement.GetProperty("actors").GetArrayLength() != 0 ||
+            !header.Contains("TSubclassOf<AActor> Any;") || !header.Contains("TSubclassOf<AActor> Part;") ||
+            !header.Contains("case 0: Out = static_cast<uint32>(Amount);"))
+            throw new InvalidDataException("Actor class pickers need native fields and stable property slots.");
+        Reject("private setter", typeof(AWritableSelection));
+        Reject("project [UClass]", typeof(ABadSelectionType));
+        Reject("without other property markers", typeof(ADoubleSelectionProperty));
+        Reject("without other property markers", typeof(ASelectionComponent));
+        Console.WriteLine("PASS  nullable actor class pickers, type constraints and invalid declarations.");
+    }
+}
+
+[UClass]
+public sealed class AClassPicker : AActor
+{
+    [ActorClassProperty] public ActorClass? Any { get; private set; }
+    [ActorClassProperty(typeof(ADefaultParts))] public ActorClass? Part { get; private set; }
+    [UProperty(2)] public int Amount { get; private set; }
+}
+
+[UClass]
+public sealed class AWritableSelection : AActor
+{
+    [ActorClassProperty] public ActorClass? Choice { get; set; }
+}
+
+[UClass]
+public sealed class ABadSelectionType : AActor
+{
+    [ActorClassProperty(typeof(UCameraComponent))] public ActorClass? Choice { get; private set; }
+}
+
+[UClass]
+public sealed class ADoubleSelectionProperty : AActor
+{
+    [ActorClassProperty, UProperty] public ActorClass? Choice { get; private set; }
+}
+
+[UClass]
+public sealed class ASelectionComponent : AActor
+{
+    [ActorClassProperty, DefaultComponent] public ActorClass? Choice { get; private set; }
 }
 
 [UClass]

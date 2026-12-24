@@ -56,6 +56,9 @@ internal sealed class ScriptBinder(ActorWorld world)
             component.Property.SetValue(script, proxy);
         }
 
+        foreach (var (property, baseType) in surface.ActorClasses)
+            property.SetValue(script, world.ReadActorClassProperty(owner, property.Name, baseType));
+
         var calls = new Func<int, int>[surface.Functions.Count];
         var frameCalls = new Delegate?[surface.Functions.Count];
         for (int i = 0; i < calls.Length; i++)

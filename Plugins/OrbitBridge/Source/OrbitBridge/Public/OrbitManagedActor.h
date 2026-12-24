@@ -29,6 +29,7 @@ class ORBITBRIDGE_API IOrbitManagedOwner
 
   protected:
     void SetScriptType(const TCHAR* ManagedType);
+    void SetScriptTickGroup(ETickingGroup Group);
     int32 CallScriptFunction(int32 Index, int32 Value);
     int32 CallScriptFrame(int32 Index, FOrbitCallFrame& Frame);
     void PreserveScriptFailure(int32 Error);
@@ -58,6 +59,9 @@ class ORBITBRIDGE_API AOrbitManagedActor : public AActor, public IOrbitManagedOw
 
   public:
     AOrbitManagedActor();
+
+  protected:
+    explicit AOrbitManagedActor(FName RootName);
 
   private:
     virtual UOrbitScriptComponent* GetOrbitScriptBridge() const override final { return ScriptBridge.Get(); }
