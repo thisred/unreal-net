@@ -29,11 +29,14 @@ internal sealed class ScriptBinder(ActorWorld world)
         return access;
     }
 
-    internal ScriptAccess BindObject(Type type, ulong key)
+    internal UObject BindObject(Type type, ulong key, object version)
     {
         var surface = Surface(type);
         if (!surface.IsObject) throw new TypeLoadException($"Expected a managed UObject for {type.FullName}.");
-        return Open(type, surface, key, 0);
+        var access = Open(type, surface, key, 0);
+        var instance = (UObject)Activator.CreateInstance(type)!;
+        instance.Attach(world, key, access, version, BindCalls(instance, surface));
+        return instance;
     }
 
     internal void Bind(ActorBehavior script, uint id)
@@ -77,43 +80,43 @@ internal sealed class ScriptBinder(ActorWorld world)
         foreach (var (property, baseType) in surface.ActorClasses)
             property.SetValue(script, world.ReadActorClassProperty(owner, property.Name, baseType));
 
-        var calls = new Func<int, int>[surface.Functions.Count];
-        var frameCalls = new Delegate?[surface.Functions.Count];
+        script.Calls = BindCalls(script, surface);
+    }
+
+    // A slot is either a scalar call, a framed call, or an outgoing-only Blueprint event.
+    // Keep the bound delegates on the game instance, out of shared caches and borrowed values.
+    private static Delegate?[] BindCalls(object script, ScriptSurface surface)
+    {
+        if (surface.Functions.Count == 0) return [];
+        var type = script.GetType();
+        var calls = new Delegate?[surface.Functions.Count];
         for (int i = 0; i < calls.Length; i++)
         {
             var method = surface.Functions[i];
             var kind = ScriptSurface.KindOf(method);
+            if (kind is FunctionKind.BlueprintImplementableEvent or FunctionKind.Delegate) continue;
             if (ScriptSurface.UsesFrame(method))
             {
-                calls[i] = static _ => -1;
-                if (kind is FunctionKind.Callable or FunctionKind.BlueprintNativeEvent)
+                const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.ExactBinding;
+                string name = "__OrbitCall_" + method.Name;
+                var thunk = type.GetMethod(name, flags, [typeof(ScriptCall)]) ??
+                    type.GetMethod(name, flags, [typeof(ScriptFrame)]);
+                if (thunk == null || !thunk.IsDefined(typeof(GeneratedBindingAttribute)))
                 {
-                    const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.ExactBinding;
-                    string name = "__OrbitCall_" + method.Name;
-                    var thunk = type.GetMethod(name, flags, [typeof(ScriptCall)]) ??
-                        type.GetMethod(name, flags, [typeof(ScriptFrame)]);
-                    if (thunk == null || !thunk.IsDefined(typeof(GeneratedBindingAttribute)))
-                    {
-                        throw new InvalidDataException($"Missing generated binding for {type.Name}.{method.Name}.");
-                    }
-                    frameCalls[i] = thunk.GetParameters()[0].ParameterType == typeof(ScriptCall)
-                        ? thunk.CreateDelegate<Action<ScriptCall>>(script)
-                        : thunk.CreateDelegate<Action<ScriptFrame>>(script);
+                    throw new InvalidDataException($"Missing generated binding for {type.Name}.{method.Name}.");
                 }
+                calls[i] = thunk.GetParameters()[0].ParameterType == typeof(ScriptCall)
+                    ? thunk.CreateDelegate<Action<ScriptCall>>(script)
+                    : thunk.CreateDelegate<Action<ScriptFrame>>(script);
                 continue;
             }
-            calls[i] = kind switch
-            {
-                FunctionKind.BlueprintNativeEvent => BindMethod(script, ScriptSurface.NativeImplementation(method)),
-                FunctionKind.BlueprintImplementableEvent or FunctionKind.Delegate => static _ => -1,
-                _ => BindMethod(script, method)
-            };
+            calls[i] = BindMethod(script, kind == FunctionKind.BlueprintNativeEvent
+                ? ScriptSurface.NativeImplementation(method) : method);
         }
-        script.Calls = calls;
-        script.FrameCalls = frameCalls;
+        return calls;
     }
 
-    private static Func<int, int> BindMethod(ActorBehavior script, MethodInfo method)
+    private static Func<int, int> BindMethod(object script, MethodInfo method)
     {
         bool argument = method.GetParameters().Length != 0;
         if (method.ReturnType == typeof(void))

@@ -11,7 +11,7 @@ struct FOrbitCallFrame;
 
 namespace OrbitNative
 {
-using FOrbitScriptSink = int32(CDECL*)(uint32 Mount, uint64 ActorKey, uint32 ScriptId, int32 Operation,
+using FOrbitScriptSink = int32(CDECL*)(uint32 Mount, uint64 OwnerKey, uint32 ScriptId, int32 Operation,
                                        const TCHAR* Text, int32 Length, float Delta, int32 Value,
                                        FOrbitCallFrame* Frame);
 
@@ -27,18 +27,18 @@ enum class EScriptOperation : int32
 };
 
 int32 CDECL SetScriptSink(uint32 Mount, FOrbitScriptSink Sink);
-int32 CDECL ReadScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, uint64* Out);
-int32 CDECL WriteScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, uint32 Bits);
-int32 CDECL TransferScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, int32 Kind, void* Data, int32 Count,
+int32 CDECL ReadScriptValue(uint64 OwnerKey, uint32 ScriptId, int32 Slot, uint64* Out);
+int32 CDECL WriteScriptValue(uint64 OwnerKey, uint32 ScriptId, int32 Slot, uint32 Bits);
+int32 CDECL TransferScriptValue(uint64 OwnerKey, uint32 ScriptId, int32 Slot, int32 Kind, void* Data, int32 Count,
                                 uint8 Write);
-int32 CDECL InvokeScriptEvent(uint64 ActorKey, uint32 ScriptId, int32 Slot, int32 Argument, int32* Out);
+int32 CDECL InvokeScriptEvent(uint64 OwnerKey, uint32 ScriptId, int32 Slot, int32 Argument, int32* Out);
 int32 CDECL CallParentDamage(uint64 ActorKey, uint32 ScriptId, float Amount, float* Out);
 FOrbitCallFrame* CDECL NewScriptFrame();
 void CDECL DeleteScriptFrame(FOrbitCallFrame* Frame);
 int32 CDECL TransferScriptArgument(FOrbitCallFrame* Frame, int32 Index, int32 Kind, void* Data, int32 Count,
                                    uint8 Write);
-int32 CDECL InvokeScriptFrame(uint64 ActorKey, uint32 ScriptId, int32 Slot, FOrbitCallFrame* Frame);
-int32 DispatchScript(uint64 ActorKey, uint32 ScriptId, EScriptOperation Operation, const FString* Text, float Delta,
+int32 CDECL InvokeScriptFrame(uint64 OwnerKey, uint32 ScriptId, int32 Slot, FOrbitCallFrame* Frame);
+int32 DispatchScript(uint64 OwnerKey, uint32 ScriptId, EScriptOperation Operation, const FString* Text, float Delta,
                      int32 Value, FOrbitCallFrame* Frame = nullptr);
 
 struct FOrbitVector

@@ -73,6 +73,7 @@ internal sealed partial class ScriptSurface
         bool component = type.IsDefined(typeof(OrbitScriptAttribute), false);
         var declaration = type.GetCustomAttribute<UClassAttribute>(inherit: false);
         IsObject = type.IsAssignableTo(typeof(UObject));
+        if (component || IsObject) names.UnionWith(["DispatchBlueprint", "ScriptDispatch"]);
         if (IsObject)
         {
             if (declaration == null)
@@ -90,8 +91,9 @@ internal sealed partial class ScriptSurface
             names.UnionWith([type.Name, "None", "Super", "ThisClass", "StaticClass", "GENERATED_BODY",
                 "GetClass", "GetOuter", "GetWorld", "GetFName", "GetFlags", "GetUniqueID", "ProcessEvent",
                 "Serialize", "BeginDestroy", "FinishDestroy", "PostInitProperties", "PostLoad", "OrbitManagedType",
-                "int32", "uint32", "uint64", "TCHAR", "FString", "FVector", "FMemory", "TObjectPtr", "TArray",
-                "UObject", "AActor", "FOrbitScriptBuffer"]);
+                "int32", "uint32", "uint64", "TCHAR", "FString", "FVector",
+                "FMemory", "TObjectPtr", "TArray", "TMap", "TSet", "UObject", "AActor", "FOrbitScriptBuffer",
+                "FOrbitCallFrame", "UFunction", "FProperty", "MoveTemp", "FindFProperty"]);
         }
         else if (declaration is { } actor)
         {
@@ -133,9 +135,8 @@ internal sealed partial class ScriptSurface
         }
         foreach (var member in type.GetMembers(flags).OrderBy(m => m.Name, StringComparer.Ordinal))
         {
-            if (IsObject && (member.IsDefined(typeof(CameraDefaultsAttribute)) || member.IsDefined(typeof(EditorPreviewAttribute)) ||
-                member.IsDefined(typeof(UFunctionAttribute))))
-                throw new InvalidDataException($"Actor settings, functions and delegates are not supported on a UObject: {type.Name}.{member.Name}.");
+            if (IsObject && (member.IsDefined(typeof(CameraDefaultsAttribute)) || member.IsDefined(typeof(EditorPreviewAttribute))))
+                throw new InvalidDataException($"Actor settings are not supported on a UObject: {type.Name}.{member.Name}.");
             if (member is PropertyInfo selection && selection.GetCustomAttribute<ActorClassPropertyAttribute>() is { } actorClass)
             {
                 CheckName(names, selection.Name);

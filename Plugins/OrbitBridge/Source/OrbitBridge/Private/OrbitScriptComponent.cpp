@@ -56,7 +56,7 @@ bool UOrbitScriptComponent::BindRegisteredActor()
     AttemptedMount = static_cast<uint32>(ActorKey >> 32);
     bTickFailed = false;
 
-    TGuardValue<bool> Guard(bDispatching, true);
+    TGuardValue<bool> Guard(ScriptDispatch.bDispatching, true);
     const int32 Result =
         OrbitNative::DispatchScript(ActorKey, GetUniqueID(), OrbitNative::EScriptOperation::Begin, &ScriptType, 0.f, 0);
     if (Result < 0)
@@ -78,14 +78,14 @@ void UOrbitScriptComponent::TickComponent(float DeltaTime, ELevelTick TickType,
                                           FActorComponentTickFunction* ThisTickFunction)
 {
     Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
-    if (!IsInGameThread() || bDispatching || IsBeingDestroyed())
+    if (!IsInGameThread() || ScriptDispatch.bDispatching || IsBeingDestroyed())
         return;
     // A level actor can begin play before the host mounts, and can outlive a session.
     if (!ActorKey)
         BindRegisteredActor();
     if (!ActorKey || bTickFailed)
         return;
-    TGuardValue<bool> Guard(bDispatching, true);
+    TGuardValue<bool> Guard(ScriptDispatch.bDispatching, true);
     const int32 Result = OrbitNative::DispatchScript(ActorKey, GetUniqueID(), OrbitNative::EScriptOperation::Tick,
                                                      nullptr, DeltaTime, 0);
     if (Result < 0 && ActorKey)
@@ -97,37 +97,71 @@ void UOrbitScriptComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 
 int32 UOrbitScriptComponent::SendScriptEvent(const FString& Name, int32 Value)
 {
-    if (!IsInGameThread() || !ActorKey || bDispatching || IsBeingDestroyed() || Name.IsEmpty())
+    if (!IsInGameThread() || !ActorKey || ScriptDispatch.bDispatching || IsBeingDestroyed() || Name.IsEmpty())
         return -1;
-    TGuardValue<bool> Guard(bDispatching, true);
+    TGuardValue<bool> Guard(ScriptDispatch.bDispatching, true);
     return OrbitNative::DispatchScript(ActorKey, GetUniqueID(), OrbitNative::EScriptOperation::Event, &Name, 0.f,
                                        Value);
 }
 
+int32 FOrbitScriptDispatch::CallManaged(uint64 OwnerKey, uint32 ScriptId, int32 Index, int32 Value,
+                                        FOrbitCallFrame* Frame)
+{
+    if (!IsInGameThread())
+        return -1;
+    using OrbitNative::EScriptOperation;
+    constexpr int32 First = static_cast<int32>(EScriptOperation::FirstFunction);
+    int32 Result = -1;
+    if (OwnerKey && !bDispatching && Index >= 0 && Index <= MAX_int32 - First)
+    {
+        TGuardValue<bool> Guard(bDispatching, true);
+        const EScriptOperation Operation = Frame ? EScriptOperation::CallFrame : static_cast<EScriptOperation>(First + Index);
+        Result = OrbitNative::DispatchScript(OwnerKey, ScriptId, Operation, nullptr, 0.f, Frame ? Index : Value, Frame);
+    }
+    // Only framed calls return a status. A scalar function may legitimately return a negative integer.
+    if (Frame && ActiveFrame)
+        ActiveFrame->PreserveFailure(Result);
+    return Result;
+}
+
+int32 FOrbitScriptDispatch::CallBlueprint(TFunctionRef<int32()> Invoke, FOrbitCallFrame* Frame)
+{
+    if (!IsInGameThread() || BlueprintDepth >= 16)
+        return -1;
+    // A Blueprint override can synchronously call its C# parent through the UE event thunk.
+    TGuardValue<int32> Depth(BlueprintDepth, BlueprintDepth + 1);
+    TGuardValue<bool> AllowParent(bDispatching, false);
+    TGuardValue<FOrbitCallFrame*> Scope(ActiveFrame, Frame ? Frame : ActiveFrame);
+    const int32 Result = Invoke();
+    return Frame ? Frame->PreserveFailure(Result) : Result;
+}
+
 int32 UOrbitScriptComponent::CallScriptFunction(int32 Index, int32 Value)
 {
-    if (!IsInGameThread() || !ActorKey || bDispatching || IsBeingDestroyed())
+    if (!IsInGameThread())
         return -1;
-    TGuardValue<bool> Guard(bDispatching, true);
-    const int32 First = static_cast<int32>(OrbitNative::EScriptOperation::FirstFunction);
-    return OrbitNative::DispatchScript(ActorKey, GetUniqueID(),
-                                       static_cast<OrbitNative::EScriptOperation>(First + Index), nullptr, 0.f, Value);
+    return ScriptDispatch.CallManaged(IsBeingDestroyed() ? 0 : ActorKey, GetUniqueID(), Index, Value);
 }
 
 int32 UOrbitScriptComponent::CallScriptFrame(int32 Index, FOrbitCallFrame& Frame)
 {
     if (!IsInGameThread())
         return -1;
-    int32 Result = -1;
-    if (ActorKey && !bDispatching && !IsBeingDestroyed() && Index >= 0)
-    {
-        TGuardValue<bool> Guard(bDispatching, true);
-        Result = OrbitNative::DispatchScript(ActorKey, GetUniqueID(), OrbitNative::EScriptOperation::CallFrame, nullptr,
-                                             0.f, Index, &Frame);
-    }
-    if (ActiveFrame)
-        ActiveFrame->PreserveFailure(Result);
-    return Result;
+    return ScriptDispatch.CallManaged(IsBeingDestroyed() ? 0 : ActorKey, GetUniqueID(), Index, 0, &Frame);
+}
+
+int32 UOrbitManagedObject::CallScriptFunction(int32 Index, int32 Value)
+{
+    uint64 Key = 0;
+    OrbitNative::TrackObject(this, &Key);
+    return ScriptDispatch.CallManaged(Key, 0, Index, Value);
+}
+
+int32 UOrbitManagedObject::CallScriptFrame(int32 Index, FOrbitCallFrame& Frame)
+{
+    uint64 Key = 0;
+    OrbitNative::TrackObject(this, &Key);
+    return ScriptDispatch.CallManaged(Key, 0, Index, 0, &Frame);
 }
 
 int32 UOrbitScriptComponent::ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const
@@ -172,77 +206,74 @@ int32 UOrbitScriptComponent::InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Fram
 
 int32 UOrbitScriptComponent::DispatchBlueprint(int32 Slot, int32 Argument, int32& Out)
 {
-    if (!ActorKey || BlueprintDepth >= 16)
+    if (!ActorKey)
         return -1;
-    // A Blueprint override can synchronously call its C# parent through the UE event thunk.
-    TGuardValue<int32> Depth(BlueprintDepth, BlueprintDepth + 1);
-    TGuardValue<bool> AllowParent(bDispatching, false);
-    return InvokeScriptEvent(Slot, Argument, Out);
+    return ScriptDispatch.CallBlueprint([&] { return InvokeScriptEvent(Slot, Argument, Out); });
 }
 
 int32 UOrbitScriptComponent::DispatchBlueprint(int32 Slot, FOrbitCallFrame& Frame)
 {
-    if (!ActorKey || BlueprintDepth >= 16)
+    if (!ActorKey)
         return -1;
-    TGuardValue<int32> Depth(BlueprintDepth, BlueprintDepth + 1);
-    TGuardValue<bool> AllowParent(bDispatching, false);
-    TGuardValue<FOrbitCallFrame*> Scope(ActiveFrame, &Frame);
-    return Frame.PreserveFailure(InvokeScriptFrame(Slot, Frame));
+    return ScriptDispatch.CallBlueprint([&] { return InvokeScriptFrame(Slot, Frame); }, &Frame);
 }
 
-static UOrbitScriptComponent* ResolveScript(uint64 ActorKey, uint32 ScriptId)
+int32 UOrbitManagedObject::DispatchBlueprint(int32 Slot, int32 Argument, int32& Out)
 {
-    AActor* Actor = OrbitNative::ResolveActor(ActorKey);
+    return ScriptDispatch.CallBlueprint([&] { return InvokeScriptEvent(Slot, Argument, Out); });
+}
+
+int32 UOrbitManagedObject::DispatchBlueprint(int32 Slot, FOrbitCallFrame& Frame)
+{
+    return ScriptDispatch.CallBlueprint([&] { return InvokeScriptFrame(Slot, Frame); }, &Frame);
+}
+
+template <typename F> static int32 WithScriptOwner(uint64 OwnerKey, uint32 ScriptId, F&& Invoke)
+{
+    if (!ScriptId)
+    {
+        auto* Object = Cast<UOrbitManagedObject>(OrbitNative::ResolveTrackedObject(OwnerKey));
+        return Object ? Invoke(*Object) : -1;
+    }
+    AActor* Actor = OrbitNative::ResolveActor(OwnerKey);
     if (!Actor)
-        return nullptr;
+        return -1;
     for (auto* Script : TInlineComponentArray<UOrbitScriptComponent*>(Actor))
     {
         if (IsValid(Script) && Script->GetUniqueID() == ScriptId && !Script->IsBeingDestroyed())
-            return Script;
+            return Invoke(*Script);
     }
-    return nullptr;
+    return -1;
 }
 
-int32 CDECL OrbitNative::ReadScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, uint64* Out)
+int32 CDECL OrbitNative::ReadScriptValue(uint64 OwnerKey, uint32 ScriptId, int32 Slot, uint64* Out)
 {
-    if (!ScriptId)
-    {
-        if (const auto* Object = Cast<UOrbitManagedObject>(ResolveTrackedObject(ActorKey)))
-            return Out ? Object->ReadScriptValue(Slot, *Out) : -1;
-    }
-    auto* Script = ResolveScript(ActorKey, ScriptId);
-    return Script && Out ? Script->ReadScriptValue(Slot, *Out) : -1;
+    if (!Out)
+        return -1;
+    return WithScriptOwner(OwnerKey, ScriptId, [&](const auto& Script) { return Script.ReadScriptValue(Slot, *Out); });
 }
 
-int32 CDECL OrbitNative::WriteScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, uint32 Bits)
+int32 CDECL OrbitNative::WriteScriptValue(uint64 OwnerKey, uint32 ScriptId, int32 Slot, uint32 Bits)
 {
-    if (!ScriptId)
-    {
-        if (auto* Object = Cast<UOrbitManagedObject>(ResolveTrackedObject(ActorKey)))
-            return Object->WriteScriptValue(Slot, Bits);
-    }
-    auto* Script = ResolveScript(ActorKey, ScriptId);
-    return Script ? Script->WriteScriptValue(Slot, Bits) : -1;
+    return WithScriptOwner(OwnerKey, ScriptId, [&](auto& Script) { return Script.WriteScriptValue(Slot, Bits); });
 }
 
-int32 CDECL OrbitNative::TransferScriptValue(uint64 ActorKey, uint32 ScriptId, int32 Slot, int32 Kind, void* Data,
+int32 CDECL OrbitNative::TransferScriptValue(uint64 OwnerKey, uint32 ScriptId, int32 Slot, int32 Kind, void* Data,
                                              int32 Count, uint8 Write)
 {
     if (Write > 1)
         return -2;
-    if (!ScriptId)
+    return WithScriptOwner(OwnerKey, ScriptId, [&](auto& Script)
     {
-        if (auto* Object = Cast<UOrbitManagedObject>(ResolveTrackedObject(ActorKey)))
-            return Object->TransferScriptValue(Slot, Kind, Data, Count, Write != 0);
-    }
-    auto* Script = ResolveScript(ActorKey, ScriptId);
-    return Script ? Script->TransferScriptValue(Slot, Kind, Data, Count, Write != 0) : -1;
+        return Script.TransferScriptValue(Slot, Kind, Data, Count, Write != 0);
+    });
 }
 
-int32 CDECL OrbitNative::InvokeScriptEvent(uint64 ActorKey, uint32 ScriptId, int32 Slot, int32 Argument, int32* Out)
+int32 CDECL OrbitNative::InvokeScriptEvent(uint64 OwnerKey, uint32 ScriptId, int32 Slot, int32 Argument, int32* Out)
 {
-    auto* Script = ResolveScript(ActorKey, ScriptId);
-    return Script && Out ? Script->DispatchBlueprint(Slot, Argument, *Out) : -1;
+    if (!Out)
+        return -1;
+    return WithScriptOwner(OwnerKey, ScriptId, [&](auto& Script) { return Script.DispatchBlueprint(Slot, Argument, *Out); });
 }
 
 FOrbitCallFrame* CDECL OrbitNative::NewScriptFrame()
@@ -263,10 +294,11 @@ int32 CDECL OrbitNative::TransferScriptArgument(FOrbitCallFrame* Frame, int32 In
     return Frame->Transfer(Index, Kind, Data, Count, Write != 0);
 }
 
-int32 CDECL OrbitNative::InvokeScriptFrame(uint64 ActorKey, uint32 ScriptId, int32 Slot, FOrbitCallFrame* Frame)
+int32 CDECL OrbitNative::InvokeScriptFrame(uint64 OwnerKey, uint32 ScriptId, int32 Slot, FOrbitCallFrame* Frame)
 {
-    auto* Script = ResolveScript(ActorKey, ScriptId);
-    return Script && Frame ? Script->DispatchBlueprint(Slot, *Frame) : -1;
+    if (!Frame)
+        return -1;
+    return WithScriptOwner(OwnerKey, ScriptId, [&](auto& Script) { return Script.DispatchBlueprint(Slot, *Frame); });
 }
 
 void UOrbitScriptComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)

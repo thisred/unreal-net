@@ -17,6 +17,7 @@
 #include "OrbitManagedActor.h"
 #include "Tests/AutomationEditorCommon.h"
 #include "ToolMenus.h"
+#include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
 namespace
@@ -48,6 +49,66 @@ bool CheckUnrealNetMenu(FAutomationTestBase& Test)
     }
     Test.AddInfo(TEXT("Found all eight C# actions in the Tools menu."));
     return true;
+}
+
+// Use reflection only. Ordinary editor projects do not declare the optional test classes.
+FString CheckFriendCalls(AActor* Owner, int32 Revision, int32 Visit)
+{
+    const auto* State = FindFProperty<FObjectProperty>(Owner->GetClass(), TEXT("RetainedState"));
+    UObject* Friend = State ? State->GetObjectPropertyValue_InContainer(Owner) : nullptr;
+    if (!IsValid(Friend))
+        return TEXT("Missing the retained UObject for ProcessEvent.");
+
+    UFunction* Score = Friend->FindFunction(TEXT("FriendScore"));
+    UFunction* Describe = Friend->FindFunction(TEXT("DescribeFriend"));
+    if (!Score || Score->NumParms != 2 || !Score->HasAnyFunctionFlags(FUNC_BlueprintCallable) ||
+        !Describe || Describe->NumParms != 4 || !Describe->HasAnyFunctionFlags(FUNC_BlueprintCallable))
+        return TEXT("Missing simple or framed BlueprintCallable UFunction on UFriendState.");
+
+    const auto* Bonus = FindFProperty<FIntProperty>(Score, TEXT("Bonus"));
+    const auto* Points = CastField<FIntProperty>(Score->GetReturnProperty());
+    if (!Bonus || !Points)
+        return TEXT("Expected FriendScore(int) returning int.");
+    const int32 Expected = 1000 * Revision + 100 + Visit;
+    FStructOnScope ScoreArgs(Score);
+    Bonus->SetPropertyValue_InContainer(ScoreArgs.GetStructMemory(), 7);
+    Friend->ProcessEvent(Score, ScoreArgs.GetStructMemory());
+    if (Points->GetPropertyValue_InContainer(ScoreArgs.GetStructMemory()) != Expected + 7)
+        return TEXT("FriendScore failed to call the active DLL on the retained UObject.");
+
+    const auto* Prefix = FindFProperty<FStrProperty>(Describe, TEXT("Prefix"));
+    const auto* Total = FindFProperty<FIntProperty>(Describe, TEXT("Total"));
+    const auto* Peer = FindFProperty<FObjectProperty>(Describe, TEXT("Peer"));
+    const auto* Summary = CastField<FStrProperty>(Describe->GetReturnProperty());
+    if (!Prefix || !Total || !Total->HasAllPropertyFlags(CPF_OutParm | CPF_ReferenceParm) ||
+        !Peer || !Peer->HasAnyPropertyFlags(CPF_OutParm) || Peer->HasAnyPropertyFlags(CPF_ReferenceParm) || !Summary)
+        return TEXT("Incorrect DescribeFriend signature or ref/out flags.");
+
+    const auto* Signal = FindFProperty<FMulticastDelegateProperty>(Friend->GetClass(), TEXT("FriendScored"));
+    const auto* Receipt = FindFProperty<FIntProperty>(Friend->GetClass(), TEXT("LastSignal"));
+    UFunction* Handler = Friend->FindFunction(TEXT("ReceiveScore"));
+    if (!Signal || !Signal->HasAnyPropertyFlags(CPF_BlueprintAssignable) || !Signal->SignatureFunction ||
+        !Handler || !Handler->IsSignatureCompatibleWith(Signal->SignatureFunction) || !Receipt)
+        return TEXT("Missing the assignable FriendScored delegate or compatible ReceiveScore listener.");
+
+    FStructOnScope DescribeArgs(Describe);
+    uint8* Data = DescribeArgs.GetStructMemory();
+    const FString Label(TEXT("\u597D\u53CB"));
+    Prefix->SetPropertyValue_InContainer(Data, Label);
+    Total->SetPropertyValue_InContainer(Data, -9);
+    Receipt->SetPropertyValue_InContainer(Friend, 0);
+    FScriptDelegate Listener;
+    Listener.BindUFunction(Friend, Handler->GetFName());
+    Signal->AddDelegate(Listener, Friend);
+    Friend->ProcessEvent(Describe, Data);
+    Signal->RemoveDelegate(Listener, Friend);
+    if (Total->GetPropertyValue_InContainer(Data) != Expected - 9 ||
+        Peer->GetObjectPropertyValue_InContainer(Data) != Friend ||
+        Summary->GetPropertyValue_InContainer(Data) != Label + FString::Printf(TEXT("/%d"), Visit))
+        return TEXT("DescribeFriend lost its return value, ref/out arguments or managed proxy.");
+    if (Receipt->GetPropertyValue_InContainer(Friend) != Expected - 9)
+        return TEXT("FriendScored did not reach the current DLL with the original UObject.");
+    return {};
 }
 
 class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
@@ -167,6 +228,16 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
         Test.AddInfo(FString::Printf(TEXT("PIE %s Beacon %u X=%g DistanceMoved=%d"),
                                      Phase == EPhase::Restart ? TEXT("restarted") : TEXT("running"),
                                      Current->GetUniqueID(), X, Moved));
+
+        if (FParse::Param(FCommandLine::Get(), TEXT("UnrealNetObjectCalls")))
+        {
+            const int32 Revision = Phase == EPhase::Patch ? 2 : 1;
+            const int32 Visit = Phase == EPhase::Patch ? 2 : Phase == EPhase::Restore ? 3 : 1;
+            const FString Error = CheckFriendCalls(Current, Revision, Visit);
+            if (!Error.IsEmpty())
+                return Fail(Error);
+            Test.AddInfo(FString::Printf(TEXT("UFriendState ProcessEvent and multicast V%d visit %d"), Revision, Visit));
+        }
 
         if (ProbeClass && Phase != EPhase::Restart)
         {

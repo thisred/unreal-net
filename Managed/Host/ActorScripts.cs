@@ -144,7 +144,14 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
         }
         if (!_active.TryGetValue(key, out var current))
         {
-            return -1;
+            // A generated UObject can first enter C# from a Blueprint. Resolve it in this
+            // module only, including while a replacement world is being prepared or retired.
+            if (id != 0 || (operation != -2 && operation < 4) ||
+                _objects is not { Writable: true } || !ReferenceEquals(world.ObjectScope, _objects) ||
+                world.GetObjectProxy<UObject>(owner) is not { Access: { } access } instance)
+                return -1;
+            using var scope = world.EnterCallback();
+            return DispatchCall(instance.Calls, access, operation, value, frame);
         }
         if (operation == 2)
         {
@@ -154,23 +161,6 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
         using var callback = world.EnterCallback(current);
         switch (operation)
         {
-            case -2:
-                if (frame == 0 || (uint)value >= (uint)current.FrameCalls.Length ||
-                    current.FrameCalls[value] is not { } invoke || current.Access is not { } access)
-                {
-                    return -1;
-                }
-                if (invoke is Action<ScriptCall> call)
-                {
-                    using var arguments = access.BorrowCall(frame);
-                    call(arguments);
-                }
-                else
-                {
-                    using var arguments = new ScriptFrame(access, frame);
-                    ((Action<ScriptFrame>)invoke)(arguments);
-                }
-                return 0;
             case -1 when current is AActor actor:
                 float taken = actor.TakeDamage(deltaSeconds);
                 if (!float.IsFinite(taken))
@@ -184,9 +174,31 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
             case 3:
                 return current.OnEvent(text.ToString(), value);
             default:
-                int index = operation - 4;
-                return (uint)index < (uint)current.Calls.Length ? current.Calls[index](value) : -1;
+                return current.Access == null ? -1 : DispatchCall(current.Calls, current.Access, operation, value, frame);
         }
+    }
+
+    private static int DispatchCall(Delegate?[] calls, ScriptAccess access, int operation, int value, nint frame)
+    {
+        if (operation != -2)
+        {
+            int slot = operation - 4;
+            return (uint)slot < (uint)calls.Length && calls[slot] is Func<int, int> scalar ? scalar(value) : -1;
+        }
+        if (frame == 0 || (uint)value >= (uint)calls.Length) return -1;
+        if (calls[value] is Action<ScriptCall> call)
+        {
+            using var arguments = access.BorrowCall(frame);
+            call(arguments);
+            return 0;
+        }
+        if (calls[value] is Action<ScriptFrame> legacy)
+        {
+            using var arguments = new ScriptFrame(access, frame);
+            legacy(arguments);
+            return 0;
+        }
+        return -1;
     }
 
     private void End(Key key, ActorBehavior script, int reason)

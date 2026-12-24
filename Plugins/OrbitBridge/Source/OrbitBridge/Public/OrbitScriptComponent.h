@@ -2,11 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "OrbitCallFrame.h"
 #include "OrbitComponentReference.h"
 #include "OrbitScriptComponent.generated.h"
 
 class IOrbitManagedOwner;
-struct FOrbitCallFrame;
 
 UCLASS(BlueprintType, ClassGroup = (Orbit), meta = (BlueprintSpawnableComponent))
 class ORBITBRIDGE_API UOrbitScriptComponent : public UActorComponent
@@ -53,8 +53,6 @@ class ORBITBRIDGE_API UOrbitScriptComponent : public UActorComponent
 
     uint64 ActorKey = 0;
     uint32 AttemptedMount = 0;
-    bool bDispatching = false;
-    int32 BlueprintDepth = 0;
-    FOrbitCallFrame* ActiveFrame = nullptr;
+    FOrbitScriptDispatch ScriptDispatch;
     bool bTickFailed = false;
 };

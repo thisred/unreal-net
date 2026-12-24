@@ -344,7 +344,10 @@ internal static class Program
             foreach (var method in surface.Functions.Where(m => ScriptSurface.KindOf(m) == FunctionKind.Delegate))
             {
                 string signature = DelegateName(name, method);
-                if (!names.Add(signature[1..] + "__DelegateSignature"))
+                string reflected = signature[1..] + "__DelegateSignature";
+                if (reflected.Length > 1023)
+                    throw new InvalidDataException($"Generated UE delegate name is too long: {signature}.");
+                if (!names.Add(reflected) || structs.Values.Any(s => s.Type.Name == signature))
                 {
                     throw new InvalidDataException($"Duplicate generated UE delegate {signature}.");
                 }
@@ -450,7 +453,7 @@ internal static class Program
         code.AppendLine();
         if (surface.IsObject)
         {
-            code.AppendLine("UCLASS(BlueprintType)");
+            code.AppendLine("UCLASS(Blueprintable, BlueprintType)");
             code.AppendLine($"class ORBITBRIDGE_API {name} : public UOrbitManagedObject");
         }
         else if (surface.IsActor)
@@ -598,6 +601,7 @@ internal static class Program
     private static string BindingArgument(ScriptSurface surface, string name)
     {
         while (surface.Properties.Any(property => property.Name == name) ||
+            surface.Functions.Any(function => function.Name == name) ||
             surface.Components.Any(component => component.Name == name) ||
             surface.ActorClasses.Any(selection => selection.Property.Name == name))
             name = "In" + name;
@@ -682,16 +686,18 @@ internal static class Program
         var directEvents = surface.EventSlots.Values.Where(i => !ScriptSurface.UsesFrame(surface.Functions[i])).ToArray();
         if (directEvents.Length > 0)
         {
+            string input = BindingArgument(surface, "Argument");
+            string result = BindingArgument(surface, "Out");
             code.AppendLine();
-            code.AppendLine("    virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override");
+            code.AppendLine($"    virtual int32 InvokeScriptEvent(int32 {slot}, int32 {input}, int32& {result}) override");
             code.AppendLine("    {");
-            code.AppendLine("        switch (Slot)");
+            code.AppendLine($"        switch ({slot})");
             code.AppendLine("        {");
             foreach (int index in directEvents)
             {
                 var method = surface.Functions[index];
-                string argument = method.GetParameters().Length == 0 ? "" : "Argument";
-                string prefix = method.ReturnType == typeof(void) ? "Out = 0; " : "Out = ";
+                string argument = method.GetParameters().Length == 0 ? "" : input;
+                string prefix = method.ReturnType == typeof(void) ? $"{result} = 0; " : $"{result} = ";
                 string call = ScriptSurface.KindOf(method) == FunctionKind.Delegate ? $"this->{method.Name}.Broadcast" : method.Name;
                 code.AppendLine($"        case {index}: {prefix}{call}({argument}); return 0;");
             }
@@ -699,6 +705,6 @@ internal static class Program
             code.AppendLine("        }");
             code.AppendLine("    }");
         }
-        FunctionEmitter.EmitFrameEvents(code, surface);
+        FunctionEmitter.EmitFrameEvents(code, surface, slot, BindingArgument(surface, "Frame"));
     }
 }

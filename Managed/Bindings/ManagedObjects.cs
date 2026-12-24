@@ -1,7 +1,7 @@
 namespace Orbit.Bindings;
 
 // One registry per gameplay DLL version. A failed reload reactivates the previous registry.
-internal sealed class ManagedObjectScope(Func<string, Type> resolve, Func<Type, ulong, ScriptAccess> bind)
+internal sealed class ManagedObjectScope(Func<string, Type> resolve, Func<Type, ulong, object, UObject> bind)
 {
     private readonly Dictionary<ulong, UObject> _instances = [];
     private readonly Queue<ulong> _keys = [];
@@ -37,13 +37,10 @@ internal sealed class ManagedObjectScope(Func<string, Type> resolve, Func<Type, 
         }
     }
 
-    internal UObject Get(ActorWorld world, ulong key, string name)
+    internal UObject Get(ulong key, string name)
     {
         if (_instances.TryGetValue(key, out var current)) return current;
-        Type type = resolve(name);
-        var access = bind(type, key);
-        var instance = (UObject)Activator.CreateInstance(type)!;
-        instance.Attach(world, key, access, Token);
+        var instance = bind(resolve(name), key, Token);
         _instances.Add(key, instance);
         _keys.Enqueue(key);
         return instance;
@@ -67,7 +64,7 @@ public sealed unsafe partial class ActorWorld
     private ManagedObjectScope ActiveObjects => ObjectScope ??
         throw new InvalidOperationException("No gameplay module is active in this world.");
 
-    internal UObject BindObject(ulong key, string name) => ActiveObjects.Get(this, key, name);
+    internal UObject BindObject(ulong key, string name) => ActiveObjects.Get(key, name);
     internal void ForgetObject(ulong key) => _objects.Remove(key);
 
     /// <summary>Creates a transient UE instance. Retain it in a live UPROPERTY to survive native GC.</summary>
@@ -88,15 +85,17 @@ public sealed unsafe partial class ActorWorld
 
 public abstract partial class UObject
 {
-    private ScriptAccess? _access;
+    internal ScriptAccess? Access { get; private set; }
+    internal Delegate?[] Calls { get; private set; } = [];
     private object? _version;
     private bool IsCurrent => _version == null || ReferenceEquals(_owner?.ObjectScope?.Token, _version);
 
-    internal void Attach(ActorWorld world, ulong key, ScriptAccess access, object version)
+    internal void Attach(ActorWorld world, ulong key, ScriptAccess access, object version, Delegate?[] calls)
     {
         _owner = world;
         _key = key;
-        _access = access;
+        Access = access;
+        Calls = calls;
         _version = version;
     }
 
@@ -107,11 +106,14 @@ public abstract partial class UObject
         get
         {
             var scope = _world.ObjectScope;
-            var access = _access ?? throw new InvalidOperationException("Expected a generated UObject instance.");
+            var access = Access ?? throw new InvalidOperationException("Expected a generated UObject instance.");
             access.Enabled = scope!.Writable;
             return access;
         }
     }
+
+    protected int InvokeBlueprint(string name, int argument) => Native.Invoke(name, argument);
+    protected ScriptCall OpenBlueprintCall(string name) => Native.RentCall(name);
 
     protected int ReadInt32(string name) => unchecked((int)Native.Read(name));
     protected void WriteInt32(string name, int value) => Native.Write(name, unchecked((uint)value));

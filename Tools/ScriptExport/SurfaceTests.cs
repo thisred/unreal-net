@@ -62,6 +62,7 @@ internal static partial class SurfaceTests
         VerifyActorDefaults();
         VerifyScenePreview();
         VerifyManagedObjects();
+        VerifyManagedObjectFunctions();
         VerifyTypedObjectProperties();
         VerifyModuleExport();
         Console.WriteLine("PASS  deterministic Actor and component export, invalid properties, signatures, duplicates and missing markers.");
@@ -114,8 +115,6 @@ internal static partial class SurfaceTests
         Reject("Actor settings", typeof(UActorDefaultsProbe));
         Reject("[DefaultComponent]", typeof(UObjectComponentProbe));
         Reject("[EditorPreview]", typeof(UPreviewObjectProbe));
-        Reject("functions and delegates", typeof(UCallableProbe));
-        Reject("functions and delegates", typeof(UDelegateProbe));
         Reject("BlueprintReadWrite or VisibleInstanceOnly", typeof(USnapshotProbe));
         Reject("generated public partial", typeof(UAutomaticProbe));
         Reject("Unsupported UObject property", typeof(UEnumProbe));
@@ -126,6 +125,58 @@ internal static partial class SurfaceTests
         Reject("Duplicate generated UE class", typeof(AProbeActor), typeof(UProbeActor));
         Reject("Duplicate generated UE struct", typeof(FItemStack), typeof(UItemStack));
         Console.WriteLine("PASS  managed UObject discovery, static schema, typed native slots, class lookup and declaration diagnostics.");
+    }
+
+    private static void VerifyManagedObjectFunctions()
+    {
+        Type[] scripts = [typeof(UCallableProbe), typeof(UObjectEventsProbe)];
+        var editor = new EditorSchema();
+        string header = Program.Generate(scripts, editor, report: false);
+        var calls = new ScriptSurface(typeof(UCallableProbe));
+        const string shape = "orbit-object-v1/Orbit.ScriptExport.UCallableProbe|Callable:Int32:Activate(Amount)";
+        if (calls.Schema != System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(SHA256.HashData(Encoding.UTF8.GetBytes(shape))) ||
+            !header.Contains("UCLASS(Blueprintable, BlueprintType)\nclass ORBITBRIDGE_API UCallableProbe : public UOrbitManagedObject") ||
+            !header.Contains("UFUNCTION(BlueprintCallable, Category = \"Orbit|UCallableProbe\")\n    int32 Activate(int32 Amount)") ||
+            !header.Contains("return CallScriptFunction(0, Amount);"))
+            throw new InvalidDataException("Expected a Blueprintable UObject with a callable scalar method in its schema.");
+
+        var events = new ScriptSurface(typeof(UObjectEventsProbe));
+        using var manifest = JsonDocument.Parse(editor.Serialize(scripts));
+        if (!events.Functions.Select(m => m.Name).SequenceEqual(["Apply", "Changed", "Evaluate", "Finished", "Inspect", "Notify", "Preview"]) ||
+            !events.EventSlots.Values.SequenceEqual([0, 1, 2, 3, 5, 6]) || events.Functions.Count(ScriptSurface.UsesFrame) != 4 ||
+            header != Program.Generate(scripts.Reverse(), report: false) ||
+            manifest.RootElement.GetProperty("actors").GetArrayLength() != 0 ||
+            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))))
+            throw new InvalidDataException("UObject events must have deterministic function slots in the static header.");
+
+        string[] expected =
+        [
+            "virtual int32 Apply_Implementation(int32 Delta)",
+            "InvokeScriptEvent(int32 InSlot, int32 InArgument, int32& InOut) override",
+            "case 0: InOut = Apply(InArgument); return 0;",
+            "DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOrbitObjectEventsProbe_Changed, const FString&, Reason, UObject*, Source);",
+            "UPROPERTY(BlueprintAssignable, Category = \"Orbit|UObjectEventsProbe\")",
+            "InvokeScriptFrame(int32 InSlot, FOrbitCallFrame& InFrame) override",
+            "InFrame.Get(1, orbitArg1)", "this->Changed.Broadcast(orbitArg0, orbitArg1);",
+            "FString Evaluate(const FString& Text, UPARAM(ref) int32& Points, UObject*& Item);",
+            "virtual FString Evaluate_Implementation(const FString& Text, int32& Points, UObject*& Item)",
+            "CallScriptFrame(2, orbitFrame)", "InFrame.Put(1, orbitArg1)", "InFrame.Put(2, orbitArg2)", "InFrame.Put(16, orbitResult)",
+            "case 3: InOut = 0; this->Finished.Broadcast(InArgument); return 0;",
+            "enum class EProbeMode : uint8", "bool Inspect(EProbeMode Mode)", "CallScriptFrame(4, orbitFrame)",
+            "case 5: InOut = 0; Notify(); return 0;", "FItemStack Preview();", "this->Preview();"
+        ];
+        foreach (string fragment in expected)
+            if (!header.Contains(fragment, StringComparison.Ordinal))
+                throw new InvalidDataException($"Missing generated UObject binding '{fragment}'.");
+
+        Reject("partial methods", typeof(UDelegateProbe));
+        Reject("Missing or invalid", typeof(UInvalidNativeProbe));
+        Reject("parameter direction", typeof(UInvalidSignalProbe));
+        Reject("duplicate UE member", typeof(UReservedDispatchProbe));
+        Reject("duplicate UE member", typeof(UOverloadedProbe));
+        Reject("Invalid Blueprint signature", typeof(UOptionalProbe));
+        Reject("Invalid Blueprint parameter", typeof(UShadowProbe));
+        Console.WriteLine("PASS  UObject method and event slots, multicast delegates, native defaults, frame types and declaration diagnostics.");
     }
 
     private static void VerifyTypedObjectProperties()
@@ -810,13 +861,78 @@ public sealed class UPreviewObjectProbe : UObject
 [UClass]
 public sealed class UCallableProbe : UObject
 {
-    [UFunction] public void Activate() { }
+    [UFunction] public int Activate(int amount) => amount;
+}
+
+[UClass]
+public sealed class UObjectEventsProbe : UObject
+{
+    [GeneratedBinding, UProperty(0, BlueprintReadWrite = true)] public int Slot { get; set; }
+    [GeneratedBinding, UProperty(0, BlueprintReadWrite = true)] public int Argument { get; set; }
+    [GeneratedBinding, UProperty(0, BlueprintReadWrite = true)] public int Out { get; set; }
+    [GeneratedBinding, UProperty(0, BlueprintReadWrite = true)] public int Frame { get; set; }
+
+    [GeneratedBinding, UFunction(BlueprintNativeEvent = true)]
+    public int Apply(int delta) => Apply_Implementation(delta);
+    private int Apply_Implementation(int delta) => delta;
+
+    [GeneratedBinding, UDelegate] public void Changed(string reason, UObject? source) { }
+
+    [GeneratedBinding, UFunction(BlueprintNativeEvent = true)]
+    public string Evaluate(string text, ref int points, out UObject? item) => Evaluate_Implementation(text, ref points, out item);
+    private string Evaluate_Implementation(string text, ref int points, out UObject? item)
+    {
+        item = this;
+        return text;
+    }
+
+    [GeneratedBinding, UDelegate] public void Finished(int total) { }
+    [UFunction] public bool Inspect(EProbeMode mode) => mode == EProbeMode.Active;
+    [GeneratedBinding, UFunction(BlueprintImplementableEvent = true)] public void Notify() { }
+    [GeneratedBinding, UFunction(BlueprintImplementableEvent = true)] public FItemStack Preview() => new();
 }
 
 [UClass]
 public sealed class UDelegateProbe : UObject
 {
-    [GeneratedBinding, UDelegate] public void Changed() { }
+    [UDelegate] public void Changed() { }
+}
+
+[UClass]
+public sealed class UInvalidNativeProbe : UObject
+{
+    [GeneratedBinding, UFunction(BlueprintNativeEvent = true)] public int Calculate(int value) => value;
+}
+
+[UClass]
+public sealed class UInvalidSignalProbe : UObject
+{
+    [GeneratedBinding, UDelegate] public void Changed(ref int value) { }
+}
+
+[UClass]
+public sealed class UReservedDispatchProbe : UObject
+{
+    [UFunction] public void DispatchBlueprint() { }
+}
+
+[UClass]
+public sealed class UOverloadedProbe : UObject
+{
+    [UFunction] public void Run() { }
+    [UFunction] public void Run(int value) { }
+}
+
+[UClass]
+public sealed class UOptionalProbe : UObject
+{
+    [UFunction] public void Run(int value = 3) { }
+}
+
+[UClass]
+public sealed class UShadowProbe : UObject
+{
+    [UFunction] public void Run(int callScriptFunction) { }
 }
 
 [UClass]

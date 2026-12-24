@@ -152,3 +152,14 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     }
 
 };
+
+/** Per-instance state shared by script components and generated UObjects during synchronous calls. */
+struct FOrbitScriptDispatch
+{
+    int32 CallManaged(uint64 OwnerKey, uint32 ScriptId, int32 Index, int32 Value, FOrbitCallFrame* Frame = nullptr);
+    int32 CallBlueprint(TFunctionRef<int32()> Invoke, FOrbitCallFrame* Frame = nullptr);
+
+    FOrbitCallFrame* ActiveFrame = nullptr;
+    int32 BlueprintDepth = 0;
+    bool bDispatching = false;
+};

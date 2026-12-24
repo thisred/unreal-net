@@ -140,7 +140,7 @@ internal static class FunctionEmitter
         }
     }
 
-    internal static void EmitFrameEvents(StringBuilder code, ScriptSurface surface)
+    internal static void EmitFrameEvents(StringBuilder code, ScriptSurface surface, string slot, string frame)
     {
         var events = surface.EventSlots.Values.Where(i => ScriptSurface.UsesFrame(surface.Functions[i])).ToArray();
         if (events.Length == 0)
@@ -148,9 +148,9 @@ internal static class FunctionEmitter
             return;
         }
         code.AppendLine();
-        code.AppendLine("    virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) override");
+        code.AppendLine($"    virtual int32 InvokeScriptFrame(int32 {slot}, FOrbitCallFrame& {frame}) override");
         code.AppendLine("    {");
-        code.AppendLine("        switch (Slot)");
+        code.AppendLine($"        switch ({slot})");
         code.AppendLine("        {");
         foreach (int index in events)
         {
@@ -165,7 +165,7 @@ internal static class FunctionEmitter
                 code.AppendLine($"            {type} orbitArg{p.Position} = {DefaultValue(type)};");
                 if (!p.IsOut)
                 {
-                    code.AppendLine($"            if (!Frame.{Transfer("Get", p, $"orbitArg{p.Position}")}) return -2;");
+                    code.AppendLine($"            if (!{frame}.{Transfer("Get", p, $"orbitArg{p.Position}")}) return -2;");
                 }
             }
             bool returns = method.ReturnType != typeof(void);
@@ -175,11 +175,11 @@ internal static class FunctionEmitter
             code.AppendLine($"            {prefix}this->{method.Name}{suffix}({arguments});");
             foreach (var p in parameters.Where(p => p.ParameterType.IsByRef))
             {
-                code.AppendLine($"            if (!Frame.{Transfer("Put", p, $"orbitArg{p.Position}")}) return -2;");
+                code.AppendLine($"            if (!{frame}.{Transfer("Put", p, $"orbitArg{p.Position}")}) return -2;");
             }
             if (returns)
             {
-                code.AppendLine($"            if (!Frame.{Transfer("Put", method.ReturnParameter, "orbitResult")}) return -2;");
+                code.AppendLine($"            if (!{frame}.{Transfer("Put", method.ReturnParameter, "orbitResult")}) return -2;");
             }
             code.AppendLine("            return 0;");
             code.AppendLine("        }");

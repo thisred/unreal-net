@@ -64,7 +64,7 @@ public partial int StackCount { get; set; }
 | 已经由原生头生成的简单 Actor | 若当前关卡没有放置该原生类实例，可以用「编译 C#」更新，`SpawnActor<T>` 在 PIE 中优先使用动态类 |
 | 新增 `[UFunction]`、`BlueprintNativeEvent` 或 `BlueprintImplementableEvent` | 简单 Actor 上可使用 0 到 16 个参数，包括对象引用、字节枚举、结构体及[数组、字典和集合](#按-id名称或品质查道具)，支持 `ref/out`。停止 PIE 后点「编译 C#」 |
 | 新增 `[UDelegate]` 动态多播委托 | 停止 PIE 后点「编译 C#」。在子蓝图绑定事件，最多 8 个按值输入 |
-| 新增 [C# UObject](#用-c-创建有原生属性的-uobject) 或修改它的反射属性 | 关闭编辑器，运行 `prepare -Open`。发布时重新 `build` |
+| 新增 [C# UObject](#用-c-创建有原生属性的-uobject) 或修改它的反射属性、函数、事件、委托 | 关闭编辑器，运行 `prepare -Open`。发布时重新 `build` |
 | 新增或改动 [Pawn、Character、PlayerController](#用-c-指定玩家角色和控制器) 的原生声明、默认玩家标记 | 关闭编辑器，运行 `prepare -Open`。只改方法体仍可热更 |
 | 重写原生伤害、组件、Actor 类型删除或改名、绑定范围变化 | 需要原生声明。关闭编辑器后运行 `prepare -Open` 或双击项目的 `out/OpenEditor.lnk`。已有动态父蓝图不会自动迁移到原生类 |
 
@@ -710,7 +710,7 @@ public sealed partial class UFriendState : UObject
 [UClass]
 public sealed partial class AFriendOwner : AActor
 {
-    [UProperty(VisibleInstanceOnly = true)]
+    [UProperty(BlueprintReadWrite = true)]
     public partial UFriendState? Friend { get; set; }
 
     public override void BeginPlay()
@@ -731,11 +731,41 @@ public sealed partial class AFriendOwner : AActor
 
 在游戏线程上通过 `World.NewObject<T>()` 创建对象。构造函数执行时还没有绑定 UE，初始化属性请放在创建之后。对象以当前世界为 Outer，标记为临时对象。要让它跨过 UE 垃圾回收，需像例子中的 `Friend` 一样用存活实例的 `UPROPERTY` 持有。单独保留 C# 引用无法保活 UE 对象，也不会跨地图存档。
 
-声明使用带 `[UClass]` 的公开、密封、直接继承 `UObject` 的类，类名以 U 开头，提供公开无参构造。实时属性使用 `public partial` 和 `BlueprintReadWrite` 或 `VisibleInstanceOnly`，支持 `int`、`float`、`bool`、`string`、`int[]`、`FVector`、`AActor?`、`UObject?`。标量要显式给出默认值。当前 UObject 可以写普通 C# 方法，尚不支持导出函数、委托和 Actor 专属设置。
+声明使用带 `[UClass]` 的公开、密封、直接继承 `UObject` 的类，类名以 U 开头，提供公开无参构造。实时属性使用 `public partial` 和 `BlueprintReadWrite` 或 `VisibleInstanceOnly`，支持 `int`、`float`、`bool`、`string`、`int[]`、`FVector`、`AActor?`、`UObject?`。标量要显式给出默认值。Actor 的生命周期和默认组件设置不适用于 UObject。
 
 Actor、脚本组件和 UObject 的实时属性都可以直接写成 `UFriendState?`。蓝图会看到具体类型，C# 可以直接读写它的字段。两个类可以互相引用，也可以用 `null` 断开引用。含这类字段的 Actor 需要生成原生类，调整声明后关闭编辑器再运行 `prepare`。函数签名、容器元素和引擎资产仍使用 `UObject?`。
 
-同一 DLL 中重复读取同一个对象会得到同一份代理。热更后普通 C# 字段会重置，旧代理的 `IsValid()` 返回 `false`。在 Actor 的 `OnReload` 恢复阶段只能读取 UObject，写属性和创建对象请等到恢复完成。用 [Test-ManagedObjects.ps1](Tools/Tests/Test-ManagedObjects.ps1) 验证 Shipping 换版和失败回滚，加 `-Editor` 验证 PIE 换版、强制 GC 和重启。
+同一 DLL 中重复读取同一个对象会得到同一份代理。热更后普通 C# 字段会重置，旧代理的 `IsValid()` 返回 `false`。在 Actor 的 `OnReload` 恢复阶段可以读回对象属性。写属性、创建对象、调用蓝图事件和广播委托请等到恢复完成。
+
+### 让蓝图调用 C# 对象并接收通知
+
+把这些成员加入上面的 `UFriendState`。从蓝图的 `Friend` 引脚调用 `AddReputation`，或在 C# 中直接调用它。
+
+```csharp
+[UFunction]
+public int AddReputation(int delta)
+{
+    Reputation += AdjustGain(delta);
+    ShowChange(Nickname, Reputation);
+    ReputationChanged(Reputation, this);
+    return Reputation;
+}
+
+[UFunction(BlueprintNativeEvent = true)]
+public partial int AdjustGain(int points);
+
+private int AdjustGain_Implementation(int points) => points;
+
+[UFunction(BlueprintImplementableEvent = true)]
+public partial void ShowChange(string label, int newValue);
+
+[UDelegate]
+public partial void ReputationChanged(int newValue, UObject? source);
+```
+
+`World.NewObject<UFriendState>()` 创建生成的原生类，使用 C# 提供的 `AdjustGain_Implementation`。要覆盖计算逻辑或实现 `ShowChange`，以生成的 `FriendState` 为父类创建蓝图，在游戏世界中用 **Construct Object from Class** 创建该子类实例，Outer 选当前 Actor，把结果赋给可写的对象引用。其他蓝图可以在实例上绑定 `ReputationChanged`。UE 调用会派发到当前 DLL，切换版本后无需重新注册原生对象的监听器。
+
+函数和委托沿用 [Actor 的参数规则](#用一个函数传入多个值返回数组和更新数量)。支持多参数、返回值和函数的 `ref/out`，委托最多接受 8 个按值参数。更改方法体可以热更，新增或修改反射声明需要重新运行 `prepare` 或 `build`。用 [Test-ManagedObjects.ps1](Tools/Tests/Test-ManagedObjects.ps1) 验证 Shipping 换版和失败回滚，加 `-Editor` 检查 UE 反射调用、委托、强制 GC 和 PIE 重启。
 
 ## 用 C# 定义 Actor 和蓝图父类
 

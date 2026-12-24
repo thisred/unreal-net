@@ -22,8 +22,7 @@ public abstract partial class ActorBehavior
         _lifetime = null;
         lifetime?.Cancel();
     }
-    internal Func<int, int>[] Calls { get; set; } = [];
-    internal Delegate?[] FrameCalls { get; set; } = [];
+    internal Delegate?[] Calls { get; set; } = [];
     internal ScriptAccess? Access
     {
         get;

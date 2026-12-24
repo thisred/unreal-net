@@ -127,6 +127,8 @@ bool CanUseObject(UObject* Object)
     UWorld* Owner = Object->GetWorld();
     if (ULevel* Level = Cast<ULevel>(Object))
         return Owner == World && World->ContainsLevel(Level);
+    if (Object->IsA<UOrbitManagedObject>())
+        return Owner == World && !Object->IsTemplate() && !Object->HasAnyFlags(RF_BeginDestroyed | RF_FinishDestroyed);
     // Cooked assets may be shared between worlds and have no owning world.
     return !Owner || Owner == World;
 }
@@ -236,14 +238,23 @@ int32 CDECL SetScriptSink(uint32 Mount, FOrbitScriptSink Sink)
     return 0;
 }
 
-int32 DispatchScript(uint64 ActorKey, uint32 ScriptId, EScriptOperation Operation, const FString* Text, float Delta,
+int32 DispatchScript(uint64 OwnerKey, uint32 ScriptId, EScriptOperation Operation, const FString* Text, float Delta,
                      int32 Value, FOrbitCallFrame* Frame)
 {
-    // EndPlay still belongs to the retiring mount after its world handles have been invalidated.
-    if (!IsInGameThread() || !ScriptSink || (ActorKey >> 32) != ScriptMount ||
-        (Operation != EScriptOperation::End && !ResolveActor(ActorKey)))
+    if (!IsInGameThread() || !ScriptSink || (OwnerKey >> 32) != ScriptMount)
         return -1;
-    return ScriptSink(ScriptMount, ActorKey, ScriptId, static_cast<int32>(Operation), Text ? **Text : nullptr,
+    if (!ScriptId)
+    {
+        // Zero identifies a generated UObject. Only function calls can originate on that route.
+        if (Operation != EScriptOperation::CallFrame && Operation < EScriptOperation::FirstFunction)
+            return -1;
+        if (!Cast<UOrbitManagedObject>(ResolveTrackedObject(OwnerKey)))
+            return -1;
+    }
+    // EndPlay still belongs to the retiring mount after its world handles have been invalidated.
+    else if (Operation != EScriptOperation::End && !ResolveActor(OwnerKey))
+        return -1;
+    return ScriptSink(ScriptMount, OwnerKey, ScriptId, static_cast<int32>(Operation), Text ? **Text : nullptr,
                       Text ? Text->Len() : 0, Delta, Value, Frame);
 }
 

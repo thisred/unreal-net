@@ -71,8 +71,8 @@ int32 IOrbitManagedOwner::CallScriptFrame(int32 Index, FOrbitCallFrame& Frame)
 void IOrbitManagedOwner::PreserveScriptFailure(int32 Error)
 {
     auto* ScriptBridge = GetOrbitScriptBridge();
-    if (IsValid(ScriptBridge) && ScriptBridge->ActiveFrame)
-        ScriptBridge->ActiveFrame->PreserveFailure(Error);
+    if (IsValid(ScriptBridge) && ScriptBridge->ScriptDispatch.ActiveFrame)
+        ScriptBridge->ScriptDispatch.ActiveFrame->PreserveFailure(Error);
 }
 
 int32 IOrbitManagedOwner::ReadReference(const FOrbitComponentReference& Reference, uint64& Out) const

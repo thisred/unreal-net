@@ -71,8 +71,59 @@ public sealed partial class UFriendState : UObject
     [UProperty(VisibleInstanceOnly = true)]
     public partial UFriendProfile? Profile { get; set; }
 
+    [UProperty(0, VisibleInstanceOnly = true)]
+    public partial int LastSignal { get; set; }
+
     // Deliberately managed only. The new proxy must start clean after each reload.
     internal int ProxyVisit { get; set; }
+
+    [UFunction]
+    public int FriendScore(int bonus) => 1000 * GameEntry.Revision + Reputation + bonus;
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial int AdjustBonus(int bonus);
+
+    private int AdjustBonus_Implementation(int bonus) => FriendScore(bonus);
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial string ResolveFriend(string prefix, ref int total, out UObject? peer);
+
+    private string ResolveFriend_Implementation(string prefix, ref int total, out UObject? peer)
+    {
+        // Re-enter UE while the outer call frame still has pending ref/out parameters.
+        total = AdjustBonus(total);
+        peer = this;
+        return $"{prefix}/{ProxyVisit}";
+    }
+
+    [UFunction(BlueprintImplementableEvent = true)]
+    public partial void ShowFriend(int score);
+
+    [UDelegate]
+    public partial void FriendScored(int score, UObject? source);
+
+    [UFunction]
+    public void ReceiveScore(int score, UObject? source) => LastSignal = ReferenceEquals(source, this) ? score : -1;
+
+    [UFunction]
+    public string DescribeFriend(string prefix, ref int total, out UObject? peer)
+    {
+        string summary = ResolveFriend(prefix, ref total, out peer);
+        ShowFriend(total);
+        FriendScored(total, peer);
+        return summary;
+    }
+
+    internal void VerifyCalls(int visit)
+    {
+        // Run in Shipping too. Both native events must dispatch back into the active DLL.
+        int previous = LastSignal;
+        int total = 13;
+        string summary = DescribeFriend("好友", ref total, out var peer);
+        if (total != 1000 * GameEntry.Revision + 100 + visit + 13 || !ReferenceEquals(peer, this) ||
+            summary != $"好友/{visit}" || LastSignal != previous)
+            throw new InvalidOperationException("UObject event dispatch, proxy identity or ref/out transfer failed.");
+    }
 
     internal void VerifyDefaults()
     {
@@ -130,6 +181,8 @@ $probe = @'
         state.VerifyVisit(this, DistanceMoved == 10 ? 1 : 2);
         ExpectBlocked(() => state.Reputation = 0);
         ExpectBlocked(() => state.FriendLabel = "rejected");
+        ExpectBlocked(() => state.AdjustBonus(5));
+        ExpectBlocked(() => state.FriendScored(5, state));
         ExpectBlocked(() => World.NewObject<UFriendState>());
 
         static void ExpectBlocked(Action operation)
@@ -169,6 +222,7 @@ $probe = @'
         if (RetainedState is not UFriendState again || !ReferenceEquals(state, again) || again.ProxyVisit != visit)
             throw new InvalidOperationException("UFriendState proxy was not reused in this DLL.");
         again.VerifyVisit(this, visit);
+        again.VerifyCalls(visit);
     }
 '@
 $check = 'VerifyFriendState();'
@@ -234,6 +288,7 @@ DistanceMoved += step;
                 original.VerifyVisit(this, 1);
                 original.RecordVisit(this, 2);
                 original.VerifyVisit(this, 2);
+                original.VerifyCalls(2);
                 File.Move(marker + ".resume", marker + ".passed");
                 return;
             }
@@ -245,7 +300,7 @@ if ($InitOnly) { return $game }
 if (!$Editor) {
     & $cli build $game -Engine $Engine
     & $cli verify $game -Engine $Engine
-    Write-Host "PASS Shipping UFriendState V1 -> V2 -> V1. Report at $game/out/Verify.json"
+    Write-Host "PASS Shipping UFriendState properties and nested native events V1 -> V2 -> V1. Report at $game/out/Verify.json"
     $bin = "$game/out/Package/Windows/$name/Binaries/Win64"
     $marker = "$bin/Managed/Rollback"
     function Wait-ObjectRollback([string] $stage) {
@@ -283,7 +338,7 @@ $report = "$game/out/ManagedObjects"
 $log = "$report.log"
 $flags = @("$game/$name.uproject", '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoSplash', '-NoAutoSave', '-NoLiveCoding',
     "-ExecCmds=Automation RunTests $test", '-TestExit=Automation Test Queue Empty', "-ReportExportPath=$report",
-    '-stdout', '-FullStdOutLogOutput', '-UnrealNetObjectGC')
+    '-stdout', '-FullStdOutLogOutput', '-UnrealNetObjectGC', '-UnrealNetObjectCalls')
 & "$Engine/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" @flags *> $log
 if ($LASTEXITCODE -or ![IO.File]::Exists("$report/index.json")) { throw "PIE did not complete. Inspect $log." }
 $results = Get-Content -LiteralPath "$report/index.json" -Raw | ConvertFrom-Json
@@ -292,8 +347,14 @@ $trace = "$game/Binaries/UnrealNet/Win64/Beacon.csv"
 if ($run.Count -ne 1 -or $run[0].state -ne 'Success' -or $run[0].errors -or $run[0].warnings) {
     throw "PIE failed. Inspect $trace and $log."
 }
+$calls = @($run[0].entries | ForEach-Object {
+    if ($_.event.message -match '^UFriendState ProcessEvent and multicast V(\d+) visit (\d+)$') {
+        "$($Matches[1])/$($Matches[2])"
+    }
+})
+if (($calls -join ',') -cne '1/1,2/2,1/3,1/1') { throw "Missing UObject call coverage. Inspect $report/index.json." }
 $rows = @(Get-Content -LiteralPath $trace | ConvertFrom-Csv -Header PID,Phase,Version,Actor,Class,Start,End,BeforeX,AfterX,Distance)
 if ($rows.Count -ne 4 -or ($rows.Distance -join ',') -cne '10,35,45,10' -or ($rows.Version -join ',') -cne '1,2,1,1') {
     throw "Incomplete PIE reload and restart. Inspect $trace."
 }
-Write-Host "PASS PIE UFriendState V1 -> V2 -> V1 and a fresh world. Report at $report/index.json"
+Write-Host "PASS PIE UFriendState ProcessEvent and multicast dispatch V1 -> V2 -> V1 and a fresh world. Report at $report/index.json"
