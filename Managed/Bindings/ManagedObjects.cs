@@ -9,6 +9,7 @@ internal sealed class ManagedObjectScope(Func<string, Type> resolve, Func<Type, 
     internal object Token { get; } = new();
     internal IEnumerable<ulong> Keys => _instances.Keys;
     internal bool Writable { get; set; }
+    internal Action<USubsystem>? ActivateSubsystem { get; set; }
 
     internal Type ResolveComponent(string name)
     {
@@ -21,7 +22,14 @@ internal sealed class ManagedObjectScope(Func<string, Type> resolve, Func<Type, 
 
     internal string CheckCreation(Type type)
     {
+        if (type.IsAssignableTo(typeof(USubsystem)))
+            throw new InvalidOperationException("UE creates subsystems. Use World.GetSubsystem<T>() to access one.");
         if (!Writable) throw new InvalidOperationException("Cannot create a UObject during script recovery.");
+        return CheckObjectType(type);
+    }
+
+    internal string CheckObjectType(Type type)
+    {
         if (!type.IsSubclassOf(typeof(UObject)) || type.IsAbstract || type.IsGenericType ||
             type.FullName is not { Length: > 0 and < 1024 } name || type.Assembly == typeof(UObject).Assembly ||
             resolve(name) != type)

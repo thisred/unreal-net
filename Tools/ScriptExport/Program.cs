@@ -262,6 +262,9 @@ internal static class Program
             }
             string defaults = CharacterDefaultsEmitter.Generate(surface, extraHeaders);
             if ((surface.NativeObjectHeader ?? surface.NativeActorHeader) is { } nativeHeader) extraHeaders.Add(nativeHeader);
+            // These subsystem roots declare Within, so UHT-generated outer accessors need the owner type.
+            if (type.BaseType == typeof(UGameInstanceSubsystem)) extraHeaders.Add("Engine/GameInstance.h");
+            if (type.BaseType == typeof(ULocalPlayerSubsystem)) extraHeaders.Add("Engine/LocalPlayer.h");
             if (surface.Schema == 0)
             {
                 continue;
@@ -546,9 +549,10 @@ internal static class Program
         if (surface.IsObject || surface.IsActor)
         {
             // A Blueprint cannot supply the managed instance of an abstract C# class.
-            // Its concrete C# descendants explicitly re-enable Blueprint derivation.
+            // Subsystems also have a unique native identity in their owner's UE collection.
             code.AppendLine(type.IsAbstract
                 ? "UCLASS(Abstract, NotBlueprintable, BlueprintType)"
+                : type.IsAssignableTo(typeof(USubsystem)) ? "UCLASS(NotBlueprintable, BlueprintType)"
                 : "UCLASS(Blueprintable, BlueprintType)");
             var parent = surface.ManagedBase?.Name ?? (surface.NativeActorHeader != null
                 ? $"{type.BaseType!.Name}, public IOrbitManagedOwner"
@@ -574,6 +578,14 @@ internal static class Program
         code.AppendLine("  public:");
         if (surface.IsObject)
         {
+            if (type.BaseType == typeof(UWorldSubsystem))
+            {
+                // The stock UE policy also creates instances in non-game editor worlds.
+                code.AppendLine("    virtual bool DoesSupportWorldType(EWorldType::Type WorldType) const override");
+                code.AppendLine("    {");
+                code.AppendLine("        return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;");
+                code.AppendLine("    }");
+            }
             code.AppendLine($"    virtual const TCHAR* OrbitManagedType() const override {{ return TEXT(\"{type.FullName}\"); }}");
         }
         else

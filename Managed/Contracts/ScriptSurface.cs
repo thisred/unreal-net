@@ -123,6 +123,18 @@ internal sealed partial class ScriptSurface
                 throw new InvalidDataException($"Actor settings are not supported on a {root.Name}: {type}.");
             names.UnionWith(root.GetMembers(flags).Select(member => member.Name));
             if (IsComponent) ReserveComponentMembers(names);
+            if (type.IsAssignableTo(typeof(USubsystem)))
+            {
+                names.UnionWith(["OnWorldStart", "OnWorldStop", "Initialize", "Deinitialize", "ShouldCreateSubsystem",
+                    "SupportsCreationOnDemand", "GetFunctionCallspace"]);
+                if (type.IsAssignableTo(typeof(UWorldSubsystem)))
+                    names.UnionWith(["GetWorldRef", "DoesSupportWorldType", "PostInitialize", "PreDeinitialize",
+                        "OnWorldBeginPlay", "OnWorldEndPlay", "OnWorldComponentsUpdated",
+                        "EnsureHasCalledPostInitialize", "EnsureHasCalledBeginPlay"]);
+                if (type.IsAssignableTo(typeof(UGameInstanceSubsystem))) names.Add("GetGameInstance");
+                if (type.IsAssignableTo(typeof(ULocalPlayerSubsystem)))
+                    names.UnionWith(["GetLocalPlayer", "GetLocalPlayerChecked", "PlayerControllerChanged"]);
+            }
             // UHT declarations, inherited UObject members and types used in generated native bindings.
             names.UnionWith([type.Name, "None", "Super", "ThisClass", "StaticClass", "GENERATED_BODY",
                 "GetClass", "GetOuter", "GetWorld", "GetFName", "GetFlags", "GetUniqueID", "ProcessEvent",

@@ -11,6 +11,15 @@ internal sealed partial class GameModule : AssemblyLoadContext
     private Dictionary<string, byte[]>? _images;
     private readonly Dictionary<string, Assembly> _libraries = new(StringComparer.OrdinalIgnoreCase);
     internal bool IsFeature => _libraries.Count != 0;
+    internal IEnumerable<Type> SubsystemTypes()
+    {
+        // Restrict discovery to the exact assemblies accepted by ResolveScript, including optional game modes.
+        IEnumerable<Assembly> libraries = IsFeature ? _libraries.Values : [Game.GetType().Assembly];
+        return libraries.SelectMany(library => library.GetExportedTypes())
+            .Where(type => !type.IsAbstract && !type.IsGenericType && type.IsSubclassOf(typeof(USubsystem)) &&
+                type.IsDefined(typeof(UClassAttribute), inherit: false))
+            .OrderBy(type => type.FullName, StringComparer.Ordinal);
+    }
 #if ORBIT_EDITOR
     private MethodUpdates Methods { get; set; } = null!;
     internal int UpdateMethods(int slot) => Methods.Update(Game.GetType().Assembly, slot, _libraries);

@@ -14,6 +14,37 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
     private readonly ScriptBinder _binder = new(world);
     private ManagedObjectScope? _objects;
     internal ManagedObjectScope Objects => _objects ??= new(module.ResolveScript, _binder.BindObject);
+    private readonly List<USubsystem> _subsystems = [];
+
+    internal void StartSubsystems()
+    {
+        Objects.ActivateSubsystem = ActivateSubsystem;
+        foreach (var type in module.SubsystemTypes())
+            world.ResolveSubsystem(type);
+    }
+
+    private void ActivateSubsystem(USubsystem instance)
+    {
+        // A local player can join after world startup. Register before callbacks to allow cross-lookups.
+        foreach (var active in _subsystems)
+            if (ReferenceEquals(instance, active)) return;
+        _subsystems.Add(instance);
+        instance.OnWorldStart();
+    }
+
+    internal void StopSubsystems()
+    {
+        if (_objects != null) _objects.ActivateSubsystem = null;
+        // Teardown can occur after UE has removed the world or a new DLL has replaced all bindings.
+        // Give each managed instance one opportunity to release its resources, even after a failed start.
+        while (_subsystems.Count != 0)
+        {
+            var item = _subsystems[^1];
+            _subsystems.RemoveAt(_subsystems.Count - 1);
+            try { item.OnWorldStop(); }
+            catch (Exception ex) { ReportFailure(0, 0, 2, ex); }
+        }
+    }
     private int _callbackDepth;
 
     internal bool IsDispatching

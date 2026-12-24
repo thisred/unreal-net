@@ -1377,6 +1377,22 @@ public partial class UShiftSave : USaveGame
 
 `AStaticMeshActor` 和 `ACameraActor` 也能直接作为 C# 基类。它们保留 UE 构造的根组件和原生网格或相机组件。可继续派生、增加属性、实现蓝图方法，也可以挂接新的场景组件。不要给这些类指定替换根的 `ActorDefaults.RootName` 或根默认组件。
 
+### 在不同作用域共享子系统
+
+```csharp
+[UClass]
+public sealed partial class UShiftWorldState : UWorldSubsystem
+{
+    [UProperty(0, BlueprintReadWrite = true)] public partial int Visits { get; set; }
+    public override void OnWorldStart() => Visits++;
+    public override void OnWorldStop() { /* 释放本次绑定的托管资源 */ }
+}
+```
+
+调用 `World.GetSubsystem<UShiftWorldState>()` 取得 UE 创建的实例。首次添加类型需要 `prepare`。可继承 `UWorldSubsystem`、`UGameInstanceSubsystem` 和 `ULocalPlayerSubsystem`。本地玩家版本取第一个本地玩家，没有对应实例时返回 `null`。禁止用 `NewObject` 创建子系统。
+
+托管回调按世界和脚本版本执行。启动时获取可用的子系统，晚加入的本地玩家在首次查询时激活。反复查询不会重复调用 `OnWorldStart`。退出世界或更换脚本版本时，按激活的逆序调用 `OnWorldStop`，此时 UE 世界或旧代理可能已失效。切换地图时，游戏实例中的原生属性可随 UE 实例保留。需要跨世界保存的状态应放在 UE 属性中。
+
 ### 用一个函数传入多个值、返回数组和更新数量
 
 [AMonster.Rewards.cs](Managed/Game/AMonster.Rewards.cs) 定义了 `ResolveLoot`、`RollLoot`、`DecorateLoot` 和 `LootResolved`。以蓝图调用 `ResolveLoot` 为例，输入名称、权重、来源 Actor、姿态和初始数量，可同时得到字符串返回值、更新的数量和奖励明细。下面的调用发生在怪物脚本中，`sourceActor` 是同一世界中另一只已登记的怪物。

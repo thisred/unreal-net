@@ -152,3 +152,13 @@
 ```
 
 在 PIE 生成基于 `AStaticMeshActor` 的两级脚本类型和基于 `ACameraActor` 的类型。检查原生根组件、附加组件挂接、标签、Tick、父类函数调用和相机视场角。
+
+## 子系统作用域
+
+```powershell
+./Tools/Tests/Test-ShiftSubsystems.ps1 -Project $game -SeedOnly
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftSubsystems.ps1 -Project $game -Engine $engine -Prepared
+```
+
+核对世界、游戏实例和首个本地玩家的原生子系统及其 Outer。反复获取、调用函数、执行 GC 和读写属性后使用同一代理。验证 `NewObject` 不能创建重复实例。退出 PIE 后在当前测试进程内检查三次停止回调，每个作用域一次。晚加入时的查询和代理回滚另有托管测试。

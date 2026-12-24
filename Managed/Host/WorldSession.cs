@@ -30,6 +30,7 @@ internal sealed partial class WorldSession
             Scripts = new ActorScripts(_module, _world);
             Scripts.Objects.Writable = true;
             UseBindings(Scripts);
+            Scripts.StartSubsystems();
             _module.Game.StartWorld(_world);
         }
         Started();
@@ -88,12 +89,14 @@ internal sealed partial class WorldSession
                 nextScripts.Restore(oldScripts);
                 // New game code can synchronously spawn actors that call back into this session.
                 Scripts = nextScripts;
+                nextScripts.StartSubsystems();
                 candidate.Game.OnWorldReload(_world);
             }
             PrepareCommit(candidate.Game, ref commit);
         }
         catch
         {
+            nextScripts?.StopSubsystems();
             nextScripts?.Revoke();
             Scripts = oldScripts;
             UseBindings(oldScripts);
@@ -107,6 +110,7 @@ internal sealed partial class WorldSession
         }
 
         _module = candidate;
+        oldScripts?.StopSubsystems();
         oldScripts?.Revoke();
         _world?.EndReload(commit: true);
         try
@@ -132,7 +136,8 @@ internal sealed partial class WorldSession
             {
                 _world?.CancelPendingWork();
                 ReleaseViews();
-                Scripts?.EndRemaining();
+                try { Scripts?.EndRemaining(); }
+                finally { Scripts?.StopSubsystems(); }
             }
         }
         finally

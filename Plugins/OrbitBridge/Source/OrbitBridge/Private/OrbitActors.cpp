@@ -12,6 +12,7 @@
 #include "Engine/DataTable.h"
 #include "Engine/GameInstance.h"
 #include "Engine/Level.h"
+#include "Engine/LocalPlayer.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StreamableManager.h"
 #include "Engine/TargetPoint.h"
@@ -34,7 +35,10 @@
 #include "OrbitScriptTypes.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "Sound/SoundBase.h"
+#include "Subsystems/GameInstanceSubsystem.h"
+#include "Subsystems/LocalPlayerSubsystem.h"
 #include "Subsystems/Subsystem.h"
+#include "Subsystems/WorldSubsystem.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UnrealType.h"
@@ -909,9 +913,77 @@ int32 CDECL ObjectKind(uint64 Key, uint8* Out)
     return 0;
 }
 
+// The object ABI also carries read-only subsystem lookups. Never construct a second
+// instance or use a Blueprint factory in place of the registered native class.
+static int32 FindManagedSubsystem(uint32 Mount, UWorld* World, FString& Route, uint64* Out)
+{
+    if (!World->IsGameWorld())
+        return 0;
+    enum class EScope : uint8 { World, Game, Local };
+    EScope Scope;
+    if (Route.RemoveFromStart(TEXT("world:"), ESearchCase::CaseSensitive))
+        Scope = EScope::World;
+    else if (Route.RemoveFromStart(TEXT("game:"), ESearchCase::CaseSensitive))
+        Scope = EScope::Game;
+    else if (Route.RemoveFromStart(TEXT("local:"), ESearchCase::CaseSensitive))
+        Scope = EScope::Local;
+    else
+        return -2;
+    if (Route.IsEmpty() || Route.Len() >= NAME_SIZE)
+        return -2;
+    UClass* Class = OrbitFindManagedObjectClass(Route);
+    if (!IsValid(Class) || !Class->HasAnyClassFlags(CLASS_Native) ||
+        Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists) ||
+        !Class->ImplementsInterface(UOrbitObjectBinding::StaticClass()))
+        return -4;
+
+    USubsystem* System = nullptr;
+    UObject* Owner = nullptr;
+    if (Scope == EScope::World)
+    {
+        if (!Class->IsChildOf<UWorldSubsystem>())
+            return -4;
+        Owner = World;
+        System = World->GetSubsystemBase(Class);
+    }
+    else
+    {
+        const bool bLocal = Scope == EScope::Local;
+        if (bLocal ? !Class->IsChildOf<ULocalPlayerSubsystem>() : !Class->IsChildOf<UGameInstanceSubsystem>())
+            return -4;
+        UGameInstance* Game = World->GetGameInstance();
+        if (!IsValid(Game) || Game->GetWorld() != World)
+            return 0;
+        if (bLocal)
+        {
+            ULocalPlayer* Player = Game->GetFirstGamePlayer();
+            if (!IsValid(Player) || Player->GetWorld() != World)
+                return 0;
+            Owner = Player;
+            System = Player->GetSubsystemBase(Class);
+        }
+        else
+        {
+            Owner = Game;
+            System = Game->GetSubsystemBase(Class);
+        }
+    }
+    if (!IsValid(System) || ResolveWorld(Mount) != World)
+        return 0;
+    // UE may fall back to the first derived instance if an exact subsystem is absent.
+    if (System->GetClass() != Class || System->GetOuter() != Owner)
+        return -4;
+    const auto* Binding = Cast<IOrbitObjectBinding>(System);
+    const TCHAR* Type = Binding ? Binding->OrbitManagedType() : nullptr;
+    if (!Type || !Route.Equals(Type, ESearchCase::CaseSensitive))
+        return -4;
+    return TrackObject(System, Out);
+}
+
 int32 CDECL NewManagedObject(uint32 Mount, const TCHAR* ManagedType, int32 Length, uint64* Out)
 {
-    if (!Out || !ManagedType || Length <= 0 || Length >= NAME_SIZE)
+    constexpr int32 MaxPrefix = UE_ARRAY_COUNT(TEXT("subsystem:world:")) - 1;
+    if (!Out || !ManagedType || Length <= 0 || Length >= NAME_SIZE + MaxPrefix)
         return -2;
     *Out = 0;
     UWorld* World = ResolveWorld(Mount);
@@ -920,7 +992,11 @@ int32 CDECL NewManagedObject(uint32 Mount, const TCHAR* ManagedType, int32 Lengt
     int32 NullIndex;
     if (FStringView(ManagedType, Length).FindChar(0, NullIndex))
         return -2;
-    const FString Name(Length, ManagedType);
+    FString Name(Length, ManagedType);
+    if (Name.RemoveFromStart(TEXT("subsystem:"), ESearchCase::CaseSensitive))
+        return FindManagedSubsystem(Mount, World, Name, Out);
+    if (Length >= NAME_SIZE)
+        return -2;
     UClass* Class = ResolveManagedFactory(EManagedFactory::Object, Name);
     if (ResolveWorld(Mount) != World)
         return -1;
