@@ -34,12 +34,13 @@ internal sealed partial class WorldSession
         Started();
     }
 
-    internal void Tick()
+    internal void Tick(bool collected)
     {
         if (_world == null)
         {
             return;
         }
+        _world.ObjectScope?.Sweep(_world, collected);
         var overlapError = _world.PumpOverlaps();
         var inputError = _world.PumpInputActions();
         _world.PumpGameTime();

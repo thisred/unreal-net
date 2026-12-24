@@ -41,6 +41,7 @@
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "PhysicsEngine/BodyInstance.h"
 #include "PhysicsEngine/PhysicsHandleComponent.h"
+#include "UObject/GarbageCollection.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UnrealType.h"
 
@@ -240,11 +241,14 @@ void UOrbitWorldSubsystem::OnWorldBeginPlay(UWorld& InWorld)
         Stop();
         return;
     }
-    AsyncTick = FWorldDelegates::OnWorldTickEnd.AddLambda([](UWorld* World, ELevelTick, float)
+    AsyncTick = FWorldDelegates::OnWorldTickEnd.AddLambda([LastGC = GetLastGCTime()](UWorld* World, ELevelTick, float) mutable
     {
         if (World == OrbitNative::BoundWorld.Get() && !World->bIsTearingDown && !OrbitNative::Dispatching)
         {
-            OrbitNative::Dispatch(-5, 0);
+            // Signal collection on the existing game-thread tick, never enter managed code inside GC.
+            const double CurrentGC = GetLastGCTime();
+            OrbitNative::Dispatch(-5, CurrentGC != LastGC ? 1 : 0);
+            LastGC = CurrentGC;
         }
     });
 }

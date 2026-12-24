@@ -4,7 +4,8 @@ namespace Orbit.Bindings;
 internal sealed class ManagedObjectScope(Func<string, Type> resolve, Func<Type, ulong, ScriptAccess> bind)
 {
     private readonly Dictionary<ulong, UObject> _instances = [];
-    private int _nextSweep = 64;
+    private readonly Queue<ulong> _keys = [];
+    private int _remaining;
     internal object Token { get; } = new();
     internal IEnumerable<ulong> Keys => _instances.Keys;
     internal bool Writable { get; set; }
@@ -19,20 +20,32 @@ internal sealed class ManagedObjectScope(Func<string, Type> resolve, Func<Type, 
         return name;
     }
 
+    // A C# proxy must keep its ordinary fields while UE owns the instance. After native GC,
+    // spread validity checks over multiple frames even if the game creates no more objects.
+    internal void Sweep(ActorWorld world, bool collected)
+    {
+        if (collected) _remaining = _keys.Count;
+        for (int i = 0; i < 64 && _remaining > 0; i++, _remaining--)
+        {
+            ulong key = _keys.Dequeue();
+            if (_instances[key].IsValid()) _keys.Enqueue(key);
+            else
+            {
+                _instances.Remove(key);
+                world.ForgetObject(key);
+            }
+        }
+    }
+
     internal UObject Get(ActorWorld world, ulong key, string name)
     {
         if (_instances.TryGetValue(key, out var current)) return current;
-        if (_instances.Count >= _nextSweep)
-        {
-            foreach (var entry in _instances)
-                if (!entry.Value.IsValid()) _instances.Remove(entry.Key);
-            _nextSweep = Math.Max(64, _instances.Count * 2);
-        }
         Type type = resolve(name);
         var access = bind(type, key);
         var instance = (UObject)Activator.CreateInstance(type)!;
         instance.Attach(world, key, access, Token);
         _instances.Add(key, instance);
+        _keys.Enqueue(key);
         return instance;
     }
 }
@@ -55,6 +68,7 @@ public sealed unsafe partial class ActorWorld
         throw new InvalidOperationException("No gameplay module is active in this world.");
 
     internal UObject BindObject(ulong key, string name) => ActiveObjects.Get(this, key, name);
+    internal void ForgetObject(ulong key) => _objects.Remove(key);
 
     /// <summary>Creates a transient UE instance. Retain it in a live UPROPERTY to survive native GC.</summary>
     public T NewObject<T>() where T : UObject

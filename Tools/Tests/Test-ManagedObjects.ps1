@@ -146,17 +146,109 @@ $probe = @'
         again.VerifyVisit(this, visit);
     }
 '@
-$source = $source.Replace($property, "$probe`n`n$property")
+$check = 'VerifyFriendState();'
+if ($Editor) {
+    # The automation command collects after RetainedState becomes non-null. Create more
+    # temporary instances than a single sweep can visit, then stop allocating UObjects.
+    $probe += @'
+
+    private async Task CheckCollectionAsync()
+    {
+        if (DistanceMoved != 0) return;
+        var retained = (UFriendState)RetainedState!;
+        var temporary = CreateTemporary();
+        for (int i = 0; i < 120; i++)
+        {
+            await World.NextFrameAsync();
+            if (StillLive(temporary)) continue;
+            GC.Collect();
+            if (temporary.IsAlive) continue;
+            if (!retained.IsValid() || !ReferenceEquals(retained, RetainedState) || retained.ProxyVisit != 1)
+                throw new InvalidOperationException("Native GC lost a retained friend.");
+            retained.VerifyVisit(this, 1);
+            return;
+        }
+        throw new InvalidOperationException("An unowned UObject or its proxy survived forced collection.");
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private WeakReference CreateTemporary()
+    {
+        for (int i = 0; i < 70; i++) World.NewObject<UFriendState>();
+        return new WeakReference(World.NewObject<UFriendState>());
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static bool StillLive(WeakReference reference) => reference.Target is UFriendState state && state.IsValid();
+'@
+    $check += "`n            await CheckCollectionAsync();"
+}
+$source = $source.Replace($hook, "$hook`n            $check").Replace($property, "$probe`n`n$property")
 $reload = '_ = AdvanceAsync("OnReload");'
-if (!$source.Contains($reload)) { throw "Missing reload hook in $beacon." }
-$source = $source.Replace($reload, "CheckRecovery();`n        $reload")
-[IO.File]::WriteAllText($beacon, $source.Replace($hook, "$hook`n            VerifyFriendState();"))
+$move = 'DistanceMoved += step;'
+if (!$source.Contains($reload) -or !$source.Contains($move)) { throw "Missing rollback hooks in $beacon." }
+$onReload = @'
+CheckRecovery();
+#if GAME_PATCH
+        if (File.Exists(Path.Combine(Path.GetDirectoryName(typeof(ActorWorld).Assembly.Location)!, "Rollback.ready")))
+            throw new InvalidOperationException("Intentional UFriendState rollback.");
+#endif
+        _ = AdvanceAsync("OnReload");
+'@
+$afterMove = @'
+DistanceMoved += step;
+#if !GAME_PATCH
+            string marker = Path.Combine(Path.GetDirectoryName(typeof(ActorWorld).Assembly.Location)!, "Rollback");
+            if (File.Exists(marker))
+            {
+                var original = (UFriendState)RetainedState!;
+                File.Move(marker, marker + ".ready");
+                while (!File.Exists(marker + ".resume")) await World.NextFrameAsync();
+                if (!original.IsValid() || !ReferenceEquals(original, RetainedState) || original.ProxyVisit != 1 || DistanceMoved != 10)
+                    throw new InvalidOperationException("Rollback lost the original V1 proxy or actor state.");
+                original.VerifyVisit(this, 1);
+                original.RecordVisit(this, 2);
+                original.VerifyVisit(this, 2);
+                File.Move(marker + ".resume", marker + ".passed");
+                return;
+            }
+#endif
+'@
+[IO.File]::WriteAllText($beacon, $source.Replace($reload, $onReload).Replace($move, $afterMove))
 if ($InitOnly) { return $game }
 
 if (!$Editor) {
     & $cli build $game -Engine $Engine
     & $cli verify $game -Engine $Engine
     Write-Host "PASS Shipping UFriendState V1 -> V2 -> V1. Report at $game/out/Verify.json"
+    $bin = "$game/out/Package/Windows/$name/Binaries/Win64"
+    $marker = "$bin/Managed/Rollback"
+    function Wait-ObjectRollback([string] $stage) {
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (![IO.File]::Exists("$marker.$stage")) {
+            if ($timer.Elapsed.TotalSeconds -ge 20) { throw "Rollback timed out at $stage. Inspect $bin/Beacon.csv." }
+            Start-Sleep -Milliseconds 75
+        }
+    }
+    # Resume V1 only after the SDK acknowledges the intentional rejection.
+    try {
+        [IO.File]::WriteAllText($marker, '')
+        & $cli run $game -Engine $Engine
+        try {
+            Wait-ObjectRollback ready
+            try {
+                & $cli hotfix $game -Engine $Engine
+                throw 'V2 unexpectedly committed.'
+            } catch {
+                if ($_.Exception.Message -cne 'error Intentional UFriendState rollback.') { throw }
+            }
+            [IO.File]::Move("$marker.ready", "$marker.resume")
+            Wait-ObjectRollback passed
+        } finally { & $cli stop $game -Engine $Engine }
+    } finally {
+        foreach ($suffix in '', '.ready', '.resume', '.passed') { [IO.File]::Delete("$marker$suffix") }
+    }
+    Write-Host 'PASS rejected V2 restored the writable V1 UFriendState proxy.'
     return
 }
 
@@ -166,7 +258,7 @@ $report = "$game/out/ManagedObjects"
 $log = "$report.log"
 $flags = @("$game/$name.uproject", '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoSplash', '-NoAutoSave', '-NoLiveCoding',
     "-ExecCmds=Automation RunTests $test", '-TestExit=Automation Test Queue Empty', "-ReportExportPath=$report",
-    '-stdout', '-FullStdOutLogOutput')
+    '-stdout', '-FullStdOutLogOutput', '-UnrealNetObjectGC')
 & "$Engine/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" @flags *> $log
 if ($LASTEXITCODE -or ![IO.File]::Exists("$report/index.json")) { throw "PIE did not complete. Inspect $log." }
 $results = Get-Content -LiteralPath "$report/index.json" -Raw | ConvertFrom-Json

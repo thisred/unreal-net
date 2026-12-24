@@ -61,7 +61,7 @@ public static partial class Entry
                         _session.Reload(slot);
                         break;
                     case -5:
-                        _session.Tick();
+                        _session.Tick(collected: slot != 0);
                         break;
                     case -6:
                         WidgetHandle.World?.CancelPendingWork();

@@ -70,6 +70,7 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
     FString CreateName;
     TWeakObjectPtr<AActor> Beacon;
     TWeakObjectPtr<AActor> Probe;
+    TWeakObjectPtr<AActor> CollectedFor;
     EPhase Phase = EPhase::Compile;
     double Deadline = FPlatformTime::Seconds() + 90.0;
 
@@ -137,6 +138,21 @@ class FUnrealNetPlayReloadCommand final : public IAutomationLatentCommand
         const int32 Expected = Phase == EPhase::Patch ? 35 : Phase == EPhase::Restore ? 45 : 10;
         const int32 Moved = Distance->GetPropertyValue_InContainer(Current);
         const double X = Current->GetActorLocation().X;
+        if (FParse::Param(FCommandLine::Get(), TEXT("UnrealNetObjectGC")) && CollectedFor.Get() != Current)
+        {
+            const auto* State = FindFProperty<FObjectProperty>(BeaconClass, TEXT("RetainedState"));
+            if (!State)
+                return Fail(TEXT("Missing the reflected UObject retention property."));
+            TWeakObjectPtr<UObject> Friend = State->GetObjectPropertyValue_InContainer(Current);
+            if (!Friend.IsValid())
+                return false;
+            CollectedFor = Current;
+            CollectGarbage(RF_NoFlags, true);
+            if (!Friend.IsValid() || State->GetObjectPropertyValue_InContainer(Current) != Friend.Get())
+                return Fail(TEXT("A live UPROPERTY failed to retain its UObject across collection."));
+            Test.AddInfo(TEXT("Collected unowned objects while the Beacon retained its UObject."));
+            return false;
+        }
         // The sample awaits the next UE frame before writing either value.
         const int32 Previous = Phase == EPhase::Patch ? 10 : Phase == EPhase::Restore ? 35 : 0;
         if (Moved == Previous && X == 100.0 + Previous)
