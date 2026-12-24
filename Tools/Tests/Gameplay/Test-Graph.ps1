@@ -45,6 +45,26 @@ if ($features.Count -ne 2 -or ($features[1].Assemblies -join ',') -cne 'B,Rules'
 $ini = "$root/Config/DefaultGame.ini"
 [IO.Directory]::CreateDirectory("$root/Config") | Out-Null
 [IO.File]::WriteAllText($ini,'; original')
+[IO.File]::WriteAllText("$root/Config/DefaultEngine.ini", 'GameDefaultMap=/Engine/Maps/Entry')
+$name = 'Lobby'
+$gameBuild = "$work/Game"
+$common = [IO.Directory]::CreateDirectory("${gameBuild}1/bin/$name/release")
+[IO.File]::WriteAllText("$common/Common.dll", 'shared')
+foreach ($feature in $features) {
+    $folder = [IO.Directory]::CreateDirectory("$featureBuild/$($feature.Id)/bin/$($feature.Project.BaseName)/release")
+    foreach ($assembly in $feature.Assemblies) { [IO.File]::WriteAllText("$folder/$assembly.dll", $assembly) }
+}
+foreach ($serverBuild in $false,$true) {
+    $managed = [IO.Directory]::CreateDirectory("$root/Managed-$serverBuild").FullName
+    Publish-UnrealNetFeatures -Server:$serverBuild
+    $catalog = Get-Content "$managed/Orbit.Features.json" -Raw | ConvertFrom-Json
+    $distribution = if ($serverBuild) { $managed } else { "$root/out" }
+    $file = "$distribution/Features/$($catalog.BuildId)/B/Rules.dll"
+    if ($catalog.Features[1].Sizes.'Rules.dll' -ne 5 -or
+        $catalog.Features[1].Files.'Rules.dll' -cne (Get-FileHash -LiteralPath $file).Hash) {
+        throw 'Invalid published gameplay sizes, digest or delivery path.'
+    }
+}
 $generatedRule = '+DirectoriesToAlwaysCook=(Path="/Game/UnrealNet/Generated")'
 Invoke-UnrealNetCookWithChunks -ProjectRoot $root -Features @() -Cook {
     if ([IO.File]::ReadAllText($ini) -cne '; original') { throw 'Unexpected settings for a native-only game.' }
@@ -81,4 +101,4 @@ Write-TestProject $b '/Game/A/Play' @()
 Assert-Rejected 'unique OrbitMap'
 Write-TestProject $gameProject '' @()
 Assert-Rejected 'Shared library'
-Write-Host 'PASS: libraries, cross-feature imports, cycles, maps, generated class packaging and failed cook cleanup.'
+Write-Host 'PASS: libraries, delivery sizes, client/server roots, imports, cycles, maps, generated classes and failed cook cleanup.'

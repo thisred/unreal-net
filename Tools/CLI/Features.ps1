@@ -166,8 +166,10 @@ function Publish-UnrealNetFeatures([string] $IndexRoot = $managed, [switch] $Ref
             Copy-Item -LiteralPath "$folder/$leaf" -Destination $target -Force
             $files[$leaf] = (Get-FileHash -LiteralPath "$target/$leaf").Hash
         }
+        $sizes = [ordered]@{}
+        foreach ($leaf in $files.Keys) { $sizes[$leaf] = (Get-Item -LiteralPath "$target/$leaf").Length }
         [ordered]@{ Id = $feature.Id; Map = $feature.Map; GameMode = $feature.GameMode
-            Entry = $feature.Entry; Pak = $pak; Files = $files }
+            Entry = $feature.Entry; Pak = $pak; Files = $files; Sizes = $sizes }
     }
     $json = [ordered]@{ Format = 1; BuildId = $buildId; Lobby = $lobby; Shared = $shared; Features = @($plans) } |
         ConvertTo-Json -Depth 6

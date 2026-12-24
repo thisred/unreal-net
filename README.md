@@ -2,7 +2,7 @@
 
 **[启动更新与失败回退](Docs/StartupUpdates.md)**　Win64 Shipping 可在游戏入口运行前检查签名清单、下载 DLL，断网时使用已验证的本地版本。
 
-**[多玩法接入与本地安装测试](Docs/GameplayFeatures.md)**　UE 5.9 Win64 可以把玩法入口、私有 C# 库和专属 IoStore 分块放到基础包外，在运行中的大厅安装后进入。
+**[多玩法接入与后台下载](Docs/GameplayFeatures.md)**　UE 5.9 Win64 可以把玩法入口、私有 C# 库和专属 IoStore 分块放到基础包外，在运行中的大厅下载、续传并安装后进入。
 
 **[Power Shift · UE 5.9 双工程对照](Docs/PowerShift/README.md)**　用同一套资源分别运行 [原生 C++](Samples/PowerShiftNative) 和 [C#](Samples/PowerShiftManaged) 三间机关解谜。可以对照门的运动、压力板逻辑和同一局游戏中的 DLL 热更新。
 

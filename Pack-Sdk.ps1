@@ -100,7 +100,7 @@ $files = [ordered]@{
         'Orbit.Contracts.csproj','ActorScript.cs','IGameEntry.cs','ScriptAttributes.cs','ScriptSurface.cs','ScriptSurface.Functions.cs','ScriptSurface.Structs.cs'
     )
     'Managed/Host' = @(
-        'GameplayCatalog.cs','StartupUpdate.cs',
+        'GameplayCatalog.cs','StartupUpdate.cs','GameplayDownload.cs',
         'Orbit.Host.csproj','ActorScripts.cs','DevelopmentReload.cs','MethodUpdates.cs','Entry.cs','GameModule.cs','ScriptBinder.cs','WorldSession.cs'
     )
     $plugin = @('OrbitBridge.uplugin')

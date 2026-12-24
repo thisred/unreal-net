@@ -83,6 +83,22 @@ internal sealed record GameplayCatalog(int Format, string BuildId, string Lobby,
     internal Dictionary<string, byte[]> ReadCode(ActorWorld world, GameplayFeature feature)
         => feature.ReadCode(DirectoryFor(world, feature));
 
+    private GameplayFeature Find(string id)
+        => Array.Find(Features, f => string.Equals(f.Id, id, StringComparison.OrdinalIgnoreCase))
+            ?? throw new ArgumentException($"Unknown gameplay feature '{id}'.", nameof(id));
+
+    internal Task Download(ActorWorld world, string id, Uri baseUri, IProgress<FeatureDownloadProgress>? progress,
+        CancellationToken token)
+    {
+#if ORBIT_EDITOR || ORBIT_SERVER
+        throw new NotSupportedException("Editor and dedicated server gameplay packages ship with their host.");
+#else
+        // Resolve the saved directory on the game thread. Worker code never calls into UE.
+        var feature = Find(id);
+        return GameplayDownload.Start(BuildId, feature, DirectoryFor(world, feature), baseUri, progress, token);
+#endif
+    }
+
     internal void Travel(ActorWorld world, string? id)
     {
         if (id == null)
@@ -91,25 +107,29 @@ internal sealed record GameplayCatalog(int Format, string BuildId, string Lobby,
             return;
         }
 
-        var feature = Array.Find(Features, f => string.Equals(f.Id, id, StringComparison.OrdinalIgnoreCase))
-            ?? throw new ArgumentException($"Unknown gameplay feature '{id}'.", nameof(id));
+        var feature = Find(id);
         var folder = DirectoryFor(world, feature);
         // Complete all checks before mounting or leaving the current world. The destination
         // reads and verifies the actual IL again, so no references cross world teardown.
         feature.Verify(folder);
         if (feature.Pak != null)
+        {
             world.MountIoStoreChunk(Path.Combine(folder, feature.Pak));
+            GameplayDownload.MarkMounted(folder);
+        }
         world.OpenLevel(feature.Map, string.IsNullOrEmpty(feature.GameMode) ? null : feature.GameMode);
     }
 }
 
 internal sealed record GameplayFeature(string Id, string Map, string? GameMode, string Entry, string? Pak,
-    Dictionary<string, string> Files)
+    Dictionary<string, string> Files, Dictionary<string, long>? Sizes = null)
 {
     internal void Validate()
     {
         if (string.IsNullOrEmpty(Id) || !Id.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-') ||
-            string.IsNullOrEmpty(Map) || string.IsNullOrEmpty(Entry) || !Files.ContainsKey(Entry + ".dll"))
+            string.IsNullOrEmpty(Map) || string.IsNullOrEmpty(Entry) || Files == null || !Files.ContainsKey(Entry + ".dll") ||
+            Files.Keys.Distinct(StringComparer.OrdinalIgnoreCase).Count() != Files.Count ||
+            Sizes != null && (Sizes.Count != Files.Count || Sizes.Any(pair => pair.Value < 0 || !Files.ContainsKey(pair.Key))))
             throw new InvalidDataException($"Invalid gameplay entry '{Id}'.");
         var containers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (Pak != null)
@@ -122,7 +142,7 @@ internal sealed record GameplayFeature(string Id, string Map, string? GameMode, 
         {
             if (file.Length == 0 || file[0] == '.' || !file.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-') ||
                 (!containers.Remove(file) && !file.EndsWith(".dll", StringComparison.Ordinal)) ||
-                hash.Length != 64 || !hash.All(char.IsAsciiHexDigit))
+                hash is not { Length: 64 } || !hash.All(char.IsAsciiHexDigit))
                 throw new InvalidDataException($"Unexpected gameplay file '{file}'.");
         }
         if (containers.Count != 0) throw new InvalidDataException($"Incomplete IoStore group for {Id}.");

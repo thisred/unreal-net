@@ -154,6 +154,8 @@ public sealed partial class ActorWorld
         internal readonly Queue<InputDelivery> Inputs = new();
         internal readonly Queue<GameWait> Waits = new();
         private readonly Queue<GameWait> _workers = new();
+        private CancellationTokenSource? _downloads;
+        internal CancellationToken DownloadToken => (_downloads ??= new()).Token;
         internal volatile bool Closed;
 
         internal Schedule()
@@ -186,6 +188,7 @@ public sealed partial class ActorWorld
         internal void Close(ActorWorld world)
         {
             CollectWorkers(closing: true);
+            _downloads?.Cancel();
             world.CloseInputs(this);
             Overlaps.Clear();
             world.PruneOverlaps();

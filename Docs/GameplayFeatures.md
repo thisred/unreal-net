@@ -1,6 +1,6 @@
-# 多玩法本地分包与延后加载
+# 多玩法分包、后台下载与延后加载
 
-**UE 5.9 · Win64 · .NET 11 · 本地验证版**
+**UE 5.9 · Win64 · .NET 11**
 
 原有工程继续用 `Managed/<项目名>.csproj` 和 `Orbit.Game.dll`。有可选玩法时，这个入口负责大厅。`build` 同时生成基础客户端、可选玩法目录和一份随基础包发布的清单。玩家进入世界时只创建当前入口和它的私有脚本。安装文件可以晚于启动进程。
 
@@ -13,9 +13,10 @@ $game = Join-Path $PWD 'out/PlayModes'
 ./Tools/Tests/Gameplay/New-Project.ps1 -Destination $game
 ./unreal-net.ps1 build $game
 ./Tools/Tests/Gameplay/Test-Shipping.ps1 -Project $game -Visits 20
+./Tools/Tests/Gameplay/Test-Shipping.ps1 -Project $game -Download
 ```
 
-验收程序以单独的 `-UserDir` 运行 Shipping 游戏，使用真实渲染和本地文件复制模拟交付。它检查基础目录没有可选包文件，依次验证缺包留在大厅、练习玩法往返并跨世界共享计数、截断 DLL 或容器被拒绝、首次挂载 PowerShift、返回大厅与重新进入。最终跑原有 44 步关卡回放，检查复位和 8 个音效对象。结果和截图在 `<测试工程>/out/Tests/<运行编号>/Saved`。`FeatureTest/log.txt` 记录 PID、地图和计数，`ShiftTest/Result.txt` 记录回放断言。音效对象有效不等于听感验收。
+验收程序以单独的 `-UserDir` 运行 Shipping 游戏，使用真实渲染，分别验证本地安装和回环 HTTP 下载。它检查基础目录没有可选包文件，依次验证缺包留在大厅、练习玩法往返并跨世界共享计数、截断 DLL 或容器被拒绝、首次挂载 PowerShift、返回大厅与重新进入。最终跑原有 44 步关卡回放，检查复位和 8 个音效对象。通过后清理本次用户目录。失败时结果和截图在 `<测试工程>/out/Tests/<运行编号>/Saved`。`FeatureTest/log.txt` 记录 PID、地图和计数，`ShiftTest/Result.txt` 记录回放断言。音效对象有效不等于听感验收。
 
 ## 给现有工程增加玩法
 
@@ -51,8 +52,8 @@ Content/PowerShift/Calibration.umap
 
 ## 安装与进入
 
-- `out/Package/Windows` 是基础客户端。`Binaries/Win64/Managed/Orbit.Features.json` 记录本次构建编号、共享库、地图、程序集、容器和 SHA-256。仅客户端随附的清单决定加载哪些文件。
-- `out/Features/<BuildId>/<ID>/` 是对应玩法的交付目录。把完整目录放到游戏实际的 `Saved/Features/<BuildId>/<ID>/`。可通过 `world.GetSavedDirectory()` 获取 Saved 目录。本版由测试脚本或项目安装器负责复制，使用与当前构建相同的文件。
+- `out/Package/Windows` 是基础客户端。`Binaries/Win64/Managed/Orbit.Features.json` 记录本次构建编号、共享库、地图、程序集、容器、文件大小和 SHA-256。仅客户端随附的清单决定加载哪些文件。
+- `out/Features/<BuildId>/<ID>/` 是对应玩法的交付目录。保留这个目录结构发布到 HTTPS 站点，也可以把完整目录放到游戏实际的 `Saved/Features/<BuildId>/<ID>/`。可通过 `world.GetSavedDirectory()` 获取 Saved 目录。
 - 在游戏线程调用 `world.EnterFeature("PowerShift")`。文件缺失或哈希不符时抛错并留在原世界。校验通过后挂载容器、请求切图，目标世界重新校验加载的代码，按程序集绑定脚本。`world.ReturnToLobby()` 请求回大厅。切图请求返回不表示新世界已经就绪。
 - 共享库按需载入常驻上下文，玩法入口和它的私有库使用同一个可回收上下文。离开世界时请求卸载，挂载的资源保留到进程退出。首次启动后不切换清单版本。重建基础包会产生新的构建编号。
 
@@ -60,4 +61,23 @@ Content/PowerShift/Calibration.umap
 
 使用 `prepare` 编译编辑器支持。PIE 从编辑器输出加载玩法，使用工程源资产。修改当前玩法入口或私有库中的同步方法，保存后点「编译 C#」。一次可在同一程序集更新方法体、新增普通方法和辅助类，或安全地修改私有辅助方法的基本类型参数。若同时修改多个 DLL，整批拒绝。需要完整编译时停止播放再点「编译 C#」。共享库、原生声明发生变化时关闭编辑器重新 `prepare`。多玩法工程不使用 V1/V2 替换玩法。
 
-本阶段仅验证本地交付。容器校验在游戏线程同步执行，大包会增加等待时间。基础包内的哈希能发现错误文件，不能独自证明网络来源可信。签名发布、CDN、断点续传、后台安装、跨版本复用和回滚仍待实现。不要将外部下发的清单直接替换客户端内置清单。
+## 在大厅后台下载
+
+在游戏线程的有效回调中开始。进度按当前文件报告，包括续传前缀。进度回调可能运行在后台线程，其中不要访问 UE 对象。调用方负责处理网络错误和取消。
+
+```csharp
+async Task PlayAsync(ActorWorld world, CancellationToken cancellation)
+{
+    await world.DownloadFeatureAsync("PowerShift", new Uri("https://cdn.example.com/modes/"),
+        cancellationToken: cancellation);
+    await world.SwitchToGameThreadAsync();
+    cancellation.ThrowIfCancellationRequested();
+    world.EnterFeature("PowerShift");
+}
+```
+
+客户端只下载随包清单指定的 `<BuildId>/<ID>/<文件>`。正式源使用 HTTPS，回环测试允许 HTTP。取消、网络中断或世界退出后，临时数据保存在同一构建目录的 `.<ID>.partial` 下。再次请求会尝试 HTTP Range 续传，服务器不支持时重新下载。所有文件的 SHA-256 通过后，才把整个临时目录改名为正式目录。已经安装的同版完整包会直接复用。已发布目录损坏时拒绝覆盖，请在退出游戏后修复该版本的目录。
+
+`EnterFeature` 在游戏线程重新校验并挂载容器，大包的校验耗时仍需计入切换预算。编辑器和专服使用随包玩法，禁止下载覆盖。新构建有独立目录，不会自动复用旧构建文件。远端不能替换基础包清单或新增本地未声明的 DLL。
+
+`-Download` 使用本地 HTTP，验证错误包、部分下载后取消、未完成时拒绝进入、分段续传、挂载、返回大厅后复用以及 44 步回放。

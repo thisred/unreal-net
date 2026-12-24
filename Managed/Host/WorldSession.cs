@@ -40,7 +40,11 @@ internal sealed partial class WorldSession
         {
 #if ORBIT_STANDALONE
             if (GameplayCatalog.Current is { } catalog)
+            {
                 _world.TravelToFeature = id => catalog.Travel(_world, id);
+                _world.DownloadGameplayFeature = (id, uri, progress, token) =>
+                    catalog.Download(_world, id, uri, progress, token);
+            }
 #endif
             Scripts = new ActorScripts(_module, _world);
             Scripts.Objects.Writable = true;
@@ -161,6 +165,7 @@ internal sealed partial class WorldSession
             if (_world != null)
             {
                 _world.TravelToFeature = null;
+                _world.DownloadGameplayFeature = null;
                 UseBindings(null);
             }
             _module.Retire();
