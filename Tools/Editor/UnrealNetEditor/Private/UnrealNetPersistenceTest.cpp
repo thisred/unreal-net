@@ -577,6 +577,14 @@ class FCheckPersistence final : public IAutomationLatentCommand
             if (FUnrealNetReflection::Publish(RejectedCandidate, Error) || !Error.Contains(TEXT("FItemStack.Legacy")))
                 return Fail(TEXT("Expected rejection of the changed FItemStack.Legacy type. ") + Error);
             Test.AddInfo(TEXT("Rejected the incompatible FItemStack.Legacy candidate."));
+            FString CaseCandidate;
+            FGuid Id;
+            Error.Reset();
+            if (!FParse::Value(FCommandLine::Get(), TEXT("UnrealNetCaseCandidate="), CaseCandidate) ||
+                !FGuid::ParseExact(CaseCandidate, EGuidFormats::Digits, Id) ||
+                FUnrealNetReflection::Publish(CaseCandidate, Error) || !Error.Contains(TEXT("FItemStack.Legacy")))
+                return Fail(TEXT("Expected rejection of the case-only legacy rename. ") + Error);
+            Test.AddInfo(TEXT("Rejected the case-only FItemStack.Legacy rename."));
             const FString Failure = CheckMigrationRollback(World);
             if (!Failure.IsEmpty())
                 return Fail(Failure);

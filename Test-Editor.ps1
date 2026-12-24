@@ -162,9 +162,12 @@ $code = [IO.File]::ReadAllText($source)
 $legacy = 'public int Legacy { get; set; }'
 if (!$code.Contains($legacy)) { throw 'Missing the original FItemStack member.' }
 $candidate = [guid]::NewGuid().ToString('N')
+$caseCandidate = [guid]::NewGuid().ToString('N')
 try {
     [IO.File]::WriteAllText($source, $code.Replace($legacy, 'public float Legacy { get; set; }'))
     & $cli compile $game -Engine $Engine -Candidate $candidate
+    [IO.File]::WriteAllText($source, $code.Replace($legacy, 'public int legacy { get; set; }'))
+    & $cli compile $game -Engine $Engine -Candidate $caseCandidate
 } finally {
     [IO.File]::WriteAllText($source, $code)
 }
@@ -181,7 +184,7 @@ $description = "$game/Content/UnrealNet/Generated/CS_PersistentPickup.json"
 if ((Get-Item -LiteralPath $description).IsReadOnly) { throw 'Expected a writable generated parent description.' }
 try {
     Invoke-EditorTest 'MigrateMap' @('-UnrealNetPersistence=Migrate',"-UnrealNetGuardCandidate=$candidate",
-        "-UnrealNetRollbackCandidate=$rollback") $persistent
+        "-UnrealNetCaseCandidate=$caseCandidate","-UnrealNetRollbackCandidate=$rollback") $persistent
 } finally {
     # The automation test restores the temporary flag itself. Also handle an interrupted editor process.
     $file = Get-Item -LiteralPath $description

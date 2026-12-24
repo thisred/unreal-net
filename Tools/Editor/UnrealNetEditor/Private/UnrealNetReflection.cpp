@@ -522,8 +522,15 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
         for (const auto& Struct : Pair.Value.Structs)
         {
             const auto* Updated = Next.Structs.FindByPredicate([&Struct](const auto& S) { return S.Name == Struct.Name; });
-            if (!Updated || *Updated == Struct)
+            if (!Updated)
                 continue;
+            // FString's default equality folds case. Check the exact CLR names
+            // even if this class still uses its original native layout.
+            if (!Updated->Name.Equals(Struct.Name, ESearchCase::CaseSensitive))
+            {
+                Error = TEXT("Cannot change only the case of C# struct ") + Struct.Name;
+                return false;
+            }
             for (const auto& Field : Struct.Fields)
             {
                 const auto* Member = Updated->Fields.FindByPredicate([&Field](const auto& Item)
