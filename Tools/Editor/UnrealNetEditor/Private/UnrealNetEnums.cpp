@@ -1,6 +1,7 @@
 #include "UnrealNetEnums.h"
 
 #include "Engine/UserDefinedEnum.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
@@ -91,7 +92,12 @@ UUserDefinedEnum* CreateTemporary(const FString& AssetName, const FUnrealNetEnum
         Names.Emplace(FName(*(AssetName + TEXT("::") + Pair.Key)), Names.Num());
         Enum->DisplayNameMap.Add(FName(*Pair.Key), FText::AsCultureInvariant(Pair.Key));
     }
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
     if (!Enum->SetEnums(Names, UEnum::ECppForm::Namespaced))
+#else
+    if (!Enum->SetEnums(Names, UEnum::ECppForm::Namespaced, UEnum::EUnderlyingType::uint8, EEnumFlags::None,
+                        UEnum::EAddMaxKeyIfMissing::Yes))
+#endif
         return nullptr;
     Stamp(Enum, Spec.Name, Signature);
     return Enum;

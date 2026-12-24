@@ -626,7 +626,7 @@ Invoke-Item (Join-Path (Get-Content ./out/MonsterRun.path -Raw).Trim() 'report.h
 Invoke-Item ./out/Bindings/index.html
 ```
 
-使用 `-SkipTest` 时只会生成第三份报告。当前绑定生成器从 8 个 UE 类的 425 个候选方法中生成 363 个，报告可以按类、C# 签名和跳过原因检索。这里统计的是生成并完成编译链接的方法数量，实包对其中的代表性方法做了运行验证。
+使用 `-SkipTest` 时只会生成第三份报告。当前绑定生成器从 9 个 UE 类的 438 个候选方法中生成 376 个，报告可以按类、C# 签名和跳过原因检索。这里统计的是生成并完成编译链接的方法数量，实包对其中的代表性方法做了运行验证。
 
 ## 制作补丁
 
@@ -853,7 +853,40 @@ if (view.World is { } world)
 - [原生注册表](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitActors.cpp) 用弱引用跟踪创建的 Actor 和组件，通过挂载代数和不复用的序号识别对象。UE 从其他路径销毁 Actor 时，销毁回调会撤销登记。卸载时清理其余目标，释放类缓存。
 - `GetClassPath()` 查询实际类路径。`GetRootComponent()` 返回根组件，`FindSceneComponent(name)` 按运行时名称区分大小写查找，缺失返回 `null`。支持 `USceneComponent` 及派生类共有的位置、旋转、缩放、方向、子组件数量、插槽查询和可见性操作。`GetRelativeTransform()` 查询相对变换，`GetComponentToWorld()` 查询世界变换。父 Actor 销毁后，组件的 `IsValid()` 返回 `false`，读写抛出 `ObjectDisposedException`。
 - 同一 Actor 的 C# 代理仍被引用时，`FindActor` 和 `GetOwner` 复用该实例。销毁后 `FindActor` 返回 `null`，旧引用的读写、重复销毁或作为另一个调用的参数都会抛出 `ObjectDisposedException`。未登记的外部 Owner 不归此注册表管理，查询会报告不支持。
-- `FVector` 以三个 double 传递，位置单位为厘米。`SetActorLocation` 返回移动结果，可选 `teleport`。目前固定关闭 Sweep，没有暴露碰撞命中结果。`FRotator` 以度表示俯仰、偏航和翻滚。接口还支持缩放、方向、速度、碰撞、隐藏、Owner、标签、距离、点积、Tick 间隔和寿命。
+- `FVector` 以三个 double 传递，位置单位为厘米。`SetActorLocation` 返回移动结果，可选 `teleport`。加上 `out FHitResult hit` 参数可开启 Sweep 并读取碰撞结果。`FRotator` 以度表示俯仰、偏航和翻滚。接口还支持缩放、方向、速度、碰撞、隐藏、Owner、标签、距离、点积、Tick 间隔和寿命。
+
+### 用 C# 读取按键、检测命中和抓取物体
+
+在 C# Actor 中可以直接使用 `World`。下面的例子假设关卡有本地玩家，箱子开启物理模拟，阻挡 Visibility 通道，并在网格的 Component Tags 里设置了 `Carryable`。在已有的 `Tick` 中每帧调用 `UpdateCarry()`。按 E 抓取，再按一次释放。
+
+```csharp
+private UPhysicsHandleComponent? _handle;
+
+private void UpdateCarry()
+{
+    var pawn = World.GetPlayerPawn();
+    if (pawn == null || !World.TryGetPlayerViewPoint(out var eye, out var view)) return;
+    if (_handle == null || !_handle.IsValid())
+        _handle = GetComponent<UPhysicsHandleComponent>() ?? AddComponent<UPhysicsHandleComponent>();
+
+    var forward = view.Vector();
+    bool use = World.GetInputKey("E").WasJustPressed;
+    if (_handle.GetGrabbedComponent() != null)
+    {
+        if (use) _handle.ReleaseComponent();
+        else _handle.SetTargetLocationAndRotation(eye + forward * 150, default);
+        return;
+    }
+    if (use && World.LineTraceSingleByChannel(eye, eye + forward * 280, out var hit, ignoredActor: pawn)
+        && hit.Component is { } mesh && mesh.ComponentHasTag("Carryable"))
+        _handle.GrabComponentAtLocationWithRotation(mesh, mesh.GetComponentLocation(), default);
+}
+```
+
+- [本地玩家](Managed/Bindings/WorldInput.cs) 支持按键按下、刚按下、刚松开和模拟量，也可通过 `AddMovementInput` 和 `AddLookInput` 提交输入。`GetInputKey` 读取原始 UE 键名，不解析 Enhanced Input 的动作映射。控制器未就绪时读取返回默认值。`GetPlayerPawn(out bool grounded)` 同时查询移动组件的着地状态。
+- [场景查询](Managed/Bindings/WorldQueries.cs) 默认使用 Visibility 通道。射线、盒体扫掠和盒体阻挡检测均可同时忽略一个 Actor 和一个图元组件。盒体传正的半尺寸，单位为厘米。`hit.Location` 是扫掠形状接触时的中心，`hit.ImpactPoint` 是表面接触点。查询未命中时返回 `false`。移动重载 `SetActorLocation(position, out var hit)` 的返回值仍表示移动结果，用 `hit.BlockingHit` 判断阻挡。
+- `World.FindActorByTag("Lab")` 按 Actor 标签查找第一个匹配对象，建议用唯一标签并缓存结果。玩家、场景命中和标签查询可以取得 UE 已有对象的代理，不能通过 `Destroy()` 销毁借用的 Actor。跨帧缓存时检查 `IsValid()`，热更后用 `GetComponent<T>()` 找回已有手柄。
+- 使用自定义 `Managed/Api.json` 时，请将 `UPhysicsHandleComponent` 加入 `$auto`。升级 SDK 后先重新运行 `prepare`，Shipping 需要重新 `build`。独立回归可运行 [Test-WorldQueries.ps1](Tools/Tests/Test-WorldQueries.ps1)。
 
 ### 按类型或标签查找组件
 
@@ -874,7 +907,7 @@ var meshes = target.GetComponentsByClass(type);
 
 - 两个扫描蓝图各预置根节点、网格和 `ManagedScript`。脚本在 `BeginPlay` 添加盒体和相机。运行时共有五个组件，除脚本外的四个都属于场景组件。查询脚本拿到的是 UE 组件代理，C# 行为实例由宿主在换版时重建。
 - 单项查询返回 UE 找到的第一个匹配项，未命中返回 `null`。批量查询返回数组快照，未命中返回空数组。标签来自组件的 **Component Tags**，与对象名称、Actor 标签分开设置。上例的 `Signal` 需要自行设置。空白标签和默认的类参数会抛出 `ArgumentException`。
-- 泛型和显式传类的四组查询共用四个原生入口。当前 [`TSubclassOf<T>`](Managed/Bindings/ComponentQuery.cs) 限于已登记的组件类。UHT 导出了 11 个类型，包括静态网格、相机、盒体碰撞、子 Actor 组件和脚本组件。派生类按最接近的已登记类型创建代理，不能直接按任意蓝图路径或接口类型过滤。
+- 泛型和显式传类的四组查询共用四个原生入口。当前 [`TSubclassOf<T>`](Managed/Bindings/ComponentQuery.cs) 限于已登记的组件类。Orbit 工程的 UHT 导出了 12 个类型，包括静态网格、相机、盒体碰撞、物理手柄、子 Actor 组件和脚本组件。派生类按最接近的已登记类型创建代理，不能直接按任意蓝图路径或接口类型过滤。
 - [UHT 扩展](Tools/UhtExport/OrbitExport.cs) 从选定的引擎组件和生成的脚本组件向上读取父类。[生成器](Tools/Generator/ComponentCatalog.cs) 将类型表纳入接口指纹。新增组件类型需要重新生成绑定并构建原生包，已有类型的查询逻辑可以随业务 DLL 更新。
 
 ### 在运行时创建和销毁组件
@@ -911,7 +944,7 @@ finally
 | 相机视野角 | 75° | 95° | 75° |
 | 每个目标的盒体和相机 | 各 1 个 | 各 1 个 | 各 1 个 |
 
-- [AddComponent](Managed/Bindings/ComponentLifetime.cs) 支持 `USceneComponent`、`UBoxComponent`、`UCameraComponent`、`UStaticMeshComponent` 和 `UChildActorComponent`。也可传入 `TSubclassOf<UActorComponent>.Of<UBoxComponent>()`。创建时自动注册并挂到根节点。`AttachTo` 默认保持相对变换，需要保持世界变换时传入 `EAttachmentRule.KeepWorld`。
+- [AddComponent](Managed/Bindings/ComponentLifetime.cs) 支持 `USceneComponent`、`UBoxComponent`、`UCameraComponent`、`UStaticMeshComponent`、`UChildActorComponent` 和 `UPhysicsHandleComponent`。也可传入 `TSubclassOf<UActorComponent>.Of<UBoxComponent>()`。创建时自动注册，场景组件会挂到根节点，物理手柄无需根节点。`AttachTo` 默认保持相对变换，需要保持世界变换时传入 `EAttachmentRule.KeepWorld`。
 - 新的图元默认禁用碰撞和重叠事件，相机默认不自动激活。示例只演示组件参数和层级，未切换玩家视角。创建静态网格组件或子 Actor 组件本身不会指定网格资产或子 Actor 类。
 - `ComponentId` 仅在当前世界会话中有效。组件已销毁、所属 Actor 不符或类型不匹配时，按 ID 查找返回 `null`。禁止直接销毁预置件。销毁父节点前先移走或销毁它的子节点。卸载时，UE 创建的 Actor 会保留原组件，由桥创建的动态组件会清理。
 - 新版插件改变了原生函数表。首次使用要重新生成绑定并构建游戏，之后改已有组件的创建逻辑和参数只需替换业务 DLL。已有目标换版时执行 `OnReload`，不会重新执行 `BeginPlay`。
@@ -990,7 +1023,7 @@ public sealed class CounterScript : ActorScript<int>
 
 ### 查看哪些引擎方法可以直接调用
 
-运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 30 个入口用于对象登记、创建、脚本交互等固定操作。
+运行 `./Generate.ps1` 后，执行 `Invoke-Item ./out/Bindings/index.html` 打开本地报告，或读取 `out/Bindings/coverage.json`。可以搜索 UE 名称、C# 声明、类型或跳过原因。例如搜索 `K2_SetRelativeTransform` 可看到去掉 `K2_` 前缀的业务方法。表中的槽位从世界函数表开头计数，前 37 个入口用于对象登记、创建、脚本交互、玩家输入和场景查询等固定操作。
 
 | UE 5.7.4 声明类 | 扫描 | 必选 | 自动 | 跳过 |
 |---|---:|---:|---:|---:|
@@ -1002,9 +1035,10 @@ public sealed class CounterScript : ActorScript<int>
 | `UMaterialInstanceDynamic` | 26 | 0 | 10 | 16 |
 | `UBoxComponent` | 3 | 0 | 3 | 0 |
 | `UCameraComponent` | 25 | 0 | 21 | 4 |
-| 合计 | 425 | 42 | 321 | 62 |
+| `UPhysicsHandleComponent` | 13 | 0 | 13 | 0 |
+| 合计 | 438 | 42 | 334 | 62 |
 
-统计只覆盖上述八类被 UHT 导出的候选方法。跳过的 62 项中，35 项缺少类型转换，19 项未向蓝图公开调用，5 项已弃用，另有 3 项由注册表或手写代理处理。例如 `GetComponentsByInterface` 需要 `TSubclassOf<UInterface>`，`GetCameraView` 需要 `FMinimalViewInfo` 转换。UMG 的 13 个控件、13 个方法和 5 种事件单独计数。
+统计只覆盖上述九类被 UHT 导出的候选方法。跳过的 62 项中，35 项缺少类型转换，19 项未向蓝图公开调用，5 项已弃用，另有 3 项由注册表或手写代理处理。例如 `GetComponentsByInterface` 需要 `TSubclassOf<UInterface>`，`GetCameraView` 需要 `FMinimalViewInfo` 转换。UMG 的 13 个控件、13 个方法和 5 种事件单独计数。
 
 `UActorComponent` 的 21 个生成方法由场景组件和非场景组件共享。查询到网格时可以直接用 C# 类型匹配，从父节点或按名字查到的同一组件会复用仍存活的代理。
 
@@ -1018,9 +1052,9 @@ if (target.FindSceneComponent("SignalMesh") is UStaticMeshComponent mesh)
 }
 ```
 
-[FTransform](Managed/Bindings/FTransform.cs) 按位置、XYZW 四元数、缩放传递 10 个 double。无旋转用 `FQuat.Identity`，默认的全零四元数会被拒绝。带命中参数的移动方法固定关闭 Sweep，省略 `FHitResult`。调用 `GetActorBounds` 等方法时可直接使用 `out`。
+[FTransform](Managed/Bindings/FTransform.cs) 按位置、XYZW 四元数、缩放传递 10 个 double。无旋转用 `FQuat.Identity`，默认的全零四元数会被拒绝。移动时省略 `out FHitResult` 沿用原有行为，传入时请求 UE 执行 Sweep。UE 对纯旋转的扫掠有限制。调用 `GetActorBounds` 等方法时可直接使用 `out`。
 
-[扫描业务](Managed/Game/ScanScreen.cs) 在两个版本中都调用自动生成的 `SetRelativeTransform`。[实包检查](Managed/Host/AutomaticBindingProbe.cs) 抽测 22 个自动方法，覆盖大坐标、视点、包围盒、网格层级、材质数量和碰撞配置。完整的 363 个方法通过编译、链接和双端槽位检查。生成器重排 UHT 输入后，双端代码、UIKit 表和报告须保持逐字节一致。
+[扫描业务](Managed/Game/ScanScreen.cs) 在两个版本中都调用自动生成的 `SetRelativeTransform`。[实包检查](Managed/Host/AutomaticBindingProbe.cs) 抽测 22 个自动方法，覆盖大坐标、视点、包围盒、网格层级、材质数量和碰撞配置。生成测试覆盖全部 376 个方法的双端槽位。生成器重排 UHT 输入后，双端代码、UIKit 表和报告须保持逐字节一致。
 
 ### 游戏线程与异步等待
 

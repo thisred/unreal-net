@@ -11,8 +11,18 @@ if (Test-Path -LiteralPath "$Engine\Engine\Binaries") {
     $Engine = Join-Path $Engine 'Engine'
 }
 $Engine = (Resolve-Path -LiteralPath $Engine).Path
-$sdk = "$Engine\Binaries\ThirdParty\DotNet\8.0.412\win-x64\dotnet.exe"
 $ubt = "$Engine\Binaries\DotNET\UnrealBuildTool\UnrealBuildTool.dll"
+# The exporter runs in UBT's process. Select the matching bundled SDK even when
+# the game assemblies target a newer .NET runtime (UE 5.7 uses 8, 5.9 uses 10).
+$runtime = Get-Content -LiteralPath ([IO.Path]::ChangeExtension($ubt, 'runtimeconfig.json')) -Raw | ConvertFrom-Json
+$tfm = $runtime.runtimeOptions.tfm
+if ($tfm -notmatch '^net(\d+\.\d+)$') { throw "Unsupported UnrealBuildTool framework: $tfm" }
+$versionPattern = '^' + [regex]::Escape($Matches[1]) + '(?:\.\d+)?$'
+$sdk = Get-ChildItem -LiteralPath "$Engine\Binaries\ThirdParty\DotNet" -Directory |
+    Where-Object { $_.Name -match $versionPattern -and [IO.File]::Exists("$($_.FullName)\win-x64\dotnet.exe") } |
+    Sort-Object { [version]$_.Name } -Descending |
+    Select-Object -First 1 | ForEach-Object { "$($_.FullName)\win-x64\dotnet.exe" }
+if (!$sdk) { throw "Missing bundled Win64 SDK for $tfm at $Engine." }
 if (!$Project) {
     if ($Standalone) { throw 'Specify -Project <path to .uproject> for standalone export.' }
     $Project = "$PSScriptRoot\Orbit.uproject"
@@ -25,7 +35,11 @@ $root = Split-Path -Parent $Project
 $target = [IO.Path]::GetFileNameWithoutExtension($Project)
 $output = "$root\Intermediate\Bindings"
 $exporter = "$PSScriptRoot\Tools\UhtExport"
-$manifest = "$root\Intermediate\Build\Win64\$target\Shipping\$target.uhtmanifest"
+$manifestDir = "$root\Intermediate\Build\Win64\$target"
+$engineVersion = Get-Content -LiteralPath "$Engine\Build\Build.version" -Raw | ConvertFrom-Json
+$sharedManifest = [version]"$($engineVersion.MajorVersion).$($engineVersion.MinorVersion)" -ge [version]'5.9'
+if (!$sharedManifest) { $manifestDir = "$manifestDir\Shipping" }
+$manifest = "$manifestDir\$target.uhtmanifest"
 New-Item -ItemType Directory -Force -Path $output | Out-Null
 
 $environment = @{
@@ -46,10 +60,12 @@ try {
         [Environment]::SetEnvironmentVariable($key, $environment[$key])
     }
     & $sdk build "$exporter\UhtExport.csproj" -c Release "-p:EngineDir=$Engine" -p:UseSharedCompilation=false `
-        --artifacts-path "$output\UhtExport"
-    if ($LASTEXITCODE) { throw 'Failed to compile the UE 5.7 UHT exporter.' }
+        "-p:UhtTargetFramework=$tfm" --artifacts-path "$output\UhtExport"
+    if ($LASTEXITCODE) { throw "Failed to compile the UHT exporter for $tfm." }
 
-    $options = @('-Mode=UnrealHeaderTool', '-NoDefaultExporters', '-NoCodeGen', '-NoOutput', '-NoLog', "-Project=$Project")
+    $options = @('-Mode=UnrealHeaderTool', '-WaitMutex', '-NoDefaultExporters', '-NoCodeGen', '-NoOutput', '-NoLog', "-Project=$Project")
+    # Avoid an intermittent first-pass null reference in 5.9's parallel ControlRig header parse.
+    if ($sharedManifest) { $options += '-NoGoWide' }
     & $sdk $ubt @options "-Target=$target Win64 Shipping -Project=`"$Project`""
     if ($LASTEXITCODE) { throw "Failed to collect the $target target headers." }
 

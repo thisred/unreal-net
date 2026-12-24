@@ -25,11 +25,14 @@
 #include "OrbitActors.h"
 #include "OrbitClick.h"
 #include "OrbitHost.h"
+#include "OrbitInput.h"
+#include "OrbitQueries.h"
 #include "OrbitScriptComponent.h"
 #include "OrbitScriptTypes.h"
 #include "OrbitWorldArrays.h"
 #include "OrbitWorldSubsystem.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
+#include "PhysicsEngine/PhysicsHandleComponent.h"
 #include "UObject/StrongObjectPtr.h"
 
 IMPLEMENT_MODULE(FDefaultModuleImpl, OrbitBridge)

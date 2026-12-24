@@ -25,9 +25,10 @@ public static class OrbitExport
     private static readonly string[] WorldClasses =
     [
         "AActor", "UActorComponent", "USceneComponent", "UPrimitiveComponent", "UBoxComponent", "UCameraComponent",
-        "UStaticMeshComponent", "UMaterialInstanceDynamic"
+        "UStaticMeshComponent", "UPhysicsHandleComponent", "UMaterialInstanceDynamic"
     ];
-    private static readonly string[] ComponentLeaves = ["UStaticMeshComponent", "UChildActorComponent", "UCameraComponent", "UBoxComponent"];
+    private static readonly string[] ComponentLeaves =
+        ["UStaticMeshComponent", "UChildActorComponent", "UCameraComponent", "UBoxComponent", "UPhysicsHandleComponent"];
 
     [UhtExporter(Name = "OrbitSurface", ModuleName = "OrbitBridge", Description = "Export world bindings, component hierarchy and optional UMG bindings")]
     public static void Export(IUhtExportFactory factory)

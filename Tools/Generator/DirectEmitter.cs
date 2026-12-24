@@ -192,7 +192,7 @@ internal sealed class DirectEmitter(EnumCatalog enums)
                     _ => "ResolveSceneComponent"
                 };
                 _before.Add($"ArgumentNullException.ThrowIfNull({name});");
-                Wire("uint64 " + arg, "ulong", name + (managed == "AActor" ? ".Id.Key" : ".NativeKey"));
+                Wire("uint64 " + arg, "ulong", name + (managed == "AActor" ? ".Id.Key" : ".GetNativeKey(_world)"));
                 _native.Add($"auto* Object{i} = {resolve}({arg});");
                 _native.Add($"if (!Object{i}) return -1;");
                 _arguments.Add($"Object{i}");
@@ -276,6 +276,7 @@ internal sealed class DirectEmitter(EnumCatalog enums)
             case "UActorComponent*":
             case "UChildActorComponent*":
             case "USceneComponent*":
+            case "UPrimitiveComponent*":
                 _before.Add("ulong __key;");
                 Wire("uint64* Out", "ulong*", "&__key");
                 if (type == "AActor*")

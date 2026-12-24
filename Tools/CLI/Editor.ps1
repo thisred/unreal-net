@@ -14,7 +14,7 @@ function Build-UnrealNetEditor {
     $build = "$Engine/Engine/Build/BatchFiles/Build.bat"
     $editor = "$Engine/Engine/Binaries/Win64/UnrealEditor.exe"
     if (!(Test-Path -LiteralPath $build) -or !(Test-Path -LiteralPath $editor)) {
-        throw "Expected a UE 5.7 installation at $Engine. Specify -Engine <UE root>."
+        throw "Expected a UE installation at $Engine. Specify -Engine <UE root>."
     }
     if ([IO.File]::Exists($player)) {
         try {

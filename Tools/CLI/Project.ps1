@@ -12,13 +12,21 @@ function Get-UnrealNetProject([string] $Path) {
     return $item
 }
 
-function New-UnrealNetProject([string] $Path) {
+function New-UnrealNetProject([string] $Path, [string] $EngineRoot) {
     $destination = [IO.Path]::TrimEndingDirectorySeparator($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
     $title = [IO.Path]::GetFileName($destination)
     if ($title -cnotmatch '^[A-Za-z][A-Za-z0-9_]*$') { throw 'Choose an ASCII project name beginning with a letter.' }
     if ((Test-Path -LiteralPath $destination) -and
         (!(Test-Path -LiteralPath $destination -PathType Container) -or (Get-ChildItem -LiteralPath $destination -Force))) {
         throw "Refusing to overwrite a nonempty path: $destination"
+    }
+    $association = '5.7'
+    $engineOption = ''
+    if ($EngineRoot) {
+        $EngineRoot = (Get-Item -LiteralPath $EngineRoot).FullName
+        $version = Get-Content -LiteralPath "$EngineRoot/Engine/Build/Build.version" -Raw | ConvertFrom-Json
+        $association = "$($version.MajorVersion).$($version.MinorVersion)"
+        $engineOption = " -Engine '$($EngineRoot.Replace("'","''"))'"
     }
     $template = "$sdkRoot/Samples/FirstGame"
     $files = @('.gitignore','FirstGame.uproject','Config/DefaultEngine.ini','Config/DefaultGame.ini','Content/.gitkeep',
@@ -29,11 +37,25 @@ function New-UnrealNetProject([string] $Path) {
         $target = Join-Path $destination $relative.Replace('FirstGame',$title)
         [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target)) | Out-Null
         $text = [IO.File]::ReadAllText("$template/$relative").Replace('FirstGame',$title).Replace('1425166D4E174B99AE17B78FA0505AA8',$guid)
+        if ($association -eq '5.9') {
+            if ($relative -eq 'FirstGame.uproject') {
+                $text = $text.Replace('"EngineAssociation": "5.7"', '"EngineAssociation": "5.9"')
+            } elseif ($relative.EndsWith('.Target.cs')) {
+                $text = $text.Replace('BuildSettingsVersion.V6', 'BuildSettingsVersion.V8').Replace('Unreal5_7', 'Unreal5_9')
+            } elseif ($relative -eq 'README.md') {
+                $text = $text.Replace('UE 5.7.4', 'UE 5.9').Replace('UE_5.7', 'UE_5.9')
+                $text = $text.Replace('把第一行改为 SDK 中脚本的实际位置。', '把脚本和引擎路径改为本机的实际位置。')
+                foreach ($commandName in 'prepare','generate','build') {
+                    $commandText = '& $net ' + $commandName + ' .'
+                    $text = $text.Replace($commandText, $commandText + " -Engine 'D:\Epic\UE_5.9'")
+                }
+            }
+        }
         [IO.File]::WriteAllText($target,$text)
     }
     Write-Host "Created $destination/$title.uproject"
-    Write-Host "Editor: ./unreal-net.ps1 prepare '$destination' -Open"
-    Write-Host "Shipping: ./unreal-net.ps1 build '$destination'"
+    Write-Host "Editor: ./unreal-net.ps1 prepare '$destination'$engineOption -Open"
+    Write-Host "Shipping: ./unreal-net.ps1 build '$destination'$engineOption"
 }
 
 function Copy-UnrealNetSource([string] $SourcePath, [string] $TargetPath) {

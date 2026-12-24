@@ -20,11 +20,13 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Misc/PackageName.h"
 #include "OrbitBridge.h"
 #include "OrbitScriptComponent.h"
 #include "OrbitScriptTypes.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
+#include "PhysicsEngine/PhysicsHandleComponent.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/StrongObjectPtr.h"
 
@@ -311,10 +313,25 @@ uint64 FindActorKey(AActor* Actor)
     return ActorKeys.FindRef(FObjectKey(Actor));
 }
 
+UWorld* ResolveWorld(uint32 Mount)
+{
+    if (!IsInGameThread() || !Mount || ActorMount != Mount)
+        return nullptr;
+    UWorld* World = ActorWorld.Get();
+    return World && !World->bIsTearingDown ? World : nullptr;
+}
+
 uint64 RegisterScriptActor(AActor* Actor, uint32 AttemptedMount)
 {
-    if (!IsInGameThread() || !ScriptSink || !ActorMount || ActorMount == AttemptedMount ||
-        !InCurrentWorld(ActorWorld.Get(), Actor))
+    if (!IsInGameThread() || !ScriptSink || ActorMount == AttemptedMount)
+        return 0;
+    return BorrowActor(Actor);
+}
+
+// An actor discovered through the world or a hit may have no script. Preserve any existing ownership.
+uint64 BorrowActor(AActor* Actor)
+{
+    if (!IsInGameThread() || !ActorMount || !InCurrentWorld(ActorWorld.Get(), Actor))
         return 0;
     const FObjectKey ObjectKey(Actor);
     if (const uint64* Existing = ActorKeys.Find(ObjectKey))
@@ -416,7 +433,12 @@ static int32 SpawnTrackedActor(uint32 Mount, UClass* Class, const FOrbitVector* 
         Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
     // BeginPlay and Blueprint events can run inside SpawnActor. Publish the owner before either callback.
     FObjectKey Pending;
-    Params.CustomPreSpawnInitalization = [Mount, Key, &Pending](AActor* Spawned) {
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
+    auto& PreSpawn = Params.CustomPreSpawnInitalization;
+#else
+    auto& PreSpawn = Params.CustomPreSpawnInitialization;
+#endif
+    PreSpawn = [Mount, Key, &Pending](AActor* Spawned) {
         if (Mount != ActorMount)
             return;
         Pending = FObjectKey(Spawned);
@@ -742,30 +764,35 @@ int32 AddRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, uint64* Out)
     // Queryable classes include abstract bases and script classes whose lifecycle belongs to the host.
     if (ComponentClass != USceneComponent::StaticClass() && ComponentClass != UBoxComponent::StaticClass() &&
         ComponentClass != UCameraComponent::StaticClass() && ComponentClass != UStaticMeshComponent::StaticClass() &&
-        ComponentClass != UChildActorComponent::StaticClass())
+        ComponentClass != UChildActorComponent::StaticClass() && ComponentClass != UPhysicsHandleComponent::StaticClass())
         return -3;
     USceneComponent* Root = Actor->GetRootComponent();
-    if (!IsValid(Root) || Root->IsBeingDestroyed() || !Root->IsRegistered())
+    if (ComponentClass->IsChildOf(USceneComponent::StaticClass()) &&
+        (!IsValid(Root) || Root->IsBeingDestroyed() || !Root->IsRegistered()))
         return -2;
 
-    USceneComponent* Component = NewObject<USceneComponent>(Actor, ComponentClass, NAME_None, RF_Transient);
+    UActorComponent* Component = NewObject<UActorComponent>(Actor, ComponentClass, NAME_None, RF_Transient);
     Actor->AddInstanceComponent(Component);
-    Component->SetMobility(EComponentMobility::Movable);
-    if (UPrimitiveComponent* Primitive = Cast<UPrimitiveComponent>(Component))
+    USceneComponent* Scene = Cast<USceneComponent>(Component);
+    if (Scene)
     {
-        Primitive->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName, false);
-        Primitive->SetGenerateOverlapEvents(false);
+        Scene->SetMobility(EComponentMobility::Movable);
+        if (UPrimitiveComponent* Primitive = Cast<UPrimitiveComponent>(Scene))
+        {
+            Primitive->SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName, false);
+            Primitive->SetGenerateOverlapEvents(false);
+        }
+        if (Scene->IsA<UCameraComponent>())
+            Scene->SetAutoActivate(false);
+        Scene->SetupAttachment(Root);
     }
-    if (Component->IsA<UCameraComponent>())
-        Component->SetAutoActivate(false);
-    Component->SetupAttachment(Root);
     Component->RegisterComponent();
 
     // Registration can run BeginPlay, including queries that already assigned this component a key.
     if (!IsValid(Component) || Component->IsBeingDestroyed())
         return -1;
     const bool bOwnerAlive = ResolveActor(ActorKey) == Actor && Component->GetOwner() == Actor;
-    if (bOwnerAlive && Component->IsRegistered() && Component->GetAttachParent() == Root &&
+    if (bOwnerAlive && Component->IsRegistered() && (!Scene || Scene->GetAttachParent() == Root) &&
         FindOrTrackComponent(ActorKey, Component, Out) == 0)
     {
         TrackedComponents.FindChecked(*Out).bRuntime = true;
@@ -783,18 +810,20 @@ int32 CDECL DestroyComponent(uint64 Key)
     const FTrackedComponent& Ref = TrackedComponents.FindChecked(Key);
     if (!Ref.bRuntime)
         return -3;
-    USceneComponent* Scene = CastChecked<USceneComponent>(Component);
-    if (Scene == Scene->GetOwner()->GetRootComponent())
-        return -4;
-    for (const USceneComponent* Child : Scene->GetAttachChildren())
+    if (USceneComponent* Scene = Cast<USceneComponent>(Component))
     {
-        // The editor camera's frustum and preview mesh are destroyed by the component itself.
-        if (IsValid(Child) && !Child->IsEditorOnly())
+        if (Scene == Scene->GetOwner()->GetRootComponent())
             return -4;
+        for (const USceneComponent* Child : Scene->GetAttachChildren())
+        {
+            // The editor camera's frustum and preview mesh are destroyed by the component itself.
+            if (IsValid(Child) && !Child->IsEditorOnly())
+                return -4;
+        }
     }
     Actors.FindChecked(Ref.ActorKey).Components.RemoveSingleSwap(Key);
     TrackedComponents.Remove(Key);
-    Scene->DestroyComponent();
+    Component->DestroyComponent();
     return 0;
 }
 

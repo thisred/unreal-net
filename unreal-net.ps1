@@ -19,7 +19,11 @@ if ($Open -and $Command -ne 'prepare') { throw '-Open applies to prepare only.' 
 if ($ActorName -and $Command -ne 'actor') { throw '-ActorName applies to actor only.' }
 if ($Candidate -and $Command -notin 'actor','compile') { throw 'Only the editor compiler can stage candidates.' }
 if ($Command -eq 'init') {
-    New-UnrealNetProject $Project
+    if ($PSBoundParameters.ContainsKey('Engine')) {
+        New-UnrealNetProject $Project -EngineRoot $Engine
+    } else {
+        New-UnrealNetProject $Project
+    }
     return
 }
 $uproject = Get-UnrealNetProject $Project

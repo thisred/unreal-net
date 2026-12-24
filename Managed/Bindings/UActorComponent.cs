@@ -10,6 +10,15 @@ public unsafe partial class UActorComponent
         get { return _key; }
     }
 
+    internal ulong GetNativeKey(ActorWorld world)
+    {
+        if (!ReferenceEquals(_world, world))
+        {
+            throw new ArgumentException("The component belongs to a different world.", nameof(world));
+        }
+        return _key;
+    }
+
     internal UActorComponent(ActorWorld world, ulong key)
     {
         _world = world;

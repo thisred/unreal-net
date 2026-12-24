@@ -11,7 +11,9 @@ internal static class ActorEmitter
         "ReadScriptValue", "WriteScriptValue", "InvokeScriptEvent", "CallParentDamage", "TransferScriptValue",
         "NewScriptFrame", "DeleteScriptFrame", "TransferScriptArgument", "InvokeScriptFrame", "ComponentKind",
         "ObjectKind", "GetObjectName", "LoadAsset", "GetComponentName", "AddComponent", "DestroyComponent", "GetStaticMesh",
-        "BeginLoadAsset", "PollLoadAsset", "ReleaseLoadAsset", "ReadWorldClock"
+        "BeginLoadAsset", "PollLoadAsset", "ReleaseLoadAsset", "ReadWorldClock",
+        "ReadInputKey", "ReadPlayerView", "GetPlayerPawn", "AddMovementInput", "AddLookInput",
+        "FindActorByTag", "QueryCollision"
     ];
 
     internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body,
@@ -73,6 +75,23 @@ internal static class ActorEmitter
                 {
                     code.AppendLine($"    public {conversion.GenericDeclaration}\n    {{\n        {conversion.GenericBody}\n    }}");
                 }
+                // Only emit convenience overloads for methods enabled in this project's API.
+                if (binding.Method is ("UPhysicsHandleComponent", "GrabComponentAtLocation", "void",
+                    ["UPrimitiveComponent*", "FName", "FVector"]))
+                {
+                    code.AppendLine("""
+                            public void GrabComponentAtLocation(UPrimitiveComponent component, FVector grabLocation)
+                                => GrabComponentAtLocation(component, string.Empty, grabLocation);
+                        """);
+                }
+                if (binding.Method is ("UPhysicsHandleComponent", "GrabComponentAtLocationWithRotation", "void",
+                    ["UPrimitiveComponent*", "FName", "FVector", "FRotator"]))
+                {
+                    code.AppendLine("""
+                            public void GrabComponentAtLocationWithRotation(UPrimitiveComponent component, FVector location, FRotator rotation)
+                                => GrabComponentAtLocationWithRotation(component, string.Empty, location, rotation);
+                        """);
+                }
             }
             code.AppendLine("}");
         }
@@ -131,16 +150,6 @@ internal static class ActorEmitter
                 $"FVector {managed}()", $"return ReadVector({slot});"),
             ("void", ["FVector"]) => new("const FOrbitVector* Value", $"Target->{name}(ToVector(*Value));",
                 $"void {managed}(FVector value)", $"WriteVector({slot}, value);"),
-            ("bool", ["FVector", "bool", "out FHitResult&", "bool"]) when owner == "AActor" && name == "K2_SetActorLocation" =>
-                new("const FOrbitVector* Position, uint8 Teleport, uint8* Out",
-                    "FHitResult Hit;\n    *Out = Target->K2_SetActorLocation(ToVector(*Position), false, Hit, Teleport != 0) ? 1 : 0;",
-                    "bool SetActorLocation(FVector position, bool teleport = false)",
-                    $"return Move({slot}, position, teleport);"),
-            ("void", ["FVector", "bool", "out FHitResult&", "bool"]) when owner == "USceneComponent" && name == "K2_SetRelativeLocation" =>
-                new("const FOrbitVector* Position, uint8 Teleport",
-                    "FHitResult Hit;\n    Target->K2_SetRelativeLocation(ToVector(*Position), false, Hit, Teleport != 0);",
-                    "void SetRelativeLocation(FVector position, bool teleport = false)",
-                    $"Move({slot}, position, teleport);"),
             ("void", ["bool", "bool"]) when owner == "USceneComponent" && name == "SetVisibility" =>
                 new("uint8 Visible, uint8 Propagate", "Target->SetVisibility(Visible != 0, Propagate != 0);",
                     "void SetVisibility(bool visible, bool propagateToChildren = false)",

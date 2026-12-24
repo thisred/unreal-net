@@ -13,7 +13,7 @@ public readonly record struct ComponentId
 
 public unsafe partial class AActor
 {
-    /// <summary>Create and register a movable scene component under the actor's existing root.</summary>
+    /// <summary>Create and register a supported component. Scene components attach to the existing root.</summary>
     public T AddComponent<T>() where T : UActorComponent
     {
         return (T)AddComponent(TSubclassOf<UActorComponent>.Of<T>());
@@ -31,7 +31,7 @@ public unsafe partial class AActor
         }
         if (result == -2)
         {
-            throw new InvalidOperationException("UE could not register the component under a live scene root.");
+            throw new InvalidOperationException("UE could not register the component. Scene components require a live root.");
         }
         Check(result);
         return _world.GetComponentProxy(key);

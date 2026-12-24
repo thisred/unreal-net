@@ -75,39 +75,53 @@ internal static class MotionEmitter
                 "FVector(Value[0], Value[1], Value[2]), FVector(Value[7], Value[8], Value[9]))"),
             _ => throw new InvalidDataException(type)
         };
-        string parameters = paired ? "FVector location, FRotator rotation" : $"{type} value";
+        // Preserve names for existing named arguments on the original two movement APIs.
+        string arg = managed is "SetActorLocation" or "SetRelativeLocation" ? "position" : "value";
+        string parameters = paired ? "FVector location, FRotator rotation" : $"{type} {arg}";
         string inputs = paired ? "FVector*, FRotator*" : $"{type}*";
-        string addresses = paired ? "&location, &rotation" : "&value";
-        string validate = paired ? "location.Validate();\n        rotation.Validate();" : "value.Validate();";
+        string addresses = paired ? "&location, &rotation" : $"&{arg}";
+        string validate = paired ? "location.Validate();\n        rotation.Validate();" : $"{arg}.Validate();";
         if (hasSweepParameters)
         {
-            nativeParameters += ", uint8 Teleport";
-            nativeValues += ", false, Hit, Teleport != 0";
-            parameters += ", bool teleport = false";
-            inputs += ", byte";
+            nativeParameters += ", uint8 Teleport, FOrbitHit* SweepHit";
+            nativeValues += ", SweepHit != nullptr, Hit, Teleport != 0";
+            inputs += ", byte, NativeHit*";
             addresses += ", teleport ? (byte)1 : (byte)0";
         }
         bool returnsBool = method.Result == "bool";
         string native = hasSweepParameters ? "FHitResult Hit;\n    " : "";
         string invoke = $"Target->{method.Name}({nativeValues})";
         native += returnsBool ? $"*Out = {invoke} ? 1 : 0;" : $"{invoke};";
+        if (hasSweepParameters)
+            native += "\n    if (SweepHit) return CopyHit(Hit, SweepHit);";
         if (returnsBool)
         {
             nativeParameters += ", uint8* Out";
             inputs += ", byte*";
-            addresses += ", &moved";
         }
-        string body = validate + $"\n        var call = (delegate* unmanaged[Cdecl]<ulong, {inputs}, int>)_world.Function({slot});";
-        if (returnsBool)
+
+        string Body(bool sweep)
         {
-            body += "\n        byte moved;";
+            string args = addresses;
+            string body = validate + $"\n        var call = (delegate* unmanaged[Cdecl]<ulong, {inputs}, int>)_world.Function({slot});";
+            if (hasSweepParameters) args += sweep ? ", &nativeHit" : ", null";
+            if (sweep) body += "\n        NativeHit nativeHit;";
+            if (returnsBool)
+            {
+                body += "\n        byte moved;";
+                args += ", &moved";
+            }
+            body += $"\n        Check(call({key}, {args}));";
+            if (sweep) body += "\n        hit = _world.DecodeHit(nativeHit);";
+            if (returnsBool) body += "\n        return moved != 0;";
+            return body;
         }
-        body += $"\n        Check(call({key}, {addresses}));";
-        if (returnsBool)
-        {
-            body += "\n        return moved != 0;";
-        }
-        return new(nativeParameters, native, $"{method.Result} {managed}({parameters})", body);
+
+        string signature = $"{method.Result} {managed}({parameters}";
+        return hasSweepParameters
+            ? new(nativeParameters, native, signature + ", bool teleport = false)", Body(false),
+                signature + ", out FHitResult hit, bool teleport = false)", Body(true))
+            : new(nativeParameters, native, signature + ")", Body(false));
     }
 
     private static Conversion Bounds(int slot)

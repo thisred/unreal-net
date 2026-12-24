@@ -49,6 +49,8 @@ internal sealed class EnumCatalog
     internal EnumDefinition[] UsedBy(WorldBinding[] bindings)
     {
         var types = bindings.SelectMany(b => b.Method.Args.Append(b.Method.Result)).Select(NativeType).ToHashSet(StringComparer.Ordinal);
+        // ActorWorld collision queries are available even in projects with no primitive methods selected.
+        types.Add("ECollisionChannel");
         return _definitions.Values.Where(e => types.Contains(e.Type)).OrderBy(e => e.Type, StringComparer.Ordinal).ToArray();
     }
 

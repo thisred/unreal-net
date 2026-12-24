@@ -21,6 +21,7 @@
 #include "Misc/App.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/CommandLine.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
@@ -57,7 +58,11 @@ bool CheckArrayLayout(UUserDefinedStruct* Type, uint8 Ordinal, const TArray<uint
     if (Type->Status != UDSS_UpToDate)
         return false;
     // FField initializes its runtime class through its own operator new.
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
     auto Root = MakeUnique<FStructProperty>(nullptr, NAME_None, RF_Transient);
+#else
+    auto Root = MakeUnique<FStructProperty>(nullptr, NAME_None);
+#endif
     Root->Struct = Type;
     FStructOnScope Instance(Type);
     TArray<uint8> Packet;

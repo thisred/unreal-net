@@ -124,15 +124,6 @@ public unsafe partial class AActor : ActorBehavior
         Check(call(Id.Key, &value));
     }
 
-    private bool Move(int slot, FVector position, bool teleport)
-    {
-        position.Validate();
-        var call = (delegate* unmanaged[Cdecl]<ulong, FVector*, byte, byte*, int>)_world.Function(slot);
-        byte moved;
-        Check(call(Id.Key, &position, teleport ? (byte)1 : (byte)0, &moved));
-        return moved != 0;
-    }
-
     private bool ReadBool(int slot)
     {
         var call = (delegate* unmanaged[Cdecl]<ulong, byte*, int>)_world.Function(slot);

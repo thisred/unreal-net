@@ -10,7 +10,7 @@ internal static class WorldPlanner
     private static readonly HashSet<string> Proxies = new(StringComparer.Ordinal)
     {
         "AActor", "UActorComponent", "USceneComponent", "UPrimitiveComponent", "UBoxComponent", "UCameraComponent",
-        "UStaticMeshComponent", "UMaterialInstanceDynamic"
+        "UStaticMeshComponent", "UPhysicsHandleComponent", "UMaterialInstanceDynamic"
     };
 
     internal static bool IsWorld(Method method)
@@ -58,7 +58,8 @@ internal static class WorldPlanner
         {
             "AActor.GetRootComponent", "AActor.IsValid", "AActor.Destroy", "AActor.GetClassPath",
             "AActor.FindSceneComponent", "AActor.TakeDamage", "AActor.Id", "AActor.AddComponent", "AActor.FindComponent",
-            "UActorComponent.IsValid", "UActorComponent.NativeKey", "UActorComponent.GetName", "UActorComponent.Id",
+            "UActorComponent.IsValid", "UActorComponent.NativeKey", "UActorComponent.GetNativeKey",
+            "UActorComponent.GetName", "UActorComponent.Id",
             "UActorComponent.DestroyComponent", "USceneComponent.AttachTo", "UStaticMeshComponent.GetStaticMesh"
         };
         // A pinned derived method can precede its base. Siblings may still declare the same name.
@@ -100,7 +101,7 @@ internal static class WorldPlanner
             }
             bindings.Add(new(method, proxy, code!));
             coverage.Add(new(method.Owner, method.Name, Signature(method), explicitBinding ? "required" : "automatic",
-                method.Args.Contains("out FHitResult&") ? "关闭 Sweep，省略命中信息" : "",
+                method.Args.Contains("out FHitResult&") ? "传入 out FHitResult 开启 Sweep" : "",
                 proxy, code!.Declaration, slot, code.GenericDeclaration));
         }
 

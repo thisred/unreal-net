@@ -50,6 +50,8 @@ struct FOrbitVector
 
 bool MountActors(UWorld* World, uint32 Mount);
 void UnmountActors();
+UWorld* ResolveWorld(uint32 Mount);
+uint64 BorrowActor(AActor* Actor);
 FVector ToVector(const FOrbitVector& Value);
 FOrbitVector FromVector(const FVector& Value);
 AActor* ResolveActor(uint64 Key);

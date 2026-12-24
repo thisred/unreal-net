@@ -40,6 +40,7 @@ function Assert-ComponentBindings($Model, $Managed, $Native, $Probe, $Report) {
         UActorComponent = 'UObject'; USceneComponent = 'UActorComponent'; UPrimitiveComponent = 'USceneComponent'
         UMeshComponent = 'UPrimitiveComponent'; UStaticMeshComponent = 'UMeshComponent'; UChildActorComponent = 'USceneComponent'
         UCameraComponent = 'USceneComponent'; UShapeComponent = 'UPrimitiveComponent'; UBoxComponent = 'UShapeComponent'
+        UPhysicsHandleComponent = 'UActorComponent'
         UOrbitScriptComponent = 'UActorComponent'; UOrbitScanTargetScriptComponent = 'UOrbitScriptComponent'
     }
     $depths = @{ UObject = -1 }
@@ -79,7 +80,7 @@ function Assert-ComponentBindings($Model, $Managed, $Native, $Probe, $Report) {
         !$Native.Contains('default: return nullptr;') -or $Probe -cmatch 'ComponentKind|GetComponentName|ResolveComponentClass|AddComponent|DestroyComponent') {
         throw 'Incomplete component hierarchy, invalid fallback or UE component resolver in UIKit.'
     }
-    foreach ($type in 'UBoxComponent', 'UCameraComponent', 'UStaticMeshComponent') {
+    foreach ($type in 'UBoxComponent', 'UCameraComponent', 'UStaticMeshComponent', 'UPhysicsHandleComponent') {
         if (!$Native.Contains("$type* Target = Cast<$type>(ResolveActorComponent(Key));")) {
             throw "Native calls on $type must check the concrete UE component type."
         }
@@ -89,6 +90,12 @@ function Assert-ComponentBindings($Model, $Managed, $Native, $Probe, $Report) {
         !$Native.Contains('Extent->X < 0 || Extent->Y < 0 || Extent->Z < 0') -or
         !$Managed.Contains('extent.Validate();') -or !$Managed.Contains('extent.X < 0 || extent.Y < 0 || extent.Z < 0')) {
         throw 'Missing typed component creation, native box sizing or extent validation.'
+    }
+    if (!$Native.Contains('TrackActorComponent(Target->GetGrabbedComponent(), Out)') -or
+        !$Managed.Contains('component.GetNativeKey(_world)') -or
+        !$Managed.Contains('=> GrabComponentAtLocation(component, string.Empty, grabLocation);') -or
+        !$Managed.Contains('=> GrabComponentAtLocationWithRotation(component, string.Empty, location, rotation);')) {
+        throw 'Missing physics handle component tracking, world validation or no-bone overloads.'
     }
 
     $queries = @{
@@ -159,6 +166,11 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         $start = $managed.IndexOf("partial class $proxy`n", [StringComparison]::Ordinal)
         if ($start -lt 0) { throw "Missing managed proxy $proxy." }
         $declarations = @($row.declaration)
+        if ($row.signature.Contains('out FHitResult&') -and
+            (!$row.genericDeclaration -or !$row.genericDeclaration.Contains('out FHitResult hit') -or
+            !$native.Contains("Target->$($row.name)(") -or !$native.Contains('if (SweepHit) return CopyHit(Hit, SweepHit);'))) {
+            throw "Missing opt-in swept movement for $key."
+        }
         if ($row.genericDeclaration) { $declarations += $row.genericDeclaration }
         foreach ($declaration in $declarations) {
             $member = $managed.IndexOf("public $declaration`n", $start, [StringComparison]::Ordinal)
@@ -183,6 +195,19 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         'UCameraComponent void SetAspectRatioAxisConstraint(EAspectRatioAxisConstraint inAspectRatioAxisConstraint)',
         'UStaticMeshComponent bool SetStaticMesh(UStaticMesh? newMesh)',
         'UStaticMeshComponent void GetLocalBounds(out FVector min, out FVector max)',
+        'UPhysicsHandleComponent UPrimitiveComponent? GetGrabbedComponent()',
+        'UPhysicsHandleComponent void GrabComponentAtLocation(UPrimitiveComponent component, string inBoneName, FVector grabLocation)',
+        'UPhysicsHandleComponent void GrabComponentAtLocationWithRotation(UPrimitiveComponent component, string inBoneName, FVector location, FRotator rotation)',
+        'UPhysicsHandleComponent void ReleaseComponent()',
+        'UPhysicsHandleComponent void SetTargetLocation(FVector value)',
+        'UPhysicsHandleComponent void SetTargetRotation(FRotator newRotation)',
+        'UPhysicsHandleComponent void SetTargetLocationAndRotation(FVector newLocation, FRotator newRotation)',
+        'UPhysicsHandleComponent void GetTargetLocationAndRotation(out FVector targetLocation, out FRotator targetRotation)',
+        'UPhysicsHandleComponent void SetLinearDamping(float newLinearDamping)',
+        'UPhysicsHandleComponent void SetLinearStiffness(float newLinearStiffness)',
+        'UPhysicsHandleComponent void SetAngularDamping(float newAngularDamping)',
+        'UPhysicsHandleComponent void SetAngularStiffness(float newAngularStiffness)',
+        'UPhysicsHandleComponent void SetInterpolationSpeed(float newInterpolationSpeed)',
         'AActor ENetRole GetLocalRole()', 'AActor void SetPhysicsReplicationMode(EPhysicsReplicationMode replicationMode)',
         'UPrimitiveComponent ECollisionEnabled GetCollisionEnabled()', 'UPrimitiveComponent void SetCollisionEnabled(ECollisionEnabled newType)',
         'USceneComponent FTransform GetSocketTransform(string inSocketName, ERelativeTransformSpace transformSpace)',
@@ -204,7 +229,8 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         if ($expected -cnotin $automatic) { throw "Missing automatic binding $expected." }
     }
     foreach ($expected in 'ObjectKind', 'GetObjectName', 'LoadAsset', 'ComponentKind', 'GetComponentName',
-        'AddComponent', 'DestroyComponent', 'GetStaticMesh', 'BeginLoadAsset', 'PollLoadAsset', 'ReleaseLoadAsset', 'ReadWorldClock') {
+        'AddComponent', 'DestroyComponent', 'GetStaticMesh', 'BeginLoadAsset', 'PollLoadAsset', 'ReleaseLoadAsset', 'ReadWorldClock',
+        'ReadInputKey', 'ReadPlayerView', 'GetPlayerPawn', 'AddMovementInput', 'AddLookInput', 'FindActorByTag', 'QueryCollision') {
         $adapter = [regex]::Match($managed, "internal const int $($expected)Slot = (\d+);")
         if (!$adapter.Success -or $slots[$ui.Count + [int]$adapter.Groups[1].Value] -cne $expected) {
             throw "Missing or mismatched adapter $expected."
@@ -213,7 +239,7 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
     if (!$managed.Contains('public UStaticMesh? GetStaticMesh()') -or !$managed.Contains('_world.Function(ActorWorld.GetStaticMeshSlot)') -or
         !$managed.Contains('_world.GetObjectProxy<UStaticMesh>(key)') -or !$managed.Contains('_world.GetObjectProxy<UTexture>(__key)') -or
         !$managed.Contains('newMesh?.GetNativeKey(_world) ?? 0UL') -or !$managed.Contains('value?.GetNativeKey(_world) ?? 0UL') -or
-        $probe -cmatch 'GetStaticMesh|LoadAsset|ReadWorldClock|UStaticMeshComponent_|TextureParameterValue') {
+        $probe -cmatch 'GetStaticMesh|LoadAsset|ReadWorldClock|UStaticMeshComponent_|TextureParameterValue|QueryCollision|ReadInputKey|GetPlayerPawn|UPhysicsHandleComponent_') {
         throw 'Missing typed asset proxies, wrong world dispatch or asset operations leaked into UIKit.'
     }
     foreach ($expected in 'TrackObject(Target->CreateDynamicMaterialInstance(', 'Cast<UMaterialInstanceDynamic>(ResolveTrackedObject(Key))',
@@ -372,7 +398,7 @@ public sealed partial class ARejected : AActor
     $second = $first.PSObject.Copy()
     $second.args = @('bool')
     $second.parameterNames = @('bEnabled')
-    $conflicts = @('UPrimitiveComponent.GetName', 'UBoxComponent.GetMass', 'UCameraComponent.AttachTo',
+    $conflicts = @('UPrimitiveComponent.GetName', 'UPhysicsHandleComponent.GetNativeKey', 'UBoxComponent.GetMass', 'UCameraComponent.AttachTo',
         'UCameraComponent.DestroyComponent', 'UBoxComponent.Id', 'AActor.FindComponent', 'UStaticMeshComponent.GetStaticMesh')
     $siblings = @('UBoxComponent.GetSyntheticSize', 'UCameraComponent.GetSyntheticSize')
     foreach ($key in $conflicts + $siblings) {

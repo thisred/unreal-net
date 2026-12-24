@@ -1,5 +1,6 @@
 #include "OrbitBlueprintCalls.h"
 
+#include "Misc/EngineVersionComparison.h"
 #include "OrbitCallFrame.h"
 #include "OrbitManagedActor.h"
 #include "OrbitScriptBuffer.h"
@@ -255,7 +256,11 @@ int32 AOrbitBlueprintActor::Broadcast(const FOrbitBlueprintFunction& Entry, cons
                                         Param.Enum))
             return -2;
     }
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
     List->ProcessMulticastDelegate<UObject>(Data);
+#else
+    List->ProcessDelegate<UObject>(Data);
+#endif
     return 0;
 }
 
