@@ -12,6 +12,7 @@
 #include "UnrealNetDynamicActor.h"
 #include "UnrealNetEnums.h"
 #include "UnrealNetFrameGraphs.h"
+#include "UnrealNetReflection.h"
 #include "UserDefinedStructure/UserDefinedStructEditorData.h"
 
 namespace UnrealNetStructs
@@ -325,8 +326,7 @@ bool MatchesProperty(const FProperty* Property, const FString& Type)
     if (Container.Parse(Type))
         return Container.Matches(Property);
     if (const auto* Object = CastField<FObjectProperty>(Property))
-        return (Type == TEXT("TObjectPtr<AActor>") && Object->PropertyClass == AActor::StaticClass()) ||
-               (Type == TEXT("TObjectPtr<UObject>") && Object->PropertyClass == UObject::StaticClass());
+        return Object->PropertyClass && Object->PropertyClass == FUnrealNetReflection::ResolveReference(Type);
     return (Type == TEXT("int32") && Property->IsA<FIntProperty>()) ||
            (Type == TEXT("float") && Property->IsA<FFloatProperty>()) ||
            (Type == TEXT("bool") && Property->IsA<FBoolProperty>()) ||

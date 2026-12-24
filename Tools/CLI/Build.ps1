@@ -78,11 +78,25 @@ function Get-UnrealNetBlueprintLayouts($Manifest) {
             if ($abstract -and ($layout.abstract -isnot [bool] -or !$layout.abstract)) {
                 throw "Invalid abstract flag for $($layout.nativeName)."
             }
+            $references = @()
+            if ($layout.PSObject.Properties['references']) {
+                $references = $layout.references
+                if ($references -isnot [array] -or !$references.Count) { throw 'Invalid class references.' }
+                $previous = $null
+                foreach ($target in $references) {
+                    if ($target -isnot [string] -or [string]::IsNullOrWhiteSpace($target) -or
+                        [string]::CompareOrdinal($previous, $target) -ge 0) {
+                        throw "Invalid or duplicate class reference on $($layout.nativeName)."
+                    }
+                    $previous = $target
+                }
+            }
             [pscustomobject]@{
                 Name = $layout.nativeName.Substring(1)
                 Kind = $kind
                 Parent = $parent
                 Abstract = $abstract
+                References = $references
                 Layout = $layout
             }
         }
@@ -122,6 +136,20 @@ function Assert-UnrealNetBlueprints {
             }
             if ($saved[0].Abstract -ne $matching[0].Abstract -or ![object]::Equals($saved[0].Parent, $matching[0].Parent)) {
                 throw 'The saved parent or abstract flag has changed.'
+            }
+            # Check each direct edge once. Each target's own files are enumerated too,
+            # so forward references, cycles and self-links need no recursive load.
+            $references = $matching[0].References
+            if ($references.Count -ne $saved[0].References.Count) { throw 'The saved class references have changed.' }
+            for ($index = 0; $index -lt $references.Count; $index++) {
+                $target = $references[$index]
+                if (![object]::Equals($target, $saved[0].References[$index]) -or !$byManagedName.ContainsKey($target)) {
+                    throw "Missing or changed managed reference $target."
+                }
+                $path = "$folder/CS_$($byManagedName[$target].Name)"
+                if (![IO.File]::Exists("$path.uasset") -or ![IO.File]::Exists("$path.json")) {
+                    throw "Missing generated Blueprint or saved layout for referenced class $target."
+                }
             }
             # Every generated parent has its own saved layout. User BP_ children are optional.
             $visited = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)

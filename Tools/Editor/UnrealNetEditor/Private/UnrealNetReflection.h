@@ -7,6 +7,7 @@ class FUnrealNetReflection
     static void Initialize();
     static void Shutdown();
     static UClass* Find(const FString& ManagedName);
+    static UClass* ResolveReference(const FString& Type);
     static FString ManagedRoot();
     static bool Publish(const FString& Candidate, FString& Error);
     static bool Preview(const FString& ActorName, FString& Error);

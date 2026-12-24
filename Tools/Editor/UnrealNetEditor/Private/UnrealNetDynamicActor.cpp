@@ -10,6 +10,7 @@
 #include "OrbitBlueprintComponent.h"
 #include "OrbitBlueprintObject.h"
 #include "OrbitManagedActor.h"
+#include "UObject/ObjectRename.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
 #include "UnrealNetClassSpec.h"
@@ -67,19 +68,22 @@ UBlueprint* OpenParent(const FUnrealNetClassSpec& Saved, FString& Error)
     return nullptr;
 }
 
-UBlueprint* Create(const FString& Package, UClass* Parent, FString& Error)
+} // namespace UnrealNetAssets
+
+UBlueprint* FUnrealNetAssetWrites::Create(const FString& Package, UClass* Parent, FString& Error)
 {
     if (!IsValid(Parent) || !FKismetEditorUtilities::CanCreateBlueprintOfClass(Parent))
     {
         Error = TEXT("Expected a Blueprintable parent for ") + Package;
         return nullptr;
     }
-    if (Exists(Package) || !FPackageName::IsValidLongPackageName(Package))
+    if (UnrealNetAssets::Exists(Package) || !FPackageName::IsValidLongPackageName(Package))
     {
         Error = TEXT("Cannot create Blueprint at ") + Package;
         return nullptr;
     }
     UPackage* Outer = CreatePackage(*Package);
+    NewBlueprintPackages.Add(Outer);
     const FName Name(*FPackageName::GetLongPackageAssetName(Package));
     UBlueprint* Asset = FKismetEditorUtilities::CreateBlueprint(Parent, Outer, Name, BPTYPE_Normal);
     if (!Asset || !Asset->GeneratedClass || Asset->Status == BS_Error || Asset->ParentClass != Parent ||
@@ -91,7 +95,6 @@ UBlueprint* Create(const FString& Package, UClass* Parent, FString& Error)
     Asset->SetFlags(RF_Public | RF_Standalone);
     return Asset;
 }
-} // namespace UnrealNetAssets
 
 FUnrealNetAssetWrites::~FUnrealNetAssetWrites()
 {
@@ -105,6 +108,21 @@ FUnrealNetAssetWrites::~FUnrealNetAssetWrites()
     for (const auto& Package : CleanPackages)
         if (Package.IsValid())
             Package->SetDirtyFlag(false);
+    // Failed graph saves can leave referenced Blueprints alive until the next GC.
+    // Release only package names allocated by this transaction so a retry works immediately.
+    for (const auto& Package : NewBlueprintPackages)
+    {
+        if (!Package.IsValid())
+            continue;
+        Package->SetDirtyFlag(false);
+        ForEachObjectWithOuter(Package.Get(), [](UObject* Object)
+        {
+            Object->ClearFlags(RF_Public | RF_Standalone);
+            Object->SetFlags(RF_Transient);
+        });
+        Package->SetFlags(RF_Transient);
+        UE::Object::RenameLeakedPackage(Package.Get());
+    }
 }
 
 bool FUnrealNetAssetWrites::Prepare(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, FString& Error)
@@ -176,12 +194,17 @@ bool FUnrealNetAssetWrites::Save(UObject* Asset, const FUnrealNetClassSpec* Spec
         return false;
     }
     if (bNew)
-        FAssetRegistryModule::AssetCreated(Asset);
+        NewAssets.Add(Asset);
     return true;
 }
 
 void FUnrealNetAssetWrites::Commit()
 {
+    for (const auto& Asset : NewAssets)
+        if (Asset.IsValid())
+            FAssetRegistryModule::AssetCreated(Asset.Get());
+    NewAssets.Reset();
+    NewBlueprintPackages.Reset();
     NewFiles.Reset();
     Originals.Reset();
     CleanPackages.Reset();

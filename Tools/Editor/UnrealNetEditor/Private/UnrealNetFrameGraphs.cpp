@@ -12,10 +12,23 @@
 #include "UnrealNetClassSpec.h"
 #include "UnrealNetContainers.h"
 #include "UnrealNetEnums.h"
+#include "UnrealNetReflection.h"
 #include "UnrealNetStructs.h"
 
 namespace UnrealNetFrames
 {
+UClass* ReferenceClass(const FString& Name)
+{
+    UnrealNetContainers::FType Container;
+    const FString& Item = Container.Parse(Name)
+                              ? (Container.Kind == EPinContainerType::Map ? Container.Value : Container.Element)
+                              : Name;
+    if (Item == TEXT("AActor*") || Item == TEXT("UObject*") || Item == TEXT("TObjectPtr<AActor>") ||
+        Item == TEXT("TObjectPtr<UObject>") || (!Item.EndsWith(TEXT("*")) && !Item.StartsWith(TEXT("TObjectPtr<"))))
+        return nullptr;
+    return FUnrealNetReflection::ResolveReference(Item);
+}
+
 namespace
 {
 using K2 = UEdGraphSchema_K2;
@@ -41,12 +54,17 @@ struct FFrameType
         }
         Pin.PinCategory = Category;
         Pin.bIsReference = bRef;
-        if (bWildcard)
+        if (Category == K2::PC_Object)
+        {
+            UClass* Class = FUnrealNetReflection::ResolveReference(TypeName);
+            if (!Class)
+                return {};
+            Pin.PinSubCategoryObject = Class;
+        }
+        else if (bWildcard)
             Pin.PinSubCategoryObject = UnrealNetStructs::Find(TypeName);
         else if (Category == K2::PC_Real)
             Pin.PinSubCategory = K2::PC_Float;
-        else if (Category == K2::PC_Object)
-            Pin.PinSubCategoryObject = TypeName == TEXT("AActor*") ? AActor::StaticClass() : UObject::StaticClass();
         else if (Category == K2::PC_Byte)
             Pin.PinSubCategoryObject = UnrealNetEnums::Find(TypeName);
         else if (Category == K2::PC_Struct)
@@ -70,6 +88,11 @@ const FFrameType* FindType(const FString& Name)
     for (const FFrameType& Type : Types)
         if (Name == Type.Name)
             return &Type;
+    // The same wildcard thunks can read/write a concrete FObjectProperty,
+    // keeping the generated type even for a null argument or writable ref.
+    static const FFrameType ReferenceType{TEXT(""), TEXT("Struct"), K2::PC_Object, true};
+    if ((Name.EndsWith(TEXT("*")) || Name.StartsWith(TEXT("TObjectPtr<"))) && ReferenceClass(Name))
+        return &ReferenceType;
     static const FFrameType WildcardType{TEXT(""), TEXT("Struct"), K2::PC_Struct, true};
     UnrealNetContainers::FType Container;
     if (Container.Parse(Name) || UnrealNetStructs::Find(Name))

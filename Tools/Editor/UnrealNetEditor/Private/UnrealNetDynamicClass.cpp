@@ -353,6 +353,7 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
         Entry.bDispatch = !Entry.bDelegate && Method.Kind != TEXT("BlueprintImplementableEvent");
         Entry.Result = FName(*Method.Result);
         Entry.ResultStructure = UnrealNetStructs::Find(UnrealNetStructs::ElementName(Method.Result));
+        Entry.ResultReferenceClass = UnrealNetFrames::ReferenceClass(Method.Result);
         ResolveEnum(Method.Result, Entry.ResultEnum);
         for (const auto& Param : Method.Parameters)
         {
@@ -361,6 +362,7 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
             Pin.Type = FName(*Param.Type);
             Pin.Direction = FName(*Param.Direction);
             Pin.Structure = UnrealNetStructs::Find(UnrealNetStructs::ElementName(Param.Type));
+            Pin.ReferenceClass = UnrealNetFrames::ReferenceClass(Param.Type);
             ResolveEnum(Param.Type, Pin.Enum);
         }
         const bool bMatches =
@@ -472,7 +474,13 @@ bool ApplyLayout(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, const T
     {
         const auto* Previous = Identity.FindByPredicate(
             [&Field](const FBPVariableDescription& Item) { return Item.VarName == Field.Name; });
-        Variables.Add(DescribeVariable(Field, Previous));
+        auto Variable = DescribeVariable(Field, Previous);
+        if (Variable.VarType.PinCategory.IsNone())
+        {
+            Error = TEXT("Cannot resolve Blueprint type for ") + Spec.ManagedName + TEXT(".") + Field.Name.ToString();
+            return false;
+        }
+        Variables.Add(MoveTemp(Variable));
     }
 
     for (const auto& Variable : Blueprint->NewVariables)
@@ -522,7 +530,7 @@ UClass* FUnrealNetDynamicClass::GetClass() const
     return Blueprint.IsValid() ? Blueprint->GeneratedClass.Get() : nullptr;
 }
 
-bool FUnrealNetDynamicClass::Update(const FUnrealNetClassSpec& Spec, FString& Error)
+bool FUnrealNetDynamicClass::EnsureClass(const FUnrealNetClassSpec& Spec, FString& Error)
 {
     check(IsInGameThread());
     if (Pending)
@@ -561,6 +569,13 @@ bool FUnrealNetDynamicClass::Update(const FUnrealNetClassSpec& Spec, FString& Er
                                 *Parent->GetName(), *Spec.ManagedName);
         return false;
     }
+    return true;
+}
+
+bool FUnrealNetDynamicClass::Update(const FUnrealNetClassSpec& Spec, FString& Error)
+{
+    if (!EnsureClass(Spec, Error))
+        return false;
     // A base may already have been recompiled with a different set of fields.
     // The old inherited slots no longer describe the live Blueprint layout.
     const FUnrealNetClassSpec Previous = Active.Declared();

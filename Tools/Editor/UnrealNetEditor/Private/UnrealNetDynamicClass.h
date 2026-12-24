@@ -14,6 +14,7 @@ class FUnrealNetDynamicClass
     ~FUnrealNetDynamicClass();
     void Attach(UBlueprint* Asset, const FUnrealNetClassSpec& Previous);
     UBlueprint* GetBlueprint() const;
+    bool EnsureClass(const FUnrealNetClassSpec& Spec, FString& Error);
     bool Update(const FUnrealNetClassSpec& Spec, FString& Error);
     void Commit();
     bool Rollback(FString& Error);

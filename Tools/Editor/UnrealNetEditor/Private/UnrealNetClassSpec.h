@@ -74,8 +74,11 @@ struct FUnrealNetClassSpec
     int32 InheritedFieldCount = 0;
     int32 InheritedFunctionCount = 0;
     TWeakObjectPtr<UBlueprint> ParentBlueprint = {};
-    FString Family = {};
+    // Keyed by the exported C++ class token, with the CLR identity as the value.
+    TMap<FString, FString> References = {};
 
+    static FString ReferenceName(const FString& Type, bool bFunction);
+    bool IsReference(const FString& Type, bool bFunction) const;
     UClass* NativeRoot() const;
     UClass* ParentClass() const;
     FUnrealNetClassSpec Declared() const;
