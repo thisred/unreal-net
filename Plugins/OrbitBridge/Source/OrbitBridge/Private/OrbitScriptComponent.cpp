@@ -253,17 +253,17 @@ void FOrbitComponentBinding::PreserveScriptFailure(int32 Error)
         ScriptDispatch.ActiveFrame->PreserveFailure(Error);
 }
 
-int32 UOrbitManagedObject::CallScriptFunction(int32 Index, int32 Value)
+int32 IOrbitObjectBinding::CallScriptFunction(int32 Index, int32 Value)
 {
     uint64 Key = 0;
-    OrbitNative::TrackObject(this, &Key);
+    OrbitNative::TrackObject(Cast<UObject>(this), &Key);
     return ScriptDispatch.CallManaged(Key, 0, Index, Value);
 }
 
-int32 UOrbitManagedObject::CallScriptFrame(int32 Index, FOrbitCallFrame& Frame)
+int32 IOrbitObjectBinding::CallScriptFrame(int32 Index, FOrbitCallFrame& Frame)
 {
     uint64 Key = 0;
-    OrbitNative::TrackObject(this, &Key);
+    OrbitNative::TrackObject(Cast<UObject>(this), &Key);
     return ScriptDispatch.CallManaged(Key, 0, Index, 0, &Frame);
 }
 
@@ -321,12 +321,12 @@ int32 FOrbitComponentBinding::DispatchBlueprint(int32 Slot, FOrbitCallFrame& Fra
     return ScriptDispatch.CallBlueprint([&] { return InvokeScriptFrame(Slot, Frame); }, &Frame);
 }
 
-int32 UOrbitManagedObject::DispatchBlueprint(int32 Slot, int32 Argument, int32& Out)
+int32 IOrbitObjectBinding::DispatchBlueprint(int32 Slot, int32 Argument, int32& Out)
 {
     return ScriptDispatch.CallBlueprint([&] { return InvokeScriptEvent(Slot, Argument, Out); });
 }
 
-int32 UOrbitManagedObject::DispatchBlueprint(int32 Slot, FOrbitCallFrame& Frame)
+int32 IOrbitObjectBinding::DispatchBlueprint(int32 Slot, FOrbitCallFrame& Frame)
 {
     return ScriptDispatch.CallBlueprint([&] { return InvokeScriptFrame(Slot, Frame); }, &Frame);
 }
@@ -335,7 +335,7 @@ template <typename F> static int32 WithScriptOwner(uint64 OwnerKey, uint32 Scrip
 {
     if (!ScriptId)
     {
-        auto* Object = Cast<UOrbitManagedObject>(OrbitNative::ResolveTrackedObject(OwnerKey));
+        auto* Object = Cast<IOrbitObjectBinding>(OrbitNative::ResolveTrackedObject(OwnerKey));
         return Object ? Invoke(*Object) : -1;
     }
     AActor* Actor = OrbitNative::ResolveActor(OwnerKey);
@@ -603,7 +603,7 @@ int32 FOrbitScriptBuffer::TransferTypedObject(const FProperty* Property, void* A
         return TransferChecked(Cast<AActor>(Current));
     if (IsManagedComponentClass(Field->PropertyClass))
         return TransferChecked(Cast<UActorComponent>(Current));
-    if (Field->PropertyClass->IsChildOf(UOrbitManagedObject::StaticClass()))
+    if (Field->PropertyClass->ImplementsInterface(UOrbitObjectBinding::StaticClass()))
         return TransferChecked(Current);
     return -2;
 }
@@ -743,7 +743,7 @@ int32 FOrbitScriptBuffer::TransferInterface(const FProperty* Property, void* Add
         }
         else
         {
-            const auto* Managed = Cast<UOrbitManagedObject>(Object);
+            const auto* Managed = Cast<IOrbitObjectBinding>(Object);
             const TCHAR* Type = Managed ? Managed->OrbitManagedType() : nullptr;
             if (!Type || !*Type)
                 return -4;

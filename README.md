@@ -1361,6 +1361,20 @@ public sealed partial class AShiftSwitch : AActor
 
 接口和实现方法都标记 `[UFunction]`。接口声明、实现类或接口属性的结构变更需要 `prepare`。生成器输出 UE 的 U/I 接口、蓝图原生事件和实现函数。蓝图可以发接口消息，C# 通过 `Get()` 直接调用当前绑定的托管实现。用 `default` 清除选择。当前托管接口属性要求目标有已绑定的 C# 实现，纯蓝图实现暂不能转换成 C# 接口。
 
+### 继承 UE 原生基类
+
+可以从已登记的绑定基类直接派生 C# 类型。首次声明以及改变原生继承结构时运行 `prepare`。引擎头文件和 C++ 调度代码由 SDK 生成。
+
+```csharp
+[UClass]
+public partial class UShiftSave : USaveGame
+{
+    [UProperty(0, BlueprintReadWrite = true)] public partial int CompletedGates { get; set; }
+}
+```
+
+用 `World.NewObject<UShiftSave>()` 创建内存中的存档对象，通过强引用属性保持它存活。它可以继续派生 C# 子类，UE 也能识别它的 `USaveGame` 身份。写入存档文件需要另行调用保存逻辑。
+
 ### 用一个函数传入多个值、返回数组和更新数量
 
 [AMonster.Rewards.cs](Managed/Game/AMonster.Rewards.cs) 定义了 `ResolveLoot`、`RollLoot`、`DecorateLoot` 和 `LootResolved`。以蓝图调用 `ResolveLoot` 为例，输入名称、权重、来源 Actor、姿态和初始数量，可同时得到字符串返回值、更新的数量和奖励明细。下面的调用发生在怪物脚本中，`sourceActor` 是同一世界中另一只已登记的怪物。

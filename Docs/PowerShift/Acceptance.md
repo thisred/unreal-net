@@ -132,3 +132,13 @@
 ```
 
 由 UHT 生成 `UShiftPower` 和 `IShiftPower`。原地图 PIE 中走 `IShiftPower::Execute_Charge`，两个 C# 实现分别按一倍和三倍计算增量。检查 UE 的 `FInterfaceProperty`、实现对象和原生接口地址、读写切换及清空。
+
+## 原生 UObject 基类
+
+```powershell
+./Tools/Tests/Test-ShiftBases.ps1 -Project $game -SeedOnly
+./unreal-net.ps1 prepare $game -Engine $engine
+./Tools/Tests/Test-ShiftBases.ps1 -Project $game -Engine $engine -Prepared
+```
+
+在原地图创建 `USaveGame → UShiftSave → UShiftSaveChild` 对象，核对两级属性、父类方法的虚派发、蓝图参数和返回值，以及强引用在 UE GC 后的身份。测试只使用内存对象。

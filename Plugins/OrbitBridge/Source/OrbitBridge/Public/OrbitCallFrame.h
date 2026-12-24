@@ -11,7 +11,7 @@ class AActor;
 class UActorComponent;
 class FOrbitComponentBinding;
 class IOrbitManagedOwner;
-class UOrbitManagedObject;
+class IOrbitObjectBinding;
 
 /** One synchronous call. Slots 0..15 are arguments and slot 16 is the return value. */
 struct ORBITBRIDGE_API FOrbitCallFrame
@@ -113,14 +113,14 @@ struct ORBITBRIDGE_API FOrbitCallFrame
 
     template <typename T> bool Put(int32 Index, T* Value)
     {
-        static_assert(!std::is_same_v<TReferenceBase<T>, UObject> || std::is_base_of_v<UOrbitManagedObject, T>);
+        static_assert(!std::is_same_v<TReferenceBase<T>, UObject> || std::is_base_of_v<IOrbitObjectBinding, T>);
         TReferenceBase<T>* Object = Value;
         return (!Object || Object->IsA(T::StaticClass())) && Put(Index, Object);
     }
 
     template <typename T> bool Get(int32 Index, T*& Out) const
     {
-        static_assert(!std::is_same_v<TReferenceBase<T>, UObject> || std::is_base_of_v<UOrbitManagedObject, T>);
+        static_assert(!std::is_same_v<TReferenceBase<T>, UObject> || std::is_base_of_v<IOrbitObjectBinding, T>);
         TReferenceBase<T>* Object;
         if (!Get(Index, Object) || (Object && !Object->IsA(T::StaticClass())))
             return false;

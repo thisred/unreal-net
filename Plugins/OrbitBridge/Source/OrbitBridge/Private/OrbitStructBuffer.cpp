@@ -21,7 +21,7 @@ static_assert(PLATFORM_LITTLE_ENDIAN && sizeof(TCHAR) == 2);
 
 bool IsManagedReference(const FObjectProperty* Field)
 {
-    return Field->PropertyClass && Field->PropertyClass->IsChildOf(UOrbitManagedObject::StaticClass());
+    return Field->PropertyClass && Field->PropertyClass->ImplementsInterface(UOrbitObjectBinding::StaticClass());
 }
 
 bool IsActorReference(const FObjectProperty* Field)

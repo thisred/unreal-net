@@ -174,10 +174,14 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
 
     private static bool IsActorRoot(string? root) => root != null && root != "UObject" && !IsComponentRoot(root);
 
+    private static bool NativeObjectRoot(INamedTypeSymbol type) =>
+        type.ContainingAssembly.Name == "Orbit.Bindings" &&
+        type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Bindings.NativeObjectBaseAttribute");
+
     private static bool IsBindingRoot(INamedTypeSymbol type) =>
         type.ContainingType == null && type.ContainingNamespace.ToDisplayString() == "Orbit.Bindings" &&
-        type.MetadataName is "UObject" or "AActor" or "AActor`1" or "APawn" or "ACharacter" or "APlayerController"
-            or "UActorComponent" or "USceneComponent";
+        (type.MetadataName is "UObject" or "AActor" or "AActor`1" or "APawn" or "ACharacter" or "APlayerController"
+            or "UActorComponent" or "USceneComponent" || NativeObjectRoot(type));
 
     // Every project class in the chain, including an abstract base, must declare [UClass].
     private static string? ManagedRoot(INamedTypeSymbol type)
@@ -188,7 +192,8 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
              current = current.BaseType)
         {
             if (!HasClassAttribute(current)) return null;
-            if (current.BaseType is { } root && IsBindingRoot(root)) return root.MetadataName;
+            if (current.BaseType is { } root && IsBindingRoot(root))
+                return NativeObjectRoot(root) ? "UObject" : root.MetadataName;
         }
         return null;
     }

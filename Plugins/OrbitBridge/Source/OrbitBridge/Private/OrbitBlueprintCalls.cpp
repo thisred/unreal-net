@@ -88,7 +88,7 @@ UClass* ManagedReference(const FProperty* Property)
     if (!Type || Type == AActor::StaticClass() || Type == UObject::StaticClass())
         return nullptr;
     return FOrbitScriptBuffer::IsManagedActorClass(Type) || FOrbitScriptBuffer::IsManagedComponentClass(Type) ||
-                   Type->IsChildOf(UOrbitManagedObject::StaticClass())
+                   Type->ImplementsInterface(UOrbitObjectBinding::StaticClass())
                ? Type
                : nullptr;
 }

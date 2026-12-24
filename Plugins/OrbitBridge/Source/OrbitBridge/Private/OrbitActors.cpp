@@ -1,5 +1,6 @@
 #include "OrbitActors.h"
 
+#include "Blueprint/UserWidget.h"
 #include "Camera/CameraComponent.h"
 #include "Components/ActorComponent.h"
 #include "Components/PrimitiveComponent.h"
@@ -9,6 +10,7 @@
 #include "Engine/CollisionProfile.h"
 #include "Engine/DataAsset.h"
 #include "Engine/DataTable.h"
+#include "Engine/GameInstance.h"
 #include "Engine/Level.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StreamableManager.h"
@@ -32,6 +34,7 @@
 #include "OrbitScriptTypes.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "Sound/SoundBase.h"
+#include "Subsystems/Subsystem.h"
 #include "UObject/ObjectKey.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/UnrealType.h"
@@ -165,8 +168,12 @@ bool CanUseObject(UObject* Object)
     UWorld* Owner = Object->GetWorld();
     if (ULevel* Level = Cast<ULevel>(Object))
         return Owner == World && World->ContainsLevel(Level);
-    if (Object->IsA<UOrbitManagedObject>())
-        return Owner == World && !Object->IsTemplate() && !Object->HasAnyFlags(RF_BeginDestroyed | RF_FinishDestroyed);
+    if (Cast<IOrbitObjectBinding>(Object))
+    {
+        if (Object->IsTemplate() || Object->HasAnyFlags(RF_BeginDestroyed | RF_FinishDestroyed))
+            return false;
+        return Owner == World || (!Owner && Object->IsA<UDataAsset>() && Object->IsAsset());
+    }
     // Cooked assets may be shared between worlds and have no owning world.
     return !Owner || Owner == World;
 }
@@ -193,6 +200,9 @@ enum class EOrbitObjectKind : uint8
 
 EOrbitObjectKind GetTrackedObjectKind(const UObject* Object)
 {
+    // A managed asset still needs its concrete C# proxy and script dispatch.
+    if (Cast<IOrbitObjectBinding>(Object))
+        return EOrbitObjectKind::ManagedObject;
     if (Object->IsA<ULevel>())
         return EOrbitObjectKind::Level;
     if (Object->IsA<UMaterialInstanceDynamic>())
@@ -217,8 +227,6 @@ EOrbitObjectKind GetTrackedObjectKind(const UObject* Object)
         return EOrbitObjectKind::DataAsset;
     if (Object->IsA<UDataTable>())
         return EOrbitObjectKind::DataTable;
-    if (Object->IsA<UOrbitManagedObject>())
-        return EOrbitObjectKind::ManagedObject;
     return EOrbitObjectKind::Object;
 }
 
@@ -286,7 +294,7 @@ int32 DispatchScript(uint64 OwnerKey, uint32 ScriptId, EScriptOperation Operatio
         // Zero identifies a generated UObject. Only function calls can originate on that route.
         if (Operation != EScriptOperation::CallFrame && Operation < EScriptOperation::FirstFunction)
             return -1;
-        if (!Cast<UOrbitManagedObject>(ResolveTrackedObject(OwnerKey)))
+        if (!Cast<IOrbitObjectBinding>(ResolveTrackedObject(OwnerKey)))
             return -1;
     }
     // EndPlay still belongs to the retiring mount after its world handles have been invalidated.
@@ -916,12 +924,16 @@ int32 CDECL NewManagedObject(uint32 Mount, const TCHAR* ManagedType, int32 Lengt
     UClass* Class = ResolveManagedFactory(EManagedFactory::Object, Name);
     if (ResolveWorld(Mount) != World)
         return -1;
-    if (!IsValid(Class) || !Class->IsChildOf(UOrbitManagedObject::StaticClass()) ||
-        Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
+    // Engine-owned instances must be obtained from their owner or specialized factory.
+    if (!IsValid(Class) || !Class->ImplementsInterface(UOrbitObjectBinding::StaticClass()) ||
+        Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists) ||
+        !Class->ClassWithin || !World->IsA(Class->ClassWithin) || Class->IsChildOf<USubsystem>() ||
+        Class->IsChildOf<UGameInstance>() || Class->IsChildOf<UUserWidget>() ||
+        Class->IsChildOf<AActor>() || Class->IsChildOf<UActorComponent>())
         return -4;
 
     // The world supplies context. A UPROPERTY on a live owner keeps the object alive across GC.
-    UOrbitManagedObject* Object = NewObject<UOrbitManagedObject>(World, Class, NAME_None, RF_Transient);
+    UObject* Object = NewObject<UObject>(World, Class, NAME_None, RF_Transient);
     if (ResolveWorld(Mount) != World || !IsValid(Object))
         return -1;
     return TrackObject(Object, Out);
@@ -931,7 +943,7 @@ int32 CDECL ReadManagedObjectType(uint64 Key, TCHAR* Out, int32 Capacity)
 {
     if (!Out || Capacity < 0)
         return -2;
-    const auto* Object = Cast<UOrbitManagedObject>(ResolveTrackedObject(Key));
+    const auto* Object = Cast<IOrbitObjectBinding>(ResolveTrackedObject(Key));
     if (!Object)
         return -1;
     const TCHAR* Type = Object->OrbitManagedType();

@@ -931,7 +931,7 @@ bool HasEditorInstances(UClass* Class, UWorld* World, const TSet<FString>& Repla
     // A UObject can be owned by an asset instead of the current level. Never replace its live schema.
     TArray<UObject*> Instances;
     GetObjectsOfClass(Class, Instances, true, RF_ClassDefaultObject);
-    if (Class->IsChildOf<UOrbitManagedObject>())
+    if (Class->ImplementsInterface(UOrbitObjectBinding::StaticClass()))
         return !Instances.IsEmpty();
     return Instances.ContainsByPredicate([&](const UObject* Component)
     {

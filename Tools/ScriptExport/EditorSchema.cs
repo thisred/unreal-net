@@ -35,7 +35,7 @@ internal sealed class EditorSchema
             return;
         }
         _classes.Add(type, surface);
-        if (surface.OverridesDamage || surface.DeclaresNetworking || surface.InterfaceReferences.Count != 0 ||
+        if (surface.NativeObjectHeader != null || surface.OverridesDamage || surface.DeclaresNetworking || surface.InterfaceReferences.Count != 0 ||
             !CanDescribe(type, surface))
             _nativeClasses.Add(type);
     }

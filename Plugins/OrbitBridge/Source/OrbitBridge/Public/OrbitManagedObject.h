@@ -2,12 +2,18 @@
 
 #include "CoreMinimal.h"
 #include "OrbitCallFrame.h"
+#include "UObject/Interface.h"
 #include "UObject/Object.h"
 #include "OrbitManagedObject.generated.h"
 
-/** Native storage and synchronous Blueprint callbacks for a generated C# UObject. */
-UCLASS(Abstract, BlueprintType)
-class ORBITBRIDGE_API UOrbitManagedObject : public UObject
+UINTERFACE(MinimalAPI, meta = (CannotImplementInterfaceInBlueprint))
+class UOrbitObjectBinding : public UInterface
+{
+    GENERATED_BODY()
+};
+
+/** Per-instance dispatch shared by managed objects with different native UE bases. */
+class ORBITBRIDGE_API IOrbitObjectBinding
 {
     GENERATED_BODY()
 
@@ -32,4 +38,11 @@ class ORBITBRIDGE_API UOrbitManagedObject : public UObject
 
   private:
     FOrbitScriptDispatch ScriptDispatch;
+};
+
+/** Default native base for generated C# UObjects and the editor Blueprint host. */
+UCLASS(Abstract, BlueprintType)
+class ORBITBRIDGE_API UOrbitManagedObject : public UObject, public IOrbitObjectBinding
+{
+    GENERATED_BODY()
 };

@@ -218,7 +218,7 @@ internal static class Program
             "OrbitManagedActor", "OrbitManagedOwner", "OrbitScriptComponent", "OrbitScriptSceneComponent", "OrbitComponentBinding",
             "OrbitManagedPawn", "OrbitManagedCharacter",
             "OrbitManagedPlayerController", "OrbitPlayerGameMode", "OrbitHUD", "OrbitScenePreview",
-            "OrbitManagedObject", "OrbitWorldSubsystem", "OrbitBlueprintActor", "OrbitBlueprintCalls", "OrbitComponentReference",
+            "OrbitManagedObject", "OrbitObjectBinding", "OrbitWorldSubsystem", "OrbitBlueprintActor", "OrbitBlueprintCalls", "OrbitComponentReference",
             "OrbitBlueprintComponent", "OrbitBlueprintSceneComponent", "OrbitBlueprintObject", "OrbitBlueprintRootActor",
             "OrbitBlueprintPawn", "OrbitBlueprintCharacter", "OrbitBlueprintPlayerController", "OrbitBlueprintPlayerLayout",
             "Actor", "ActorComponent", "SceneComponent", "Pawn", "Character", "Controller", "PlayerController",
@@ -259,6 +259,7 @@ internal static class Program
                 if (ScriptSurface.AssetHeader(target) is { } header) extraHeaders.Add(header);
             }
             string defaults = CharacterDefaultsEmitter.Generate(surface, extraHeaders);
+            if (surface.NativeObjectHeader is { } nativeHeader) extraHeaders.Add(nativeHeader);
             if (surface.Schema == 0)
             {
                 continue;
@@ -547,7 +548,9 @@ internal static class Program
             code.AppendLine(type.IsAbstract
                 ? "UCLASS(Abstract, NotBlueprintable, BlueprintType)"
                 : "UCLASS(Blueprintable, BlueprintType)");
-            var parent = surface.ManagedBase?.Name ?? (surface.IsObject ? "UOrbitManagedObject" : $"AOrbitManaged{surface.ActorBase}");
+            var parent = surface.ManagedBase?.Name ?? (surface.NativeObjectHeader != null
+                ? $"{type.BaseType!.Name}, public IOrbitObjectBinding"
+                : surface.IsObject ? "UOrbitManagedObject" : $"AOrbitManaged{surface.ActorBase}");
             code.AppendLine($"class ORBITBRIDGE_API {name} : public {parent}{interfaces}");
         }
         else if (surface.IsComponent)

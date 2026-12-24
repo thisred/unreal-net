@@ -61,6 +61,7 @@ internal sealed partial class ScriptSurface
     internal bool IsObject { get; }
     internal bool IsComponent { get; }
     internal bool IsSceneComponent { get; }
+    internal string? NativeObjectHeader { get; }
     internal bool IsUClass => IsActor || IsObject || IsComponent;
     internal Type? ManagedBase { get; }
     internal int InheritedPropertyCount { get; }
@@ -127,7 +128,14 @@ internal sealed partial class ScriptSurface
                 "int32", "uint32", "uint64", "TCHAR", "FString", "FVector", "FRotator", "FTransform", "FLinearColor",
                 "FMemory", "TObjectPtr", "TArray", "TMap", "TSet", "UObject", "AActor", "FOrbitScriptBuffer",
                 "FOrbitCallFrame", "UFunction", "FProperty", "MoveTemp", "FindFProperty"]);
-            if (type.BaseType != root)
+            if (IsObject && type.BaseType is { } native && native.Assembly == typeof(UObject).Assembly &&
+                native.GetCustomAttribute<NativeObjectBaseAttribute>(inherit: false) is { } binding)
+            {
+                NativeObjectHeader = binding.Header;
+                names.UnionWith(native.GetMembers(flags).Select(member => member.Name));
+                names.UnionWith([native.Name, "IOrbitObjectBinding", "UOrbitObjectBinding", "_getUObject"]);
+            }
+            else if (type.BaseType != root)
             {
                 ManagedBase = type.BaseType!;
                 if (!ManagedBase.IsDefined(typeof(UClassAttribute), false))
@@ -347,6 +355,7 @@ internal sealed partial class ScriptSurface
         string prefix = IsObject ? "orbit-object-v1/" : IsActor ? "orbit-actor-v2/" :
             IsSceneComponent ? "orbit-scene-component-v1/" : IsComponent ? "orbit-component-v1/" : "orbit-script-v2/";
         var shape = new StringBuilder(prefix).Append(type.FullName);
+        if (NativeObjectHeader != null) shape.Append("|native-object:").Append(type.BaseType!.FullName);
         if (type.IsAbstract) shape.Append("|abstract");
         if (parent != null)
             shape.Append("|base:").Append(ManagedBase!.FullName).Append(':').Append(parent.Schema.ToString("X16", CultureInfo.InvariantCulture));
