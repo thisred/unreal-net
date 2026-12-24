@@ -3,12 +3,20 @@ using Orbit.Contracts;
 
 namespace QueryLab;
 
-[UClass(DefaultPawn = true)]
-public sealed partial class AQueryLabHero : ACharacter
+[UClass]
+public abstract partial class AQueryLabHeroBase : ACharacter
 {
     [UProperty(0, BlueprintReadWrite = true)]
     public partial int ProbeVisits { get; set; }
 
+    public override void BeginPlay() => PlayerProbes.Register(this, false);
+    public override void OnReload() => PlayerProbes.Register(this, true);
+    public override void Tick(float deltaSeconds) => PlayerProbes.Ticked(this);
+}
+
+[UClass(DefaultPawn = true)]
+public sealed partial class AQueryLabHero : AQueryLabHeroBase
+{
     public override void BeginPlay()
     {
         // Entry has no geometry. Build one floor for all three versions using the public SDK.
@@ -20,14 +28,12 @@ public sealed partial class AQueryLabHero : ACharacter
         box.SetCollisionResponseToAllChannels(ECollisionResponse.ECR_Ignore);
         box.SetCollisionResponseToChannel(ECollisionChannel.ECC_Pawn, ECollisionResponse.ECR_Block);
         box.SetCollisionEnabled(ECollisionEnabled.QueryAndPhysics);
-        PlayerProbes.Register(this, false);
+        base.BeginPlay();
     }
-    public override void OnReload() => PlayerProbes.Register(this, true);
-    public override void Tick(float deltaSeconds) => PlayerProbes.Ticked(this);
 }
 
 [UClass]
-public sealed partial class AQueryLabPawn : APawn
+public abstract partial class AQueryLabPawnBase : APawn
 {
     [UProperty(0, BlueprintReadWrite = true)]
     public partial int ProbeVisits { get; set; }
@@ -38,11 +44,26 @@ public sealed partial class AQueryLabPawn : APawn
     [DefaultComponent(Parent = nameof(ProbeMarker))]
     public USpringArmComponent ProbeArm { get; private set; } = null!;
 
+    public override void BeginPlay() => PlayerProbes.Register(this, false);
+    public override void OnReload() => PlayerProbes.Register(this, true);
+    public override void Tick(float deltaSeconds) => PlayerProbes.Ticked(this);
+}
+
+[UClass]
+public sealed partial class AQueryLabPawn : AQueryLabPawnBase
+{
     [DefaultComponent(Parent = nameof(ProbeArm))]
     public UCameraComponent ProbeCamera { get; private set; } = null!;
 
     [DefaultComponent(Parent = nameof(ProbeMarker))]
     public UPointLightComponent ProbeLight { get; private set; } = null!;
+}
+
+[UClass]
+public abstract partial class AQueryLabControllerBase : APlayerController
+{
+    [UProperty(0, BlueprintReadWrite = true)]
+    public partial int ProbeVisits { get; set; }
 
     public override void BeginPlay() => PlayerProbes.Register(this, false);
     public override void OnReload() => PlayerProbes.Register(this, true);
@@ -50,21 +71,15 @@ public sealed partial class AQueryLabPawn : APawn
 }
 
 [UClass(DefaultPlayerController = true)]
-public sealed partial class AQueryLabController : APlayerController
+public sealed partial class AQueryLabController : AQueryLabControllerBase
 {
-    [UProperty(0, BlueprintReadWrite = true)]
-    public partial int ProbeVisits { get; set; }
-
     private bool _bound;
     internal bool Drive;
     internal int MovementEvents;
 
-    public override void BeginPlay() => PlayerProbes.Register(this, false);
-    public override void OnReload() => PlayerProbes.Register(this, true);
-
     public override void Tick(float deltaSeconds)
     {
-        PlayerProbes.Ticked(this);
+        base.Tick(deltaSeconds);
         // The local controller can start before Enhanced Input is ready. Leave this subscription
         // to script retirement, so both DLL unload checks cover controller-owned callbacks.
         if (!_bound)
@@ -124,6 +139,15 @@ internal static class PlayerProbes
         if (world.FindActor(other.Id) is not APawn pawn || pawn is ACharacter || other.IsPlayerControlled() ||
             pawn.GetRootComponent() is not { } root || other.ProbeMarker.GetAttachParent() != root)
             throw new InvalidOperationException("Expected a separate unpossessed pawn with a scene root.");
+        // Restored scripts become visible only after all OnReload callbacks have returned.
+        if (!ReferenceEquals(player.GetScript<AQueryLabHeroBase>(), hero) ||
+            !ReferenceEquals(player.GetScript<AQueryLabHero>(), hero) ||
+            !ReferenceEquals(local.GetScript<AQueryLabControllerBase>(), controller) ||
+            !ReferenceEquals(local.GetScript<AQueryLabController>(), controller) ||
+            !ReferenceEquals(pawn.GetScript<AQueryLabPawnBase>(), other) ||
+            !ReferenceEquals(pawn.GetScript<AQueryLabPawn>(), other) ||
+            player.GetScript<AQueryLabPawnBase>() != null)
+            throw new InvalidOperationException("Expected base and derived lookups to resolve the same active player script.");
         USkeletalMeshComponent mesh = hero.GetMesh();
         UCapsuleComponent capsule = hero.GetCapsuleComponent();
         UCharacterMovementComponent movement = hero.GetCharacterMovement();
