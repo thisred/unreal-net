@@ -13,10 +13,10 @@ internal sealed class ManagedObjectScope(Func<string, Type> resolve, Func<Type, 
     internal string CheckCreation(Type type)
     {
         if (!Writable) throw new InvalidOperationException("Cannot create a UObject during script recovery.");
-        if (type.BaseType != typeof(UObject) || type.IsAbstract || type.IsGenericType ||
+        if (!type.IsSubclassOf(typeof(UObject)) || type.IsAbstract || type.IsGenericType ||
             type.FullName is not { Length: > 0 and < 1024 } name || type.Assembly == typeof(UObject).Assembly ||
             resolve(name) != type)
-            throw new ArgumentException("Expected a generated UObject class in the active gameplay module.", nameof(type));
+            throw new ArgumentException("Expected a concrete generated UObject class in the active gameplay module.", nameof(type));
         return name;
     }
 

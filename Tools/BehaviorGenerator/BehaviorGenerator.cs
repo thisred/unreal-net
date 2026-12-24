@@ -30,9 +30,8 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         {
             return;
         }
-        var attributes = member.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() is
-            "Orbit.Contracts.UPropertyAttribute" or "Orbit.Contracts.OrbitPropertyAttribute" or
-            "Orbit.Contracts.UFunctionAttribute" or "Orbit.Contracts.OrbitFunctionAttribute" or "Orbit.Contracts.UDelegateAttribute").ToArray();
+        var attributes = member.GetAttributes().Where(a => IsFunctionAttribute(a) ||
+            a.AttributeClass?.ToDisplayString() is "Orbit.Contracts.UPropertyAttribute" or "Orbit.Contracts.OrbitPropertyAttribute").ToArray();
         if (attributes.Length == 0)
         {
             return;
@@ -44,6 +43,26 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         }
         var attribute = attributes[0];
 
+        if ((member.IsVirtual || member.IsAbstract || member.IsOverride) && IsManagedObject(member.ContainingType))
+        {
+            if (member is IPropertySymbol)
+            {
+                Error(context, member, "Declare the reflected property once on its owning class, without virtual or override.");
+                return;
+            }
+            if (member is IMethodSymbol { IsPartialDefinition: true })
+            {
+                Error(context, member, "Keep partial events and delegates non-virtual. Override the _Implementation method of a BlueprintNativeEvent.");
+                return;
+            }
+            // The original declaration owns the UE slot and the thunk that dispatches virtually.
+            for (var parent = ((IMethodSymbol)member).OverriddenMethod; parent != null; parent = parent.OverriddenMethod)
+            {
+                if (!parent.GetAttributes().Any(IsFunctionAttribute)) continue;
+                Error(context, member, "The base method already declares [UFunction]. Use override without a binding attribute.");
+                return;
+            }
+        }
         if (member is IMethodSymbol ordinary && !ordinary.IsPartialDefinition && !UsesFrame(ordinary))
         {
             return;
@@ -128,10 +147,24 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             """);
     }
 
-    private static bool IsManagedObject(ITypeSymbol type) =>
-        type is INamedTypeSymbol { IsSealed: true, IsGenericType: false } &&
-        type.BaseType?.ToDisplayString() == "Orbit.Bindings.UObject" &&
-        type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UClassAttribute");
+    private static bool IsFunctionAttribute(AttributeData attribute) => attribute.AttributeClass?.ToDisplayString() is
+        "Orbit.Contracts.UFunctionAttribute" or "Orbit.Contracts.OrbitFunctionAttribute" or "Orbit.Contracts.UDelegateAttribute";
+
+    private static bool IsManagedObject(ITypeSymbol type)
+    {
+        // Each reflected class, including an abstract base, must own its [UClass] declaration.
+        for (var current = type as INamedTypeSymbol;
+             current is { TypeKind: TypeKind.Class, IsGenericType: false, ContainingType: null,
+                 DeclaredAccessibility: Accessibility.Public };
+             current = current.BaseType)
+        {
+            if (!current.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UClassAttribute"))
+                return false;
+            if (current.BaseType?.ToDisplayString() == "Orbit.Bindings.UObject")
+                return true;
+        }
+        return false;
+    }
 
     private static string? ReferenceAccessor(ITypeSymbol type)
     {

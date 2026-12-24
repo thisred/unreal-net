@@ -670,12 +670,26 @@ public sealed partial class URejected : UObject
     [UFunction] public void MissingClass(UUnmarked? value) { }
     [UDelegate] public partial void ObjectArraySignal(URejected?[] values);
 }
+
+[UClass]
+public partial class UParent : UObject
+{
+    [UFunction] public virtual int Compute(int count) => count;
+}
+
+[UClass]
+public partial class UBadChild : UParent
+{
+    [UFunction] public override int Compute(int count) => count * 2;
+    [UProperty(BlueprintReadWrite = true)] public virtual partial UParent? VirtualLink { get; set; }
+    [UFunction(BlueprintNativeEvent = true)] public virtual partial void VirtualEvent();
+}
 '@ | Set-Content "$invalid/Invalid.cs"
     $diagnostics = & dotnet build "$invalid/Invalid.csproj" -c Release 2>&1 | Out-String
     if (!$LASTEXITCODE) { throw 'Roslyn accepted unsupported live properties or delegates.' }
     $rejected = @('WideArray','RequiredActor','NullableText','Duplicate','ReturnValue','WrongParameter',
         'DelegateByRef','UnsupportedInput','UnsupportedResult','MissingEnum','MissingStruct','RequiredElements',
-        'NullableArray','RequiredResult','MissingClass','ObjectArraySignal')
+        'NullableArray','RequiredResult','MissingClass','ObjectArraySignal','Compute','VirtualLink','VirtualEvent')
     foreach ($member in $rejected) {
         if ($diagnostics -notmatch "ORBIT001: ${member}:") { throw "Missing diagnostic for $member. $diagnostics" }
     }

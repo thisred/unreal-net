@@ -734,7 +734,7 @@ public sealed partial class AFriendOwner : AActor
 
 在游戏线程上通过 `World.NewObject<T>()` 创建对象。构造函数执行时还没有绑定 UE，初始化属性请放在创建之后。对象以当前世界为 Outer，标记为临时对象。要让它跨过 UE 垃圾回收，需像例子中的 `Friend` 一样用存活实例的 `UPROPERTY` 持有。单独保留 C# 引用无法保活 UE 对象，也不会跨地图存档。
 
-声明使用带 `[UClass]` 的公开、密封、直接继承 `UObject` 的类，类名以 U 开头，提供公开无参构造。实时属性使用 `public partial` 和 `BlueprintReadWrite` 或 `VisibleInstanceOnly`，支持 `int`、`float`、`bool`、`string`、`FVector`、可空对象引用、`[UEnum]` 字节枚举、`[UStruct]` 结构体，以及[数组、字典和集合](#按-id名称或品质查道具)。数值和布尔属性要显式给出默认值。Actor 的生命周期和默认组件设置不适用于 UObject。
+声明使用带 `[UClass]` 的公开、非泛型类，类名以 U 开头。可以直接继承 `UObject`，也能继承另一个 [C# 对象类](#让多种对象共享基类)。具体类提供公开无参构造。实时属性使用 `public partial` 和 `BlueprintReadWrite` 或 `VisibleInstanceOnly`，支持 `int`、`float`、`bool`、`string`、`FVector`、可空对象引用、`[UEnum]` 字节枚举、`[UStruct]` 结构体，以及[数组、字典和集合](#按-id名称或品质查道具)。数值和布尔属性要显式给出默认值。Actor 的生命周期和默认组件设置不适用于 UObject。
 
 Actor、脚本组件、UObject 和 `[UStruct]` 可以直接引用 `UFriendState?`。两个类可以互相引用，也可以用 `null` 断开引用。函数参数、返回值、事件和委托会生成具体的蓝图引脚。使用这些类型的 Actor 需要生成原生类，包括通过结构体或容器间接引用的情况。调整反射声明后关闭编辑器再运行 `prepare`。传递材质等引擎资产时仍使用 `UObject?`。
 
@@ -818,6 +818,59 @@ public partial void ReputationChanged(int newValue, UFriendState? source);
 `World.NewObject<UFriendState>()` 创建生成的原生类，使用 C# 提供的 `AdjustGain_Implementation`。要覆盖计算逻辑或实现 `ShowChange`，以生成的 `FriendState` 为父类创建蓝图，在游戏世界中用 **Construct Object from Class** 创建该子类实例，Outer 选当前 Actor，把结果赋给可写的对象引用。其他蓝图可以在实例上绑定 `ReputationChanged`。UE 调用会派发到当前 DLL，切换版本后无需重新注册原生对象的监听器。
 
 函数和委托沿用 [Actor 的参数规则](#用一个函数传入多个值返回数组和更新数量)。支持多参数、返回值和函数的 `ref/out`，委托最多接受 8 个按值参数。更改方法体可以热更，新增或修改反射声明需要重新运行 `prepare` 或 `build`。用 [Test-ManagedObjects.ps1](Tools/Tests/Test-ManagedObjects.ps1) 验证 Shipping 换版和失败回滚，加 `-Editor` 检查 UE 反射调用、委托、强制 GC 和 PIE 重启。
+
+### 让多种对象共享基类
+
+例如普通好友和特别关注的好友共用一套资料，积分规则不同。把下面的代码放入游戏的 `Managed` 目录，关闭编辑器并运行 `prepare`。插件会按继承顺序生成三个 UE 类。
+
+```csharp
+using Orbit.Bindings;
+using Orbit.Contracts;
+
+namespace MyGame;
+
+[UClass]
+public abstract partial class UContact : UObject
+{
+    [UProperty(10, BlueprintReadWrite = true)]
+    public partial int Points { get; set; }
+
+    [UFunction]
+    public abstract int Score(int bonus);
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial int Reward(int bonus);
+
+    protected virtual int Reward_Implementation(int bonus) => Score(bonus);
+}
+
+[UClass]
+public partial class URegularContact : UContact
+{
+    public override int Score(int bonus) => Points + bonus;
+}
+
+[UClass]
+public sealed partial class UFavoriteContact : URegularContact
+{
+    public override int Score(int bonus) => base.Score(bonus) * 2;
+
+    protected override int Reward_Implementation(int bonus)
+        => base.Reward_Implementation(bonus) + 5;
+}
+```
+
+在一个 Actor 的 `BeginPlay` 中创建实例。通过基类变量调用 `Reward(3)`，普通好友得到 13 分，特别关注的好友得到 31 分。要长期保留实例，可把它们放进 Actor 的实时属性 `UContact?[]` 或 `Dictionary<int, UContact?>`。
+
+```csharp
+UContact regular = World.NewObject<URegularContact>();
+UContact favorite = World.NewObject<UFavoriteContact>();
+Console.WriteLine($"{regular.Reward(3)}, {favorite.Reward(3)}");
+```
+
+- 继承链上每个自定义类都要声明 `[UClass]`。抽象类允许使用受保护的无参构造，可以作为属性、容器和蓝图引脚的类型。创建实例、派生蓝图时选择具体的 C# 类。`sealed` 只限制 C# 派生。
+- 普通方法在基类用 `[UFunction]` 配合 `virtual` 或 `abstract`，子类只写 `override`。反射属性、事件和委托只声明一次。需要覆盖原生事件的 C# 默认逻辑时，重写 `方法名_Implementation`。调用父类实现用 `base.方法名_Implementation(...)`，避免重新进入蓝图事件。
+- 父类的属性和方法排在派生类新增成员之前。修改方法体可以热更。更换父类或修改反射声明后需重新运行 `prepare`，发布时重新 `build`。多个项目程序集仍遵守原有的模块依赖限制。
 
 ## 用 C# 定义 Actor 和蓝图父类
 

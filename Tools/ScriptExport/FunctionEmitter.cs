@@ -142,7 +142,8 @@ internal static class FunctionEmitter
 
     internal static void EmitFrameEvents(StringBuilder code, ScriptSurface surface, string slot, string frame)
     {
-        var events = surface.EventSlots.Values.Where(i => ScriptSurface.UsesFrame(surface.Functions[i])).ToArray();
+        var events = surface.EventSlots.Values.Where(i => i >= surface.InheritedFunctionCount &&
+            ScriptSurface.UsesFrame(surface.Functions[i])).ToArray();
         if (events.Length == 0)
         {
             return;
@@ -184,7 +185,7 @@ internal static class FunctionEmitter
             code.AppendLine("            return 0;");
             code.AppendLine("        }");
         }
-        code.AppendLine("        default: return -2;");
+        Program.EmitFallback(code, surface, $"InvokeScriptFrame({slot}, {frame})");
         code.AppendLine("        }");
         code.AppendLine("    }");
     }

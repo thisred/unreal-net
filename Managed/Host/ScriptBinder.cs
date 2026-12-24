@@ -32,7 +32,8 @@ internal sealed class ScriptBinder(ActorWorld world)
     internal UObject BindObject(Type type, ulong key, object version)
     {
         var surface = Surface(type);
-        if (!surface.IsObject) throw new TypeLoadException($"Expected a managed UObject for {type.FullName}.");
+        if (!surface.IsObject || type.IsAbstract)
+            throw new TypeLoadException($"Expected a concrete managed UObject for {type.FullName}.");
         var access = Open(type, surface, key, 0);
         var instance = (UObject)Activator.CreateInstance(type)!;
         instance.Attach(world, key, access, version, BindCalls(instance, surface));
@@ -88,7 +89,6 @@ internal sealed class ScriptBinder(ActorWorld world)
     private static Delegate?[] BindCalls(object script, ScriptSurface surface)
     {
         if (surface.Functions.Count == 0) return [];
-        var type = script.GetType();
         var calls = new Delegate?[surface.Functions.Count];
         for (int i = 0; i < calls.Length; i++)
         {
@@ -97,7 +97,11 @@ internal sealed class ScriptBinder(ActorWorld world)
             if (kind is FunctionKind.BlueprintImplementableEvent or FunctionKind.Delegate) continue;
             if (ScriptSurface.UsesFrame(method))
             {
-                const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.ExactBinding;
+                // The private thunk stays on the declaring class. Its call on the concrete
+                // instance dispatches to any C# override, just like the scalar delegate.
+                var type = method.DeclaringType!;
+                const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance |
+                    BindingFlags.DeclaredOnly | BindingFlags.ExactBinding;
                 string name = "__OrbitCall_" + method.Name;
                 var thunk = type.GetMethod(name, flags, [typeof(ScriptCall)]) ??
                     type.GetMethod(name, flags, [typeof(ScriptFrame)]);

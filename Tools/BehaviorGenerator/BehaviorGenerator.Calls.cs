@@ -37,7 +37,7 @@ public sealed partial class BehaviorGenerator
             entry != method.IsPartialDefinition || method.RefKind != RefKind.None || method.IsGenericMethod ||
             !method.ContainingType.DeclaringSyntaxReferences.Any(r => r.GetSyntax() is ClassDeclarationSyntax c && c.Modifiers.Any(SyntaxKind.PartialKeyword)))
         {
-            Error(context, method, "Use a partial class, a concrete [UFunction] method or a single partial Blueprint event or void delegate.");
+            Error(context, method, "Use a partial class, an ordinary [UFunction] method or a single partial Blueprint event or void delegate.");
             return false;
         }
         if ((!method.ReturnsVoid && Accessor(method.ReturnType) == null) ||

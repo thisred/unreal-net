@@ -65,6 +65,7 @@ internal static partial class SurfaceTests
         VerifyManagedObjectFunctions();
         VerifyTypedObjectProperties();
         VerifyTypedObjectCalls();
+        VerifyObjectInheritance();
         VerifyModuleExport();
         Console.WriteLine("PASS  deterministic Actor and component export, invalid properties, signatures, duplicates and missing markers.");
     }
@@ -109,8 +110,7 @@ internal static partial class SurfaceTests
 
         Reject("Missing [UClass]", Program.SelectScripts([typeof(UUnmarkedProbe)]));
         Reject("U-prefixed", typeof(BadObjectName));
-        Reject("sealed", typeof(UOpenProbe));
-        Reject("directly", typeof(UChildProbe));
+        Reject("not included in this export", typeof(UChildProbe));
         Reject("default constructor", typeof(UPrivateProbe));
         Reject("Actor settings", typeof(UPlayerProbe));
         Reject("Actor settings", typeof(UActorDefaultsProbe));
@@ -254,6 +254,46 @@ internal static partial class SurfaceTests
         Reject("Unsupported Blueprint argument", typeof(AUnmarkedCall));
         Reject("Unsupported Blueprint argument", typeof(AObjectKey));
         Console.WriteLine("PASS  typed UObject function signatures, struct members, reference containers, export dependencies and schema.");
+    }
+
+    private static void VerifyObjectInheritance()
+    {
+        Type[] scripts = [typeof(UChildProbe), typeof(UOpenProbe), typeof(UZBaseProbe)];
+        var editor = new EditorSchema();
+        string header = Program.Generate(scripts, editor, report: false);
+        using var manifest = JsonDocument.Parse(editor.Serialize(scripts));
+        var root = new ScriptSurface(typeof(UZBaseProbe));
+        var parent = new ScriptSurface(typeof(UOpenProbe));
+        var child = new ScriptSurface(typeof(UChildProbe));
+        if (header != Program.Generate(scripts.Reverse(), report: false) ||
+            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header))) ||
+            root.ObjectBase != null || parent.ObjectBase != typeof(UZBaseProbe) || child.ObjectBase != typeof(UOpenProbe) ||
+            child.InheritedPropertyCount != parent.Properties.Count || child.InheritedFunctionCount != parent.Functions.Count ||
+            !child.Properties.Select(p => p.Name).SequenceEqual(["Weight", "Title", "Age", "Label"]) ||
+            !child.Functions.Select(m => m.Name).SequenceEqual(["Notify", "Score", "Update", "Visit", "Activate", "Format"]) ||
+            child.Functions[1].DeclaringType != typeof(UZBaseProbe) || child.Functions[3].DeclaringType != typeof(UOpenProbe) ||
+            child.EventSlots["Notify"] != 0 || child.EventSlots["Update"] != 2 || child.EventSlots["Activate"] != 4 ||
+            child.Schema == parent.Schema || parent.Schema == root.Schema)
+            throw new InvalidDataException("Object inheritance changed inherited properties, callback slots or schema.");
+
+        int first = header.IndexOf("UCLASS(Abstract, NotBlueprintable, BlueprintType)\nclass ORBITBRIDGE_API UZBaseProbe : public UOrbitManagedObject", StringComparison.Ordinal);
+        int second = header.IndexOf("class ORBITBRIDGE_API UOpenProbe : public UZBaseProbe", StringComparison.Ordinal);
+        int third = header.IndexOf("class ORBITBRIDGE_API UChildProbe : public UOpenProbe", StringComparison.Ordinal);
+        if (first < 0 || second <= first || third <= second ||
+            header.Contains("return UZBaseProbe::StaticClass();") || !header.Contains("return UChildProbe::StaticClass();") ||
+            header.Split("int32 Score(int32 Points)").Length != 2 || header.Split("int32 Weight = 3;").Length != 2 ||
+            header.Split("DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(").Length != 3 ||
+            !header.Contains("FOrbitZBaseProbe_Notify Notify;") || !header.Contains("FOrbitOpenProbe_Update Update;"))
+            throw new InvalidDataException("Incorrect UE class order, abstract class lookup or duplicate reflected declarations.");
+        foreach (string call in new[] { "ReadScriptValue", "WriteScriptValue", "TransferScriptValue", "InvokeScriptEvent", "InvokeScriptFrame" })
+            if (!header[third..].Contains($"default: return Super::{call}("))
+                throw new InvalidDataException($"Missing inherited dispatch for {call}.");
+
+        Reject("not included in this export", typeof(UOpenProbe));
+        Reject("Missing [UClass]", typeof(UParentMissing));
+        Reject("hides inherited", typeof(UHideProbe), typeof(UZBaseProbe), typeof(UOpenProbe));
+        Reject("Do not repeat [UFunction]", typeof(URepeatProbe), typeof(UZBaseProbe), typeof(UOpenProbe));
+        Console.WriteLine("PASS  abstract UObject parents, stable inherited slots, virtual calls and derived-only reflection.");
     }
 
     private static void VerifyModuleExport()
@@ -874,8 +914,41 @@ public sealed partial class UInventoryProbe : UObject
 [UClass] public sealed partial class UEmptyProbe : UObject { }
 public sealed class UUnmarkedProbe : UObject { }
 [UClass] public sealed class BadObjectName : UObject { }
-[UClass] public class UOpenProbe : UObject { }
-[UClass] public sealed class UChildProbe : UOpenProbe { }
+[UClass]
+public abstract class UZBaseProbe : UObject
+{
+    [GeneratedBinding, UProperty(3, BlueprintReadWrite = true)] public int Weight { get; set; }
+    [GeneratedBinding, UDelegate] public void Notify(int points) { }
+    [UFunction] public abstract int Score(int points);
+}
+
+[UClass]
+public class UOpenProbe : UZBaseProbe
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public string Title { get; set; } = "";
+    [GeneratedBinding, UDelegate] public void Update(UZBaseProbe? sender) { }
+    public override int Score(int amount) => Weight + amount;
+    [UFunction] public virtual string Visit(string text) => Title + text;
+}
+
+[UClass]
+public sealed class UChildProbe : UOpenProbe
+{
+    [GeneratedBinding, UProperty(1, BlueprintReadWrite = true)] public int Age { get; set; }
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public string Label { get; set; } = "";
+    [GeneratedBinding, UFunction(BlueprintImplementableEvent = true)] public void Activate() { }
+    [GeneratedBinding, UFunction(BlueprintImplementableEvent = true)] public void Format(string text) { }
+    public override int Score(int points) => base.Score(points) + 1;
+    public override string Visit(string text) => base.Visit(text) + "!";
+}
+
+public class UMissingRoot : UObject { }
+[UClass] public sealed class UParentMissing : UMissingRoot { }
+[UClass] public sealed class UHideProbe : UOpenProbe { public new int Weight { get; set; } }
+[UClass] public sealed class URepeatProbe : UOpenProbe
+{
+    [UFunction] public override int Score(int points) => 0;
+}
 [UClass] public sealed class UPrivateProbe : UObject { private UPrivateProbe() { } }
 [UClass(DefaultPawn = true)] public sealed class UPlayerProbe : UObject { }
 [UClass, ActorDefaults] public sealed class UActorDefaultsProbe : UObject { }

@@ -62,6 +62,11 @@ FString CheckFriendCalls(AActor* Owner, int32 Revision, int32 Visit)
     UObject* Friend = State ? State->GetObjectPropertyValue_InContainer(Owner) : nullptr;
     if (!IsValid(Friend))
         return TEXT("Missing the retained UObject for ProcessEvent.");
+    UClass* Parent = State->PropertyClass;
+    UClass* Root = Parent->GetSuperClass();
+    if (Friend->GetClass()->GetSuperClass() != Parent || !Root || !Root->HasAnyClassFlags(CLASS_Abstract) ||
+        Root->GetName() != TEXT("Relationship") || FKismetEditorUtilities::CanCreateBlueprintOfClass(Root))
+        return TEXT("Expected PriorityFriend : FriendState : abstract Relationship.");
 
     UFunction* Score = Friend->FindFunction(TEXT("FriendScore"));
     UFunction* Describe = Friend->FindFunction(TEXT("DescribeFriend"));
@@ -71,9 +76,9 @@ FString CheckFriendCalls(AActor* Owner, int32 Revision, int32 Visit)
 
     const auto* Bonus = FindFProperty<FIntProperty>(Score, TEXT("Bonus"));
     const auto* Points = CastField<FIntProperty>(Score->GetReturnProperty());
-    if (!Bonus || !Points)
-        return TEXT("Expected FriendScore(int) returning int.");
-    const int32 Expected = 1000 * Revision + 100 + Visit;
+    if (!Bonus || !Points || Score->GetOuter() != Root || Describe->GetOuter() != Parent)
+        return TEXT("Inherited functions must be declared once, on their original classes.");
+    const int32 Expected = 1000 * Revision + 100 + Visit + 25;
     FStructOnScope ScoreArgs(Score);
     Bonus->SetPropertyValue_InContainer(ScoreArgs.GetStructMemory(), 7);
     Friend->ProcessEvent(Score, ScoreArgs.GetStructMemory());
@@ -113,11 +118,11 @@ FString CheckFriendCalls(AActor* Owner, int32 Revision, int32 Visit)
     Friend->ProcessEvent(Describe, Data);
     if (Visit == 3)
         Signal->RemoveDelegate(Listener, Friend);
-    if (Total->GetPropertyValue_InContainer(Data) != Expected - 9 ||
+    if (Total->GetPropertyValue_InContainer(Data) != Expected - 9 + 5 ||
         Peer->GetObjectPropertyValue_InContainer(Data) != Friend ||
-        Summary->GetPropertyValue_InContainer(Data) != Label + FString::Printf(TEXT("/%d"), Visit))
+        Summary->GetPropertyValue_InContainer(Data) != TEXT("VIP/") + Label + FString::Printf(TEXT("/%d/ok"), Visit))
         return TEXT("DescribeFriend lost its return value, ref/out arguments or managed proxy.");
-    if (Receipt->GetPropertyValue_InContainer(Friend) != Expected - 9)
+    if (Receipt->GetPropertyValue_InContainer(Friend) != Expected - 9 + 5)
         return TEXT("FriendScored did not reach the current DLL with the original UObject.");
     return {};
 }

@@ -339,9 +339,12 @@ internal static class Program
             }
             EmitStruct(code, structure);
         }
-        foreach (var (type, name, surface, defaults) in entries)
+        // Forward declarations are sufficient for object pointers, but a C++ base
+        // must be complete. Keep the existing full-name order within each depth.
+        foreach (var (type, name, surface, defaults) in entries.OrderBy(entry => ObjectDepth(entry.Surface.ObjectBase)))
         {
-            foreach (var method in surface.Functions.Where(m => ScriptSurface.KindOf(m) == FunctionKind.Delegate))
+            foreach (var method in surface.Functions.Skip(surface.InheritedFunctionCount)
+                .Where(m => ScriptSurface.KindOf(m) == FunctionKind.Delegate))
             {
                 string signature = DelegateName(name, method);
                 string reflected = signature[1..] + "__DelegateSignature";
@@ -366,8 +369,15 @@ internal static class Program
             EmitPlayerGameMode(code, defaultPawn, defaultController);
         }
         EmitClassLookup(code, "Actor", actors);
-        EmitClassLookup(code, "Object", objects);
+        EmitClassLookup(code, "Object", objects.Where(type => !type.IsAbstract));
         return code.ToString().ReplaceLineEndings("\n");
+    }
+
+    private static int ObjectDepth(Type? parent)
+    {
+        int depth = 0;
+        for (; parent != null && parent != typeof(UObject); parent = parent.BaseType) depth++;
+        return depth;
     }
 
     private static void EmitClassLookup(StringBuilder code, string kind, IEnumerable<Type> classes)
@@ -453,8 +463,12 @@ internal static class Program
         code.AppendLine();
         if (surface.IsObject)
         {
-            code.AppendLine("UCLASS(Blueprintable, BlueprintType)");
-            code.AppendLine($"class ORBITBRIDGE_API {name} : public UOrbitManagedObject");
+            // A Blueprint cannot supply the managed instance of an abstract C# class.
+            // Its concrete C# descendants explicitly re-enable Blueprint derivation.
+            code.AppendLine(type.IsAbstract
+                ? "UCLASS(Abstract, NotBlueprintable, BlueprintType)"
+                : "UCLASS(Blueprintable, BlueprintType)");
+            code.AppendLine($"class ORBITBRIDGE_API {name} : public {surface.ObjectBase?.Name ?? "UOrbitManagedObject"}");
         }
         else if (surface.IsActor)
         {
@@ -530,14 +544,14 @@ internal static class Program
 
     private static void EmitMembers(StringBuilder code, Type type, string name, ScriptSurface surface)
     {
-        foreach (var field in surface.Properties)
+        foreach (var field in surface.Properties.Skip(surface.InheritedPropertyCount))
         {
             string init = field.Default.Length == 0 ? "" : " = " + field.Default;
             code.AppendLine();
             code.AppendLine($"    UPROPERTY({PropertyOptions.Generate(field)}, Category = \"Orbit|{type.Name}\")");
             code.AppendLine($"    {field.NativeType} {field.Name}{init};");
         }
-        for (int i = 0; i < surface.Functions.Count; i++)
+        for (int i = surface.InheritedFunctionCount; i < surface.Functions.Count; i++)
         {
             var method = surface.Functions[i];
             var kind = ScriptSurface.KindOf(method);
@@ -567,7 +581,7 @@ internal static class Program
         code.AppendLine($"        switch ({slot})");
         code.AppendLine("        {");
         code.AppendLine($"        case -1: {result} = 0x{surface.Schema:X16}ULL; return 0;");
-        for (int i = 0; i < surface.Properties.Count; i++)
+        for (int i = surface.InheritedPropertyCount; i < surface.Properties.Count; i++)
         {
             var field = surface.Properties[i];
             if (field.Buffered)
@@ -591,10 +605,17 @@ internal static class Program
             string member = surface.Components[i].Name;
             code.AppendLine($"        case {surface.Properties.Count + i}: return this->ReadDefaultComponent(this->{member}.Get(), {result});");
         }
-        code.AppendLine("        default: return -2;");
+        EmitFallback(code, surface, $"ReadScriptValue({slot}, {result})");
         code.AppendLine("        }");
         code.AppendLine("    }");
         code.AppendLine("};");
+    }
+
+    // Inherited slots are a stable prefix. Resolve them in the declaring class so
+    // FindDeclaredProperty and event container lookups use the correct StaticClass().
+    internal static void EmitFallback(StringBuilder code, ScriptSurface surface, string call)
+    {
+        code.AppendLine(surface.ObjectBase == null ? "        default: return -2;" : $"        default: return Super::{call};");
     }
 
     // UE treats shadowing a member as a build error. Keep common property names such as Count and Data usable.
@@ -611,7 +632,8 @@ internal static class Program
     private static void EmitLiveBindings(StringBuilder code, ScriptSurface surface)
     {
         string slot = BindingArgument(surface, "Slot");
-        var scalarSlots = surface.LiveSlots.Values.Where(i => !surface.Properties[i].Buffered).ToArray();
+        var ownSlots = surface.LiveSlots.Values.Where(i => i >= surface.InheritedPropertyCount);
+        var scalarSlots = ownSlots.Where(i => !surface.Properties[i].Buffered).ToArray();
         if (scalarSlots.Length > 0)
         {
             string bits = BindingArgument(surface, "Bits");
@@ -628,11 +650,11 @@ internal static class Program
                     $"FMemory::Memcpy(&{access}, &{bits}, sizeof({bits}));";
                 code.AppendLine($"        case {index}: {write} return 0;");
             }
-            code.AppendLine("        default: return -2;");
+            EmitFallback(code, surface, $"WriteScriptValue({slot}, {bits})");
             code.AppendLine("        }");
             code.AppendLine("    }");
         }
-        var bufferSlots = surface.LiveSlots.Values.Where(i => surface.Properties[i].Buffered).ToArray();
+        var bufferSlots = ownSlots.Where(i => surface.Properties[i].Buffered).ToArray();
         if (bufferSlots.Length > 0)
         {
             string kind = BindingArgument(surface, "Kind");
@@ -685,11 +707,12 @@ internal static class Program
                 }
                 code.AppendLine($"            return FOrbitScriptBuffer::{method}({argument}, {kind}, {buffer});");
             }
-            code.AppendLine("        default: return -2;");
+            EmitFallback(code, surface, $"TransferScriptValue({slot}, {kind}, {buffer})");
             code.AppendLine("        }");
             code.AppendLine("    }");
         }
-        var directEvents = surface.EventSlots.Values.Where(i => !ScriptSurface.UsesFrame(surface.Functions[i])).ToArray();
+        var directEvents = surface.EventSlots.Values.Where(i => i >= surface.InheritedFunctionCount &&
+            !ScriptSurface.UsesFrame(surface.Functions[i])).ToArray();
         if (directEvents.Length > 0)
         {
             string input = BindingArgument(surface, "Argument");
@@ -707,7 +730,7 @@ internal static class Program
                 string call = ScriptSurface.KindOf(method) == FunctionKind.Delegate ? $"this->{method.Name}.Broadcast" : method.Name;
                 code.AppendLine($"        case {index}: {prefix}{call}({argument}); return 0;");
             }
-            code.AppendLine("        default: return -2;");
+            EmitFallback(code, surface, $"InvokeScriptEvent({slot}, {input}, {result})");
             code.AppendLine("        }");
             code.AppendLine("    }");
         }

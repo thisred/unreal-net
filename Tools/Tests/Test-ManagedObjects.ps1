@@ -47,7 +47,7 @@ public struct FFriendGroup
 public sealed partial class UFriendProfile : UObject
 {
     [UProperty(BlueprintReadWrite = true)]
-    public partial UFriendState? Contact { get; set; }
+    public partial URelationship? Contact { get; set; }
 
     // Forward reference to UFriendState. The callback goes through a generated UE function.
     [UFunction(BlueprintNativeEvent = true)]
@@ -71,19 +71,29 @@ public sealed partial class UFriendProfile : UObject
 }
 
 [UClass]
-public sealed partial class UFriendState : UObject
+public abstract partial class URelationship : UObject
 {
     [UProperty(17, BlueprintReadWrite = true)]
     public partial int Reputation { get; set; }
 
+    [UProperty(BlueprintReadWrite = true)]
+    public partial string FriendLabel { get; set; }
+
+    [UProperty(BlueprintReadWrite = true)]
+    public partial URelationship?[] Links { get; set; }
+
+    [UFunction]
+    public abstract int FriendScore(int bonus);
+}
+
+[UClass]
+public partial class UFriendState : URelationship
+{
     [UProperty(0.25f, BlueprintReadWrite = true)]
     public partial float Affinity { get; set; }
 
     [UProperty(true, BlueprintReadWrite = true)]
     public partial bool Online { get; set; }
-
-    [UProperty(BlueprintReadWrite = true)]
-    public partial string FriendLabel { get; set; }
 
     [UProperty(BlueprintReadWrite = true)]
     public partial int[] FriendIds { get; set; }
@@ -124,18 +134,17 @@ public sealed partial class UFriendState : UObject
     // Deliberately managed only. The new proxy must start clean after each reload.
     internal int ProxyVisit { get; set; }
 
-    [UFunction]
-    public int FriendScore(int bonus) => 1000 * GameEntry.Revision + Reputation + bonus;
+    public override int FriendScore(int bonus) => 1000 * GameEntry.Revision + Reputation + bonus;
 
     [UFunction(BlueprintNativeEvent = true)]
     public partial int AdjustBonus(int bonus);
 
-    private int AdjustBonus_Implementation(int bonus) => FriendScore(bonus);
+    protected virtual int AdjustBonus_Implementation(int bonus) => FriendScore(bonus);
 
     [UFunction(BlueprintNativeEvent = true)]
     public partial string ResolveFriend(string prefix, ref int total, out UFriendState? peer);
 
-    private string ResolveFriend_Implementation(string prefix, ref int total, out UFriendState? peer)
+    protected virtual string ResolveFriend_Implementation(string prefix, ref int total, out UFriendState? peer)
     {
         // Re-enter UE while the outer call frame still has pending ref/out parameters.
         total = AdjustBonus(total);
@@ -153,7 +162,7 @@ public sealed partial class UFriendState : UObject
     public void ReceiveScore(int score, UFriendState? source) => LastSignal = ReferenceEquals(source, this) ? score : -1;
 
     [UFunction]
-    public string DescribeFriend(string prefix, ref int total, out UFriendState? peer)
+    public virtual string DescribeFriend(string prefix, ref int total, out UFriendState? peer)
     {
         string summary = ResolveFriend(prefix, ref total, out peer);
         ShowFriend(total);
@@ -182,9 +191,11 @@ public sealed partial class UFriendState : UObject
         int previous = LastSignal;
         int total = 13;
         string summary = DescribeFriend("好友", ref total, out var peer);
-        if (total != 1000 * GameEntry.Revision + 100 + visit + 13 || !ReferenceEquals(peer, this) ||
-            summary != $"好友/{visit}" || LastSignal != (previous == 0 ? 0 : total))
+        if (total != 1000 * GameEntry.Revision + 100 + visit + 13 + 25 + 5 || !ReferenceEquals(peer, this) ||
+            summary != $"VIP/好友/{visit}/ok" || LastSignal != (previous == 0 ? 0 : total))
             throw new InvalidOperationException("UObject event dispatch, proxy identity or ref/out transfer failed.");
+        if (this is not UPriorityFriend vip || vip.MeasurePriority(2) != 27 || vip.FormatPriority("P") != "P25")
+            throw new InvalidOperationException("A derived native event used an inherited slot.");
 
         var profile = Profile!;
         UFriendState? selected = null;
@@ -211,6 +222,9 @@ public sealed partial class UFriendState : UObject
         profile.Contact = this;
         profile.CheckWrongType();
         Profile = profile;
+        Links = [null, this, World.NewObject<UFriendState>()];
+        if (Links[2]!.FriendScore(0) != 1000 * GameEntry.Revision + 17)
+            throw new InvalidOperationException("A concrete parent used its child's override.");
         Profiles = [null];
         ProfilesLive.Add(profile);
         Contacts = new() { ["Empty"] = null };
@@ -240,6 +254,7 @@ public sealed partial class UFriendState : UObject
         MeetingPoint = new FVector(visit, -2.5, 3.75);
         Requester = actor;
         RelatedState = this;
+        ((UPriorityFriend)this).Memo = $"visit-{visit}";
         Rank = visit == 2 ? EFriendRank.Regular : EFriendRank.Favorite;
         Squad = new FFriendGroup { Leader = this, Rank = Rank, Members = [this] };
         Groups = [];
@@ -255,6 +270,10 @@ public sealed partial class UFriendState : UObject
             MeetingPoint != new FVector(visit, -2.5, 3.75) || Requester?.Id != actor.Id ||
             !ReferenceEquals(RelatedState, this) || !ReferenceEquals(Profile?.Contact, this))
             throw new InvalidOperationException($"UFriendState lost native state from visit {visit}.");
+        if (this is not UPriorityFriend { Priority: 25 } vip || vip.Memo != $"visit-{visit}" ||
+            LinksLive.Count != 3 || LinksLive[0] != null || LinksLive[1] != this || Links[1] != this ||
+            LinksLive[2]?.GetType() != typeof(UFriendState) || LinksLive[2]?.Reputation != 17)
+            throw new InvalidOperationException("Lost inherited state, concrete runtime class or polymorphic identity.");
         if (ProfilesLive.Count != 2 || ProfilesLive[0] != null || ProfilesLive[1] != Profile ||
             ContactsLive.Count != 2 || ContactsLive["main"] != this || ContactsLive["Empty"] != null ||
             PartyLive.Count != 2 || !PartyLive.Contains(this) || !PartyLive.Contains(null))
@@ -267,6 +286,33 @@ public sealed partial class UFriendState : UObject
             groups[0].Members.Length != 2 || groups[0].Members[1] != this || GroupsLive.At(0).Members[1] != this)
             throw new InvalidOperationException("Lost UObject enum, struct or nested typed array contents.");
     }
+}
+
+[UClass]
+public sealed partial class UPriorityFriend : UFriendState
+{
+    [UProperty(25, BlueprintReadWrite = true)]
+    public partial int Priority { get; set; }
+
+    [UProperty(BlueprintReadWrite = true)]
+    public partial string Memo { get; set; }
+
+    public override int FriendScore(int bonus) => base.FriendScore(bonus) + Priority;
+    protected override int AdjustBonus_Implementation(int bonus) => base.AdjustBonus_Implementation(bonus) + 5;
+
+    protected override string ResolveFriend_Implementation(string prefix, ref int total, out UFriendState? peer)
+        => base.ResolveFriend_Implementation(prefix, ref total, out peer) + "/ok";
+
+    public override string DescribeFriend(string prefix, ref int total, out UFriendState? peer)
+        => "VIP/" + base.DescribeFriend(prefix, ref total, out peer);
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial int MeasurePriority(int value);
+    private int MeasurePriority_Implementation(int value) => value + Priority;
+
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial string FormatPriority(string prefix);
+    private string FormatPriority_Implementation(string prefix) => prefix + Priority;
 }
 '@.Replace('__GAME__', $name) | Set-Content -LiteralPath "$game/Managed/UFriendState.cs" -Encoding utf8NoBOM
 
@@ -315,7 +361,13 @@ $probe = @'
         if (visit == 1)
         {
             if (RetainedState != null) throw new InvalidOperationException("New world reused an old friend.");
-            state = World.NewObject<UFriendState>();
+            try
+            {
+                World.NewObject<URelationship>();
+                throw new InvalidOperationException("Created a managed instance of an abstract base.");
+            }
+            catch (ArgumentException) { }
+            state = World.NewObject<UPriorityFriend>();
             state.VerifyDefaults();
             RetainedState = state;
         }
@@ -326,7 +378,7 @@ $probe = @'
             state.VerifyVisit(this, visit - 1);
         }
 
-        if (!state.IsValid() || state.GetClassPath() != "/Script/OrbitBridge.FriendState" ||
+        if (!state.IsValid() || state.GetClassPath() != "/Script/OrbitBridge.PriorityFriend" ||
             string.IsNullOrEmpty(state.GetPathName()) || state.ProxyVisit != 0)
             throw new InvalidOperationException("Invalid UFriendState class, path or stale managed proxy.");
         state.RecordVisit(this, visit);
@@ -347,11 +399,26 @@ using Orbit.Contracts;
 namespace __GAME__;
 
 [UClass]
-public sealed partial class UFriendRules : UObject
+public abstract partial class URewardPolicy : UObject
 {
     [UProperty(0, BlueprintReadWrite = true)]
     public partial int LastReward { get; set; }
 
+    [UFunction(BlueprintNativeEvent = true)]
+    public partial int AdjustReward(int points);
+
+    protected abstract int AdjustReward_Implementation(int points);
+
+    [UFunction(BlueprintImplementableEvent = true)]
+    public partial void OnReward(int amount);
+
+    [UFunction]
+    public abstract UFriendRules? PickRule(UFriendRules?[] choices);
+}
+
+[UClass]
+public sealed partial class UFriendRules : URewardPolicy
+{
     // The child Blueprint passes this array to PickRule. Both the generated parent and
     // its Blueprint subclass must round-trip through pins of the same concrete type.
     [UFunction]
@@ -360,8 +427,7 @@ public sealed partial class UFriendRules : UObject
     [UFunction(BlueprintImplementableEvent = true)]
     public partial UFriendRules? ChooseRule(UFriendRules?[] choices);
 
-    [UFunction]
-    public UFriendRules? PickRule(UFriendRules?[] choices)
+    public override UFriendRules? PickRule(UFriendRules?[] choices)
     {
         if (choices.Length != 3 || choices[0] != null || choices[1] != this ||
             choices[2] == null || choices[2] == this)
@@ -372,13 +438,7 @@ public sealed partial class UFriendRules : UObject
     [UFunction]
     public void Acknowledge() => LastReward = 0;
 
-    [UFunction(BlueprintNativeEvent = true)]
-    public partial int AdjustReward(int points);
-
-    private int AdjustReward_Implementation(int points) => points * GameEntry.Revision;
-
-    [UFunction(BlueprintImplementableEvent = true)]
-    public partial void OnReward(int amount);
+    protected override int AdjustReward_Implementation(int points) => points * GameEntry.Revision;
 
     [UFunction]
     public void RecordReward(int amount) => LastReward = amount + 100 * GameEntry.Revision;
@@ -472,7 +532,7 @@ if ($InitOnly) { return $game }
 if (!$Editor) {
     & $cli build $game -Engine $Engine
     & $cli verify $game -Engine $Engine
-    Write-Host "PASS Shipping typed UObject references, containers and nested events V1 -> V2 -> V1. Report at $game/out/Verify.json"
+    Write-Host "PASS Shipping UObject inheritance, polymorphic containers and nested events V1 -> V2 -> V1. Report at $game/out/Verify.json"
     $bin = "$game/out/Package/Windows/$name/Binaries/Win64"
     $marker = "$bin/Managed/Rollback"
     function Wait-ObjectRollback([string] $stage) {
