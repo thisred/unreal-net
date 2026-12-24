@@ -12,7 +12,10 @@ internal enum NativeObjectKind : byte
     Texture2D = 7,
     Material = 8,
     Object = 9,
-    SoundBase = 10
+    SoundBase = 10,
+    DataAsset = 11,
+    PrimaryDataAsset = 12,
+    DataTable = 13
 }
 
 /// <summary>A borrowed UE object. Keeping this proxy alive does not prevent native garbage collection.</summary>
@@ -42,6 +45,9 @@ public abstract unsafe partial class UObject
             NativeObjectKind.Texture2D => new UTexture2D(world, key),
             NativeObjectKind.Material => new UMaterial(world, key),
             NativeObjectKind.SoundBase => new USoundBase(world, key),
+            NativeObjectKind.DataAsset => new UDataAsset(world, key),
+            NativeObjectKind.PrimaryDataAsset => new UPrimaryDataAsset(world, key),
+            NativeObjectKind.DataTable => new UDataTable(world, key),
             NativeObjectKind.Object => new ObjectProxy(world, key),
             NativeObjectKind.Invalid => throw new ObjectDisposedException(nameof(UObject)),
             _ => throw new NotSupportedException("UE returned an unsupported object type.")
@@ -50,6 +56,11 @@ public abstract unsafe partial class UObject
 
     internal static NativeObjectKind AssetKind<T>() where T : UObject
     {
+        if (typeof(T) == typeof(UObject)) return NativeObjectKind.Object;
+        if (typeof(T) == typeof(UDataAsset)) return NativeObjectKind.DataAsset;
+        if (typeof(T) == typeof(UPrimaryDataAsset)) return NativeObjectKind.PrimaryDataAsset;
+        if (typeof(T) == typeof(UDataTable)) return NativeObjectKind.DataTable;
+        if (typeof(T) == typeof(UPhysicalMaterial)) return NativeObjectKind.PhysicalMaterial;
         if (typeof(T) == typeof(UStaticMesh)) return NativeObjectKind.StaticMesh;
         if (typeof(T) == typeof(UTexture)) return NativeObjectKind.Texture;
         if (typeof(T) == typeof(UTexture2D)) return NativeObjectKind.Texture2D;
@@ -73,9 +84,17 @@ public abstract unsafe partial class UObject
         return _world.IsConnected && _world.ReadValue<NativeObjectKind>(ActorWorld.ObjectKindSlot, _key) != NativeObjectKind.Invalid;
     }
 
-    public string GetName()
+    public string GetName() => ReadName(ActorWorld.GetObjectNameSlot);
+
+    /// <summary>The actual UE class, including for assets without a specialized managed proxy.</summary>
+    public string GetClassPath() => ReadName(ActorWorld.GetObjectClassPathSlot);
+
+    /// <summary>Full object path, including the owning package.</summary>
+    public string GetPathName() => ReadName(ActorWorld.GetObjectPathSlot);
+
+    private string ReadName(int slot)
     {
-        var call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int>)_world.Function(ActorWorld.GetObjectNameSlot);
+        var call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int>)_world.Function(slot);
         const int capacity = 1040;
         char* text = stackalloc char[capacity];
         int length = call(_key, text, capacity);
@@ -101,6 +120,21 @@ public abstract unsafe partial class UObject
             throw new InvalidOperationException($"UE rejected the object operation ({result}).");
         }
     }
+}
+
+public partial class UDataAsset : UObject
+{
+    internal UDataAsset(ActorWorld world, ulong key) : base(world, key) { }
+}
+
+public sealed partial class UPrimaryDataAsset : UDataAsset
+{
+    internal UPrimaryDataAsset(ActorWorld world, ulong key) : base(world, key) { }
+}
+
+public sealed partial class UDataTable : UObject
+{
+    internal UDataTable(ActorWorld world, ulong key) : base(world, key) { }
 }
 
 public sealed partial class ULevel : UObject

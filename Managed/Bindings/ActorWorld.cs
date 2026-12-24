@@ -176,7 +176,7 @@ public sealed unsafe partial class ActorWorld
         return Load<UMaterialInterface>(path);
     }
 
-    /// <summary>Synchronously load a cooked mesh, texture, material or sound by package or object path.
+    /// <summary>Synchronously load a cooked asset by package or object path. Use UObject for untyped assets.
     /// The proxy is borrowed. Assign the asset to a UE owner to retain it across native GC.</summary>
     public T Load<T>(string path) where T : UObject
     {

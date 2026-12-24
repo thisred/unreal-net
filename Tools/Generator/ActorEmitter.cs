@@ -26,7 +26,8 @@ internal static class ActorEmitter
         ["UpdateComponentTag", "ReadHudSize", "SubmitHud", "SetPhysicsAxisLocks", "SetNavigationRelevance",
          "PlaySound2D", "AddRuntimeInputMapping", "SetControllerInput",
          "HasLaunchFlag", "GetSavedDirectory", "RequestGameScreenshot", "SendPlayerKey", "RequestGameExit",
-         "ReadActorClassProperty", "ReadMapPackageName", "MountIoStoreChunk", "OpenGameLevel"];
+         "ReadActorClassProperty", "ReadMapPackageName", "MountIoStoreChunk", "OpenGameLevel",
+         "GetObjectClassPath", "GetObjectPath"];
 
     internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body,
         string? GenericDeclaration = null, string? GenericBody = null);

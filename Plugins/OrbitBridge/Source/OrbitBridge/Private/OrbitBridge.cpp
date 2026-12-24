@@ -103,6 +103,18 @@ int32 CopyText(const FText& Text, TCHAR* Out, int32 Capacity)
     return CopyString(Text.ToString(), Out, Capacity);
 }
 
+static int32 CDECL GetObjectPath(uint64 Key, TCHAR* Out, int32 Capacity)
+{
+    const UObject* Object = ResolveTrackedObject(Key);
+    return Object ? CopyString(Object->GetPathName(), Out, Capacity) : -1;
+}
+
+static int32 CDECL GetObjectClassPath(uint64 Key, TCHAR* Out, int32 Capacity)
+{
+    const UObject* Object = ResolveTrackedObject(Key);
+    return Object ? CopyString(Object->GetClass()->GetPathName(), Out, Capacity) : -1;
+}
+
 static int32 CDECL GetActorClassPath(uint64 Key, TCHAR* Out, int32 Capacity)
 {
     const AActor* Actor = ResolveActor(Key);

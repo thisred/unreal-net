@@ -16,6 +16,7 @@ $projectApi = "$game/Managed/Api.json"
 if (Test-Path -LiteralPath $projectApi) { throw "Expected a new game without $projectApi." }
 # The scene fixture loads the engine cube at runtime. Keep it in the Shipping package.
 Add-Content -LiteralPath "$game/Config/DefaultGame.ini" -Value '+DirectoriesToAlwaysCook=(Path="/Engine/BasicShapes")'
+Add-Content -LiteralPath "$game/Config/DefaultGame.ini" -Value '+DirectoriesToAlwaysCook=(Path="/Engine/EngineFonts")'
 
 # The disposable game drives real Enhanced Input events. No test assets, bindings or
 # input settings are installed in the SDK, the FirstGame template or the user's game.
@@ -51,6 +52,9 @@ $source = [IO.File]::ReadAllText($beacon)
 $property = '    [UProperty('
 if ($source.Split($property, [StringSplitOptions]::None).Length -ne 2) { throw "Expected one property in $beacon." }
 $components = @'
+    [UProperty(VisibleInstanceOnly = true)]
+    public partial UObject? RetainedAsset { get; set; }
+
     [DefaultComponent]
     public UBoxComponent Trigger { get; private set; } = null!;
 

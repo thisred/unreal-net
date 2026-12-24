@@ -7,6 +7,8 @@
 #include "Engine/AssetManager.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/CollisionProfile.h"
+#include "Engine/DataAsset.h"
+#include "Engine/DataTable.h"
 #include "Engine/Level.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StreamableManager.h"
@@ -141,7 +143,10 @@ enum class EOrbitObjectKind : uint8
     Texture2D = 7,
     Material = 8,
     Object = 9,
-    SoundBase = 10
+    SoundBase = 10,
+    DataAsset = 11,
+    PrimaryDataAsset = 12,
+    DataTable = 13
 };
 
 EOrbitObjectKind GetTrackedObjectKind(const UObject* Object)
@@ -164,6 +169,12 @@ EOrbitObjectKind GetTrackedObjectKind(const UObject* Object)
         return EOrbitObjectKind::Texture;
     if (Object->IsA<USoundBase>())
         return EOrbitObjectKind::SoundBase;
+    if (Object->IsA<UPrimaryDataAsset>())
+        return EOrbitObjectKind::PrimaryDataAsset;
+    if (Object->IsA<UDataAsset>())
+        return EOrbitObjectKind::DataAsset;
+    if (Object->IsA<UDataTable>())
+        return EOrbitObjectKind::DataTable;
     return EOrbitObjectKind::Object;
 }
 
@@ -171,6 +182,16 @@ UClass* ResolveAssetClass(EOrbitObjectKind Kind)
 {
     switch (Kind)
     {
+    case EOrbitObjectKind::Object:
+        return UObject::StaticClass();
+    case EOrbitObjectKind::DataAsset:
+        return UDataAsset::StaticClass();
+    case EOrbitObjectKind::PrimaryDataAsset:
+        return UPrimaryDataAsset::StaticClass();
+    case EOrbitObjectKind::DataTable:
+        return UDataTable::StaticClass();
+    case EOrbitObjectKind::PhysicalMaterial:
+        return UPhysicalMaterial::StaticClass();
     case EOrbitObjectKind::StaticMesh:
         return UStaticMesh::StaticClass();
     case EOrbitObjectKind::Texture:
@@ -652,6 +673,18 @@ int32 CDECL GetObjectName(uint64 Key, TCHAR* Out, int32 Capacity)
     return CopyObjectName(ResolveTrackedObject(Key), Out, Capacity);
 }
 
+static int32 TrackLoadedAsset(UObject* Asset, UClass* Expected, uint64* Out)
+{
+    if (!IsValid(Asset) || !Asset->IsA(Expected)) return -4;
+    // Generic loads must not expose levels, gameplay objects, classes or packages
+    // as borrowed content. Keep the same gate for streaming and blocking requests.
+    if (Expected == UObject::StaticClass() &&
+        (!Asset->IsAsset() || Asset->IsA<UWorld>() || Asset->IsA<ULevel>() ||
+         Asset->IsA<AActor>() || Asset->IsA<UActorComponent>() || Asset->IsA<UClass>() || Asset->IsA<UPackage>()))
+        return -4;
+    return TrackObject(Asset, Out);
+}
+
 static int32 RequestAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length, uint64* Out, bool bAsync)
 {
     if (!IsInGameThread() || !Path || !Out || Length <= 0 || Length >= NAME_SIZE)
@@ -709,7 +742,7 @@ static int32 RequestAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Len
     UObject* Asset = StaticLoadObject(AssetClass, nullptr, ObjectPath, {}, LOAD_NoWarn | LOAD_Quiet | LOAD_NoRedirects);
     if (Mount != ActorMount || ActorWorld.Get() != World || World->bIsTearingDown)
         return -1;
-    return IsValid(Asset) && Asset->IsA(AssetClass) ? TrackObject(Asset, Out) : -4;
+    return TrackLoadedAsset(Asset, AssetClass, Out);
 }
 
 int32 CDECL LoadAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length, uint64* Out)
@@ -737,7 +770,7 @@ int32 CDECL PollLoadAsset(uint64 Request, uint64* Out)
         return 1;
     // TrackObject creates a weak proxy. Keep the streamable handle alive through the await continuation.
     UObject* Asset = Load->Handle->GetLoadedAsset();
-    return IsValid(Asset) && Asset->IsA(Load->AssetClass) ? TrackObject(Asset, Out) : -4;
+    return TrackLoadedAsset(Asset, Load->AssetClass, Out);
 }
 
 int32 CDECL ReleaseLoadAsset(uint64 Request)

@@ -90,8 +90,16 @@ $dependency = 'PublicDependencyModuleNames.Add("BindingProbeRuntime");'
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/DataAsset.h"
+#include "Engine/DataTable.h"
 #include "ProbeBaseComponent.h"
 #include "ProbeDerivedComponent.generated.h"
+
+UCLASS()
+class UProbePrimaryAsset : public UPrimaryDataAsset
+{
+    GENERATED_BODY()
+};
 
 UCLASS(meta=(BlueprintSpawnableComponent))
 class $($name.ToUpperInvariant())_API UProbeDerivedComponent : public UProbeBaseComponent
@@ -119,6 +127,24 @@ public:
 
     UFUNCTION(BlueprintCallable, Category="Probe")
     void UnsupportedArray(const TArray<float>& Values) {}
+
+    // The temporary project has no binary assets. Exercise the streaming cache
+    // with native objects held by this component during the test.
+    UPROPERTY()
+    TObjectPtr<UProbePrimaryAsset> Primary;
+
+    UPROPERTY()
+    TObjectPtr<UDataTable> Table;
+
+    UFUNCTION(BlueprintCallable, Category="Probe")
+    void PrepareTestAssets()
+    {
+        Primary = FindObject<UProbePrimaryAsset>(nullptr, TEXT("/Game/Probe/Primary.Primary"));
+        Table = FindObject<UDataTable>(nullptr, TEXT("/Game/Probe/Rows.Rows"));
+        if (!Primary) Primary = NewObject<UProbePrimaryAsset>(CreatePackage(TEXT("/Game/Probe/Primary")), TEXT("Primary"), RF_Public);
+        if (!Table) Table = NewObject<UDataTable>(CreatePackage(TEXT("/Game/Probe/Rows")), TEXT("Rows"), RF_Public);
+        Table->RowStruct = FTableRowBase::StaticStruct();
+    }
 };
 "@ | Set-Content -LiteralPath "$source/Public/ProbeDerivedComponent.h" -Encoding utf8NoBOM
 
@@ -128,7 +154,7 @@ $beacon = "$game/Managed/A${name}Beacon.cs"
 $text = [IO.File]::ReadAllText($beacon)
 $hook = 'await World.NextFrameAsync();'
 if ($text.Split($hook, [StringSplitOptions]::None).Length -ne 2) { throw "Expected one frame wait in $beacon." }
-[IO.File]::WriteAllText($beacon, $text.Replace($hook, "$hook`n            ModuleProbe.Verify(this);"))
+[IO.File]::WriteAllText($beacon, $text.Replace($hook, "$hook`n            await ModuleProbe.VerifyAsync(this);"))
 @"
 using Orbit.Bindings;
 
@@ -136,7 +162,7 @@ namespace $name;
 
 internal static class ModuleProbe
 {
-    internal static void Verify(A${name}Beacon beacon)
+    internal static async Task VerifyAsync(A${name}Beacon beacon)
     {
         int visit = beacon.DistanceMoved switch
         {
@@ -175,6 +201,17 @@ internal static class ModuleProbe
         if (probe.Counter != visit + 1 || probe.Ratio != (visit + 1) * 0.25f ||
             probe.bLatched != (visit % 2 == 0) || probe.bProbeReady != (visit % 2 == 1))
             throw new InvalidOperationException("Component property round trip failed.");
+
+        probe.PrepareTestAssets();
+        var asset = await beacon.World.LoadAsync<UObject>("/Game/Probe/Primary");
+        if (asset is not UPrimaryDataAsset || asset.GetClassPath() != "/Script/$name.ProbePrimaryAsset" ||
+            !ReferenceEquals(asset, await beacon.World.LoadAsync<UDataAsset>(asset.GetPathName())) ||
+            !ReferenceEquals(asset, await beacon.World.LoadAsync<UPrimaryDataAsset>(asset.GetPathName())))
+            throw new InvalidOperationException("Primary asset type or proxy mismatch.");
+        var rows = await beacon.World.LoadAsync<UDataTable>("/Game/Probe/Rows");
+        if (rows.GetClassPath() != "/Script/Engine.DataTable" ||
+            !ReferenceEquals(rows, await beacon.World.LoadAsync<UObject>(rows.GetPathName())))
+            throw new InvalidOperationException("Data table type or proxy mismatch.");
     }
 
     private static void Reject(Action assign)

@@ -6,6 +6,20 @@ internal static class WorldQueries
     internal static async Task VerifyAsync(QueryLab.AQueryLabBeacon beacon)
     {
         var world = beacon.World;
+        const string fontPath = "/Engine/EngineFonts/Roboto";
+        var font = await world.LoadAsync<UObject>(fontPath);
+        if (beacon.DistanceMoved == 0) beacon.RetainedAsset = font;
+        Require(font.IsValid() && font.GetName() == "Roboto" && font.GetClassPath() == "/Script/Engine.Font" &&
+            font.GetPathName() == fontPath + ".Roboto" && ReferenceEquals(font, world.Load<UObject>(font.GetPathName())) &&
+            ReferenceEquals(beacon.RetainedAsset, font), "untyped asset retained by a UE property across DLL changes");
+        var cube = world.Load<UObject>("/Engine/BasicShapes/Cube");
+        Require(cube is UStaticMesh && ReferenceEquals(cube, await world.LoadAsync<UStaticMesh>(cube.GetPathName())),
+            "generic and typed loads share a proxy");
+        Reject<TypeLoadException>(() => world.Load<UDataAsset>(fontPath));
+        Reject<TypeLoadException>(() => world.Load<UPrimaryDataAsset>(fontPath));
+        Reject<TypeLoadException>(() => world.Load<UDataTable>(fontPath));
+        Reject<TypeLoadException>(() => world.Load<UPhysicalMaterial>(fontPath));
+        Reject<NotSupportedException>(() => world.Load<ULevel>(fontPath));
         var markerOffset = new FVector(5, 10, 15);
         Require(beacon.Trigger.GetAttachParent() == beacon.GetRootComponent() &&
             beacon.Marker.GetAttachParent() == beacon.Trigger &&
