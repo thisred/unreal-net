@@ -1,6 +1,6 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([string] $Root = "$PSScriptRoot/../..")
+param([string] $Root = "$PSScriptRoot/../..", [switch] $ArchiveOnly)
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -213,7 +213,7 @@ try {
         throw 'Two SDK builds of the same checkout produced different archives.'
     }
     Test-SdkArchive "$work/SDK.zip" "$work/sdk"
-    Invoke-SdkTests "$work/sdk"
+    if (!$ArchiveOnly) { Invoke-SdkTests "$work/sdk" }
 } finally {
     Pop-Location
     foreach ($key in $previous.Keys) { [Environment]::SetEnvironmentVariable($key,$previous[$key]) }
@@ -222,4 +222,5 @@ try {
         $actual.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Refusing to clean redirected test folder: $work" }
     Remove-Item -LiteralPath $work -Recurse -Force
 }
-Write-Host 'PASS Windows managed SDK compatibility suite.'
+if ($ArchiveOnly) { Write-Host 'PASS reproducible Win64 SDK archive and source inventory.' }
+else { Write-Host 'PASS Windows managed SDK compatibility suite.' }
