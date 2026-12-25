@@ -42,6 +42,10 @@ public sealed partial class AShiftStressProbe : AActor
     [UProperty(BlueprintReadWrite = true)] public partial HashSet<int> StressFlags { get; set; }
     [UProperty(BlueprintReadWrite = true)] public partial TWeakObjectPtr<UObject> StressRef { get; set; }
 
+    [UProperty(VisibleInstanceOnly = true)] public partial UShiftStressToken? PinnedToken { get; set; }
+    private UShiftStressToken? _pin;
+    private readonly List<WeakReference<UShiftStressToken>> _retired = [];
+    private int _awaitSweep;
     private static int _starts;
     private int _scalars, _frames, _depth, _collections;
     private long _allocated;
@@ -61,8 +65,22 @@ public sealed partial class AShiftStressProbe : AActor
             StressStage = -1;
             return;
         }
+        _pin = World.NewObject<UShiftStressToken>();
+        _pin.Generation = 42;
+        PinnedToken = _pin;
         Record("Begin");
         StressStage = 1;
+    }
+
+    public override void Tick(float seconds)
+    {
+        if (_awaitSweep <= 0 || --_awaitSweep != 0) return;
+        GC.Collect(2, GCCollectionMode.Forced, true);
+        foreach (var weak in _retired)
+            if (weak.TryGetTarget(out _)) { StressStage = -2; return; }
+        _retired.Clear();
+        if (_pin != PinnedToken || _pin?.Generation != 42) StressStage = -3;
+        else StressStage++;
     }
 
     public override void EndPlay(int reason)
@@ -131,6 +149,13 @@ public sealed partial class AShiftStressProbe : AActor
     public int ArmWeak(int sample)
     {
         if (!StressRef.IsNull || sample != _collections + 1) return -1;
+        if (StressStage < 0 || sample > 1 && StressStage < 2) return -4;
+        for (int i = 0; i < 4096; i++)
+        {
+            var temporary = World.NewObject<UShiftStressToken>();
+            temporary.Generation = i;
+            if (i % 128 == 0) _retired.Add(new(temporary));
+        }
         var token = World.NewObject<UShiftStressToken>();
         token.Generation = sample;
         if (_cached.Get() != null) return -2;
@@ -143,6 +168,8 @@ public sealed partial class AShiftStressProbe : AActor
     public int ClearWeak(int sample)
     {
         if (_cached.IsValid() || _cached.Get() != null || StressRef.IsValid() || StressRef.Get() != null) return -1;
+        if (_pin != PinnedToken || _pin?.Generation != 42) return -3;
+        _awaitSweep = 20;
         StressRef = default;
         return StressRef.IsNull && ++_collections == sample ? sample : -2;
     }
@@ -215,6 +242,7 @@ $summary = [ordered]@{
     scalarCalls = ($measurements.scalarCalls | Measure-Object -Sum).Sum
     frameCalls = ($measurements.frameCalls | Measure-Object -Sum).Sum
     weakCollections = ($measurements.weakCollections | Measure-Object -Sum).Sum
+    transientObjects = 4096 * ($measurements.weakCollections | Measure-Object -Sum).Sum
 }
 $summary | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$reports/Stress.json" -Encoding utf8NoBOM
 Write-Host "Verified $Rounds PIE sessions, $($summary.scalarCalls) scalar calls, $($summary.frameCalls) nested calls and $($summary.weakCollections) UE collections. See $reports/Stress.json."

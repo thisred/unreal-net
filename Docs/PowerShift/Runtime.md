@@ -144,3 +144,9 @@ PowerShift 首次脉冲在 latent 等待期持有一个主资源，Test-ShiftAsy
 在 Replicated 属性上可使用包含整数、浮点、布尔、字符串、名称、向量、旋转、标签、枚举及其嵌套值的 [UStruct]，这类声明通过原生生成路径。Actor 上的高频条目用 `[UProperty(Replicated = true, FastArrayKey = nameof(FShiftLine.EntryId))] public partial FShiftLine[] Lines { get; set; }`。用唯一 int 键作为标识，从服务端赋完整快照，读取顺序没有保证。生成的 FFastArraySerializer 对比同键数据，仅新增和变更项调用 MarkItemDirty，删除调用 MarkArrayDirty。重复键整批拒绝。快照写入有线性开销，网络按 UE 增量机制发送。未提供 FastArray 的 Live 视图、蓝图写入、RepNotify 或自定义 NetSerialize。
 
 Test-ShiftReplication.ps1 在双端 PIE 中核对原生增量序列化标记、Summary 自定义结构、三个条目的新增、保留、更新、替换和清空，另验重复键、复制条件、组件和子对象。尚未针对 Iris 或独立服务器测量流量。
+
+## P1-8 批量 GC 清理与方法热更
+
+原生 GC 后每帧处理最多 512 个托管 UObject 键，跨边界批量查询一次，按世界标识拒绝外部键。清理失效对象的代理及注册表记录，保留 UE 仍引用的实例。脚本版本之间继续使用独立注册表。
+
+Test-ShiftStress.ps1 每次收集创建 4,096 个临时对象并抽样弱引用，同时保留 UE 属性持有的对象。20 帧后触发托管 GC，核对抽样释放和存活实例的身份、数值。一次 15 秒三轮 PIE 记录 12 次 UE GC、49,152 个批次临时对象、906,752 次标量和 56,672 次嵌套调用。Test-ShiftMethods.ps1 每次调用另建 512 个记录，在连续方法修改、编译失败及恢复间强制 UE GC，检查旧代理失效和原有委托状态，9 次结果匹配。此为短时压力回归，未做长时间内存浸泡。

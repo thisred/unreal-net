@@ -43,13 +43,29 @@ internal sealed class ManagedObjectScope(Func<string, Type> resolve, Func<Type, 
 
     // A C# proxy must keep its ordinary fields while UE owns the instance. After native GC,
     // spread validity checks over multiple frames even if the game creates no more objects.
-    internal void Sweep(ActorWorld world, bool collected)
+    internal unsafe void Sweep(ActorWorld world, bool collected)
     {
         if (collected) _remaining = _keys.Count;
-        for (int i = 0; i < 64 && _remaining > 0; i++, _remaining--)
+        if (_remaining == 0) return;
+        // Visit at most one page per frame. New bindings join the tail for the next GC.
+        int count = Math.Min(_remaining, 512);
+        var check = (delegate* unmanaged[Cdecl]<uint, ulong*, byte*, int, int>)world.Function(ActorWorld.SweepManagedObjectsSlot);
+        ulong* keys = stackalloc ulong[count];
+        byte* alive = stackalloc byte[count];
+        for (int i = 0; i < count; i++) keys[i] = _keys.Dequeue();
+        int status = check(world.BindingMount, keys, alive, count);
+        if (status != 0)
         {
-            ulong key = _keys.Dequeue();
-            if (_instances[key].IsValid()) _keys.Enqueue(key);
+            for (int i = 0; i < count; i++) _keys.Enqueue(keys[i]);
+            _remaining = _keys.Count;
+            AActor.Check(status);
+            return;
+        }
+        _remaining -= count;
+        for (int i = 0; i < count; i++)
+        {
+            ulong key = keys[i];
+            if (alive[i] != 0) _keys.Enqueue(key);
             else
             {
                 _instances.Remove(key);

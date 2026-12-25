@@ -999,6 +999,20 @@ int32 TrackObject(UObject* Object, uint64* Out)
     return 0;
 }
 
+int32 CDECL SweepManagedObjects(uint32 Mount, const uint64* Keys, uint8* Alive, int32 Count)
+{
+    if (!IsInGameThread() || !Keys || !Alive || Count <= 0 || Count > 512) return -2;
+    auto* State = ActorsForMount(Mount);
+    if (!State) return -1;
+    for (int32 I = 0; I < Count; ++I)
+    {
+        if (ActorsForKey(Keys[I]) != State) return -2;
+    }
+    for (int32 I = 0; I < Count; ++I)
+        Alive[I] = ResolveTrackedObject(Keys[I]) != nullptr ? 1 : 0;
+    return 0;
+}
+
 int32 CDECL ObjectKind(uint64 Key, uint8* Out)
 {
     if (!IsInGameThread() || !Out)

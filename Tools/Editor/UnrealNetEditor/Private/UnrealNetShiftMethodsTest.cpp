@@ -79,8 +79,11 @@ class FCheckMethods final : public IAutomationLatentCommand
             TEXT("// UnrealNet ShiftMethods PIE fixture\nnamespace PowerShiftManaged;\n")
             TEXT("public sealed partial class APowerLab\n{\n")
             TEXT("    private int _shiftCalls;\n")
+            TEXT("    private UShiftRecord? _retired;\n")
             TEXT("    private System.Func<int>? _read;\n")
             TEXT("    private void ShiftProbe()\n    {\n")
+            TEXT("        if (_shiftCalls != 0 && (_retired == null || _retired.IsValid())) { Reach = 0; return; }\n")
+            TEXT("        for (int i = 0; i < 512; i++) _retired = World.NewObject<UShiftRecord>();\n")
             TEXT("        _read ??= ReadShiftScore;\n")
             TEXT("        Reach = 180 + 20 * ++_shiftCalls + _read();\n    }\n")
             TEXT("    private int ReadShiftScore() => %s;\n"), Expression);
@@ -185,6 +188,8 @@ class FCheckMethods final : public IAutomationLatentCommand
             !Action || Action->NumParms != 0 || !Reach || Type->FindPropertyByName(TEXT("ShiftProbeValue")) ||
             !FFileHelper::LoadFileToArray(Current, *Assembly) || Current != LoadedDll)
             return Fail(TEXT("The rules actor, reflection layout or baseline DLL changed."));
+        // A cached managed wrapper must survive a method delta without retaining its native object.
+        if (Calls > 0) CollectGarbage(RF_NoFlags, true);
         Lab->ProcessEvent(Action, nullptr);
         const int32 ExpectedValue = 180 + 20 * ++Calls + Score;
         const float Actual = Reach->GetPropertyValue_InContainer(Lab.Get());
