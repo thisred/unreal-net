@@ -84,3 +84,9 @@ public override void Override_SetLifeSpan(float seconds) => base.Override_SetLif
 准备一次新版插件后，普通 C# 类可直接继承 `ACameraActor` 或 `AStaticMeshActor`，保留 UE 相机、静态网格组件和原生根节点。多层 C# 子类沿用同一宿主。Actor 的 `[UProperty(Replicated = true, Condition = LifetimeCondition.OwnerOnly)]` 等条件会同步到蓝图变量及编译后的属性。原生构建继续从同一声明生成 DOREPLIFETIME_CONDITION。其他未提供蓝图宿主的原生父类、原生虚函数、带旧值的 RepNotify、组件与子对象网络声明仍需 prepare。
 
 `Test-ShiftNet.ps1` 在准备后新增 C# 相机与网格类，检查临时类的原生组件，再把相机类保存为蓝图。在监听服务器与客户端两端核对 OwnerOnly 令牌 26、SkipOwner 观察值 71 / 0、两次 RepNotify，以及 Server、Client、NetMulticast。重开编辑器后用派生蓝图重复，校验源资产和生成蓝图哈希不变。
+
+## P0-8 保存蓝图后同步 C# 代理
+
+在 UE 5.9 编辑器的工具菜单选择“同步蓝图到 C#”，或运行一次 `unreal-net blueprints`。项目存在 `Managed/UnrealNetBlueprints.g.cs` 时，编辑器监听蓝图保存、磁盘更新、重命名和删除，合并短时间内的变动，PIE 或 C# 编译结束后再处理。首次同步建立会话缓存，以后仍查询资产注册表，只重新读取新资产、改动项及继承受影响的蓝图。手动再次同步可强制全量读取。外部生成器在后台按固定顺序合并输出，内容相同时不写文件，签名校验保护手工修改，失败时保留上次输出。新接口在下次编译进入 DLL。
+
+PowerShift 的 `Test-ShiftProxies.ps1 -Scan` 验证真实磁盘资产的新增、二次保存与删除。测试中扫描量依次为 4/4、1/4、0/3，最后输出与原始全量扫描逐字一致。重命名监听和祖先依赖失效未单独做资产实测。

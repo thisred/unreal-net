@@ -25,13 +25,14 @@ $saved = @($file, $snapshot, "$assets/Generated/CS_$Probe.uasset", "$assets/BP_$
 $reports = "$game/out/$Suite-$([guid]::NewGuid().ToString('N'))"
 [void][IO.Directory]::CreateDirectory($reports)
 
-function Invoke-PowerShiftProbe([string] $Mode, [switch] $Capture) {
+function Invoke-PowerShiftProbe([string] $Mode, [switch] $Capture, [switch] $Watch) {
     $test = "UnrealNet.Editor.$Suite"
     $report = "$reports/$Mode"
     $flags = @($uproject, '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoSplash', '-NoAutoSave', '-NoLiveCoding',
         "-ExecCmds=Automation RunTests $test", '-TestExit=Automation Test Queue Empty', "-ReportExportPath=$report",
         '-stdout', '-FullStdOutLogOutput', "-UnrealNet$Suite=$Mode")
     if ($Suite -in 'ShiftAI','ShiftAbility','ShiftAssets','ShiftAsync') { $flags += '-ShiftChallenge' }
+    if ($Watch) { $flags += '-OrbitWatchTest' }
     if ($Capture) {
         $flags = @($flags | Where-Object { $_ -ne '-NullRHI' }) + @('-RenderOffscreen', '-ShiftCapture', '-NoVSync')
     }

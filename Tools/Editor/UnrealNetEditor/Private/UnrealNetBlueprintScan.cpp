@@ -1,4 +1,13 @@
-#include "CoreMinimal.h"
+#include "UnrealNetBlueprintScan.h"
+#include "UnrealNetActions.h"
+#include "Containers/Ticker.h"
+#include "Editor.h"
+#include "HAL/FileManager.h"
+#include "Misc/App.h"
+#include "Misc/MonitoredProcess.h"
+#include "Misc/PackageName.h"
+#include "UObject/ObjectSaveContext.h"
+#include "UObject/Package.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Dom/JsonObject.h"
 #include "Engine/Blueprint.h"
@@ -70,6 +79,85 @@ static void ReadMembers(UClass* Class, FValues& Members)
     }
 }
 
+struct FEntry
+{
+    TSet<FName> Packages;
+    TSharedPtr<FJsonValue> Description;
+};
+
+static TMap<FName, FEntry> Cache;
+static TSet<FName> Dirty;
+static bool bRefresh = false;
+static double Deadline = 0;
+static FTSTicker::FDelegateHandle TickHandle;
+static FDelegateHandle SavedHandle, DeletedHandle, RenamedHandle, UpdatedHandle;
+static TUniquePtr<FMonitoredProcess> Generator;
+static FString RequestFile;
+
+static bool Export(IAssetRegistry& Registry, const FString& File, const TSet<FName>& Changed)
+{
+    FARFilter Filter;
+    Filter.ClassPaths.Add(UBlueprint::StaticClass()->GetClassPathName());
+    Filter.PackagePaths.Add(TEXT("/Game"));
+    Filter.bRecursiveClasses = Filter.bRecursivePaths = Filter.bIncludeOnlyOnDiskAssets = true;
+    TArray<FAssetData> Assets;
+    if (!Registry.GetAssets(Filter, Assets))
+        return false;
+    // Enumerate registry metadata to catch moves and deletions. Only reload the
+    // changed assets and those that inherit members from a changed Blueprint.
+    TMap<FName, FEntry> Next;
+    FValues Classes;
+    int32 Inspected = 0;
+    for (const FAssetData& Asset : Assets)
+    {
+        auto& Entry = Next.Add(Asset.PackageName);
+        const auto* Old = Cache.Find(Asset.PackageName);
+        bool bReuse = Old != nullptr;
+        if (Old)
+            for (FName Package : Old->Packages)
+                if (Changed.Contains(Package))
+                {
+                    bReuse = false;
+                    break;
+                }
+        if (bReuse)
+            Entry = *Old;
+        else
+        {
+            ++Inspected;
+            Entry.Packages.Add(Asset.PackageName);
+            UBlueprint* Blueprint = Cast<UBlueprint>(Asset.GetAsset());
+            if (Blueprint && (Blueprint->IsEditorOnly() ||
+                (Blueprint->BlueprintType != BPTYPE_Normal && Blueprint->BlueprintType != BPTYPE_Const)))
+                continue;
+            if (!Blueprint || !Blueprint->GeneratedClass || Blueprint->Status == BS_Error)
+            {
+                UE_LOG(LogTemp, Error, TEXT("UnrealNet cannot inspect %s. Fix asset errors before regenerating."), *Asset.GetObjectPathString());
+                return false;
+            }
+            UClass* Class = Blueprint->GeneratedClass.Get();
+            for (UClass* Parent = Class->GetSuperClass(); Parent; Parent = Parent->GetSuperClass())
+                Entry.Packages.Add(Parent->GetOutermost()->GetFName());
+            FValues Members;
+            ReadMembers(Class, Members);
+            auto Row = MakeShared<FJsonObject>();
+            Row->SetStringField(TEXT("path"), Class->GetPathName());
+            Row->SetArrayField(TEXT("members"), Members);
+            Entry.Description = MakeShared<FJsonValueObject>(Row);
+        }
+        if (Entry.Description)
+            Classes.Add(Entry.Description);
+    }
+    FString Text;
+    auto Writer = TJsonWriterFactory<>::Create(&Text);
+    if (!FJsonSerializer::Serialize(Classes, Writer) ||
+        !FFileHelper::SaveStringToFile(Text, *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+        return false;
+    UE_LOG(LogTemp, Display, TEXT("UnrealNet Blueprint sync inspected %d of %d assets."), Inspected, Assets.Num());
+    Cache = MoveTemp(Next);
+    return true;
+}
+
 static void Scan()
 {
     FString Request;
@@ -78,40 +166,128 @@ static void Scan()
         !FGuid::ParseExact(Request, EGuidFormats::Digits, Id)) return;
     IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
     Registry.SearchAllAssets(true);
-    FARFilter Filter;
-    Filter.ClassPaths.Add(UBlueprint::StaticClass()->GetClassPathName());
-    Filter.PackagePaths.Add(TEXT("/Game"));
-    Filter.bRecursiveClasses = Filter.bRecursivePaths = Filter.bIncludeOnlyOnDiskAssets = true;
-    TArray<FAssetData> Assets;
-    if (!Registry.GetAssets(Filter, Assets))
-    {
-        UE_LOG(LogTemp, Error, TEXT("Cannot query the project Blueprint registry."));
-        return;
-    }
-    FValues Classes;
-    for (const FAssetData& Asset : Assets)
-    {
-        UBlueprint* Blueprint = Cast<UBlueprint>(Asset.GetAsset());
-        if (Blueprint && (Blueprint->IsEditorOnly() ||
-            (Blueprint->BlueprintType != BPTYPE_Normal && Blueprint->BlueprintType != BPTYPE_Const))) continue;
-        if (!Blueprint || !Blueprint->GeneratedClass || Blueprint->Status == BS_Error)
-        {
-            UE_LOG(LogTemp, Error, TEXT("UnrealNet cannot inspect %s. Fix asset errors before regenerating."), *Asset.GetObjectPathString());
-            return;
-        }
-        FValues Members;
-        ReadMembers(Blueprint->GeneratedClass, Members);
-        auto Entry = MakeShared<FJsonObject>();
-        Entry->SetStringField(TEXT("path"), Blueprint->GeneratedClass->GetPathName());
-        Entry->SetArrayField(TEXT("members"), Members);
-        Classes.Add(MakeShared<FJsonValueObject>(Entry));
-    }
-    FString Text;
-    auto Writer = TJsonWriterFactory<>::Create(&Text);
+    Cache.Reset();
     const FString File = FPaths::ProjectIntermediateDir() / TEXT("UnrealNet") / (TEXT("Scan-") + Request + TEXT(".json"));
-    if (!FJsonSerializer::Serialize(Classes, Writer) ||
-        !FFileHelper::SaveStringToFile(Text, *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+    if (!Export(Registry, File, {}))
         UE_LOG(LogTemp, Error, TEXT("Cannot export Blueprint metadata to %s"), *File);
+}
+
+static void Queue(FName Package)
+{
+    // A project opts in via the editor menu or 'unreal-net blueprints'.
+    if (!IsInGameThread() || !Package.ToString().StartsWith(TEXT("/Game/")) ||
+        (!bRefresh && !Generator && !FPaths::FileExists(FPaths::ProjectDir() / TEXT("Managed/UnrealNetBlueprints.g.cs"))))
+        return;
+    Dirty.Add(Package);
+    Deadline = FPlatformTime::Seconds() + 0.45;
+}
+
+static void Changed(const FAssetData& Data)
+{
+    if (IsInGameThread() && Data.IsInstanceOf(UBlueprint::StaticClass()))
+        Queue(Data.PackageName);
+}
+
+void Refresh()
+{
+    bRefresh = true;
+    Deadline = 0;
+}
+
+static void ClearRequest()
+{
+    Generator.Reset();
+    if (!RequestFile.IsEmpty())
+        IFileManager::Get().Delete(*RequestFile);
+    RequestFile.Reset();
+}
+
+static bool Tick(float)
+{
+    if (Generator)
+    {
+        if (Generator->Update())
+            return true;
+        if (Generator->GetReturnCode() != 0)
+            UE_LOG(LogTemp, Error, TEXT("Blueprint proxy generation failed: %s"), *Generator->GetFullOutputWithoutDelegate());
+        ClearRequest();
+    }
+    if ((!bRefresh && Dirty.IsEmpty()) || FPlatformTime::Seconds() < Deadline ||
+        FUnrealNetActions::IsBusy() || !GEditor || GEditor->PlayWorld || GEditor->IsPlaySessionInProgress() ||
+        IsGarbageCollecting() || GIsSavingPackage)
+        return true;
+    IAssetRegistry& Registry = FModuleManager::GetModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+    if (Registry.IsLoadingAssets())
+        return true;
+    if (bRefresh)
+        Cache.Reset();
+    bRefresh = false;
+    const auto Batch = MoveTemp(Dirty);
+    Dirty.Reset();
+    const FString Root = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
+    const FString Work = Root / TEXT("Intermediate/UnrealNet");
+    const FString Tool = Work / TEXT("Build/bin/Orbit.Generator/release/Orbit.Generator.dll");
+    RequestFile = Work / (TEXT("Scan-") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".json"));
+    if (!FPaths::FileExists(Tool) || !Export(Registry, RequestFile, Batch))
+    {
+        Cache.Reset();
+        ClearRequest();
+        UE_LOG(LogTemp, Error, TEXT("Cannot sync Blueprint proxies. Check assets and run prepare if the generator is missing."));
+        return true;
+    }
+    const FString Args = FString::Printf(TEXT("\"%s\" \"%s\" --blueprints \"%s\""), *Tool, *(Root / TEXT(".")), *RequestFile);
+    Generator = MakeUnique<FMonitoredProcess>(TEXT("dotnet"), Args, Root, true);
+    if (!Generator->Launch())
+    {
+        ClearRequest();
+        UE_LOG(LogTemp, Error, TEXT("Cannot start dotnet to generate Blueprint proxies."));
+    }
+    return true;
+}
+
+void Initialize()
+{
+    if (IsRunningCommandlet() || (FApp::IsUnattended() &&
+        !FParse::Param(FCommandLine::Get(), TEXT("OrbitWatchTest"))))
+        return;
+    IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+    SavedHandle = UPackage::PackageSavedWithContextEvent.AddLambda(
+        [](const FString&, UPackage* Package, FObjectPostSaveContext Context)
+        {
+            if (IsInGameThread() && Package && !Context.IsCooking() && !Context.IsProceduralSave() &&
+                FindObject<UBlueprint>(Package, *FPackageName::GetShortName(Package)))
+                Queue(Package->GetFName());
+        });
+    DeletedHandle = Registry.OnAssetRemoved().AddStatic(&Changed);
+    UpdatedHandle = Registry.OnAssetUpdatedOnDisk().AddStatic(&Changed);
+    RenamedHandle = Registry.OnAssetRenamed().AddLambda([](const FAssetData& Asset, const FString& Old)
+    {
+        if (IsInGameThread() && Asset.IsInstanceOf(UBlueprint::StaticClass()))
+        {
+            Queue(FName(*FPackageName::ObjectPathToPackageName(Old)));
+            Queue(Asset.PackageName);
+        }
+    });
+    TickHandle = FTSTicker::GetCoreTicker().AddTicker(TEXT("UnrealNet.SyncBlueprints"), 0.15f, &Tick);
+}
+
+void Shutdown()
+{
+    if (TickHandle.IsValid())
+        FTSTicker::RemoveTicker(TickHandle);
+    UPackage::PackageSavedWithContextEvent.Remove(SavedHandle);
+    if (auto* Module = FModuleManager::GetModulePtr<FAssetRegistryModule>(TEXT("AssetRegistry")))
+    {
+        Module->Get().OnAssetRemoved().Remove(DeletedHandle);
+        Module->Get().OnAssetUpdatedOnDisk().Remove(UpdatedHandle);
+        Module->Get().OnAssetRenamed().Remove(RenamedHandle);
+    }
+    if (Generator)
+        Generator->Cancel(true);
+    ClearRequest();
+    Cache.Reset();
+    Dirty.Reset();
+    bRefresh = false;
 }
 
 static FAutoConsoleCommand ScanCommand(TEXT("UnrealNet.ScanBlueprints"), TEXT("Export project Blueprint signatures for unreal-net blueprints."),

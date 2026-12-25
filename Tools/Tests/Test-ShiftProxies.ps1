@@ -199,7 +199,18 @@ $inputs = @($file, "$original/Calibration.umap", "$original/Blueprints/BP_Calibr
 $before = (Get-FileHash -LiteralPath $inputs).Hash
 $temporary = "$game/Content/UnrealNet/Tests/BP_ShiftEcho.uasset"
 if ([IO.File]::Exists($temporary)) { throw "Refusing to use $temporary." }
-Invoke-PowerShiftProbe $mode
+if ($Scan) {
+    $watchFile = "$game/Content/UnrealNet/Tests/BP_OrbitWatchProbe.uasset"
+    if (Test-Path -LiteralPath $watchFile) { throw "Refusing to use $watchFile." }
+}
+Invoke-PowerShiftProbe $mode -Watch:$Scan
+if ($Scan) {
+    $output = [IO.File]::ReadAllText("$game/Managed/UnrealNetBlueprints.g.cs")
+    if ($output -cne $generated -or (Test-Path -LiteralPath $watchFile) -or
+        !(Select-String -LiteralPath "$reports/$mode.log" -Quiet -Pattern 'Blueprint sync inspected 1 of (?:[2-9]|\d{2,}) assets\.')) {
+        throw 'Expected incremental synchronization of just the saved Blueprint and restoration after deletion.'
+    }
+}
 if ([IO.File]::Exists($temporary)) { throw "Unexpected asset on disk at $temporary." }
 if (Compare-Object $before (Get-FileHash -LiteralPath $inputs).Hash) { throw 'An original asset or the probe changed.' }
 Write-Host "Verified $mode Blueprint proxies for Calibration, Rules, Lift and a K2 graph in PIE. Reports are in $reports."

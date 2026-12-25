@@ -3,6 +3,10 @@
 #include "UnrealNetActions.h"
 #include "UnrealNetReflection.h"
 
+#include "AssetRegistry/AssetRegistryModule.h"
+#include "HAL/FileManager.h"
+#include "Misc/FileHelper.h"
+#include "UObject/SavePackage.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraphSchema_K2.h"
 #include "Editor.h"
@@ -172,11 +176,27 @@ FString Verify(AActor& Probe, AActor& Lab, AActor& Rules, AActor& Lift, AActor& 
 
 class FCheck final : public IAutomationLatentCommand
 {
-    enum class EStage { Compile, Play, Stop };
+    enum class EStage { Compile, Play, Stop, FirstSave, SecondSave, Removed };
     EStage Stage = EStage::Compile;
     FAutomationTestBase& Test;
     bool bNative;
     TStrongObjectPtr<UBlueprint> EchoBP;
+    TStrongObjectPtr<UBlueprint> Watched;
+    FString WatchFile;
+
+    bool SaveWatch(FName Name)
+    {
+        FEdGraphPinType Integer;
+        Integer.PinCategory = UEdGraphSchema_K2::PC_Int;
+        if (!Watched.IsValid() || !FBlueprintEditorUtils::AddMemberVariable(Watched.Get(), Name, Integer, TEXT("0")))
+            return false;
+        FKismetEditorUtilities::CompileBlueprint(Watched.Get(), EBlueprintCompileOptions::SkipSave);
+        FSavePackageArgs Args;
+        Args.TopLevelFlags = RF_Public | RF_Standalone;
+        Args.SaveFlags = SAVE_NoError;
+        return Watched->Status != BS_Error &&
+            UPackage::SavePackage(Watched->GetOutermost(), Watched.Get(), *WatchFile, Args);
+    }
     double Deadline = FPlatformTime::Seconds() + 120.0;
 
     bool Fail(const FString& Reason)
@@ -196,7 +216,54 @@ class FCheck final : public IAutomationLatentCommand
             return Fail(FString::Printf(TEXT("Timed out in ShiftProxies stage %d."), int32(Stage)));
         if (FUnrealNetActions::IsBusy())
             return false;
-        if (Stage == EStage::Stop)
+        if (Stage == EStage::Stop && FParse::Param(FCommandLine::Get(), TEXT("OrbitWatchTest")))
+        {
+            if (GEditor->IsPlaySessionInProgress() || GEditor->PlayWorld)
+                return false;
+            const FString Path = TEXT("/Game/UnrealNet/Tests/BP_OrbitWatchProbe");
+            WatchFile = FPackageName::LongPackageNameToFilename(Path, FPackageName::GetAssetPackageExtension());
+            if (FindPackage(nullptr, *Path) || FPaths::FileExists(WatchFile))
+                return Fail(TEXT("An unrelated Blueprint occupies the watcher probe path."));
+            Watched.Reset(FKismetEditorUtilities::CreateBlueprint(AActor::StaticClass(), CreatePackage(*Path),
+                TEXT("BP_OrbitWatchProbe"), BPTYPE_Normal));
+            if (!Watched.IsValid())
+                return Fail(TEXT("Cannot create the watcher Blueprint."));
+            FAssetRegistryModule::AssetCreated(Watched.Get());
+            if (!SaveWatch(TEXT("ObservedFirst")))
+                return Fail(TEXT("Cannot save the watcher Blueprint."));
+            Stage = EStage::FirstSave;
+            return false;
+        }
+        if (Stage >= EStage::FirstSave)
+        {
+            FString Code;
+            if (!FFileHelper::LoadFileToString(Code, *(FPaths::ProjectDir() / TEXT("Managed/UnrealNetBlueprints.g.cs"))) ||
+                !Code.Contains(TEXT("BP_CalibrationProxy")))
+                return false;
+            if (Stage == EStage::FirstSave)
+            {
+                if (!Code.Contains(TEXT("@ObservedFirst")))
+                    return false;
+                if (!SaveWatch(TEXT("ObservedSecond")))
+                    return Fail(TEXT("Cannot resave the watcher Blueprint."));
+                Stage = EStage::SecondSave;
+                return false;
+            }
+            if (Stage == EStage::SecondSave)
+            {
+                if (!Code.Contains(TEXT("@ObservedSecond")) || !Code.Contains(TEXT("@ObservedFirst")))
+                    return false;
+                if (!IFileManager::Get().Delete(*WatchFile, true))
+                    return Fail(TEXT("Cannot remove the watcher fixture."));
+                FAssetRegistryModule::AssetDeleted(Watched.Get());
+                Stage = EStage::Removed;
+                return false;
+            }
+            if (Code.Contains(TEXT("BP_OrbitWatchProbe")))
+                return false;
+            Test.AddInfo(TEXT("Verified Blueprint creation, incremental member sync and removal."));
+        }
+        if (Stage == EStage::Stop || Stage == EStage::Removed)
         {
             if (GEditor->IsPlaySessionInProgress() || GEditor->PlayWorld)
                 return false;

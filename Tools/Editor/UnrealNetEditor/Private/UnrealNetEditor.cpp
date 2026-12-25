@@ -1,6 +1,7 @@
 #include "UnrealNetActions.h"
 #include "UnrealNetAutoCompile.h"
 #include "UnrealNetBrowser.h"
+#include "UnrealNetBlueprintScan.h"
 #include "UnrealNetReflection.h"
 
 #include "Containers/Ticker.h"
@@ -459,11 +460,13 @@ class FUnrealNetEditorModule final : public IModuleInterface
     {
         FUnrealNetReflection::Initialize();
         UnrealNetAutoCompile::Initialize();
+        UnrealNetBlueprintScan::Initialize();
         UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FUnrealNetEditorModule::RegisterMenu));
     }
 
     void ShutdownModule() override
     {
+        UnrealNetBlueprintScan::Shutdown();
         UnrealNetAutoCompile::Shutdown();
         UnrealNetBrowser::Shutdown();
         UToolMenus::UnRegisterStartupCallback(this);
@@ -480,6 +483,9 @@ class FUnrealNetEditorModule final : public IModuleInterface
         FToolMenuOwnerScoped Owner(this);
         UToolMenu* Menu = UToolMenus::Get()->ExtendMenu(TEXT("LevelEditor.MainMenu.Tools"));
         FToolMenuSection& Section = Menu->AddSection(TEXT("UnrealNet"), LOCTEXT("Section", "C# · Unreal .NET"));
+        Section.AddMenuEntry(TEXT("UnrealNet.SyncBlueprints"), LOCTEXT("SyncBlueprints", "同步蓝图到 C#"),
+            LOCTEXT("SyncBlueprintsHelp", "生成蓝图代理。生成后保存、重命名或删除蓝图会自动同步。"),
+            FSlateIcon(), FUIAction(FExecuteAction::CreateStatic(&UnrealNetBlueprintScan::Refresh)));
         Section.AddMenuEntry(TEXT("UnrealNet.Compile"), LOCTEXT("Compile", "编译 C#"),
             LOCTEXT("CompileTip", "播放时优先更新方法，需要替换 DLL 时先确认。停止播放后编译原版并更新反射类型。"), FSlateIcon(),
             FUIAction(FExecuteAction::CreateLambda([] { FUnrealNetActions::Start(TEXT("compile")); }),

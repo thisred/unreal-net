@@ -32,7 +32,7 @@ $files = [ordered]@{
     'Tools/Updates' = @('Publish-GameUpdate.ps1')
     'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1','Features.ps1','Chunks.ps1')
     'Tools/Editor/UnrealNetEditor' = @(
-        'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetBlueprintScan.cpp','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
+        'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetBlueprintScan.cpp','Private/UnrealNetBlueprintScan.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
         'Private/UnrealNetBrowser.h','Private/UnrealNetBrowser.cpp','Private/UnrealNetBrowserIndex.cpp',
         'Private/UnrealNetBrowserTest.cpp','Private/UnrealNetAutoCompile.h','Private/UnrealNetAutoCompile.cpp',
         'Private/UnrealNetComponentTest.cpp','Private/UnrealNetObjectTest.cpp','Private/UnrealNetHierarchyTest.cpp',
