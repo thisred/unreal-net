@@ -70,6 +70,12 @@ class FCheck final : public IAutomationLatentCommand
         const auto* StageField = FindFProperty<FIntProperty>(Sentinel->GetClass(), TEXT("PulseStage"));
         auto* Restart = Sentinel->FindFunction(TEXT("RestartPulse"));
         if (!StageField || !Restart || Restart->NumParms != 0) return Fail(TEXT("Missing the C# pulse methods."));
+        auto* Retained = Sentinel->FindFunction(TEXT("RetainedAssets"));
+        if (!Retained || Retained->NumParms != 1 || !CastField<FIntProperty>(Retained->GetReturnProperty()))
+            return Fail(TEXT("Missing the managed asset counter."));
+        FStructOnScope Values(Retained);
+        Sentinel->ProcessEvent(Retained, Values.GetStructMemory());
+        const int32 Leases = CastFieldChecked<FIntProperty>(Retained->GetReturnProperty())->GetPropertyValue_InContainer(Values.GetStructMemory());
         const int32 Stage = StageField->GetPropertyValue_InContainer(Sentinel);
         if (Stage < 2) return false;
 
@@ -79,6 +85,7 @@ class FCheck final : public IAutomationLatentCommand
             if (It->GetOuter() == World && Manager.GetNumActionsForObject(*It)) Pending.Add(*It);
         if (Restarted < 0)
         {
+            if (Leases != 1) return Fail(TEXT("Expected one retained primary asset across the latent wait."));
             if (Stage != 2 || Pending.Num() != 1) return Fail(TEXT("No unique UE latent action on the first pulse."));
             Original = Pending[0];
             Restarted = Now;
@@ -90,6 +97,7 @@ class FCheck final : public IAutomationLatentCommand
             bSawReplacement |= Pending.Num() == 1 && Pending[0] != Original.Get();
             return false;
         }
+        if (Leases != 0) return Fail(TEXT("The canceled pulse leaked its primary asset lease."));
         if (!bSawReplacement || Stage != 3 || Now - Restarted < .38f || Now - Restarted > 1.2f || Pending.Num())
             return Fail(TEXT("Latent delay cancellation, replacement or completion count failed."));
         if (!Node->IsFinished() || !Node->GetResult() ||

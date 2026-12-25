@@ -132,3 +132,9 @@ C# 仪表盘可继承 `UCommonActivatableWidget`，沿用 BindWidget、动画、
 UHT 扫描 UBlueprintAsyncActionBase 派生类上公开、静态、原生、BlueprintCallable 且返回自身的工厂函数，为受支持的输入类型生成静态入口、强类型返回代理与 ActivateNode。先订阅代理的 BlueprintAssignable 事件再激活，部分节点会立即广播。用 IDisposable 解除监听，可取消节点另有 Cancel。异步节点可能不自行注册到 GameInstance，跨帧使用时把 Target 保留在 UE 属性上，结束后释放。
 
 UE 5.9 PowerShift 当前生成 15 类 18 个入口，覆盖 Engine、GameplayAbilities、MovieSceneTracks、OnlineSubsystemUtils 和 UMG。Test-ShiftAbility.ps1 用 WaitGameplayTagRemoveFromActor 在冷却结束时核对一次回调，再次施放。Test-ShiftAsync.ps1 另测预加载和 latent 取消。未逐一运行其余工厂，不展开自定义 K2 编译器节点及不支持的回调签名。
+
+## P1-6 异步资源的持有与卸载
+
+需要跨帧使用资源时，可写 `using var lease = await World.AcquirePrimaryAssetAsync<UObject>(id, token)`，或对路径调用 AcquireAsync。通过 lease.Asset 访问资源。每次请求有独立句柄，成功前取消走原有清理逻辑。交付后由使用者在游戏线程 Dispose，脚本销毁后随世界轮询清理，模块替换和世界关闭时统一清理。重复 Dispose 安全，释放后读取 Asset 会抛 ObjectDisposedException。World.RetainedAssetCount 统计当前模块保留的句柄。
+
+PowerShift 首次脉冲在 latent 等待期持有一个主资源，Test-ShiftAsync.ps1 验证取消后归零且可再次激活，Test-ShiftAssets.ps1 检查组件的资源 ID、路径和保存读取。释放只移除该请求的引用，其他组件、预加载器或 UE 缓存仍可保留资源。实际回收取决于 UE GC，没有强制卸载包。

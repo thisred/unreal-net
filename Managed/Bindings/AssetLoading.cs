@@ -2,6 +2,28 @@ using System.Threading.Tasks.Sources;
 
 namespace Orbit.Bindings;
 
+/// <summary>A game-thread reference. Dispose releases this load only. UE may still have other owners.</summary>
+public sealed class AssetLease<T> : IDisposable where T : UObject
+{
+    private readonly T _asset;
+    private Action? _release;
+
+    internal AssetLease(T asset, Action release)
+    {
+        _asset = asset;
+        _release = release;
+    }
+
+    public bool IsReleased => _release == null;
+    public T Asset => !IsReleased ? _asset : throw new ObjectDisposedException(nameof(AssetLease<T>));
+
+    public void Dispose()
+    {
+        _release?.Invoke();
+        _release = null;
+    }
+}
+
 public sealed partial class ActorWorld
 {
     /// <summary>Query the UE Asset Manager without loading the object. Returns null for unknown or pathless IDs.</summary>
@@ -38,6 +60,38 @@ public sealed partial class ActorWorld
         AActor.Check(result);
     }
 
+    private sealed record RetainedAsset(CancellationToken Owner, IDisposable Lease);
+
+    private AssetLease<T> Retain<T>(AssetRequest request, T asset) where T : UObject
+    {
+        var list = _schedule.Retained;
+        ulong id = request.Id;
+        RetainedAsset record = null!;
+        var lease = new AssetLease<T>(asset, () =>
+        {
+            ReleaseAsset(id);
+            list.Remove(record);
+        });
+        record = new(request.OwnerLifetime, lease);
+        list.Add(record);
+        request.Transferred = true;
+        return lease;
+    }
+
+    /// <summary>Number of successful, retained requests in this world, including independent leases for the same object.</summary>
+    public int RetainedAssetCount => _schedule.Retained.Count;
+
+    /// <summary>Retain a streamed object until disposal, owner teardown, reload or world shutdown.</summary>
+    public ValueTask<AssetLease<T>> AcquireAsync<T>(string path, CancellationToken cancellationToken = default) where T : UObject
+        => ScheduleAsset<T, AssetLease<T>>(path, false, cancellationToken, static (world, request, asset) => world.Retain(request, asset));
+
+    public ValueTask<AssetLease<T>> AcquirePrimaryAssetAsync<T>(FPrimaryAssetId id, CancellationToken cancellationToken = default) where T : UObject
+    {
+        if (cancellationToken.IsCancellationRequested) return ValueTask.FromCanceled<AssetLease<T>>(cancellationToken);
+        string path = GetPrimaryAssetPath(id) ?? throw new FileNotFoundException($"Unknown primary asset {id}.");
+        return ScheduleAsset<T, AssetLease<T>>(path, true, cancellationToken, static (world, request, asset) => world.Retain(request, asset));
+    }
+
     internal bool HasPendingAssets
     {
         get { return _schedule.Assets.Count != 0; }
@@ -46,26 +100,27 @@ public sealed partial class ActorWorld
     /// <summary>Await once on the game thread. A successful load resumes at world tick end, even on a cache hit.
     /// Assign the borrowed asset to a UE owner before yielding again. Reload and world teardown cancel pending loads.</summary>
     public ValueTask<T> LoadAsync<T>(string path, CancellationToken cancellationToken = default) where T : UObject
-        => ScheduleAsset<T>(path, false, cancellationToken);
+        => ScheduleAsset<T, T>(path, false, cancellationToken, static (_, _, asset) => asset);
 
     /// <summary>Await the same preload node used by Blueprint. Retain the result on a UE owner across GC.</summary>
     public ValueTask<T> LoadPrimaryAssetAsync<T>(FPrimaryAssetId id, CancellationToken cancellationToken = default) where T : UObject
     {
         if (cancellationToken.IsCancellationRequested) return ValueTask.FromCanceled<T>(cancellationToken);
         string path = GetPrimaryAssetPath(id) ?? throw new FileNotFoundException($"Unknown primary asset {id}.");
-        return ScheduleAsset<T>(path, true, cancellationToken);
+        return ScheduleAsset<T, T>(path, true, cancellationToken, static (_, _, asset) => asset);
     }
 
-    private ValueTask<T> ScheduleAsset<T>(string path, bool primary, CancellationToken cancellationToken) where T : UObject
+    private ValueTask<TResult> ScheduleAsset<T, TResult>(string path, bool primary, CancellationToken cancellationToken,
+        Func<ActorWorld, AssetRequest, T, TResult> project) where T : UObject
     {
         ObjectDisposedException.ThrowIf(!IsConnected, this);
         var owner = CurrentInvocation();
         if (owner.Canceled(cancellationToken) is { } canceled)
         {
-            return ValueTask.FromCanceled<T>(canceled);
+            return ValueTask.FromCanceled<TResult>(canceled);
         }
         ulong id = StartAssetLoad<T>(path, primary ? BeginPrimaryAssetSlot : BeginLoadAssetSlot, primary);
-        var request = new AssetRequest<T>(id, path, owner, cancellationToken);
+        var request = new AssetRequest<T, TResult>(id, path, owner, cancellationToken, project);
         owner.Schedule.Assets.Add(request);
         return request.AsValueTask();
     }
@@ -88,6 +143,9 @@ public sealed partial class ActorWorld
 
     internal unsafe void PumpAssetLoads()
     {
+        var retained = _schedule.Retained;
+        for (int i = retained.Count - 1; i >= 0; --i)
+            if (retained[i].Owner.IsCancellationRequested) retained[i].Lease.Dispose();
         var loads = _schedule.Assets;
         if (loads.Count == 0) return;
         var poll = (delegate* unmanaged[Cdecl]<ulong, ulong*, int>)Function(PollLoadAssetSlot);
@@ -116,7 +174,7 @@ public sealed partial class ActorWorld
             }
             finally
             {
-                ReleaseAsset(request.Id);
+                if (!request.Transferred) ReleaseAsset(request.Id);
             }
         }
     }
@@ -130,6 +188,8 @@ public sealed partial class ActorWorld
     private abstract class AssetRequest(ulong id, Invocation owner, CancellationToken token)
     {
         internal ulong Id { get; } = id;
+        internal CancellationToken OwnerLifetime => owner.Lifetime;
+        internal bool Transferred { get; set; }
         internal CancellationToken? Canceled
         {
             get { return owner.Canceled(token); }
@@ -138,14 +198,15 @@ public sealed partial class ActorWorld
         internal abstract void Cancel();
     }
 
-    private sealed class AssetRequest<T>(ulong id, string path, Invocation owner, CancellationToken token)
-        : AssetRequest(id, owner, token), IValueTaskSource<T> where T : UObject
+    private sealed class AssetRequest<T, TResult>(ulong id, string path, Invocation owner, CancellationToken token,
+        Func<ActorWorld, AssetRequest, T, TResult> project)
+        : AssetRequest(id, owner, token), IValueTaskSource<TResult> where T : UObject
     {
-        private ManualResetValueTaskSourceCore<T> _source;
+        private ManualResetValueTaskSourceCore<TResult> _source;
 
-        internal ValueTask<T> AsValueTask()
+        internal ValueTask<TResult> AsValueTask()
         {
-            return new ValueTask<T>(this, _source.Version);
+            return new ValueTask<TResult>(this, _source.Version);
         }
 
         internal override void Cancel()
@@ -155,7 +216,7 @@ public sealed partial class ActorWorld
 
         internal override void Complete(ActorWorld world, int result, ulong key)
         {
-            T asset;
+            TResult value;
             try
             {
                 if (result == -4)
@@ -163,17 +224,18 @@ public sealed partial class ActorWorld
                     throw new TypeLoadException($"Could not load {typeof(T).Name} at '{path}'. Check the asset type and cooked assets.");
                 }
                 AActor.Check(result);
-                asset = world.GetObjectProxy<T>(key) ?? throw new InvalidOperationException("UE returned no asset.");
+                var asset = world.GetObjectProxy<T>(key) ?? throw new InvalidOperationException("UE returned no asset.");
+                value = project(world, this, asset);
             }
             catch (Exception ex)
             {
                 _source.SetException(ex);
                 return;
             }
-            _source.SetResult(asset);
+            _source.SetResult(value);
         }
 
-        public T GetResult(short token)
+        public TResult GetResult(short token)
         {
             return _source.GetResult(token);
         }

@@ -208,17 +208,21 @@ public sealed partial class AShiftSentinel : ACharacter
         _pulse = ShowPulseAsync(_stopPulse.Token);
     }
 
+    [UFunction] public int RetainedAssets() => World.RetainedAssetCount;
+
     private async Task ShowPulseAsync(CancellationToken cancellation)
     {
         PulseStage = 1;
         var effect = FindComponentByTag<UNiagaraComponent>("ShiftPulse");
+        var id = new FPrimaryAssetId("ShiftFX", "DefaultSystem");
+        // The component keeps the template after the first pulse. Later restarts can reuse it directly.
+        using var lease = effect == null ? await World.AcquirePrimaryAssetAsync<UObject>(id, cancellation) : null;
         if (effect == null)
         {
-            var id = new FPrimaryAssetId("ShiftFX", "DefaultSystem");
             Engine.UKismetSystemLibrary.GetPrimaryAssetIdList(World, id.PrimaryAssetType, out var systems);
             if (!systems.Contains(id) || World.GetPrimaryAssetPath(id) == null)
                 throw new InvalidOperationException("No registered ShiftFX primary asset.");
-            var template = await World.LoadPrimaryAssetAsync<UObject>(id, cancellation);
+            var template = lease!.Asset;
             if (Engine.UKismetSystemLibrary.GetPrimaryAssetIdFromObject(World, template) != id)
                 throw new InvalidOperationException("Unexpected primary asset ID.");
             effect = AddComponent<UNiagaraComponent>();

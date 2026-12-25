@@ -150,6 +150,7 @@ public sealed partial class ActorWorld
     {
         internal readonly Invocation Root;
         internal readonly List<AssetRequest> Assets = [];
+        internal readonly List<RetainedAsset> Retained = [];
         internal readonly Queue<OverlapDelivery> Overlaps = new();
         internal readonly Queue<InputDelivery> Inputs = new();
         internal readonly Queue<GameWait> Waits = new();
@@ -197,6 +198,7 @@ public sealed partial class ActorWorld
                 wait.TryComplete(0, 0);
             }
             world.CancelAssetLoads(Assets);
+            while (Retained.Count > 0) Retained[^1].Lease.Dispose();
         }
     }
 
