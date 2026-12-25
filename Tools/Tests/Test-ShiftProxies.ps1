@@ -65,8 +65,20 @@ public sealed partial class EchoProxy : BlueprintProxy
 }
 
 [UClass]
-public sealed partial class AShiftProxiesProbe : AActor
+public abstract partial class AShiftDamageBase : AActor
 {
+    [UProperty(0, BlueprintReadWrite = true)] public partial int HitCount { get; set; }
+    public override float TakeDamage(float amount)
+    {
+        HitCount++;
+        return base.TakeDamage(amount * .5f) + 1f;
+    }
+}
+
+[UClass]
+public sealed partial class AShiftProxiesProbe : AShiftDamageBase
+{
+    public override float TakeDamage(float amount) => base.TakeDamage(amount) + .25f;
     [UProperty(0, BlueprintReadWrite = true)] public partial int ProxyStage { get; set; }
 
     public override void BeginPlay() => ProxyStage = 1;

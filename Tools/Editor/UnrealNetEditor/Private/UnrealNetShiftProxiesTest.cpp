@@ -7,6 +7,7 @@
 #include "EdGraphSchema_K2.h"
 #include "Editor.h"
 #include "Engine/Blueprint.h"
+#include "Engine/DamageEvents.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "FileHelpers.h"
@@ -214,6 +215,12 @@ class FCheck final : public IAutomationLatentCommand
         auto* Echo = World->SpawnActor<AActor>(EchoBP->GeneratedClass, FVector::ZeroVector, FRotator::ZeroRotator, Params);
         if (!Echo)
             return Fail(TEXT("Could not create the temporary Blueprint actor in PIE."));
+        const FIntProperty* Hits = FindFProperty<FIntProperty>(Type, TEXT("HitCount"));
+        if (!Hits || Hits->GetPropertyValue_InContainer(*It) != 0 ||
+            It->TakeDamage(10.f, FDamageEvent(), nullptr, Lab) != 6.25f ||
+            It->TakeDamage(4.f, FDamageEvent(), nullptr, Lab) != 3.25f ||
+            Hits->GetPropertyValue_InContainer(*It) != 2)
+            return Fail(TEXT("Expected exactly one inherited C# damage handler and one UE parent call per hit."));
         const FString Error = Verify(**It, *Lab, *Rules, *Lift, *Echo);
         Echo->Destroy();
         if (!Error.IsEmpty() || Marker->GetPropertyValue_InContainer(*It) != 7)

@@ -186,9 +186,11 @@ class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
     void ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
                          const TArray<FOrbitBlueprintFunction>& Functions,
                          const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass = nullptr,
-                         int32 DefaultComponentCount = 0);
+                         int32 DefaultComponentCount = 0, bool bDispatchDamage = false);
     const FString& GetManagedName() const;
     uint64 GetManagedSchema() const;
+    virtual float TakeDamage(float Amount, const FDamageEvent& Event, AController* InstigatorController,
+                             AActor* Causer) override;
 
     UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
     int32 DispatchManagedFunction(FName Method, int32 Argument);
@@ -212,6 +214,9 @@ class ORBITBRIDGE_API AOrbitBlueprintActor : public AOrbitManagedActor
 
   private:
     friend struct FOrbitBlueprintBinding;
+
+    UPROPERTY()
+    bool bOrbitManagedDamage = false;
 
     UPROPERTY()
     TObjectPtr<UClass> ManagedDeclaringClass;
@@ -293,9 +298,11 @@ class ORBITBRIDGE_API AOrbitBlueprintPawn : public AOrbitManagedPawn
     void ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
                          const TArray<FOrbitBlueprintFunction>& Functions,
                          const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass = nullptr,
-                         int32 DefaultComponentCount = 0);
+                         int32 DefaultComponentCount = 0, bool bDispatchDamage = false);
     const FString& GetManagedName() const;
     uint64 GetManagedSchema() const;
+    virtual float TakeDamage(float Amount, const FDamageEvent& Event, AController* InstigatorController,
+                             AActor* Causer) override;
 
     UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
     int32 DispatchManagedFunction(FName Method, int32 Argument);
@@ -318,6 +325,9 @@ class ORBITBRIDGE_API AOrbitBlueprintPawn : public AOrbitManagedPawn
 
   private:
     friend struct FOrbitBlueprintBinding;
+
+    UPROPERTY()
+    bool bOrbitManagedDamage = false;
 
     UPROPERTY()
     FOrbitBlueprintPlayerLayout ManagedPlayerLayout;
@@ -332,9 +342,11 @@ class ORBITBRIDGE_API AOrbitBlueprintCharacter : public AOrbitManagedCharacter
     void ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
                          const TArray<FOrbitBlueprintFunction>& Functions,
                          const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass = nullptr,
-                         int32 DefaultComponentCount = 0);
+                         int32 DefaultComponentCount = 0, bool bDispatchDamage = false);
     const FString& GetManagedName() const;
     uint64 GetManagedSchema() const;
+    virtual float TakeDamage(float Amount, const FDamageEvent& Event, AController* InstigatorController,
+                             AActor* Causer) override;
 
     UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
     int32 DispatchManagedFunction(FName Method, int32 Argument);
@@ -359,6 +371,9 @@ class ORBITBRIDGE_API AOrbitBlueprintCharacter : public AOrbitManagedCharacter
     friend struct FOrbitBlueprintBinding;
 
     UPROPERTY()
+    bool bOrbitManagedDamage = false;
+
+    UPROPERTY()
     FOrbitBlueprintPlayerLayout ManagedPlayerLayout;
 };
 
@@ -371,9 +386,11 @@ class ORBITBRIDGE_API AOrbitBlueprintPlayerController : public AOrbitManagedPlay
     void ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
                          const TArray<FOrbitBlueprintFunction>& Functions,
                          const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass = nullptr,
-                         int32 DefaultComponentCount = 0);
+                         int32 DefaultComponentCount = 0, bool bDispatchDamage = false);
     const FString& GetManagedName() const;
     uint64 GetManagedSchema() const;
+    virtual float TakeDamage(float Amount, const FDamageEvent& Event, AController* InstigatorController,
+                             AActor* Causer) override;
 
     UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
     int32 DispatchManagedFunction(FName Method, int32 Argument);
@@ -396,6 +413,9 @@ class ORBITBRIDGE_API AOrbitBlueprintPlayerController : public AOrbitManagedPlay
 
   private:
     friend struct FOrbitBlueprintBinding;
+
+    UPROPERTY()
+    bool bOrbitManagedDamage = false;
 
     UPROPERTY()
     FOrbitBlueprintPlayerLayout ManagedPlayerLayout;

@@ -567,7 +567,7 @@ bool ConfigureInstances(UClass* Class, const FUnrealNetClassSpec& Spec, const FP
                 if (!VisitOrbitBlueprintActor(Object, [&](auto* Actor)
                     {
                         Actor->ConfigureScript(Spec.ManagedName, Spec.Schema, Slots, Functions, Enums, Class,
-                                               Spec.Components.Num());
+                                               Spec.Components.Num(), Spec.bManagedDamage);
                         return true;
                     }))
                 {

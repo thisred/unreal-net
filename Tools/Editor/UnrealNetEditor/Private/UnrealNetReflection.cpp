@@ -647,6 +647,12 @@ bool ReadClassGroup(const FJsonObject& Data, const FString& Group, TSet<FName>& 
                 return false;
             }
         }
+        if (Item->HasField(TEXT("managedDamage")) &&
+            (!bActor || !Item->TryGetBoolField(TEXT("managedDamage"), Spec.bManagedDamage) || !Spec.bManagedDamage))
+        {
+            Error = TEXT("Invalid managed damage declaration on ") + Spec.ManagedName;
+            return false;
+        }
         if (Item->HasField(TEXT("actorBase")) || Item->HasField(TEXT("defaultPlayer")))
         {
             FString Base;

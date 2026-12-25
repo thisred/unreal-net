@@ -78,7 +78,7 @@ internal sealed partial class ScriptSurface
     internal Type? GameState { get; }
     internal Type? PlayerState { get; }
     internal bool OverridesDamage { get; }
-    private bool HasDamageBridge { get; }
+    internal bool HasDamageBridge { get; }
     internal Dictionary<string, int> LiveSlots { get; } = new(StringComparer.Ordinal);
     internal Dictionary<string, int> EventSlots { get; } = new(StringComparer.Ordinal);
     internal List<ScriptProperty> Properties { get; } = [];

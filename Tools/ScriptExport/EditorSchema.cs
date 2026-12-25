@@ -37,7 +37,7 @@ internal sealed class EditorSchema
         _classes.Add(type, surface);
         if (surface.NativeObjectHeader != null || surface.NativeActorHeader != null ||
             surface.Functions.Any(m => ScriptSurface.Hook(m) != null) ||
-            surface.OverridesDamage || surface.RequiresNativeNetworking || surface.InterfaceReferences.Count != 0 ||
+            surface.RequiresNativeNetworking || surface.InterfaceReferences.Count != 0 ||
             surface.Structures.Values.Any(row => row.IsTableRow) || !CanDescribe(type, surface))
             _nativeClasses.Add(type);
     }
@@ -45,7 +45,8 @@ internal sealed class EditorSchema
     private static bool CanDescribe(Type type, ScriptSurface surface)
     {
         bool Reserved(string name) => BlueprintMembers.Contains(name) || surface.IsActor &&
-            (name.Equals("ManagedDefaultComponentCount", StringComparison.OrdinalIgnoreCase) ||
+            (name.Equals("bOrbitManagedDamage", StringComparison.OrdinalIgnoreCase) ||
+             name.Equals("ManagedDefaultComponentCount", StringComparison.OrdinalIgnoreCase) ||
              surface.ActorBase != ScriptActorBase.Actor && name.Equals("ManagedPlayerLayout", StringComparison.OrdinalIgnoreCase) ||
              name.Equals("DefaultSceneRoot", StringComparison.OrdinalIgnoreCase));
 
@@ -167,6 +168,7 @@ internal sealed class EditorSchema
             nativeName = pair.Key.Name,
             kind = pair.Value.IsObject ? "Object" :
                 pair.Value.IsComponent ? (pair.Value.IsSceneComponent ? "SceneComponent" : "ActorComponent") : null,
+            managedDamage = pair.Value.HasDamageBridge ? true : (bool?)null,
             actorBase = pair.Value.ActorBase == ScriptActorBase.Actor ? null : pair.Value.ActorBase?.ToString(),
             defaultPlayer = pair.Value.DefaultPawn || pair.Value.DefaultPlayerController ? true : (bool?)null,
             actorDefaults = pair.Value.ActorDefaults is { } defaults ? new

@@ -161,7 +161,15 @@ float progress = lift.Drive(.125f, true, false, false);
 
 `Test-ShiftProxies.ps1 -Scan` 在已准备的 PowerShiftManaged 副本上检查地图和蓝图哈希，动态编译测试 Actor，验证 BP_Calibration、BP_Rules、BP_Lift 的类选择、属性读写、函数返回和错误签名拒绝。另建的 K2 图仅驻留内存，继续使用手工代理覆盖未保存的蓝图场景。
 
+## P1-2 编辑器动态注册受击覆盖
+
+Actor、Pawn、Character 和 PlayerController 的 C# 继承链可以在编辑器编译时加入 `TakeDamage`，不再仅因这个覆盖要求 `prepare`。第一次接入本版插件要先更新编辑器宿主。RPC、原生基类和其他需要原生虚函数的声明仍按原有规则处理，打包仍生成原生代码。
+
+动态类在默认对象上保存是否派发受击，子类继承这项能力。没有托管实现时直接调用 UE。托管方法中的 `base.TakeDamage(amount)` 沿 C# 继承链调用，并将当前伤害事件、控制器和伤害来源交给 UE 的父类实现。同步调用期间仍限制父类调用次数和重入。
+
+`Test-ShiftProxies.ps1` 的父类将伤害减半后调用 UE 并加 1，子类再加 0.25。对同一个 PIE Actor 先后造成 10、4 点伤害，校验 6.25、3.25 及两次调用计数。动态模式在准备完成后才加入两个 C# 类，要求生成头和两个编辑器 DLL 哈希不变。另以预生成模式复测。玩家类型的继承和原生回退由导出器测试覆盖。
+
 ## 后续验收顺序
 
-- P1-2 到 P1-3 验证编辑器动态注册与 UI。
+- P1-3 验证 UMG 控件、列表、动画和事件。
 - P1-4 到 P1-8 验证动画、AI、技能、特效与存档、异步调用。

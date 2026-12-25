@@ -229,6 +229,7 @@ public sealed class AClassPickerChild : AClassPicker
 [UClass]
 public sealed class ANativePicker : AActor
 {
+    [UProperty(0)] public int ManagedDefaultComponentCount { get; private set; }
     [ActorClassProperty(typeof(ADynamicPicker))] public ActorClass? Candidate { get; private set; }
     public override float TakeDamage(float amount) => base.TakeDamage(amount);
 }

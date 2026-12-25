@@ -56,7 +56,7 @@ internal static partial class SurfaceTests
 
         Type[] related = [typeof(ASimpleParent), typeof(ASimpleChild), typeof(ASimpleSibling),
             typeof(UEditorEmpty), typeof(UEditorChild), typeof(UTypedSibling)];
-        VerifyDynamicReferences([.. related, typeof(AMetadataSibling), typeof(APreviewSibling)]);
+        VerifyDynamicReferences([.. related, typeof(AMetadataSibling), typeof(APreviewSibling), typeof(ADamageSibling)]);
         Type[] withDefault = [typeof(ASimpleParent), typeof(ASimpleChild), typeof(ADefaultSibling),
             typeof(UEditorEmpty), typeof(UEditorChild), typeof(UEditorSibling)];
         VerifyDynamicReferences([.. withDefault, typeof(AMetadataSibling)]);
@@ -65,12 +65,12 @@ internal static partial class SurfaceTests
         // A native sibling moves its own family and dependencies, never unrelated consumers.
         VerifyReferenceGroups([.. withDefault, typeof(UNativeComponentSibling)],
             typeof(UEditorEmpty), typeof(UEditorChild), typeof(UEditorSibling), typeof(UNativeComponentSibling));
-        VerifyReferenceGroups([.. related, typeof(AMetadataSibling), typeof(APreviewSibling), typeof(ADamageSibling)],
+        VerifyReferenceGroups([.. related, typeof(AMetadataSibling), typeof(APreviewSibling), typeof(ANativeDamageSibling)],
             typeof(ASimpleParent), typeof(ASimpleChild), typeof(ASimpleSibling), typeof(AMetadataSibling),
-            typeof(APreviewSibling), typeof(ADamageSibling));
+            typeof(APreviewSibling), typeof(ANativeDamageSibling));
         VerifyNativeReferences(
-            [typeof(ASimpleParent), typeof(ASimpleChild), typeof(ADamageSibling)],
-            [.. withDefault, typeof(AMetadataSibling), typeof(ADamageSibling)],
+            [typeof(ASimpleParent), typeof(ASimpleChild), typeof(ANativeDamageSibling)],
+            [.. withDefault, typeof(AMetadataSibling), typeof(ANativeDamageSibling)],
             [typeof(ADeclaringClassCollision)], [typeof(UDeclaringObjectCollision)],
             [typeof(UDeclaringComponentCollision)], [typeof(UDeclaringSceneCollision)]);
         Console.WriteLine("PASS  dynamic editor inheritance, complete slots, abstract roots, stable hashes and native family fallback.");
@@ -109,6 +109,10 @@ internal static partial class SurfaceTests
 [UClass] public sealed class ADamageSibling : ASimpleParent
 {
     public override float TakeDamage(float amount) => base.TakeDamage(amount);
+}
+[UClass] public sealed class ANativeDamageSibling : ASimpleParent
+{
+    [UProperty(0)] public int bOrbitManagedDamage { get; private set; }
 }
 [UClass] public sealed class APreviewSibling : ASimpleParent
 {

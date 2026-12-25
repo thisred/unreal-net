@@ -176,6 +176,7 @@ struct FUnrealNetClassSpec
     TArray<FUnrealNetFieldSpec> DeclaredVariables() const;
     EUnrealNetActorBase ActorBase = EUnrealNetActorBase::Actor;
     bool bDefaultPlayer = false;
+    bool bManagedDamage = false;
     FName RootName = NAME_None;
     TArray<FName> ActorTags = {};
     ETickingGroup TickGroup = TG_MAX; // Inherit the independent actor and bridge defaults.

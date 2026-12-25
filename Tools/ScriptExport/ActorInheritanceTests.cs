@@ -11,20 +11,22 @@ internal static partial class SurfaceTests
 {
     private static void VerifyActorInheritance()
     {
-        Type[] native = [typeof(AAttacker), typeof(AUnit), typeof(AZUnitBase), typeof(AViewBase), typeof(AViewLeaf)];
-        Type[] family = [.. native, typeof(AInputBase), typeof(AInputLeaf), typeof(ARunnerBase), typeof(APlayerRunner),
+        Type[] damage = [typeof(AAttacker), typeof(AUnit), typeof(AZUnitBase), typeof(AViewBase), typeof(AViewLeaf)];
+        Type[] family = [.. damage, typeof(AInputBase), typeof(AInputLeaf), typeof(ARunnerBase), typeof(APlayerRunner),
             typeof(ASimpleParent), typeof(ASimpleChild), typeof(ASoloAbstract)];
         var editor = new EditorSchema();
         string header = Program.Generate(family, editor, report: false);
         using var manifest = JsonDocument.Parse(editor.Serialize(family));
+        var layouts = manifest.RootElement.GetProperty("actors").EnumerateArray()
+            .ToDictionary(item => item.GetProperty("nativeName").GetString()!);
         if (header != Program.Generate(family.Reverse(), report: false) ||
-            !manifest.RootElement.GetProperty("actors").EnumerateArray().Select(a => a.GetProperty("nativeName").GetString())
-                .SequenceEqual([nameof(AInputBase), nameof(AInputLeaf), nameof(APlayerRunner), nameof(ARunnerBase),
-                    nameof(ASimpleChild), nameof(ASimpleParent), nameof(ASoloAbstract)]) ||
-            manifest.RootElement.GetProperty("actors")[2].GetProperty("characterDefaults").GetRawText() !=
+            !layouts.Keys.SequenceEqual(family.Select(t => t.Name).Order(StringComparer.Ordinal)) ||
+            family.Any(t => layouts[t.Name].TryGetProperty("managedDamage", out var flag) !=
+                (damage.Contains(t) && t != typeof(AViewBase)) || flag.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.True)) ||
+            layouts[nameof(APlayerRunner)].GetProperty("characterDefaults").GetRawText() !=
                 """{"capsuleHalfHeight":95,"capsuleRadius":32}""" ||
-            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Program.Generate(native, report: false)))))
-            throw new InvalidDataException("Only Actor families that require native behavior belong in the static editor schema.");
+            manifest.RootElement.GetProperty("staticHash").GetString() != Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Program.Generate([], report: false)))))
+            throw new InvalidDataException("Damage overrides must follow inherited dispatch without changing the editor's native hash.");
 
         var child = new ScriptSurface(typeof(AAttacker));
         if (child.ActorBase != ScriptActorBase.Actor || child.ManagedBase != typeof(AUnit) ||

@@ -1256,7 +1256,7 @@ public sealed partial class AEquipmentRack : AActor
 
 普通函数和蓝图事件最多接收 16 个参数，支持 `ref` 和 `out`。默认实现必须与事件签名完全一致。类和带事件标记的方法都要写 `partial`。修改导出签名、事件类型、属性读写模式或增加原生覆盖时需重新生成和打包。只改 C# 实现可直接换 DLL。
 
-原生虚函数目前单独适配了 `AActor::TakeDamage`。UE 调用 `public override float TakeDamage(float damage)` 时，C# 可以用 `base.TakeDamage(damage)` 进入 UE 父实现一次，原始伤害事件、控制器和来源对象由原生调用栈保留。此示例用它单独验证虚函数分发，实际扣血走 `Hit`。
+UE 调用 `public override float TakeDamage(float damage)` 时，C# 可以用 `base.TakeDamage(damage)` 进入 UE 父实现一次，原始伤害事件、控制器和来源对象由原生调用栈保留。编辑器支持动态注册这项覆盖，包括从 C# 父类继承的实现。此示例用它单独验证虚函数分发，实际扣血走 `Hit`。[其他可重写函数和编辑器动态注册范围](Docs/PowerShift/Interop.md)。
 
 脚本回调期间不能同步换版。`OnReload` 可以读实时值，恢复中的候选脚本不能通过生成的属性写入、调用蓝图事件或调用伤害父实现。其他场景操作产生的副作用仍需业务自行管理。`EndPlay` 时实时绑定已失效，需要保留的托管状态请在此前写入 `State`。
 

@@ -381,8 +381,8 @@ internal static partial class SurfaceTests
 
     private static void VerifyEditorFunctions()
     {
-        Type[] native = [typeof(Game.AMonster)];
-        Type[] scripts = [.. native, typeof(AEditorCalls), typeof(AEditorFields), typeof(AEditorWithFrame),
+        Type[] native = [];
+        Type[] scripts = [typeof(Game.AMonster), typeof(AEditorCalls), typeof(AEditorFields), typeof(AEditorWithFrame),
             typeof(AEditorWithDelegate), typeof(AEditorWithArray), typeof(AEditorWithEnum), typeof(EProbeMode),
             typeof(AEditorWithObject)];
         var editor = new EditorSchema();
@@ -390,8 +390,11 @@ internal static partial class SurfaceTests
         string header = Program.Generate(native, report: false);
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header)));
         using var document = JsonDocument.Parse(editor.Serialize(scripts));
-        var actors = document.RootElement.GetProperty("actors");
-        if (document.RootElement.GetProperty("staticHash").GetString() != hash || actors.GetArrayLength() != 7 ||
+        var layouts = document.RootElement.GetProperty("actors").EnumerateArray();
+        var monster = layouts.Single(a => a.GetProperty("nativeName").GetString() == nameof(Game.AMonster));
+        var actors = layouts.Where(a => a.GetProperty("nativeName").GetString() != nameof(Game.AMonster)).ToArray();
+        if (!monster.GetProperty("managedDamage").GetBoolean() ||
+            document.RootElement.GetProperty("staticHash").GetString() != hash || actors.Length != 7 ||
             actors[0].GetProperty("nativeName").GetString() != nameof(AEditorCalls) ||
             actors[2].GetProperty("functions")[0].GetProperty("result").GetString() != "TArray<int32>" ||
             actors[3].GetProperty("functions")[0].GetProperty("kind").GetString() != "Delegate" ||

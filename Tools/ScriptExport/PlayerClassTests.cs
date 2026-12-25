@@ -39,8 +39,8 @@ internal static partial class SurfaceTests
         using var manifest = JsonDocument.Parse(editor.Serialize(all));
         var layouts = manifest.RootElement.GetProperty("actors").EnumerateArray()
             .ToDictionary(a => a.GetProperty("nativeName").GetString()!);
-        string native = Program.Generate([typeof(APlayerWithCamera)], report: false);
-        if (layouts.Count != 5 || layouts.ContainsKey(nameof(APlayerWithCamera)) ||
+        string native = Program.Generate([], report: false);
+        if (layouts.Count != 6 || !layouts[nameof(APlayerWithCamera)].GetProperty("managedDamage").GetBoolean() ||
             layouts[nameof(AEditorFields)].TryGetProperty("actorBase", out _) ||
             layouts[nameof(AStatefulProbe)].TryGetProperty("actorBase", out _) ||
             layouts[nameof(AScoutPawn)].GetProperty("actorBase").GetString() != "Pawn" ||
@@ -342,6 +342,7 @@ public class AUserPawnBase : APawn { }
 }
 [UClass, CharacterDefaults(MaxWalkSpeed = 400)] public sealed class ANativeHero : AEditorHeroBase
 {
+    [UProperty(0)] public int ManagedPlayerLayout { get; private set; }
     public override float TakeDamage(float amount) => base.TakeDamage(amount);
 }
 

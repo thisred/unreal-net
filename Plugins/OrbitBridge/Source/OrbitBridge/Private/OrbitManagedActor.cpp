@@ -260,10 +260,16 @@ AOrbitBlueprintRootActor::AOrbitBlueprintRootActor()
     void Host::ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,                 \
                                const TArray<FOrbitBlueprintFunction>& Functions,                               \
                                const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass,          \
-                               int32 DefaultComponentCount)                                                    \
+                               int32 DefaultComponentCount, bool bDispatchDamage)                              \
     {                                                                                                          \
+        bOrbitManagedDamage = bDispatchDamage;                                                                 \
         SetScriptType(*FOrbitBlueprintBinding::Configure(this, Name, Schema, Slots, Functions, Enums,          \
                                                         DeclaringClass, DefaultComponentCount));               \
+    }                                                                                                          \
+    float Host::TakeDamage(float Amount, const FDamageEvent& Event, AController* Source, AActor* Causer)       \
+    {                                                                                                          \
+        return bOrbitManagedDamage ? DispatchManagedDamage(Amount, Event, Source, Causer)                       \
+                                   : Super::TakeDamage(Amount, Event, Source, Causer);                        \
     }                                                                                                          \
     const FString& Host::GetManagedName() const { return FOrbitBlueprintBinding::GetManagedName(this); }       \
     uint64 Host::GetManagedSchema() const { return FOrbitBlueprintBinding::GetManagedSchema(this); }           \

@@ -138,6 +138,7 @@ internal static partial class SurfaceTests
 [UClass] public sealed class UEditorRosterChild : UEditorRoster { }
 [UClass, ActorDefaults(TickGroup = ScriptTickGroup.PostPhysics)] public sealed class ANativeRosterReader : AActor
 {
+    [UProperty(0)] public int ManagedDefaultComponentCount { get; private set; }
     public override float TakeDamage(float amount) => base.TakeDamage(amount);
     [UFunction] public FEditorRosterGroup ReadRoster() => default;
 }
