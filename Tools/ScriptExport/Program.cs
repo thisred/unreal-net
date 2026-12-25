@@ -249,6 +249,8 @@ internal static class Program
                 throw new InvalidDataException($"[FormerlySerializedAs] requires a [UStruct] on {type.FullName}.");
             var surface = new ScriptSurface(type);
             if (surface.IsInterface) extraHeaders.Add("UObject/Interface.h");
+            if (surface.Functions.Any(m => ScriptSurface.Hook(m)?.Kind == "Montage"))
+                extraHeaders.Add("Animation/AnimMontage.h");
             if (type.IsDefined(typeof(BehaviorTaskAttribute), false))
             {
                 extraHeaders.Add("AIController.h");
@@ -620,6 +622,13 @@ internal static class Program
             {
                 code.AppendLine("    UPROPERTY(BlueprintReadOnly, Category = \"Orbit|Attributes\")");
                 code.AppendLine(FormattableString.Invariant($"    FGameplayAttributeData {attribute.Name} = FGameplayAttributeData(static_cast<float>({attribute.Initial:R}));"));
+            }
+            if (type.BaseType == typeof(UAnimNotifyState))
+            {
+                code.AppendLine("    virtual UWorld* GetWorld() const override { return OrbitNotifyWorld; }");
+                code.AppendLine("  protected:");
+                code.AppendLine("    UWorld* OrbitNotifyWorld = nullptr;");
+                code.AppendLine("  public:");
             }
             if (type.GetCustomAttribute<BehaviorTaskAttribute>(false) is { } task)
             {

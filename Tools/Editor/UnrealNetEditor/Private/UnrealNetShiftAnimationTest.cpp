@@ -4,6 +4,7 @@
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimNotifies/AnimNotify.h"
+#include "Animation/AnimNotifies/AnimNotifyState.h"
 #include "Animation/AnimSequence.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Editor.h"
@@ -39,6 +40,14 @@ static UAnimMontage* MakePulse(USkeletalMeshComponent& Mesh, UClass* NotifyClass
     Pulse.Notify = NewObject<UAnimNotify>(Montage, NotifyClass, NAME_None, RF_Transient);
     Pulse.NotifyName = TEXT("ShiftPulse");
     Pulse.Link(Montage, .1f);
+    UClass* State = FindObject<UClass>(nullptr, TEXT("/Script/OrbitBridge.ShiftPulseWindow"));
+    if (!State || !State->IsChildOf<UAnimNotifyState>()) return nullptr;
+    auto& Window = Montage->Notifies.AddDefaulted_GetRef();
+    Window.NotifyStateClass = NewObject<UAnimNotifyState>(Montage, State, NAME_None, RF_Transient);
+    Window.NotifyName = TEXT("ShiftPulseWindow");
+    Window.Link(Montage, .24f);
+    Window.EndLink.Link(Montage, .68f);
+    Window.SetDuration(.44f);
     return Montage;
 }
 
@@ -63,6 +72,7 @@ class FCheck final : public IAutomationLatentCommand
     double Deadline = FPlatformTime::Seconds() + 90;
     bool bStopping = false;
     float Start = 0;
+    bool bInterrupted = false;
 
     bool Fail(const FString& Reason)
     {
@@ -118,6 +128,25 @@ class FCheck final : public IAutomationLatentCommand
             return false;
         }
         if (Anim->Montage_IsPlaying(Montage.Get())) return false;
+        const auto Read = [](UObject* Object, FName Name)
+        {
+            const auto* Value = FindFProperty<FIntProperty>(Object->GetClass(), Name);
+            return Value ? Value->GetPropertyValue_InContainer(Object) : 0;
+        };
+        const int32 Ended = Read(Anim, TEXT("Finishes"));
+        const int32 Interrupted = Read(Anim, TEXT("Interruptions"));
+        const int32 Window = Read(Sentinel.Get(), TEXT("PulseWindow"));
+        const int32 Evaluated = Read(Anim, TEXT("Evaluations"));
+        if (Ended != 1 || Evaluated < 1 || Window > -2 || Interrupted != int32(bInterrupted))
+            return Fail(FString::Printf(TEXT("Animation state mismatch. Ended %d, interrupts %d, window %d, evaluations %d."),
+                Ended, Interrupted, Window, Evaluated));
+        if (!bInterrupted)
+        {
+            if (!Play(*Sentinel.Get(), Montage.Get())) return Fail(TEXT("Could not replay the montage."));
+            bInterrupted = true;
+            Anim->Montage_Stop(0.f, Montage.Get());
+            return false;
+        }
         const int32 Pulses = Count->GetPropertyValue_InContainer(Sentinel.Get());
         const float End = Phase->GetPropertyValue_InContainer(Anim);
         if (Pulses != 1 || !FMath::IsFinite(End) || FMath::IsNearlyEqual(Start, End))

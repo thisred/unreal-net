@@ -2,6 +2,7 @@
 
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimNotifies/AnimNotify.h"
+#include "Animation/AnimNotifies/AnimNotifyState.h"
 #include "Animation/AnimSequenceBase.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "OrbitCallFrame.h"
@@ -27,16 +28,38 @@ int32 CDECL OrbitNative::BindAnimation(uint64 Key, const TCHAR* Type, int32 Leng
     if (ResolveActorComponent(Key) != Mesh) return -1;
     auto* Instance = Mesh->GetAnimInstance();
     if (!IsValid(Instance) || Instance->GetClass() != Class || Instance->GetOuter() != Mesh) return -4;
+    const FName Callback(TEXT("OrbitMontageEnded"));
+    if (const UFunction* Function = Class->FindFunctionByName(Callback))
+    {
+        const auto* Signal = FindFProperty<FMulticastDelegateProperty>(UAnimInstance::StaticClass(), TEXT("OnMontageEnded"));
+        if (!Signal || !Signal->SignatureFunction || !Function->IsSignatureCompatibleWith(Signal->SignatureFunction))
+            return -4;
+        FScriptDelegate Handler;
+        Handler.BindUFunction(Instance, Callback);
+        Instance->OnMontageEnded.AddUnique(Handler);
+    }
     return TrackObject(Instance, Out);
 }
 
 bool FOrbitCallFrame::DispatchAnimNotify(UFunction* Function, void* Params, TFunctionRef<int32(FOrbitCallFrame&)> Invoke)
 {
-    // Enter through Received_Notify, while UAnimNotify::Notify holds its per-call mesh context.
+    // Use the event's actual mesh even when multiple animation instances share the notify object.
     // The opaque event reference belongs to the sequence evaluation stack and never crosses into C#.
     if (!IsInGameThread() || !Params || !IsValid(Function) ||
-        Function->GetOuterUClass() != UAnimNotify::StaticClass() || Function->GetFName() != TEXT("Received_Notify") ||
-        Function->NumParms != 4 || !Function->HasAnyFunctionFlags(FUNC_BlueprintEvent)) return false;
+        !Function->HasAnyFunctionFlags(FUNC_BlueprintEvent)) return false;
+    const FName Event = Function->GetFName();
+    const FFloatProperty* Time = nullptr;
+    if (Function->GetOuterUClass() == UAnimNotifyState::StaticClass())
+    {
+        if (Event == TEXT("Received_NotifyBegin"))
+            Time = FindFProperty<FFloatProperty>(Function, TEXT("TotalDuration"));
+        else if (Event == TEXT("Received_NotifyTick"))
+            Time = FindFProperty<FFloatProperty>(Function, TEXT("FrameDeltaTime"));
+        if (!Time && Event != TEXT("Received_NotifyEnd")) return false;
+    }
+    else if (Function->GetOuterUClass() != UAnimNotify::StaticClass() || Event != TEXT("Received_Notify"))
+        return false;
+    if (Function->NumParms != (Time ? 5 : 4)) return false;
     const auto* MeshPin = FindFProperty<FObjectProperty>(Function, TEXT("MeshComp"));
     const auto* AssetPin = FindFProperty<FObjectProperty>(Function, TEXT("Animation"));
     const auto* Result = CastField<FBoolProperty>(Function->GetReturnProperty());
@@ -45,8 +68,10 @@ bool FOrbitCallFrame::DispatchAnimNotify(UFunction* Function, void* Params, TFun
     auto* Mesh = Cast<USkeletalMeshComponent>(MeshPin->GetObjectPropertyValue_InContainer(Params));
     if (!IsValid(Mesh) || !Mesh->IsRegistered()) return false;
     FOrbitCallFrame Frame;
+    Frame.NotifyWorld = Mesh->GetWorld();
     bool bHandled = false;
     if (!Frame.Put(0, Mesh->GetOwner()) || !Frame.Put(1, AssetPin->GetObjectPropertyValue_InContainer(Params)) ||
+        (Time && !Frame.Put(2, Time->GetPropertyValue_InContainer(Params))) ||
         Invoke(Frame) != 0 || !Frame.Get(16, bHandled)) return false;
     Result->SetPropertyValue_InContainer(Params, bHandled);
     return true;

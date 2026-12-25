@@ -13,7 +13,18 @@ public sealed partial class UShiftScanAnimation : UAnimInstance
     [UProperty(0, VisibleInstanceOnly = true)] public partial int Starts { get; set; }
     [UProperty(0f, VisibleInstanceOnly = true)] public partial float Phase { get; set; }
 
+    [UProperty(0, VisibleInstanceOnly = true)] public partial int Evaluations { get; set; }
+    [UProperty(0, VisibleInstanceOnly = true)] public partial int Finishes { get; set; }
+    [UProperty(0, VisibleInstanceOnly = true)] public partial int Interruptions { get; set; }
+
     public override void Override_NativeInitializeAnimation() => Starts++;
+    public override void Override_NativePostEvaluateAnimation() => Evaluations++;
+    public override void Override_MontageEnded(UObject? montage, bool interrupted)
+    {
+        if (montage == null) return;
+        if (interrupted) Interruptions++;
+        else Finishes++;
+    }
 
     public override void Override_NativeUpdateAnimation(float deltaSeconds)
     {
@@ -28,6 +39,31 @@ public sealed partial class UShiftPulseNotify : UAnimNotify
     {
         if (animation == null || actor?.GetScript<AShiftSentinel>() is not { } owner) return false;
         owner.PulseCount++;
+        return true;
+    }
+}
+
+[UClass]
+public sealed partial class UShiftPulseWindow : UAnimNotifyState
+{
+    public override bool Override_Received_NotifyBegin(AActor? owner, UObject? animation, float totalDuration)
+    {
+        if (owner?.GetScript<AShiftSentinel>() is not { } sentinel || animation == null || totalDuration <= 0) return false;
+        sentinel.PulseWindow = 1;
+        return true;
+    }
+
+    public override bool Override_Received_NotifyTick(AActor? owner, UObject? animation, float deltaSeconds)
+    {
+        if (owner?.GetScript<AShiftSentinel>() is not { } sentinel || deltaSeconds <= 0 || sentinel.PulseWindow <= 0) return false;
+        sentinel.PulseWindow++;
+        return true;
+    }
+
+    public override bool Override_Received_NotifyEnd(AActor? owner, UObject? animation)
+    {
+        if (owner?.GetScript<AShiftSentinel>() is not { } sentinel || sentinel.PulseWindow < 2) return false;
+        sentinel.PulseWindow = -sentinel.PulseWindow;
         return true;
     }
 }
@@ -71,6 +107,7 @@ public sealed partial class UShiftScanAbility : GAS.Bases.UGameplayAbility
 [CharacterDefaults(CapsuleRadius = 32, CapsuleHalfHeight = 58, MaxWalkSpeed = 180)]
 public sealed partial class AShiftSentinel : ACharacter
 {
+    [UProperty(0, VisibleInstanceOnly = true)] public partial int PulseWindow { get; set; }
     [UProperty(0, BlueprintReadWrite = true)] public partial int PulseCount { get; set; }
     [UProperty(VisibleInstanceOnly = true)] public partial UShiftScanAnimation? Scanner { get; set; }
 

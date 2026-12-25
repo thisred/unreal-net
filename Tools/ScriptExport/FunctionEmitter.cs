@@ -74,6 +74,17 @@ internal static class FunctionEmitter
         {
             var method = surface.Functions[i];
             if (ScriptSurface.Hook(method) is not { } hook) continue;
+            if (hook.Kind == "Montage")
+            {
+                code.AppendLine("    UFUNCTION()");
+                code.AppendLine("    void OrbitMontageEnded(UAnimMontage* OrbitMontage, bool bOrbitInterrupted)");
+                code.AppendLine("    {");
+                code.AppendLine("        FOrbitCallFrame OrbitFrame;");
+                code.AppendLine("        if (OrbitFrame.Put(0, static_cast<UObject*>(OrbitMontage)) && OrbitFrame.Put(1, bOrbitInterrupted))");
+                code.AppendLine($"            CallScriptFrame({i}, OrbitFrame);");
+                code.AppendLine("    }");
+                continue;
+            }
             if (hook.Kind is "Event" or "Notify")
             {
                 events.AppendLine($"            if (OrbitEvent->GetFName() == TEXT(\"{hook.Name}\"))");
@@ -85,7 +96,10 @@ internal static class FunctionEmitter
                     events.AppendLine($"                static constexpr uint8 OrbitPins[] = {{ {string.Join(", ", hook.Signature)} }};");
                     events.AppendLine("                if (FOrbitCallFrame::DispatchNativeEvent(OrbitEvent, OrbitData, OrbitPins,");
                 }
-                events.AppendLine($"                    [this](FOrbitCallFrame& Frame) {{ return CallScriptFrame({i}, Frame); }})) return;");
+                if (hook.Kind == "Notify" && method.DeclaringType!.IsAssignableTo(typeof(Orbit.Bindings.UAnimNotifyState)))
+                    events.AppendLine($"                    [this](FOrbitCallFrame& Frame) {{ TGuardValue<UWorld*> Scope(OrbitNotifyWorld, Frame.NotifyWorld); return CallScriptFrame({i}, Frame); }})) return;");
+                else
+                    events.AppendLine($"                    [this](FOrbitCallFrame& Frame) {{ return CallScriptFrame({i}, Frame); }})) return;");
                 events.AppendLine("            }");
                 continue;
             }

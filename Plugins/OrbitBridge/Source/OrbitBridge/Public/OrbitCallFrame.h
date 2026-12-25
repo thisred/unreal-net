@@ -168,6 +168,8 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     bool PutInterface(int32 Index, UClass* Contract, const FScriptInterface& Value);
     bool GetInterface(int32 Index, UClass* Contract, FScriptInterface& Value) const;
 
+    // Shared notify states have no world outside the duration of a mesh callback.
+    UWorld* NotifyWorld = nullptr;
     static bool DispatchAnimNotify(UFunction* Function, void* Params, TFunctionRef<int32(FOrbitCallFrame&)> Invoke);
     static bool DispatchNativeEvent(UFunction* Function, void* Params, TConstArrayView<uint8> Signature,
                                     TFunctionRef<int32(FOrbitCallFrame&)> Invoke);

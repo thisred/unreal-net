@@ -114,3 +114,9 @@ PowerShift 在 ShiftChallenge 模式下实测服务端属性 12 → 19 → 12、
 在 `AIModule.Bases.UBTTaskNode` 子类加 `[UClass, BehaviorTask(nameof(VisitWaypoint))]`，用 `[UFunction] public bool VisitWaypoint(AActor? pawn)` 决定本次执行成败。`World.CreateMoveSequence<TTask>` 会在每个 MoveTo 前插入任务。UE 节点按行为树实例创建，模板缓存区分任务类型。当前支持同步任务，异步完成、Service 和 Decorator 不在此接口内。
 
 在有 AIController 的 Pawn 上调用 `ConfigurePerception` 配置视距和听距，使用 `Sees` 与 `Hears` 查询感知，声源通过 `ReportNoise` 发出刺激。该配置会设置控制器上的视觉和听觉参数，包括友军、中立和敌军。PowerShift 挑战模式中玩家发出听觉刺激，哨兵记录感知结果。`Test-ShiftAI.ps1 -Prepared` 在 NavMesh 和直接移动两种情况下分别完成往返，两次均执行 2 个 C# 节点，观察到视觉及听觉两位均为真。
+
+## P1-3 动画状态、姿势评估和蒙太奇结束事件
+
+C# 的 `UAnimNotifyState` 可重写 Received_NotifyBegin、Received_NotifyTick、Received_NotifyEnd 对应的 Override 方法。参数为当前网格的拥有者、动画，开始及更新分别附带总时长或帧间隔。只在游戏线程回调期间提供当前网格的 World，返回后恢复。通知对象可能跨角色共享，状态应放在角色或动画实例上。`UAnimInstance` 新增 Override_NativePostEvaluateAnimation 和 Override_MontageEnded，后者可区分自然结束和中断。重复 Bind 使用唯一委托。
+
+PowerShift `Test-ShiftAnimation.ps1 -Prepared` 用同一个网格和运行时蒙太奇，核对逐帧姿势评估、单次通知、持续窗口开始/更新/结束、播完一次和主动中断一次。未验证工作线程动画图回调或多人网络蒙太奇同步。
