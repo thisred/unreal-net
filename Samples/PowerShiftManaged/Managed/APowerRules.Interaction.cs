@@ -46,12 +46,10 @@ public sealed partial class APowerRules
         if (!World.GetInputKey("R").IsDown) resetTime = 0;
         else if (resetTime >= 0) resetTime += deltaSeconds;
         bool restart = requestReset || Summary?.ReplayRequested == true || resetTime >= 1;
-        if (restart)
-        {
-            resetTime = -1;
-            State.RunSeconds = 0;
-        }
-        else if ((previous & Finished) == 0) State.RunSeconds += deltaSeconds;
+        if (restart) resetTime = -1;
+        // A room reset keeps checkpoint progress. Only replaying a finished run starts a new clock.
+        if ((previous & Finished) == 0) State.RunSeconds += deltaSeconds;
+        else if (restart) State.RunSeconds = 0;
 
         var position = crate.GetComponentLocation();
         UPrimitiveComponent? focus = null;

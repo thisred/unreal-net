@@ -169,7 +169,12 @@ public sealed partial class APowerRules
             case 39: Travel(3720, 0, new(4200, 0, 150)); break;
             case 40: if (Has(Weighted) && Progress(2) == 1) Photo("03-Powered"); break;
             case 41:
-                if (Has(Finished)) Next();
+                if (Has(Finished))
+                {
+                    // The second room was reset in step 12. It must still count toward the run time.
+                    if (State.RunSeconds + dt + .1f < State.Age) End(false);
+                    else Next();
+                }
                 else Travel(4370, 0, new(4600, 0, 165));
                 break;
             case 42: if (Has(Finished)) Photo("04-Complete", .95f); break;
@@ -178,7 +183,7 @@ public sealed partial class APowerRules
                 if (State.Elapsed > 1.4f)
                 {
                     controller.SendInputKey("R", false);
-                    End(flags == 0 && pos.X < 150 && Samples.Count == 8 &&
+                    End(flags == 0 && State.RunSeconds <= State.Elapsed && pos.X < 150 && Samples.Count == 8 &&
                         Samples.Values.All(clip => clip is USoundBase && clip.IsValid()));
                 }
                 break;

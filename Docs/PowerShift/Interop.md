@@ -226,7 +226,7 @@ PowerShiftManaged 开启 GameplayAbilities，`-ShiftChallenge` 下的巡逻单�
 
 挑战模式施放技能时按 ID 解析系统，创建并复用 UNiagaraComponent、绑定模板、设置 User.Radius 并激活。示例沿用引擎 DefaultSystem，验收核对组件注册和资源身份，不对可见粒子数量或特效美术作断言。
 
-挑战通关面板显示次数和最快用时。C# 的 UShiftRecord 直接继承 USaveGame，经 GameplayStatics 按用户 0、槽位 PowerShift_Challenge 保存和加载。UE 在临时包构建读回对象，插件在首次绑定托管句柄之前把新读回的托管记录归属当前世界。无法识别的已有存档不覆盖。默认解谜模式不写这个槽位。
+挑战通关面板显示次数和最快用时。重置房间保留本次累计时间，通关时停止计时，重玩后清零。C# 的 UShiftRecord 直接继承 USaveGame，经 GameplayStatics 按用户 0、槽位 PowerShift_Challenge 保存和加载。UE 在临时包构建读回对象，插件在首次绑定托管句柄之前把新读回的托管记录归属当前世界。无法识别的已有存档不覆盖。默认解谜模式不写这个槽位。
 
 `Test-ShiftAssets.ps1 -Prepared` 在隔离的 PowerShift 中使用唯一的测试槽位，记录 12345、15432 毫秒，独立读盘检查完成两次、最佳 12345 毫秒，最后清理并验证槽位不存在。加 `-Render` 可在启用离屏渲染的 PIE 中检查同一流程。
 
