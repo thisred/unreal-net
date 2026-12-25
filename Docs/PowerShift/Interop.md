@@ -185,6 +185,14 @@ Actor、Pawn、Character 和 PlayerController 的 C# 继承链可以在编辑器
 
 `Test-ShiftAnimation.ps1 -Prepared` 在 PIE 生成巡逻单位，验证实例归属、初始化计数、重复绑定、逐帧更新和返回值，创建一秒的临时动画序列和 Montage，并在 0.1 秒处插入 C# 通知。检查从播放到结束只收到一次通知。测试序列未添加骨骼关键帧，未验证复杂动画蓝图或根运动。通用 `World.NewObject` 拒绝直接创建动画实例。
 
+## P1-5 控制器、行为树与导航
+
+PowerShiftManaged 以 `-ShiftChallenge` 启动时，在房间设备就绪后由权威端生成巡逻单位。默认解谜流程不变。C# 通过 `APawnProxy.SpawnDefaultController`、`AAIControllerProxy.UseBlackboard`、`UBlackboardComponent.SetValueAsVector` 和 `RunBehaviorTree` 启动 UE 的行为树。项目已有树和黑板资源时可直接走上述绑定。
+
+纯代码创建路线可用 `World.CreateMoveSequence(count, waitSeconds, usePathfinding)`。支持 1 到 64 个 FVector 黑板键，使用 `route.Key(i)` 获取名称，在运行树之前设置每个目标。相同参数的树按世界复用，黑板值属于各控制器。每个点包含 MoveTo 或 MoveDirectlyToward 和可选 Wait。树模板只针对这种顺序移动。常规障碍规避依赖可用的导航网格，直线模式不会绕障。新增运行时依赖 AIModule、GameplayTasks 和 NavigationSystem，升级后执行一次 `prepare`。
+
+示例在两个端点都能通过 `World.TryProjectToNavigation` 投影时启用寻路。在临时副本上运行 `Test-ShiftAI.ps1 -Prepared`，先在编辑器内临时生成地面、导航体积和 Recast 网格，再用原关卡单独测试无网格分支。两次 PIE 都要求唯一的巡逻单位、有效控制器、运行中的树、正确的黑板、实际移动和 520 厘米路线的折返，校验关卡文件不变。
+
 ## 后续验收顺序
 
-- P1-5 到 P1-8 验证 AI、技能、特效与存档、异步调用。
+- P1-6 到 P1-8 验证技能、特效与存档、异步调用。

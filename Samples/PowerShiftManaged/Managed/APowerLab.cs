@@ -45,7 +45,12 @@ public sealed partial class APowerLab : AActor<(bool Ready, bool RequestReset)>
         // Keep the UE proxy across swaps. The active rules implementation belongs to the current game DLL.
         var rules = Logic?.GetScript<APowerRules>();
         if (rules == null) return;
-        if (!State.Ready) State.Ready = rules.BuildDevices(LightScale, GateClass) > 0;
+        if (!State.Ready)
+        {
+            State.Ready = rules.BuildDevices(LightScale, GateClass) > 0;
+            if (State.Ready && World.HasLaunchFlag("ShiftChallenge") && HasAuthority())
+                World.SpawnActor<AShiftSentinel>(new FVector(300, 245, 65));
+        }
         if (!State.Ready || !rules.TickLab(deltaSeconds, Reach, State.RequestReset))
         {
             ShowUnavailable();

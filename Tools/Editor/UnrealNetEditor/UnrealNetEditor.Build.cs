@@ -9,7 +9,7 @@ public class UnrealNetEditor : ModuleRules
         {
             "Core", "CoreUObject", "Engine", "GameplayTags", "OrbitBridge", "Slate", "SlateCore", "DirectoryWatcher", "InputCore",
             "ToolMenus", "ToolWidgets", "UnrealEd", "BlueprintGraph", "Json", "Kismet", "KismetCompiler", "AssetRegistry",
-            "UMG", "UMGEditor", "MovieScene"
+            "UMG", "UMGEditor", "MovieScene", "AIModule", "NavigationSystem", "GameplayTasks"
         });
     }
 }

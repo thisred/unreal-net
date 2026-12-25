@@ -9,7 +9,7 @@ public class OrbitBridge : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "GameplayTags", "UMG", "MovieScene" });
-        PrivateDependencyModuleNames.AddRange(new[] { "SlateCore", "PhysicsCore", "InputCore", "EnhancedInput", "ApplicationCore" });
+        PrivateDependencyModuleNames.AddRange(new[] { "SlateCore", "PhysicsCore", "InputCore", "EnhancedInput", "ApplicationCore", "AIModule", "GameplayTasks", "NavigationSystem" });
 
         string header = Path.Combine(ModuleDirectory, "Public", "OrbitScriptTypes.h");
         if (File.Exists(header))

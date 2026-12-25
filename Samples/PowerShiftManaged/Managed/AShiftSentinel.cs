@@ -1,5 +1,6 @@
 using Orbit.Bindings;
 using Orbit.Contracts;
+using AI = Orbit.Bindings.Native.AIModule;
 using Engine = Orbit.Bindings.Native.Engine;
 
 namespace PowerShiftManaged;
@@ -36,12 +37,35 @@ public sealed partial class AShiftSentinel : ACharacter
     [UProperty(0, BlueprintReadWrite = true)] public partial int PulseCount { get; set; }
     [UProperty(VisibleInstanceOnly = true)] public partial UShiftScanAnimation? Scanner { get; set; }
 
+    [UProperty(0, VisibleInstanceOnly = true)] public partial int PatrolMode { get; set; }
+
     public override void BeginPlay()
     {
         var mesh = GetMesh();
         mesh.SetSkeletalMeshAsset(new Engine.USkeletalMeshProxy(World.Load<UObject>("/Engine/EngineMeshes/SkeletalCube.SkeletalCube")));
         mesh.SetRelativeScale3D(new FVector(.44, .44, .44));
         Scanner = UAnimInstance.Bind<UShiftScanAnimation>(mesh);
+        if (World.HasLaunchFlag("ShiftChallenge") && HasAuthority()) StartPatrol();
+    }
+
+    private void StartPatrol()
+    {
+        if (GetController() == null) new Engine.APawnProxy(this).SpawnDefaultController();
+        if (GetController() is not { } actor) return;
+        var controller = new AI.AAIControllerProxy(actor);
+        var home = GetActorLocation();
+        var turn = home + new FVector(520, 0, 0);
+        var extent = new FVector(60, 60, 140);
+        var from = World.TryProjectToNavigation(home, extent, out var start);
+        var to = World.TryProjectToNavigation(turn, extent, out var end);
+        bool navigate = from && to;
+        var route = World.CreateMoveSequence(2, .35f, navigate);
+        if (!controller.UseBlackboard(new AI.UBlackboardDataProxy(route.Blackboard), out var board) || board == null) return;
+        board.SetValueAsVector(route.Key(0), navigate ? end : turn);
+        board.SetValueAsVector(route.Key(1), navigate ? start : home);
+        if (board.GetValueAsVector(route.Key(0)) == (navigate ? end : turn) &&
+            controller.RunBehaviorTree(new AI.UBehaviorTreeProxy(route.Tree)))
+            PatrolMode = navigate ? 2 : 1;
     }
 
     public override void Tick(float deltaSeconds)
