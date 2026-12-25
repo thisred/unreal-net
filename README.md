@@ -1467,6 +1467,8 @@ public sealed partial class UShiftDashboard : UUserWidget
 
 ### 从 C# 调用已有蓝图
 
+在已准备的项目上执行 `./unreal-net.ps1 blueprints $Project -Engine $Engine`，即可从已保存的项目蓝图生成 `Managed/UnrealNetBlueprints.g.cs`。例如 `new Orbit.Blueprints.PowerShift.Blueprints.BP_LiftProxy(gate).Drive(.125f, true, false, false)`。[使用方式与扫描范围](Docs/PowerShift/Interop.md)。需要自定义名称或访问临时蓝图时，也可以手写代理。
+
 ```csharp
 [BlueprintProxy("/Game/PowerShift/Blueprints/BP_Lift.BP_Lift_C")]
 public sealed partial class LiftProxy : BlueprintProxy

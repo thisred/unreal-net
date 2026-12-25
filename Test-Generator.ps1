@@ -624,6 +624,44 @@ try {
     if (!(Test-Path $tool) -or !(Test-Path $surface) -or !(Test-Path $exporter)) { throw 'Run Generate.ps1 first.' }
     & dotnet $exporter --test
     if ($LASTEXITCODE) { throw 'Script export tests failed.' }
+    $bp = "$base/BlueprintScan"
+    [void][IO.Directory]::CreateDirectory("$bp/Managed")
+    [void][IO.Directory]::CreateDirectory("$bp/Intermediate/Bindings")
+    Copy-Item -LiteralPath $surface -Destination "$bp/$surface" -Force
+    $scan = "$bp/scan.json"
+    $generatedFile = "$bp/Managed/UnrealNetBlueprints.g.cs"
+    $proxyInput = @'
+[{"path":"/Game/Doors/BP_Gate.BP_Gate_C","members":[
+  {"name":"Target","type":"bool","writable":false},
+  {"name":"Read","type":"int32","parameters":[{"name":"ref","type":"float","direction":"out"}]},
+  {"name":"Unsupported","type":"object:/Script/Missing.Unknown","writable":true}]}]
+'@
+    [IO.File]::WriteAllText($scan,$proxyInput)
+    & dotnet $tool $bp --blueprints $scan
+    if ($LASTEXITCODE) { throw 'Blueprint scan generation failed.' }
+    $text = [IO.File]::ReadAllText($generatedFile)
+    if (!$text.Contains('bool @Target_ { get; }') -or !$text.Contains('int @Read(out float @ref)') -or
+        $text.Contains('Unsupported')) { throw 'Invalid Blueprint proxy name, pin or constraint.' }
+    $stamp = [IO.File]::GetLastWriteTimeUtc($generatedFile)
+    & dotnet $tool $bp --blueprints $scan
+    if ($LASTEXITCODE -or $stamp -ne [IO.File]::GetLastWriteTimeUtc($generatedFile)) { throw 'Unnecessary proxy rewrite.' }
+    # An unrelated file exists only inside this new test directory. Never overwrite a caller's generated source.
+    $guarded = "$bp/Guard-$([guid]::NewGuid().ToString('N'))"
+    [void][IO.Directory]::CreateDirectory("$guarded/Managed")
+    [void][IO.Directory]::CreateDirectory("$guarded/Intermediate/Bindings")
+    Copy-Item -LiteralPath $surface -Destination "$guarded/$surface"
+    $local = "$guarded/Managed/UnrealNetBlueprints.g.cs"
+    try {
+        [IO.File]::WriteAllText($local,$text + '// local edit')
+        $response = & dotnet $tool $guarded --blueprints $scan 2>&1 | Out-String
+        if (!$LASTEXITCODE -or $response -notmatch 'Refusing to overwrite' -or
+            [IO.File]::ReadAllText($local) -cne ($text + '// local edit')) { throw 'Lost a user edit to the proxy file.' }
+    } finally {
+        [IO.File]::Delete($local)
+        [IO.File]::Delete("$guarded/$surface")
+        foreach ($part in '/Managed','/Intermediate/Bindings','/Intermediate','') { [IO.Directory]::Delete("$guarded$part") }
+    }
+    Write-Host 'PASS  generated Blueprint proxy pins, identifiers, type restrictions and edit protection.'
     $invalid = New-Item -ItemType Directory -Force "$base/InvalidBindings"
     @'
 <Project Sdk="Microsoft.NET.Sdk">

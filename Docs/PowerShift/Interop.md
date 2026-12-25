@@ -138,7 +138,30 @@ ShiftActorBases 用真实虚函数调用核对 `GetLifeSpan`，用角色的 `Can
 
 UE 5.9 PowerShiftManaged 的 ShiftModules 验收包含临时的项目和插件声明。实测 53,009 条声明、36,969 个类成员，12,605 个可访问（34.10%），130 个仅支持重写、24,234 个跳过。验收逐行检查唯一性、跳过原因与合计，抽查编辑器字段、弃用方法、事件、静态函数及重写入口，并在 PIE 执行跨模块调用。统计代表生成范围，未逐一运行每个入口。
 
+## P1-1 从项目蓝图生成 C# 代理
+
+安装本版插件并完成一次 `prepare` 后，保存蓝图并运行下列命令。以后只修改蓝图签名时，可重新扫描再编译 C#，无需重编原生模块。
+
+```powershell
+./unreal-net.ps1 blueprints $Project -Engine $Engine
+./unreal-net.ps1 compile $Project
+```
+
+`blueprints` 启动无界面的 UE 5.9 编辑器进程，从资产注册表读取已保存的 `/Game` 普通和常量蓝图。扫描只读取资产，命令退出时移除临时清单。结果写入项目的 `Managed/UnrealNetBlueprints.g.cs`，可随业务代码提交，供干净工作区第一次构建使用。重跑时相同内容保持原时间戳，发现手动改动或无关同名文件会停止。扩展代码请写在单独的 partial 文件里。
+
+```csharp
+using Orbit.Blueprints.PowerShift.Blueprints;
+
+var lift = new BP_LiftProxy(gate);
+lift.OpenSeconds = .5f;
+float progress = lift.Drive(.125f, true, false, false);
+```
+
+代理类按蓝图文件夹分命名空间，公开符合运行时访问规则的实例属性和同步函数，包含游戏父类的成员。读写权限、参数方向、对象约束仍由调用帧复核。支持以 UObject、AActor、UActorComponent 或 USceneComponent 为直接约束的 TSubclassOf。未启用的模块、无精确绑定的类型、蓝图私有成员、网络和 Latent 函数不自动导出。蓝图数据类型或命名冲突造成生成失败时，修复后重新扫描。
+
+`Test-ShiftProxies.ps1 -Scan` 在已准备的 PowerShiftManaged 副本上检查地图和蓝图哈希，动态编译测试 Actor，验证 BP_Calibration、BP_Rules、BP_Lift 的类选择、属性读写、函数返回和错误签名拒绝。另建的 K2 图仅驻留内存，继续使用手工代理覆盖未保存的蓝图场景。
+
 ## 后续验收顺序
 
-- P1-1 到 P1-3 验证蓝图资产生成、编辑器动态注册与 UI。
+- P1-2 到 P1-3 验证编辑器动态注册与 UI。
 - P1-4 到 P1-8 验证动画、AI、技能、特效与存档、异步调用。

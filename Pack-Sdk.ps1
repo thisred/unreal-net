@@ -32,7 +32,7 @@ $files = [ordered]@{
     'Tools/Updates' = @('Publish-GameUpdate.ps1')
     'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1','Features.ps1','Chunks.ps1')
     'Tools/Editor/UnrealNetEditor' = @(
-        'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
+        'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetBlueprintScan.cpp','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
         'Private/UnrealNetBrowser.h','Private/UnrealNetBrowser.cpp','Private/UnrealNetBrowserIndex.cpp',
         'Private/UnrealNetBrowserTest.cpp','Private/UnrealNetAutoCompile.h','Private/UnrealNetAutoCompile.cpp',
         'Private/UnrealNetComponentTest.cpp','Private/UnrealNetObjectTest.cpp','Private/UnrealNetHierarchyTest.cpp',
@@ -77,7 +77,7 @@ $files = [ordered]@{
     'Tools/UhtExport' = @('UhtExport.csproj','OrbitExport.cs','OrbitInventory.cs')
     'Tools/BehaviorGenerator' = @('Orbit.BehaviorGenerator.csproj','BehaviorGenerator.cs','BehaviorGenerator.Calls.cs','BehaviorGenerator.Structs.cs','BehaviorGenerator.Containers.cs','BehaviorGenerator.Components.cs','BehaviorGenerator.Widgets.cs','BehaviorGenerator.Proxies.cs')
     'Tools/Generator' = @(
-        'Orbit.Generator.csproj','Program.cs','Api.json','ActorEmitter.cs','ArrayEmitter.cs','ComponentCatalog.cs',
+        'Orbit.Generator.csproj','Program.cs','Api.json','BlueprintEmitter.cs','ActorEmitter.cs','ArrayEmitter.cs','ComponentCatalog.cs',
         'ComponentQueryEmitter.cs','CoverageReport.cs','CoverageReport.html','DirectEmitter.cs','EnumCatalog.cs',
         'ManagedEmitter.cs','MotionEmitter.cs','NativeEmitter.cs','WorldPlanner.cs','ComponentProperty.cs',
         'InstanceEmitter.cs','InstanceQueries.cs','FrameCodec.cs'
@@ -119,7 +119,7 @@ $files = [ordered]@{
         'OrbitBlueprintComponent.cpp','OrbitBlueprintObject.cpp','OrbitBlueprintBinding.h'
     )
     "$runtime/Public" = @(
-        'OrbitBridge.h','OrbitCallFrame.h','OrbitComponentReference.h','OrbitManagedActor.h','OrbitBlueprintCalls.h','OrbitBlueprintComponent.h',
+        'OrbitBridge.h','OrbitBlueprintInspection.h','OrbitCallFrame.h','OrbitComponentReference.h','OrbitManagedActor.h','OrbitBlueprintCalls.h','OrbitBlueprintComponent.h',
         'OrbitHUD.h','OrbitScenePreview.h',
         'OrbitManagedObject.h','OrbitBlueprintObject.h','OrbitScriptBuffer.h','OrbitScriptComponent.h','OrbitWorldSubsystem.h'
     )

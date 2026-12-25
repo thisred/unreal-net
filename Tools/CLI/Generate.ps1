@@ -26,6 +26,27 @@ function Export-UnrealNetPreviews([string] $Directory = $work) {
     if ($LASTEXITCODE) { throw 'Could not generate editor previews.' }
 }
 
+function Export-UnrealNetBlueprints {
+    $editor = "$Engine/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
+    $generator = "$artifacts/bin/Orbit.Generator/release/Orbit.Generator.dll"
+    if (!(Test-Path -LiteralPath $editor -PathType Leaf) -or !(Test-Path -LiteralPath $generator -PathType Leaf)) {
+        throw 'The UE editor and generator are required. Run prepare first.'
+    }
+    $request = [guid]::NewGuid().ToString('N')
+    $scan = "$work/Scan-$request.json"
+    $log = "$work/BlueprintScan.log"
+    try {
+        & $editor $uproject.FullName -unattended -nosplash -nosound -nullrhi -nop4 -NoLiveCoding -NoAutoSave -NoEditorStartupMap "-abslog=$log" "-OrbitScan=$request" '-ExecCmds=UnrealNet.ScanBlueprints,QUIT_EDITOR'
+        if ($LASTEXITCODE -or !(Test-Path -LiteralPath $scan -PathType Leaf)) {
+            throw "Blueprint scan failed. See $log and ensure the project was prepared with this SDK."
+        }
+        & dotnet $generator $root --blueprints $scan
+        if ($LASTEXITCODE) { throw 'Could not generate Blueprint proxies.' }
+    } finally {
+        if ([IO.File]::Exists($scan)) { [IO.File]::Delete($scan) }
+    }
+}
+
 function New-UnrealNetBindings {
     Install-UnrealNetBridge
     & dotnet build "$sdkRoot/Tools/Generator" -c Release --artifacts-path $artifacts --nologo -v:q

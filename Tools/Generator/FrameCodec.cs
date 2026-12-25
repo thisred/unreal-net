@@ -17,6 +17,10 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
         new("float", "float", "Single", 7, "FFloatProperty"),
         new("bool", "bool", "Boolean", 8, "FBoolProperty"),
         new("UObject*", B + "UObject?", "ObjectReference", 9),
+        Subclass("AActor", "/Script/Engine.Actor"),
+        Subclass("UObject", "/Script/CoreUObject.Object"),
+        Subclass("UActorComponent", "/Script/Engine.ActorComponent"),
+        Subclass("USceneComponent", "/Script/Engine.SceneComponent"),
         new("TMap<int32,int32>", "global::System.Collections.Generic.Dictionary<int, int>", "IntMap", 12),
         new("TSet<int32>", "global::System.Collections.Generic.HashSet<int>", "IntSet", 13),
         Math("FRotator", 18),
@@ -26,6 +30,9 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
         Literal("FText", 22),
         new("FGameplayTag", B + "FGameplayTag", $"Struct<{B}FGameplayTag, {B}ScriptText.GameplayTag>", 23)
     ];
+
+    private static FrameCodec Subclass(string name, string path) =>
+        new($"TSubclassOf<{name}>", $"{B}TSubclassOf<{B}{name}>", $"Class<{B}{name}>", 24, Path: path);
 
     private static FrameCodec Math(string name, int kind) =>
         new(name, B + name, $"Struct<{B}{name}, {B}ScriptMath.{name[1..]}>", kind, "FStructProperty");

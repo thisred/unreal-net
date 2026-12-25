@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory,Position=0)]
-    [ValidateSet('init','generate','build','server','run','hotfix','verify','stop','prepare','actor','compile','patch')] [string] $Command,
+    [ValidateSet('init','generate','blueprints','build','server','run','hotfix','verify','stop','prepare','actor','compile','patch')] [string] $Command,
     [Parameter(Position=1)] [string] $Project = '.',
     [string] $Engine = (& "$PSScriptRoot/Tools/CLI/DefaultEngine.ps1"),
     [switch] $Restore,
@@ -37,7 +37,7 @@ $work = "$root/Intermediate/UnrealNet"
 $bindings = "$root/Intermediate/Bindings/OrbitBindings.g.cs"
 $bridge = "$root/Plugins/OrbitBridge"
 $header = 'Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h'
-$editorMode = $Command -in 'prepare','compile','patch' -or $Candidate
+$editorMode = $Command -in 'prepare','blueprints','compile','patch' -or $Candidate
 if ($editorMode) {
     $bin = "$root/Binaries/UnrealNet/Win64"
     $player = "$bridge/Binaries/Win64/UnrealEditor-OrbitBridge.dll"
@@ -79,6 +79,10 @@ try {
             . "$sdkRoot/Tools/CLI/Build.ps1"
             . "$sdkRoot/Tools/CLI/Editor.ps1"
             Build-UnrealNetEditor
+        }
+        blueprints {
+            Assert-UnrealNetPackage
+            Export-UnrealNetBlueprints
         }
         compile {
             Assert-UnrealNetPackage

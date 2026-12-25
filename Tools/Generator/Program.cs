@@ -41,6 +41,11 @@ internal static class Program
     {
         try
         {
+            if (args is [var project, "--blueprints", var scan])
+            {
+                BlueprintEmitter.Generate(Path.GetFullPath(project), scan);
+                return 0;
+            }
             if (args is not ([_] or [_, "--standalone", _]))
             {
                 throw new InvalidDataException("Usage: Orbit.Generator <project-root> [--standalone <sdk-root>]");

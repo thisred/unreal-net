@@ -1,10 +1,12 @@
 #include "OrbitActors.h"
 
 #include "Components/ActorComponent.h"
+#include "Components/SceneComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "Kismet/BlueprintFunctionLibrary.h"
 #include "GameplayTagContainer.h"
+#include "OrbitBlueprintInspection.h"
 #include "OrbitCallFrame.h"
 #include "UObject/EnumProperty.h"
 #include "UObject/ScriptInterface.h"
@@ -145,6 +147,24 @@ FString NativeShape(const FProperty* Field, bool bElement = false)
     return {};
 }
 
+#if WITH_EDITOR
+FString InspectType(const FProperty& Field)
+{
+    // Use the same shape and access checks as the invocation path, including exact object constraints.
+    if (const auto* Picker = CastField<FClassProperty>(&Field); Picker && Picker->MetaClass &&
+        Field.ArrayDim == 1 && !Field.HasSetterOrGetter() && !Field.HasAnyPropertyFlags(CPF_Deprecated | CPF_EditorOnly))
+    {
+        const UClass* Base = Picker->MetaClass.Get();
+        if (Base == AActor::StaticClass() || Base == UObject::StaticClass() ||
+            Base == UActorComponent::StaticClass() || Base == USceneComponent::StaticClass())
+            return FString::Printf(TEXT("TSubclassOf<%s%s>"), Base->GetPrefixCPP(), *Base->GetName());
+    }
+    FString Shape = NativeShape(&Field, true);
+    if (Shape.IsEmpty()) Shape = NativeShape(&Field);
+    return Shape;
+}
+#endif
+
 bool HandlerFor(const FOrbitCallFrame& Frame, int32 Slot, const UFunction* Signature, FScriptDelegate& Handler)
 {
     if (!Signature || !Frame.Get(Slot, Handler) || !Handler.IsBound()) return false;
@@ -193,6 +213,17 @@ bool CopyInterface(const FProperty& Field, void* Container, FOrbitCallFrame& Fra
     return true;
 }
 
+bool CopyClass(const FProperty& Field, void* Container, FOrbitCallFrame& Frame, int32 Slot, bool bWrite)
+{
+    const auto& Picker = static_cast<const FClassProperty&>(Field);
+    if (!bWrite)
+        return Frame.PutClassValue(Slot, Picker.MetaClass.Get(), Cast<UClass>(Picker.GetObjectPropertyValue_InContainer(Container)));
+    UClass* Value = nullptr;
+    if (!Frame.GetClassValue(Slot, Picker.MetaClass.Get(), Value)) return false;
+    Picker.SetObjectPropertyValue_InContainer(Container, Value);
+    return true;
+}
+
 bool CopyNative(const FProperty& Field, void* Container, FOrbitCallFrame& Frame, int32 Slot, bool bWrite)
 {
     return Frame.TransferNativeValue(Slot, Field, Container, bWrite);
@@ -207,6 +238,12 @@ FCopy FindCodec(const FProperty* Field, uint8 Kind, FStringView Constraint)
         return Constraint.IsEmpty() && Field->IsA<FDelegateProperty>() && Field->HasAnyPropertyFlags(CPF_Parm) &&
             !Field->HasAnyPropertyFlags(CPF_ReturnParm) &&
             (!Field->HasAnyPropertyFlags(CPF_OutParm) || Field->HasAnyPropertyFlags(CPF_ConstParm)) ? CopyDelegate : nullptr;
+    if (Kind == 24)
+    {
+        const auto* Picker = CastField<FClassProperty>(Field);
+        return Picker && Picker->MetaClass && !Picker->HasSetterOrGetter() &&
+            Constraint.Equals(Picker->MetaClass->GetPathName(), ESearchCase::CaseSensitive) ? CopyClass : nullptr;
+    }
     if (Kind == 28)
     {
         const auto* Pin = CastField<FInterfaceProperty>(Field);
@@ -296,12 +333,9 @@ struct FParameter
     FCopy Copy = nullptr;
 };
 
-bool Signature(const UFunction* Function, const FString& Name, const uint8* Kinds, const FStringView* Types,
-               int32 NumArgs, FParameter* Params, bool bLibrary)
+bool Callable(const UFunction* Function, bool bLibrary)
 {
-    const bool bReturns = Kinds[NumArgs] != 0;
-    if (!IsValid(Function) || !Function->GetName().Equals(Name, ESearchCase::CaseSensitive) ||
-        Function->NumParms != NumArgs + int32(bReturns) ||
+    if (!IsValid(Function) ||
         !Function->HasAnyFunctionFlags(FUNC_BlueprintCallable) ||
         Function->HasAnyFunctionFlags(FUNC_Static) != bLibrary ||
         (bLibrary && !Function->HasAllFunctionFlags(FUNC_Native | FUNC_Public)) ||
@@ -314,6 +348,16 @@ bool Signature(const UFunction* Function, const FString& Name, const uint8* Kind
         Function->HasMetaData(TEXT("BlueprintProtected")) || Function->HasMetaData(TEXT("BlueprintInternalUseOnly")))
         return false;
 #endif
+    return true;
+}
+
+bool Signature(const UFunction* Function, const FString& Name, const uint8* Kinds, const FStringView* Types,
+               int32 NumArgs, FParameter* Params, bool bLibrary)
+{
+    const bool bReturns = Kinds[NumArgs] != 0;
+    if (!Callable(Function, bLibrary) || !Function->GetName().Equals(Name, ESearchCase::CaseSensitive) ||
+        Function->NumParms != NumArgs + int32(bReturns))
+        return false;
     // Iterate this implementation only. K2 can place a return pin before other output pins.
     int32 Index = 0;
     bool bFoundReturn = false;

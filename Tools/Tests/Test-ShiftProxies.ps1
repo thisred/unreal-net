@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)] [string] $Project,
     [string] $Engine,
     [Parameter(ParameterSetName = 'Seed')] [switch] $SeedOnly,
-    [Parameter(ParameterSetName = 'Test')] [switch] $Prepared
+    [Parameter(ParameterSetName = 'Test')] [switch] $Prepared,
+    [Parameter(ParameterSetName = 'Scan')] [switch] $Scan
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -120,6 +121,26 @@ public sealed partial class AShiftProxiesProbe : AActor
     }
 }
 '@
+if ($Scan) {
+    if (!$Engine) { $Engine = & "$PSScriptRoot/../CLI/DefaultEngine.ps1" }
+    $original = "$game/Content/PowerShift"
+    $blueprints = @("$original/Calibration.umap", "$original/Blueprints/BP_Calibration.uasset",
+        "$original/Blueprints/BP_Lift.uasset", "$original/Blueprints/BP_Rules.uasset")
+    $assetsBefore = (Get-FileHash -LiteralPath $blueprints).Hash
+    & "$PSScriptRoot/../../unreal-net.ps1" blueprints $game -Engine $Engine
+    if (Compare-Object $assetsBefore (Get-FileHash -LiteralPath $blueprints).Hash) { throw 'Scanning changed an asset.' }
+    $generated = [IO.File]::ReadAllText("$game/Managed/UnrealNetBlueprints.g.cs")
+    if ($generated -notmatch 'int @Flags \{ get; \}' -or $generated -notmatch 'float @Drive\(' -or
+        $generated -notmatch 'int @ExitCount \{ get; set; \}') { throw 'Incomplete scanned proxies.' }
+    $source = $source.Replace('using System;', "using System;`nusing Orbit.Blueprints.PowerShift.Blueprints;").
+        Replace('new CalibrationProxy(', 'new BP_CalibrationProxy(').Replace('new LiftProxy(', 'new BP_LiftProxy(').
+        Replace('new RulesProxy(', 'new BP_RulesProxy(').Replace('logic.Count', 'logic.ExitCount').Replace('lift.Move(', 'lift.Drive(').
+        Replace('var flags = calibration.Flags;', @'
+var flags = calibration.Flags;
+        if (calibration.GateClass.Path != "/Game/PowerShift/Blueprints/BP_Lift.BP_Lift_C" ||
+            calibration.RulesClass.Path != "/Game/PowerShift/Blueprints/BP_Rules.BP_Rules_C") return -9;
+'@)
+}
 # The active dynamic class remains part of this disposable project's layout between probes.
 if ([IO.File]::Exists($file)) {
     if ([IO.File]::ReadAllText($file) -cne $source) { throw "Refusing to replace $file." }
