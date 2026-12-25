@@ -1378,10 +1378,18 @@ public sealed partial class AShiftSwitch : AActor
 
     public void Connect(IShiftPower power) => Target = new(power);
     [UFunction] public int Apply(int units) => Target.Get()?.Charge(units) ?? 0;
+
+    [UFunction]
+    public TScriptInterface<IShiftPower> Swap(TScriptInterface<IShiftPower> next)
+    {
+        var previous = Target;
+        Target = next;
+        return previous;
+    }
 }
 ```
 
-接口和实现方法都标记 `[UFunction]`。接口声明、实现类或接口属性的结构变更需要 `prepare`。生成器输出 UE 的 U/I 接口、蓝图原生事件和实现函数。蓝图可以发接口消息，C# 通过 `Get()` 直接调用当前绑定的托管实现。用 `default` 清除选择。当前托管接口属性要求目标有已绑定的 C# 实现，纯蓝图实现暂不能转换成 C# 接口。
+接口和实现方法都标记 `[UFunction]`。`TScriptInterface<T>` 可用作属性、函数输入、返回值以及 `ref/out` 参数。修改接口声明、实现类或涉及接口的反射签名后运行 `prepare`。生成器输出 UE 的 U/I 接口、蓝图原生事件和实现函数。蓝图可以发接口消息，C# 通过 `Get()` 直接调用当前绑定的托管实现。用 `default` 清除选择。目标需要已绑定的 C# 实现，纯蓝图实现暂不能转换成 C# 接口。
 
 ### 继承 UE 原生基类
 

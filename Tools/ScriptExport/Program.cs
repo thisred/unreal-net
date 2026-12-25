@@ -249,7 +249,7 @@ internal static class Program
                 throw new InvalidDataException($"[FormerlySerializedAs] requires a [UStruct] on {type.FullName}.");
             var surface = new ScriptSurface(type);
             if (surface.IsInterface) extraHeaders.Add("UObject/Interface.h");
-            if (surface.Properties.Any(p => p.InterfaceType != null)) extraHeaders.Add("UObject/ScriptInterface.h");
+            if (surface.InterfaceReferences.Count != 0) extraHeaders.Add("UObject/ScriptInterface.h");
             if (surface.Properties.Any(p => p.Replicated)) extraHeaders.Add("Net/UnrealNetwork.h");
             foreach (Type value in surface.Properties.Select(p => p.Property.PropertyType)
                 .Concat(surface.Functions.SelectMany(m => m.GetParameters().Append(m.ReturnParameter).Select(p => p.ParameterType))))
@@ -407,6 +407,9 @@ internal static class Program
         foreach (var structure in ordered)
             if (structure.FormerName is { } old && !names.Add(old[1..]))
                 throw new InvalidDataException($"Conflicting former struct name '{old}' on {structure.Type.FullName}.");
+        foreach (var contract in entries.Where(e => e.Surface.IsInterface && e.Surface.InterfaceReferences.Count != 0))
+            foreach (var pin in contract.Surface.InterfaceReferences.OrderBy(t => t.FullName, StringComparer.Ordinal))
+                code.AppendLine($"class {pin.Name};");
         foreach (var contract in entries.Where(e => e.Surface.IsInterface).OrderBy(e => e.Type.GetInterfaces().Length))
             FunctionEmitter.EmitInterface(code, contract.Type, contract.Surface);
         // Default subobjects and the classes assigned by a GameMode constructor

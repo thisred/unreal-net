@@ -14,6 +14,15 @@ internal sealed partial class ScriptSurface
             parameters.Length > 1 || parameters.Length == 1 && parameters[0].ParameterType != typeof(int);
     }
 
+    private static Type? InterfaceTarget(Type type)
+    {
+        if (!type.IsGenericType || type.GetGenericTypeDefinition() != typeof(TScriptInterface<>)) return null;
+        var contract = type.GenericTypeArguments[0];
+        if (!contract.IsInterface || !contract.IsDefined(typeof(UInterfaceAttribute), false))
+            throw new InvalidDataException($"TScriptInterface requires a [UInterface] target on {type}.");
+        return contract;
+    }
+
     internal static string NativeType(Type type)
     {
         if (type.IsByRef)
@@ -35,6 +44,7 @@ internal sealed partial class ScriptSurface
         if (type == typeof(FVector) || IsNativeText(type) || IsNativeStruct(type)) return type.Name;
         if (PointerTarget(type) is { } target) return $"{type.Name[..^2]}<{target.Name}>";
         if (IsNativeStructArray(type)) return $"TArray<{type.GetElementType()!.Name}>";
+        if (InterfaceTarget(type) is { } contract) return $"TScriptInterface<{contract.Name}>";
         if (IsReference(type)) return type.Name + "*";
         if (UsesContainer(type)) return DescribeContainer(type, false).NativeType;
         if (StructElement(type) is { } element)
@@ -115,6 +125,17 @@ internal sealed partial class ScriptSurface
                 Enumerations.Add(type, enumeration);
             }
             AppendEnum(shape, enumeration);
+        }
+        else if (InterfaceTarget(type) is { } contract)
+        {
+            // Interface methods may accept their own contract. Record the reference without
+            // recursively computing its schema. Implementations carry the actual pin schema.
+            if (IsInterface)
+            {
+                InterfaceReferences.Add(contract);
+                shape.Append('|').Append(contract.FullName);
+            }
+            else AppendInterface(shape, "interface-pin", contract);
         }
         else if (PointerTarget(type) is { } target)
         {

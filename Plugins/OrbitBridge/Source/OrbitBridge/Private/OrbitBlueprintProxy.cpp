@@ -5,6 +5,7 @@
 #include "GameplayTagContainer.h"
 #include "OrbitCallFrame.h"
 #include "UObject/EnumProperty.h"
+#include "UObject/ScriptInterface.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
@@ -142,6 +143,16 @@ FString NativeShape(const FProperty* Field, bool bElement = false)
     return {};
 }
 
+bool CopyInterface(const FProperty& Field, void* Container, FOrbitCallFrame& Frame, int32 Slot, bool bWrite)
+{
+    const auto& Property = static_cast<const FInterfaceProperty&>(Field);
+    if (!bWrite) return Frame.PutInterface(Slot, Property.InterfaceClass, Property.GetPropertyValue_InContainer(Container));
+    FScriptInterface Value;
+    if (!Frame.GetInterface(Slot, Property.InterfaceClass, Value)) return false;
+    Property.SetPropertyValue_InContainer(Container, Value);
+    return true;
+}
+
 bool CopyNative(const FProperty& Field, void* Container, FOrbitCallFrame& Frame, int32 Slot, bool bWrite)
 {
     return Frame.TransferNativeValue(Slot, Field, Container, bWrite);
@@ -152,6 +163,12 @@ FCopy FindCodec(const FProperty* Field, uint8 Kind, FStringView Constraint)
 {
     if (!Field || Field->ArrayDim != 1 || Field->HasAnyPropertyFlags(CPF_Deprecated | CPF_EditorOnly))
         return nullptr;
+    if (Kind == 28)
+    {
+        const auto* Pin = CastField<FInterfaceProperty>(Field);
+        return Pin && Pin->InterfaceClass && Constraint.Equals(Pin->InterfaceClass->GetPathName(), ESearchCase::CaseSensitive)
+            ? CopyInterface : nullptr;
+    }
     if (Kind == 32)
         return !Constraint.IsEmpty() && Constraint.Equals(NativeShape(Field), ESearchCase::CaseSensitive) ? CopyNative : nullptr;
     if (Kind >= 29 && Kind <= 31)
@@ -311,7 +328,12 @@ int32 Call(UObject* Target, UClass* Base, const FString& Name, FName Id, const u
         if (!(Kinds[Index] & Out) && !Param.Copy(*Param.Field, Data, Frame, Index, true))
             return -4;
     }
-    Target->ProcessEvent(Actual, Data);
+    const int32 Status = FOrbitScriptDispatch::CallProxy([&]()
+    {
+        Target->ProcessEvent(Actual, Data);
+        return 0;
+    }, Frame);
+    if (Status != 0) return Status;
     for (int32 Index = 0; Index < NumArgs; ++Index)
     {
         const auto& Param = Params[Index];

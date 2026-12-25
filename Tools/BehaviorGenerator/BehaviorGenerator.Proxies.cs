@@ -26,6 +26,9 @@ public sealed partial class BehaviorGenerator
     {
         var known = Interop.FrameCodec.FromManaged(type.ToDisplayString());
         if (known != null) return known;
+        if (InterfaceAccessor(type) is { } accessor && type is INamedTypeSymbol { TypeArguments: [var contract] } &&
+            contract.Name.Length > 1 && contract.Name[0] == 'I')
+            return new("TScriptInterface", TypeName(type), accessor, 28, Path: "/Script/OrbitBridge." + contract.Name[1..]);
         if (type.NullableAnnotation != NullableAnnotation.Annotated)
         {
             if (type.SpecialType == SpecialType.System_Double) return Interop.FrameCodec.FromNative("double");

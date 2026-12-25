@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)] [string] $Project,
     [string] $Engine,
     [Parameter(Mandatory, ParameterSetName = 'Seed')] [switch] $SeedOnly,
+    [Parameter(Mandatory, ParameterSetName = 'Clean')] [switch] $Clean,
     [Parameter(Mandatory, ParameterSetName = 'Test')] [switch] $Prepared
 )
 $ErrorActionPreference = 'Stop'
@@ -30,6 +31,15 @@ public interface IShiftPower
 public sealed partial class AShiftRelay : AActor, IShiftPower
 {
     [UProperty(0, BlueprintReadWrite = true)] public partial int StoredCharge { get; set; }
+    [UFunction]
+    public TScriptInterface<IShiftPower> Exchange(TScriptInterface<IShiftPower> incoming,
+        ref TScriptInterface<IShiftPower> current, out TScriptInterface<IShiftPower> previous)
+    {
+        previous = current;
+        current = incoming;
+        return previous;
+    }
+
     public override void BeginPlay() => StoredCharge = 10;
     [UFunction] public int Charge(int units) => StoredCharge += units;
 }
@@ -42,6 +52,20 @@ public sealed partial class AShiftBooster : AActor, IShiftPower
     [UFunction] public int Charge(int units) => StoredCharge += 3 * units;
 }
 
+[BlueprintProxy("/Script/OrbitBridge.ShiftRelay")]
+public sealed partial class ShiftInterfaceView : BlueprintProxy
+{
+    [BlueprintMember]
+    public partial TScriptInterface<IShiftPower> Exchange(TScriptInterface<IShiftPower> incoming,
+        ref TScriptInterface<IShiftPower> current, out TScriptInterface<IShiftPower> previous);
+}
+
+[BlueprintProxy("/Script/OrbitBridge.ShiftInterfacesProbe")]
+public sealed partial class ShiftSelfView : BlueprintProxy
+{
+    [BlueprintMember] public partial TScriptInterface<IShiftPower> MirrorPower(TScriptInterface<IShiftPower> input);
+}
+
 [UClass]
 public sealed partial class AShiftInterfacesProbe : AActor
 {
@@ -49,6 +73,11 @@ public sealed partial class AShiftInterfacesProbe : AActor
     [UProperty(BlueprintReadWrite = true)] public partial TScriptInterface<IShiftPower> Target { get; set; }
 
     public override void BeginPlay() => InterfacesStage = Target.IsNull && Target.Get() == null ? 1 : -1;
+
+    [UFunction]
+    public TScriptInterface<IShiftPower> MirrorPower(TScriptInterface<IShiftPower> input) => input;
+
+    private AShiftRelay? _relay;
 
     [UFunction]
     public int RouteCharge(AActor? source, int amount)
@@ -61,7 +90,18 @@ public sealed partial class AShiftInterfacesProbe : AActor
         IShiftPower? power = source.GetScript<AShiftRelay>();
         power ??= source.GetScript<AShiftBooster>();
         if (power == null) return -2;
-        Target = new(power);
+        // A second UE receiver exercises actual cross-actor dispatch without re-entering this script.
+        _relay ??= power as AShiftRelay;
+        if (_relay == null) return -5;
+        var view = new ShiftInterfaceView(_relay);
+        TScriptInterface<IShiftPower> next = new(power);
+        var result = view.Exchange(default, ref next, out var before);
+        if (result.Get() != power || before.Get() != power || !next.IsNull) return -3;
+        result = view.Exchange(new(power), ref next, out before);
+        if (!result.IsNull || !before.IsNull || next.Get() != power) return -4;
+        var self = new ShiftSelfView(this);
+        if (self.MirrorPower(next).Get() != power || !self.MirrorPower(default).IsNull) return -6;
+        Target = next;
         return ApplyCharge(amount);
     }
 
@@ -71,6 +111,9 @@ public sealed partial class AShiftInterfacesProbe : AActor
 '@
 if ([IO.File]::Exists($file)) {
     if ([IO.File]::ReadAllText($file) -cne $source) { throw "Refusing to replace $file." }
+    if ($Clean) { Remove-Item -LiteralPath $file; return }
+} elseif ($Clean) {
+    return
 } elseif ($Prepared) {
     throw 'Run Test-ShiftInterfaces.ps1 -SeedOnly before prepare.'
 } else {

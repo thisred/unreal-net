@@ -11,6 +11,7 @@
 class AActor;
 class UActorComponent;
 class FSoftObjectProperty;
+class FScriptInterface;
 struct FGameplayTag;
 
 template <typename P>
@@ -81,6 +82,7 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
     static constexpr uint8 WeakKind = 27; // ScriptValueKind.Weak
     static int32 TransferWeak(const FProperty* Property, void* Address, int32 Kind, void* Data, int32 Count,
                               bool bWrite);
+    static int32 TransferInterfaceValue(UClass* Interface, FScriptInterface& Value, void* Data, int32 Count, bool bWrite);
     static int32 TransferInterface(const FProperty* Property, void* Address, int32 Kind, void* Data, int32 Count,
                                    bool bWrite);
     static int32 TransferStruct(UScriptStruct* Type, void* Address, int32 Kind, void* Data, int32 Count, bool bWrite);

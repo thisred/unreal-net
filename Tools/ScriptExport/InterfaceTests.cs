@@ -58,7 +58,11 @@ internal static partial class SurfaceTests
         Reject("Invalid or duplicate UE member name", typeof(IOverloadContract));
         Reject("public abstract [UFunction]", typeof(IUnsupportedContract));
         Reject("requires a [UInterface]", typeof(AWrongInterfacePicker));
-        Reject("Unsupported Blueprint argument", typeof(AInterfacePin));
+        Reject("not included in this export", typeof(AInterfacePin));
+        string pins = Program.Generate([typeof(IResetContract), typeof(AInterfacePin)], report: false);
+        if (!pins.Contains("TScriptInterface<IResetContract> GetPower(", StringComparison.Ordinal) ||
+            !pins.Contains("orbitFrame.Get(16, orbitResult)", StringComparison.Ordinal))
+            throw new InvalidDataException("Missing interface result or return frame slot.");
         Reject("Duplicate generated UE class", typeof(IResetContract), typeof(AResetContract));
         try
         {

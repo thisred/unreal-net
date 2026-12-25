@@ -5,6 +5,7 @@
 #include "OrbitScriptBuffer.h"
 #include "UObject/Object.h"
 #include "UObject/ReflectedTypeAccessors.h"
+#include "UObject/ScriptInterface.h"
 #include <type_traits>
 
 class AActor;
@@ -155,6 +156,17 @@ struct ORBITBRIDGE_API FOrbitCallFrame
         }
     }
 
+    template <typename T> bool Put(int32 Index, const TScriptInterface<T>& Value)
+    {
+        return PutInterface(Index, T::UClassType::StaticClass(), Value);
+    }
+    template <typename T> bool Get(int32 Index, TScriptInterface<T>& Value) const
+    {
+        return GetInterface(Index, T::UClassType::StaticClass(), Value);
+    }
+    bool PutInterface(int32 Index, UClass* Contract, const FScriptInterface& Value);
+    bool GetInterface(int32 Index, UClass* Contract, FScriptInterface& Value) const;
+
     bool TransferNativeValue(int32 Index, const FProperty& Field, void* Container, bool bWrite);
     int32 Transfer(int32 Index, int32 Kind, void* Data, int32 Count, bool bWrite);
 
@@ -219,10 +231,15 @@ struct ORBITBRIDGE_API FOrbitCallFrame
         }
     };
 
+    struct FInterfaceValue
+    {
+        uint8 Bytes[1 + sizeof(uint64)] = {};
+    };
+
     // Kinds 10 and 11 share the struct variant. 15 and 16 are property-only operations.
     using FValue = TVariant<FEmptyVariantState, FString, FVector, TArray<int32>, uint64, FEnumValue, int32, float, bool,
                             FObjectValue, FStructValue, TMap<int32, int32>, TSet<int32>, FContainerValue,
-                            FComponentValue, FName, FText, FClassValue, FSoftValue>;
+                            FComponentValue, FName, FText, FClassValue, FSoftValue, FInterfaceValue>;
     FValue Slots[17];
     int32 Error = 0;
 
@@ -249,6 +266,7 @@ struct FOrbitScriptDispatch
 {
     int32 CallManaged(uint64 OwnerKey, uint32 ScriptId, int32 Index, int32 Value, FOrbitCallFrame* Frame = nullptr);
     int32 CallBlueprint(TFunctionRef<int32()> Invoke, FOrbitCallFrame* Frame = nullptr);
+    static int32 CallProxy(TFunctionRef<int32()> Invoke, FOrbitCallFrame& Frame);
 
     FOrbitCallFrame* ActiveFrame = nullptr;
     int32 BlueprintDepth = 0;

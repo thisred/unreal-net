@@ -53,7 +53,10 @@ bool Call(AActor& Holder, FName Method, int32 Amount, int32 Expected, AActor* So
     }
     Input->SetPropertyValue_InContainer(Data, Amount);
     Holder.ProcessEvent(Fn, Data);
-    return Result->GetPropertyValue_InContainer(Data) == Expected;
+    const int32 Actual = Result->GetPropertyValue_InContainer(Data);
+    if (Actual != Expected)
+        UE_LOG(LogTemp, Error, TEXT("ShiftInterfaces %s returned %d, expected %d"), *Method.ToString(), Actual, Expected);
+    return Actual == Expected;
 }
 
 int32 Read(AActor& Actor, FName Name)

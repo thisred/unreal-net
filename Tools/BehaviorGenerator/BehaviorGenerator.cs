@@ -100,7 +100,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         string suffix;
         if (member is IPropertySymbol property)
         {
-            string? accessor = WeakAccessor(property.Type) ?? InterfaceAccessor(property.Type) ?? Accessor(property.Type);
+            string? accessor = WeakAccessor(property.Type) ?? Accessor(property.Type);
             if ((!Flag(attribute, "BlueprintReadWrite") && !Flag(attribute, "VisibleInstanceOnly") && !IsReplicated(attribute)) ||
                 accessor == null ||
                 property.GetMethod?.DeclaredAccessibility != Accessibility.Public ||
@@ -362,7 +362,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
             return "EnumByte";
         if (LiteralCodec(type) is { } literal)
             return $"Literal<{TypeName(type)}, {literal}>";
-        return PointerAccessor(type) ?? StructAccessor(type) ?? ContainerAccessor(type);
+        return InterfaceAccessor(type) ?? PointerAccessor(type) ?? StructAccessor(type) ?? ContainerAccessor(type);
     }
 
     private static bool Flag(AttributeData attribute, string name)

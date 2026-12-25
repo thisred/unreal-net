@@ -12,6 +12,15 @@
 #include "UObject/ScriptInterface.h"
 #include "UObject/UnrealType.h"
 
+// During a synchronous proxy call only the immediate script caller may be re-entered.
+// The game-thread scope restores the previous caller after nested dispatch.
+static thread_local FOrbitScriptDispatch* OrbitCallingScript = nullptr;
+
+int32 FOrbitScriptDispatch::CallProxy(TFunctionRef<int32()> Invoke, FOrbitCallFrame& Frame)
+{
+    return OrbitCallingScript ? OrbitCallingScript->CallBlueprint(Invoke, &Frame) : Invoke();
+}
+
 FOrbitComponentBinding* FOrbitComponentBinding::From(UActorComponent* Component)
 {
     if (auto* Script = Cast<UOrbitScriptComponent>(Component))
@@ -115,6 +124,7 @@ bool FOrbitComponentBinding::BindRegisteredActor(bool bBeforeOwner)
     }
     if (!ActorKey || Component->IsBeingDestroyed())
         return false;
+    TGuardValue<FOrbitScriptDispatch*> Caller(OrbitCallingScript, &ScriptDispatch);
     const int32 Result =
         OrbitNative::DispatchScript(ActorKey, Component->GetUniqueID(), OrbitNative::EScriptOperation::Begin, &Name, 0.f, 0);
     if (Result < 0)
@@ -170,6 +180,7 @@ void FOrbitComponentBinding::TickScript(float DeltaTime)
     if (!ActorKey || bTickFailed)
         return;
     TGuardValue<bool> Guard(ScriptDispatch.bDispatching, true);
+    TGuardValue<FOrbitScriptDispatch*> Caller(OrbitCallingScript, &ScriptDispatch);
     const int32 Result = OrbitNative::DispatchScript(ActorKey, Component->GetUniqueID(), OrbitNative::EScriptOperation::Tick,
                                                      nullptr, DeltaTime, 0);
     if (Result < 0 && ActorKey)
@@ -194,6 +205,7 @@ int32 FOrbitComponentBinding::DispatchNamedEvent(const FString& Name, int32 Valu
     if (!IsInGameThread() || !ActorKey || ScriptDispatch.bDispatching || OrbitComponent()->IsBeingDestroyed() || Name.IsEmpty())
         return -1;
     TGuardValue<bool> Guard(ScriptDispatch.bDispatching, true);
+    TGuardValue<FOrbitScriptDispatch*> Caller(OrbitCallingScript, &ScriptDispatch);
     return OrbitNative::DispatchScript(ActorKey, OrbitComponent()->GetUniqueID(), OrbitNative::EScriptOperation::Event, &Name, 0.f,
                                        Value);
 }
@@ -209,6 +221,7 @@ int32 FOrbitScriptDispatch::CallManaged(uint64 OwnerKey, uint32 ScriptId, int32 
     if (OwnerKey && !bDispatching && Index >= 0 && Index <= MAX_int32 - First)
     {
         TGuardValue<bool> Guard(bDispatching, true);
+        TGuardValue<FOrbitScriptDispatch*> Caller(OrbitCallingScript, this);
         const EScriptOperation Operation = Frame ? EScriptOperation::CallFrame : static_cast<EScriptOperation>(First + Index);
         Result = OrbitNative::DispatchScript(OwnerKey, ScriptId, Operation, nullptr, 0.f, Frame ? Index : Value, Frame);
     }
@@ -699,17 +712,14 @@ int32 FOrbitScriptBuffer::TransferWeak(const FProperty* Property, void* Address,
     return 0;
 }
 
-int32 FOrbitScriptBuffer::TransferInterface(const FProperty* Property, void* Address, int32 Kind, void* Data,
-                                           int32 Count, bool bWrite)
+int32 FOrbitScriptBuffer::TransferInterfaceValue(UClass* Interface, FScriptInterface& Value, void* Data, int32 Count, bool bWrite)
 {
     // The handle namespaces are distinct. Only an all-zero packet means no target.
     static_assert(PLATFORM_LITTLE_ENDIAN);
     constexpr int32 Size = 1 + sizeof(uint64);
     constexpr uint8 ActorTag = 1, ComponentTag = 2, ObjectTag = 3;
-    if (!IsInGameThread() || Kind != InterfaceKind || !Address || !ValidBuffer(Data, Count) || (bWrite && Count != Size))
+    if (!IsInGameThread() || !ValidBuffer(Data, Count) || (bWrite && Count != Size))
         return -2;
-    const auto* Field = CastField<FInterfaceProperty>(Property);
-    UClass* Interface = Field ? Field->InterfaceClass.Get() : nullptr;
     if (!IsValid(Interface) || Interface == UInterface::StaticClass() ||
         !Interface->HasAllClassFlags(CLASS_Interface | CLASS_Native))
         return -2;
@@ -735,7 +745,7 @@ int32 FOrbitScriptBuffer::TransferInterface(const FProperty* Property, void* Add
             return -1;
     }
     else
-        Object = Field->GetPropertyValue(Address).GetObject();
+        Object = Value.GetObject();
 
     void* Native = nullptr;
     uint8 Tag = 0;
@@ -748,7 +758,7 @@ int32 FOrbitScriptBuffer::TransferInterface(const FProperty* Property, void* Add
         // Blueprint-only implementations have an object but no native interface
         // address. They cannot be represented by a managed interface instance.
         Native = Object->GetNativeInterfaceAddress(Interface);
-        if (!Native || (!bWrite && Field->GetPropertyValue(Address).GetInterface() != Native))
+        if (!Native || (!bWrite && Value.GetInterface() != Native))
             return -4;
         if (auto* Actor = Cast<AActor>(Object))
         {
@@ -762,7 +772,7 @@ int32 FOrbitScriptBuffer::TransferInterface(const FProperty* Property, void* Add
         }
         else if (auto* Component = Cast<UActorComponent>(Object))
         {
-            if (!IsLiveComponent(Component))
+            if (!FOrbitScriptBuffer::IsLiveComponent(Component))
                 return -4;
             Tag = ComponentTag;
             if (!bWrite && OrbitNative::TrackActorComponent(Component, &Key) != 0)
@@ -785,12 +795,39 @@ int32 FOrbitScriptBuffer::TransferInterface(const FProperty* Property, void* Add
     {
         if (Tag != Packet[0])
             return -4;
-        Field->SetPropertyValue(Address, FScriptInterface(Object, Native));
+        Value = FScriptInterface(Object, Native);
         return 0;
     }
     Packet[0] = Tag;
     FMemory::Memcpy(Packet + 1, &Key, sizeof(Key));
     return CopyElements(Packet, Size, Data, Count);
+}
+
+int32 FOrbitScriptBuffer::TransferInterface(const FProperty* Property, void* Address, int32 Kind, void* Data,
+                                           int32 Count, bool bWrite)
+{
+    const auto* Field = CastField<FInterfaceProperty>(Property);
+    if (Kind != InterfaceKind || !Field || !Address) return -2;
+    FScriptInterface Value = bWrite ? FScriptInterface{} : Field->GetPropertyValue(Address);
+    int32 Result = TransferInterfaceValue(Field->InterfaceClass, Value, Data, Count, bWrite);
+    if (bWrite && Result == 0) Field->SetPropertyValue(Address, Value);
+    return Result;
+}
+
+bool FOrbitCallFrame::PutInterface(int32 Index, UClass* Contract, const FScriptInterface& Value)
+{
+    FInterfaceValue Packet;
+    FScriptInterface Input = Value;
+    return FOrbitScriptBuffer::TransferInterfaceValue(Contract, Input, Packet.Bytes, sizeof(Packet.Bytes), false) == sizeof(Packet.Bytes) &&
+           Store(Index, Packet);
+}
+
+bool FOrbitCallFrame::GetInterface(int32 Index, UClass* Contract, FScriptInterface& Value) const
+{
+    const auto* Packet = Find<FInterfaceValue>(Index);
+    if (!Packet) return false;
+    auto Copy = *Packet;
+    return FOrbitScriptBuffer::TransferInterfaceValue(Contract, Value, Copy.Bytes, sizeof(Copy.Bytes), true) == 0;
 }
 
 int32 FOrbitScriptBuffer::Transfer(TObjectPtr<AActor>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
@@ -1105,6 +1142,18 @@ int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count
         return Error;
     if (static_cast<uint32>(Index) >= UE_ARRAY_COUNT(Slots) || !ValidBuffer(Data, Count))
         return -2;
+    if (Kind == FOrbitScriptBuffer::InterfaceKind)
+    {
+        if (!bWrite)
+        {
+            const auto* Packet = Find<FInterfaceValue>(Index);
+            return Packet ? CopyElements(Packet->Bytes, sizeof(Packet->Bytes), Data, Count) : -2;
+        }
+        FInterfaceValue Packet;
+        if (Count != sizeof(Packet.Bytes)) return -2;
+        FMemory::Memcpy(Packet.Bytes, Data, Count);
+        return Store(Index, Packet) ? 0 : -2;
+    }
     if (Kind == FOrbitScriptBuffer::ComponentKind || Kind == 31)
     {
         if (!bWrite)
