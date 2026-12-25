@@ -47,6 +47,9 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
     internal static FrameCodec? FromNative(string name)
     {
         if (NativeNames.TryGetValue(name, out var codec)) return codec;
+        if (name.StartsWith("context:", StringComparison.Ordinal) && name.Length is > 8 and < 1032 &&
+            name[8..].All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+            return new(name, B + "ActorWorld", "", 37, Path: name[8..]);
         if (name == "delegate") return new(name, B + "DynamicDelegate", "DynamicDelegate", 36);
         if (name == "double") return Packet(name, "double", B + "NativeValues.Real");
         if (name == "int64") return Packet(name, "long", B + "NativeValues.Integer64");

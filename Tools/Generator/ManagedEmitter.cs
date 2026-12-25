@@ -98,6 +98,7 @@ internal static class ManagedEmitter
             foreach (var value in model.ValueTypes ?? [])
                 EmitNativeValue(code, value);
             EmitNativeClasses(code, classes, proxies, events);
+            foreach (var library in model.Libraries ?? []) EmitLibrary(code, library, proxies);
         }
         return code.ToString();
     }
@@ -157,6 +158,26 @@ internal static class ManagedEmitter
             !name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
             throw new InvalidDataException($"Invalid native proxy identifier '{name}'. Run Export-Uht.ps1.");
         return char.IsAsciiLetterUpper(name[0]) ? name : "@" + name;
+    }
+
+    private static void EmitLibrary(StringBuilder code, NativeLibrary library, List<CoverageRow> rows)
+    {
+        if (!library.Name.StartsWith('U') || library.Path != $"/Script/{library.Module}.{library.Name[1..]}")
+            throw new InvalidDataException($"Invalid function library {library.Path}.");
+        string ns = $"Orbit.Bindings.Native.{Identifier(library.Module)}";
+        string name = Identifier(library.Name);
+        code.AppendLine($"\nnamespace {ns}\n{{\npublic static class {name}\n{{");
+        foreach (var call in library.Functions)
+        {
+            var args = call.Parameters ?? throw new InvalidDataException($"Missing parameters for {library.Path}.{call.Name}.");
+            string declaration = FrameDeclaration(call, library: true);
+            EmitNativeCall(code, call.Name, declaration, NativeCodec(call.Type), args,
+                $"{Bindings}BlueprintProxy.OpenLibrary(__orbitWorld, \"{library.Path}\", ");
+            string signature = $"{call.Type} {call.Name}({string.Join(", ", args.Select(a => a.Type + " " + a.Name))})";
+            rows.Add(new(library.Name, call.Name, signature, "automatic", "UE static function", $"{ns}.{name}", declaration)
+                { Module = library.Module, IsLibrary = true });
+        }
+        code.AppendLine("}\n}");
     }
 
     private static void EmitNativeEvent(StringBuilder code, NativeEvent signal, List<CoverageRow> rows)
@@ -253,7 +274,7 @@ internal static class ManagedEmitter
         }
     }
 
-    internal static string FrameDeclaration(NativeMember member)
+    internal static string FrameDeclaration(NativeMember member, bool library = false)
     {
         if (member.Parameters is not { Length: <= 16 } args || member.Writable != null ||
             args.Any(a => a.Type == "void" || a.Direction is not (null or "ref" or "out") ||
@@ -262,7 +283,12 @@ internal static class ManagedEmitter
             throw new InvalidDataException($"Invalid reflected function {member.Name}.");
         string Parameter(NativeParameter arg) => (arg.Direction == null ? "" : arg.Direction + " ") +
             NativeCodec(arg.Type).Type + " " + Identifier(arg.Name);
-        return $"{NativeCodec(member.Type).Type} {Identifier(member.Name)}({string.Join(", ", args.Select(Parameter))})";
+        var context = args.Where(a => a.Type.StartsWith("context:", StringComparison.Ordinal)).ToArray();
+        if (context.Length > (library ? 1 : 0) || context.Any(a => a.Type != "context:" + a.Name || a.Direction != null))
+            throw new InvalidDataException($"Invalid WorldContext on {member.Name}.");
+        var parameters = args.Except(context).Select(Parameter);
+        if (library) parameters = parameters.Prepend($"{Bindings}ActorWorld __orbitWorld");
+        return $"{(library ? "static " : "")}{NativeCodec(member.Type).Type} {Identifier(member.Name)}({string.Join(", ", parameters)})";
     }
 
     private static void EmitNativeCall(StringBuilder code, string name, string declaration, FrameCodec result,
@@ -274,7 +300,7 @@ internal static class ManagedEmitter
         code.AppendLine($"    public {declaration}\n    {{");
         code.AppendLine($"        using var __orbitFrame = {open}\"{name}\", [{string.Join(", ", kinds)}]{FrameCodec.Constraints(codecs.Append(result))});");
         for (int i = 0; i < args.Length; i++)
-            if (args[i].Direction != "out")
+            if (args[i].Direction != "out" && codecs[i].Kind != 37)
                 code.AppendLine($"        __orbitFrame[{i}].Write{codecs[i].Accessor}({Identifier(args[i].Name)});");
         code.AppendLine("        __orbitFrame.Invoke();");
         if (result.Kind != 0)

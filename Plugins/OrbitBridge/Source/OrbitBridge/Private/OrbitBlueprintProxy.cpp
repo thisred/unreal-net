@@ -1,7 +1,9 @@
 #include "OrbitActors.h"
 
 #include "Components/ActorComponent.h"
+#include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "Kismet/BlueprintFunctionLibrary.h"
 #include "GameplayTagContainer.h"
 #include "OrbitCallFrame.h"
 #include "UObject/EnumProperty.h"
@@ -295,13 +297,15 @@ struct FParameter
 };
 
 bool Signature(const UFunction* Function, const FString& Name, const uint8* Kinds, const FStringView* Types,
-               int32 NumArgs, FParameter* Params)
+               int32 NumArgs, FParameter* Params, bool bLibrary)
 {
     const bool bReturns = Kinds[NumArgs] != 0;
     if (!IsValid(Function) || !Function->GetName().Equals(Name, ESearchCase::CaseSensitive) ||
         Function->NumParms != NumArgs + int32(bReturns) ||
         !Function->HasAnyFunctionFlags(FUNC_BlueprintCallable) ||
-        Function->HasAnyFunctionFlags(FUNC_Protected | FUNC_Private | FUNC_Static | FUNC_NetFuncFlags |
+        Function->HasAnyFunctionFlags(FUNC_Static) != bLibrary ||
+        (bLibrary && !Function->HasAllFunctionFlags(FUNC_Native | FUNC_Public)) ||
+        Function->HasAnyFunctionFlags(FUNC_Protected | FUNC_Private | FUNC_NetFuncFlags |
                                       FUNC_NetRequest | FUNC_NetResponse | FUNC_Delegate | FUNC_MulticastDelegate |
                                       FUNC_UbergraphFunction | FUNC_EditorOnly | FUNC_BlueprintAuthorityOnly))
         return false;
@@ -313,6 +317,7 @@ bool Signature(const UFunction* Function, const FString& Name, const uint8* Kind
     // Iterate this implementation only. K2 can place a return pin before other output pins.
     int32 Index = 0;
     bool bFoundReturn = false;
+    bool bFoundContext = false;
     for (TFieldIterator<FProperty> It(Function, EFieldIterationFlags::IncludeDeprecated); It; ++It)
     {
         const FProperty* Field = *It;
@@ -342,24 +347,39 @@ bool Signature(const UFunction* Function, const FString& Name, const uint8* Kind
         }
         else if (Direction || (Flags && !(Flags & CPF_ConstParm)))
             return false;
+        if (Kind == 37)
+        {
+            const auto* Context = CastField<FObjectProperty>(Field);
+            if (!bLibrary || bReturn || bFoundContext || !Context || Context->PropertyClass != UObject::StaticClass() ||
+                Field->ArrayDim != 1 || !Types[Index].Equals(Field->GetName(), ESearchCase::CaseSensitive)) return false;
+#if WITH_METADATA
+            if (Function->GetMetaData(TEXT("WorldContext")) != Field->GetName()) return false;
+#endif
+            bFoundContext = true;
+            Params[Index++] = {Field, nullptr};
+            continue;
+        }
         // Latent calls always carry FLatentActionInfo. It has no codec, even when metadata is stripped.
         const FCopy Copy = FindCodec(Field, Kind & 0x3f, Types[bReturn ? NumArgs : Index]);
         if (!Copy)
             return false;
         Params[bReturn ? ReturnSlot : Index++] = {Field, Copy};
     }
+#if WITH_METADATA
+    if (bLibrary && Function->HasMetaData(TEXT("WorldContext")) != bFoundContext) return false;
+#endif
     return Index == NumArgs && bFoundReturn == bReturns;
 }
 
 int32 Call(UObject* Target, UClass* Base, const FString& Name, FName Id, const uint8* Kinds, const FStringView* Types, int32 NumArgs,
-           FOrbitCallFrame& Frame)
+           FOrbitCallFrame& Frame, UWorld* World)
 {
     UFunction* Declared = Base->FindFunctionByName(Id);
     UFunction* Actual = Target->FindFunction(Id);
     FParameter Params[ReturnSlot + 1];
-    if (!Signature(Declared, Name, Kinds, Types, NumArgs, Params) ||
+    if (!Signature(Declared, Name, Kinds, Types, NumArgs, Params, World != nullptr) ||
         (Declared != Actual && (!IsValid(Actual) || !Actual->IsChildOf(Declared) ||
-                                !Signature(Actual, Name, Kinds, Types, NumArgs, Params))))
+                                !Signature(Actual, Name, Kinds, Types, NumArgs, Params, World != nullptr))))
         return -4;
 
     FStructOnScope Arguments(Actual);
@@ -367,6 +387,11 @@ int32 Call(UObject* Target, UClass* Base, const FString& Name, FName Id, const u
     for (int32 Index = 0; Index < NumArgs; ++Index)
     {
         const auto& Param = Params[Index];
+        if (Kinds[Index] == 37)
+        {
+            static_cast<const FObjectProperty*>(Param.Field)->SetObjectPropertyValue_InContainer(Data, World);
+            continue;
+        }
         if (!(Kinds[Index] & Out) && !Param.Copy(*Param.Field, Data, Frame, Index, true))
             return -4;
     }
@@ -393,23 +418,36 @@ int32 CDECL BlueprintMember(uint64 Key, int32 TargetKind, const TCHAR* ClassPath
 {
     using namespace BlueprintProxy;
     int32 NullIndex;
-    if (!IsInGameThread() || TargetKind < 1 || TargetKind > 3 || Op < 0 || Op > 5 ||
+    if (!IsInGameThread() || TargetKind < 1 || TargetKind > 4 || Op < 0 || Op > 5 ||
         !ClassPath || PathLength <= 0 || PathLength >= 2 * NAME_SIZE ||
         FStringView(ClassPath, PathLength).FindChar(0, NullIndex))
         return -2;
-    UObject* Target = TargetKind == 1 ? static_cast<UObject*>(ResolveActor(Key)) :
-                      TargetKind == 2 ? static_cast<UObject*>(ResolveActorComponent(Key)) : ResolveTrackedObject(Key);
-    if (!IsValid(Target) || Target->IsTemplate() || Target->HasAnyFlags(RF_BeginDestroyed | RF_FinishDestroyed))
-        return -1;
     const FString Path(PathLength, ClassPath);
     if (!Path.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) &&
         !Path.StartsWith(TEXT("/Script/"), ESearchCase::CaseSensitive))
         return -4;
+    UObject* Target = nullptr;
+    UWorld* World = nullptr;
     UClass* Base = ResolveClassValue(Path);
-    if (!Base || !IsClassValue(UObject::StaticClass(), Base) || !Target->IsA(Base) ||
-        Target->GetClass()->HasAnyClassFlags(CLASS_Deprecated | CLASS_NewerVersionExists) ||
-        TargetKind != (Base->IsChildOf<AActor>() ? 1 : Base->IsChildOf<UActorComponent>() ? 2 : 3))
-        return -4;
+    if (!Base || !IsClassValue(UObject::StaticClass(), Base)) return -4;
+    if (TargetKind == 4)
+    {
+        if (Op != 3 || !Base->HasAnyClassFlags(CLASS_Native) || !Base->IsChildOf<UBlueprintFunctionLibrary>())
+            return -4;
+        if (Key > MAX_uint32 || !(World = ResolveWorld(static_cast<uint32>(Key)))) return -1;
+        Target = Base->GetDefaultObject();
+        if (!IsValid(Target)) return -1;
+    }
+    else
+    {
+        Target = TargetKind == 1 ? static_cast<UObject*>(ResolveActor(Key)) :
+                 TargetKind == 2 ? static_cast<UObject*>(ResolveActorComponent(Key)) : ResolveTrackedObject(Key);
+        if (!IsValid(Target) || Target->IsTemplate() || Target->HasAnyFlags(RF_BeginDestroyed | RF_FinishDestroyed))
+            return -1;
+        if (!Target->IsA(Base) || Target->GetClass()->HasAnyClassFlags(CLASS_Deprecated | CLASS_NewerVersionExists) ||
+            TargetKind != (Base->IsChildOf<AActor>() ? 1 : Base->IsChildOf<UActorComponent>() ? 2 : 3))
+            return -4;
+    }
     if (Op == 0)
         return 0;
     if (!Frame || !Kinds || !Name || NameLength <= 0 || NameLength >= NAME_SIZE ||
@@ -438,7 +476,7 @@ int32 CDECL BlueprintMember(uint64 Key, int32 TargetKind, const TCHAR* ClassPath
         if (Index != Count) return -2;
     }
     if (Op == 3)
-        return Call(Target, Base, Exact, Id, Kinds, Types, Count - 1, *Frame);
+        return Call(Target, Base, Exact, Id, Kinds, Types, Count - 1, *Frame, World);
 
     const auto* Field = FindFProperty<FProperty>(Base, Id);
     if (Op == 4 || Op == 5)

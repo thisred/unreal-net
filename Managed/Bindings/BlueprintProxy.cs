@@ -82,7 +82,17 @@ public abstract unsafe partial class BlueprintProxy
         _kind = kind;
         _key = key;
         _access = new ScriptAccess(world, key, 0, EmptySlots, EmptySlots);
-        Dispatch(0, "", [], 0);
+        // Static calls resolve their library and mounted world together at invocation.
+        if (kind != 4) Dispatch(0, "", [], 0);
+    }
+
+    private sealed class LibraryView(ActorWorld world, string path)
+        : BlueprintProxy(world, world.BindingMount, 4, path, null, world);
+
+    internal static MemberCall OpenLibrary(ActorWorld world, string path, string name, ReadOnlySpan<byte> kinds, string constraints = "")
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        return new LibraryView(world, path).OpenMember(3, name, kinds, constraints);
     }
 
     private sealed class ComponentView(UActorComponent target, string path) : BlueprintProxy(target, path);

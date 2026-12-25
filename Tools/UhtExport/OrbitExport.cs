@@ -26,6 +26,7 @@ public static class OrbitExport
     private sealed record ComponentProperty(string Owner, string Name, string Type, bool Writable, double? Min, double? Max);
     private sealed record NativeParameter(string Name, string Type, string? Direction);
     private sealed record NativeEvent(string Module, string Owner, string Name, string Signature, bool Component);
+    private sealed record NativeLibrary(string Module, string Name, string Path, NativeMember[] Functions);
     private sealed record NativeMember(string Name, string Type, bool? Writable = null, NativeParameter[]? Parameters = null);
     private sealed record NativeClass(string Module, string Name, string Path, bool Actor, string? Parent, NativeMember[] Members);
     private sealed record ValueTypeInfo(string Descriptor, NativeParameter[]? Fields, EnumValue[]? Values);
@@ -89,6 +90,7 @@ public static class OrbitExport
             components,
             properties,
             nativeClasses,
+            libraries = references?.Libraries.OrderBy(l => l.Path, StringComparer.Ordinal),
             nativeEvents = references?.Events.OrderBy(e => e.Module, StringComparer.Ordinal)
                 .ThenBy(e => e.Owner, StringComparer.Ordinal).ThenBy(e => e.Name, StringComparer.Ordinal),
             valueTypes = references?.Values.Values.OrderBy(t => t.Descriptor, StringComparer.Ordinal),
@@ -210,6 +212,7 @@ public static class OrbitExport
         private readonly HashSet<string> _components = components.Select(c => (c.Module ?? "Engine") + "." + c.Name).ToHashSet();
         internal readonly HashSet<UhtClass> Used = [];
         internal readonly List<NativeEvent> Events = [];
+        internal readonly List<NativeLibrary> Libraries = [];
         internal readonly Dictionary<string, ValueTypeInfo> Values = new(StringComparer.Ordinal);
         private readonly HashSet<UhtType> _visiting = [];
         private readonly HashSet<UhtType> _unsupported = [];
@@ -294,7 +297,8 @@ public static class OrbitExport
                 .SelectMany(h => h.Children).OfType<UhtClass>())
             {
                 if (owner.Package.SourceName != "/Script/" + module.ShortName || !ProxyIdentifier(owner.EngineName) ||
-                    owner.IsChildOf(libraryRoot) || !references.RuntimeClass(owner)) continue;
+                    !references.RuntimeClass(owner)) continue;
+                bool library = owner.IsChildOf(libraryRoot);
                 bool component = owner.IsChildOf(componentRoot);
                 if (component && references.Reference(owner) == null) continue;
                 bool actor = owner.IsChildOf(actorRoot);
@@ -312,6 +316,13 @@ public static class OrbitExport
                         child.MetaData.GetValueOrDefault("DisplayName").Contains("(Deprecated)", StringComparison.OrdinalIgnoreCase) ||
                         child.MetaData.GetValueOrDefault("Category").Split('|')[0].Equals("Editor", StringComparison.OrdinalIgnoreCase))
                         continue;
+                    if (library)
+                    {
+                        if (child is UhtFunction method && NativeFunction(method, references, library: true) is { } call &&
+                            !HasProxyAnnotation(method) && call.Name != owner.SourceName)
+                            members.Add(call);
+                        continue;
+                    }
                     if (child is UhtMulticastDelegateProperty signal &&
                         signal.PropertyFlags.HasFlag(EPropertyFlags.BlueprintAssignable | EPropertyFlags.NativeAccessSpecifierPublic) &&
                         !signal.PropertyFlags.HasFlag(EPropertyFlags.BlueprintAuthorityOnly) && signal.ArrayDimensions == null &&
@@ -330,7 +341,10 @@ public static class OrbitExport
                     };
                     if (member != null && !HasProxyAnnotation(child)) members.Add(member);
                 }
-                if (members.Count > 0)
+                if (members.Count > 0 && library)
+                    references.Libraries.Add(new(module.ShortName, owner.SourceName, $"{owner.Package.SourceName}.{owner.EngineName}",
+                        members.OrderBy(m => m.Name, StringComparer.Ordinal).ToArray()));
+                else if (members.Count > 0)
                     classes.Add(owner, new(module.ShortName, owner.SourceName, $"{owner.Package.SourceName}.{owner.EngineName}",
                         actor, null, members.OrderBy(m => m.Name, StringComparer.Ordinal).ToArray()));
             }
@@ -390,16 +404,21 @@ public static class OrbitExport
         return new(field.EngineName, kind, (field.PropertyFlags & readOnly) == 0);
     }
 
-    private static NativeMember? NativeFunction(UhtFunction function, ReferenceCatalog references)
+    private static NativeMember? NativeFunction(UhtFunction function, ReferenceCatalog references, bool library = false)
     {
         const EFunctionFlags required = EFunctionFlags.Public | EFunctionFlags.Native | EFunctionFlags.BlueprintCallable;
-        const EFunctionFlags excluded = EFunctionFlags.Static | EFunctionFlags.NetFuncFlags | EFunctionFlags.NetRequest |
+        const EFunctionFlags excluded = EFunctionFlags.NetFuncFlags | EFunctionFlags.NetRequest |
             EFunctionFlags.NetResponse | EFunctionFlags.BlueprintAuthorityOnly | EFunctionFlags.EditorOnly |
             EFunctionFlags.UbergraphFunction | EFunctionFlags.Delegate | EFunctionFlags.MulticastDelegate;
         if (!function.FunctionFlags.HasFlag(required) || (function.FunctionFlags & excluded) != 0 ||
             function.FunctionExportFlags.HasFlag(UhtFunctionExportFlags.CustomThunk) ||
             function.MetaData.ContainsKey("Latent") || function.MetaData.ContainsKey("LatentInfo") ||
-            function.MetaData.ContainsKey("WorldContext")) return null;
+            function.FunctionFlags.HasFlag(EFunctionFlags.Static) != library ||
+            (!library && function.MetaData.ContainsKey("WorldContext")) ||
+            function.MetaData.ContainsKey("CustomStructureParam") || function.MetaData.ContainsKey("ArrayParm") ||
+            function.MetaData.ContainsKey("MapParam") || function.MetaData.ContainsKey("SetParam")) return null;
+        string? context = function.MetaData.TryGetValue("WorldContext", out string? input) ? input : null;
+        if (context != null && !ProxyIdentifier(context)) return null;
         string? result = function.ReturnProperty is { } value ? NativeType(value, references) : "void";
         if (result == null || function.ReturnProperty is { } ret &&
             (ret.PropertyFlags & (EPropertyFlags.ReferenceParm | EPropertyFlags.ConstParm)) != 0)
@@ -420,9 +439,15 @@ public static class OrbitExport
                     return null;
             }
             if (kind == "delegate" && direction != null) return null;
+            if (context == arg.SourceName)
+            {
+                if (kind != "UObject*" || direction != null) return null;
+                kind = "context:" + context;
+                context = null;
+            }
             args.Add(new(arg.SourceName, kind, direction));
         }
-        return new(function.EngineName, result, Parameters: args.ToArray());
+        return context == null ? new(function.EngineName, result, Parameters: args.ToArray()) : null;
     }
 
     // Exact FProperty codecs supported by OrbitBlueprintProxy.cpp. Never widen a subclass pin to UObject.

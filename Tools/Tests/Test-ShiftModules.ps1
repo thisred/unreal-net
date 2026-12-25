@@ -24,6 +24,7 @@ using System.Collections.Generic;
 using Orbit.Bindings;
 using Orbit.Contracts;
 using Orbit.Bindings.Native.PowerShiftManaged;
+using UE = Orbit.Bindings.Native.Engine;
 using Orbit.Bindings.Native.ShiftPlugin;
 
 namespace PowerShiftManaged;
@@ -138,6 +139,13 @@ public sealed partial class AShiftModulesProbe : AActor
         try { plugin.Evaluate(new(this, nameof(ReceivePulse)), 21); return -27; }
         catch (System.InvalidOperationException) { }
         if (plugin.Evaluations != 1 || _total != 6) return -28;
+        if (UE.UKismetMathLibrary.Sqrt(World, 2.25) != 1.5 ||
+            UE.UKismetStringLibrary.Len(World, "游戏🙂") != 4) return -29;
+        if (UE.UGameplayStatics.GetCurrentLevelName(World, true) != "Calibration" ||
+            UE.UGameplayStatics.GetTimeSeconds(World) < 0) return -30;
+        UE.UGameplayStatics.GetAllActorsWithTag(World, new FName("Shift.Modules.Beacon"), out var found);
+        if (found is not [var instance] || instance != beacon) return -31;
+        if (UShiftQueries.WorldQuery(World, 33, plugin) != 34) return -32;
         ModuleStage = 5;
         return project.Score + plugin.Score + record.Score;
     }
@@ -242,6 +250,7 @@ IMPLEMENT_MODULE(FDefaultModuleImpl, ShiftPlugin)
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Components/ActorComponent.h"
+#include "Kismet/BlueprintFunctionLibrary.h"
 #include "ShiftBeacon.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShiftPulse, int32, Amount);
@@ -348,6 +357,18 @@ public:
 
     UFUNCTION(BlueprintCallable, Category = "Probe")
     int32 Charge(int32 Units) { return Score += 2 * Units; }
+};
+
+UCLASS()
+class SHIFTPLUGIN_API UShiftQueries : public UBlueprintFunctionLibrary
+{
+    GENERATED_BODY()
+public:
+    UFUNCTION(BlueprintCallable, Category = "Probe", meta=(WorldContext="CurrentWorld"))
+    static int32 WorldQuery(int32 Seed, const UObject* CurrentWorld, AShiftBeacon* Beacon)
+    {
+        return Beacon && CurrentWorld && CurrentWorld->GetWorld() == Beacon->GetWorld() ? Seed + 1 : -1;
+    }
 };
 '@
 }

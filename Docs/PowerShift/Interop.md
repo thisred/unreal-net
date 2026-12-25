@@ -72,8 +72,24 @@ UE 保存弱对象引用和方法名。长时间订阅请保留返回的 `IDispo
 
 ShiftModules 覆盖单播返回值、同 Actor 的同步多播回调、重复订阅、重复释放、解除后再广播以及签名不匹配时原生函数的执行次数。
 
+## P0-5 静态函数库和 WorldContext
+
+UE 公开运行时 `UBlueprintFunctionLibrary` 的同步静态方法按模块生成同名静态类。使用当前 `ActorWorld` 作为第一个参数。调用端据此选择游戏实例和句柄表。在 UHT 标记了 `WorldContext` 的方法中，插件在原始参数位置自动填入对应的 UWorld。
+
+```csharp
+using UE = Orbit.Bindings.Native.Engine;
+
+var level = UE.UGameplayStatics.GetCurrentLevelName(World, true);
+UE.UGameplayStatics.GetAllActorsWithTag(World, new FName("Shift.Modules.Beacon"), out var actors);
+double value = UE.UKismetMathLibrary.Sqrt(World, 2.25);
+```
+
+调用前检查函数库类型、静态标记、参数方向和世界生命周期。忽略自定义 thunk、泛型占位引脚、网络调用和 Latent 函数。手写的直接包装与已有项目函数库继续可用。
+
+ShiftModules 在 PowerShift 的 Calibration 地图上核对关卡名、世界时间、按标签返回的 Actor 数组、双精度平方根与 UTF-16 字符串长度。测试插件额外声明一个上下文位于参数列表中间的函数，核对传入的世界与关卡 Actor 所在世界一致。
+
 ## 后续验收顺序
 
-- P0-5 到 P0-8 依次覆盖函数库与世界上下文、原生基类、原生事件及覆盖报告。
+- P0-6 到 P0-8 依次覆盖原生基类、原生事件及覆盖报告。
 - P1-1 到 P1-3 验证蓝图资产生成、编辑器动态注册与 UI。
 - P1-4 到 P1-8 验证动画、AI、技能、特效与存档、异步调用。

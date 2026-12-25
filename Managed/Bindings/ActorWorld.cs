@@ -20,6 +20,7 @@ public sealed unsafe partial class ActorWorld
     public const ulong Schema = OrbitPanel.Schema;
 
     private readonly uint _mount;
+    internal uint BindingMount => _mount;
     private readonly int _thread = Environment.CurrentManagedThreadId;
     private readonly ProxyCache<ActorId, AActor> _actors = new(CreateActorProxy);
     private readonly ProxyCache<ulong, UActorComponent> _components = new(UActorComponent.CreateProxy);
