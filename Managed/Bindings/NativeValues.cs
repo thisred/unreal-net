@@ -71,6 +71,53 @@ public static class NativeValues
         public static void Write(ScriptStructWriter writer, T? value) => writer.NativeComponent(value);
     }
 
+    public readonly struct Vector2 : IScriptElement<FVector2D>
+    {
+        public static bool SupportsWriterReuse => true;
+        public static FVector2D Read(ref ScriptStructReader reader)
+        {
+            reader.BeginNativeRecord();
+            return new(Real.Read(ref reader), Real.Read(ref reader));
+        }
+        public static void Write(ScriptStructWriter writer, FVector2D value)
+        {
+            writer.BeginNativeRecord();
+            Real.Write(writer, value.X);
+            Real.Write(writer, value.Y);
+        }
+    }
+
+    public readonly struct Vector4 : IScriptElement<FVector4>
+    {
+        public static bool SupportsWriterReuse => true;
+        public static FVector4 Read(ref ScriptStructReader reader)
+        {
+            reader.BeginNativeRecord();
+            return new(Real.Read(ref reader), Real.Read(ref reader), Real.Read(ref reader), Real.Read(ref reader));
+        }
+        public static void Write(ScriptStructWriter writer, FVector4 value)
+        {
+            writer.BeginNativeRecord();
+            Real.Write(writer, value.X);
+            Real.Write(writer, value.Y);
+            Real.Write(writer, value.Z);
+            Real.Write(writer, value.W);
+        }
+    }
+
+    // Standalone FQuat values include intermediate, non-unit quaternion results.
+    public readonly struct Quaternion : IScriptElement<FQuat>
+    {
+        public static bool SupportsWriterReuse => true;
+        public static FQuat Read(ref ScriptStructReader reader)
+        {
+            var v = Vector4.Read(ref reader);
+            return new(v.X, v.Y, v.Z, v.W);
+        }
+        public static void Write(ScriptStructWriter writer, FQuat value) =>
+            Vector4.Write(writer, new(value.X, value.Y, value.Z, value.W));
+    }
+
     public readonly struct Real : IScriptElement<double>
     {
         public static bool SupportsWriterReuse => true;

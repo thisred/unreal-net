@@ -8,6 +8,8 @@ public readonly struct DynamicDelegate
 {
     internal readonly object? Receiver;
     internal readonly string? Method;
+    /// <summary>A returned unbound UE delegate is default. Existence does not guarantee its target is still alive.</summary>
+    public bool HasTarget => Receiver != null;
     public DynamicDelegate(AActor receiver, string method) : this((object)receiver, method) { }
     public DynamicDelegate(UActorComponent receiver, string method) : this((object)receiver, method) { }
     public DynamicDelegate(UObject receiver, string method) : this((object)receiver, method) { }
@@ -24,6 +26,25 @@ public readonly struct DynamicDelegate
 
 public readonly unsafe partial struct ScriptValue
 {
+    public DynamicDelegate ReadDynamicDelegate()
+    {
+        const int capacity = 9 + 1024 * 2;
+        byte* data = stackalloc byte[capacity];
+        int count = ReadBuffer(ScriptValueKind.DynamicDelegate, data, capacity);
+        if (count == 0) return default;
+        if (count <= 9 || count >= capacity || (count - 9) % 2 != 0)
+            throw new InvalidDataException("Malformed UE delegate.");
+        ulong key = BinaryPrimitives.ReadUInt64LittleEndian(new ReadOnlySpan<byte>(data + 1, 8));
+        string method = new(MemoryMarshal.Cast<byte, char>(new ReadOnlySpan<byte>(data + 9, count - 9)));
+        return data[0] switch
+        {
+            1 => new(_access.ResolveActor(key) ?? throw new ObjectDisposedException("Actor"), method),
+            2 => new(_access.World.GetComponentProxy(key), method),
+            3 => new(_access.ResolveObject(key) ?? throw new ObjectDisposedException("Object"), method),
+            _ => throw new InvalidDataException("Invalid UE delegate receiver.")
+        };
+    }
+
     public void WriteDynamicDelegate(DynamicDelegate value)
     {
         (byte tag, ulong key) = value.Receiver switch

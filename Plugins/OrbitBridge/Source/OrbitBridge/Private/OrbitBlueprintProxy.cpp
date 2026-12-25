@@ -107,6 +107,9 @@ FString NativeShape(const FProperty* Field, bool bElement = false)
     {
         const auto* Type = Struct->Struct.Get();
         if (Type == TBaseStructure<FVector>::Get()) return TEXT("FVector");
+        if (Type == TBaseStructure<FVector2D>::Get()) return TEXT("FVector2D");
+        if (Type == TBaseStructure<FVector4>::Get()) return TEXT("FVector4");
+        if (Type == TBaseStructure<FQuat>::Get()) return TEXT("FQuat");
         if (Type == TBaseStructure<FRotator>::Get()) return TEXT("FRotator");
         if (Type == TBaseStructure<FTransform>::Get()) return TEXT("FTransform");
         if (Type == TBaseStructure<FLinearColor>::Get()) return TEXT("FLinearColor");
@@ -187,7 +190,18 @@ bool CopyDelegate(const FProperty& Field, void* Container, FOrbitCallFrame& Fram
 {
     const auto& Property = static_cast<const FDelegateProperty&>(Field);
     FScriptDelegate Handler;
-    if (!bWrite || !HandlerFor(Frame, Slot, Property.SignatureFunction, Handler)) return false;
+    if (!bWrite)
+    {
+        Handler = Property.GetPropertyValue_InContainer(Container);
+        if (Handler.IsBound())
+        {
+            auto* Function = Handler.GetUObject()->FindFunction(Handler.GetFunctionName());
+            if (!Property.SignatureFunction || !Function || !Property.SignatureFunction->IsSignatureCompatibleWith(Function))
+                return false;
+        }
+        return Frame.Put(Slot, Handler);
+    }
+    if (!HandlerFor(Frame, Slot, Property.SignatureFunction, Handler)) return false;
     Property.SetPropertyValue_InContainer(Container, Handler);
     return true;
 }
@@ -245,9 +259,8 @@ FCopy FindCodec(const FProperty* Field, uint8 Kind, FStringView Constraint)
     if (!Field || Field->ArrayDim != 1 || Field->HasAnyPropertyFlags(CPF_Deprecated | CPF_EditorOnly))
         return nullptr;
     if (Kind == 36)
-        return Constraint.IsEmpty() && Field->IsA<FDelegateProperty>() && Field->HasAnyPropertyFlags(CPF_Parm) &&
-            !Field->HasAnyPropertyFlags(CPF_ReturnParm) &&
-            (!Field->HasAnyPropertyFlags(CPF_OutParm) || Field->HasAnyPropertyFlags(CPF_ConstParm)) ? CopyDelegate : nullptr;
+        return Constraint.IsEmpty() && Field->IsA<FDelegateProperty>() && Field->HasAnyPropertyFlags(CPF_Parm)
+            ? CopyDelegate : nullptr;
     if (Kind == 24)
     {
         const auto* Picker = CastField<FClassProperty>(Field);

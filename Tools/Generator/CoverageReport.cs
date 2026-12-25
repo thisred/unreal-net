@@ -73,7 +73,7 @@ internal static class CoverageReport
             if (!classes.ContainsKey((c.Module, c.Owner))) Register(c.Module, c.Owner, c.Proxy!);
         var values = (model.ValueTypes ?? []).ToDictionary(v => v.Descriptor,
             v => Interop.FrameCodec.FromNative(v.Descriptor)!.Type.Replace("global::", ""));
-        foreach (string math in new[] { "Vector", "Rotator", "Transform", "LinearColor" })
+        foreach (string math in new[] { "Vector", "Vector2D", "Vector4", "Quat", "Rotator", "Transform", "LinearColor" })
             values.TryAdd("struct:/Script/CoreUObject." + math, "Orbit.Bindings.F" + math);
         values.TryAdd("struct:/Script/GameplayTags.GameplayTag", "Orbit.Bindings.FGameplayTag");
         values.TryAdd("struct:/Script/GameplayTags.GameplayTagContainer", "Orbit.Bindings.FGameplayTagContainer");

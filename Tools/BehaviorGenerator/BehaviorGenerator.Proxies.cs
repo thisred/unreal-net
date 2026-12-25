@@ -159,11 +159,11 @@ public sealed partial class BehaviorGenerator
         string name)
     {
         int result = ProxyKind(method.ReturnType);
-        if (result is < 0 or 36 || !method.IsPartialDefinition || method.MethodKind != MethodKind.Ordinary ||
+        if (result < 0 || !method.IsPartialDefinition || method.MethodKind != MethodKind.Ordinary ||
             method.IsGenericMethod || method.ReturnsByRef || method.ReturnsByRefReadonly || method.Parameters.Length > 16 ||
             method.Parameters.Any(p => p.RefKind is not (RefKind.None or RefKind.Ref or RefKind.Out) ||
                 p.IsParams || p.HasExplicitDefaultValue || p.Name.StartsWith("__orbit", StringComparison.Ordinal) ||
-                ProxyKind(p.Type) <= 0 || ProxyKind(p.Type) == 36 && p.RefKind != RefKind.None))
+                ProxyKind(p.Type) <= 0))
         {
             Error(context, method, "Expected a supported public partial Blueprint function with up to 16 value/ref/out parameters.");
             return;

@@ -692,6 +692,26 @@ class FOrbitStructTransfer
         const auto* Struct = CastField<FStructProperty>(Field);
         if (!Struct || !Struct->Struct)
             return false;
+        if (bNativePacket)
+        {
+            // These LWC types may contain SIMD padding. Transfer their finite components only.
+            const auto Real = [this](double& V) { return Tag(33) && Bytes(&V, sizeof(V)) && FMath::IsFinite(V); };
+            if (Struct->Struct == TBaseStructure<FVector2D>::Get())
+            {
+                auto& V = *static_cast<FVector2D*>(Address);
+                return Tag(10) && Real(V.X) && Real(V.Y);
+            }
+            if (Struct->Struct == TBaseStructure<FVector4>::Get())
+            {
+                auto& V = *static_cast<FVector4*>(Address);
+                return Tag(10) && Real(V.X) && Real(V.Y) && Real(V.Z) && Real(V.W);
+            }
+            if (Struct->Struct == TBaseStructure<FQuat>::Get())
+            {
+                auto& V = *static_cast<FQuat*>(Address);
+                return Tag(10) && Real(V.X) && Real(V.Y) && Real(V.Z) && Real(V.W);
+            }
+        }
         if (bNativePacket && Struct->Struct == FInstancedStruct::StaticStruct())
             return TransferInstanced(*static_cast<FInstancedStruct*>(Address), Depth);
         if (Struct->Struct != TBaseStructure<FVector>::Get())

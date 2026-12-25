@@ -540,7 +540,8 @@ public static partial class OrbitExport
             !ProxyIdentifier(latent!))) return null;
         string? context = function.MetaData.TryGetValue("WorldContext", out string? input) ? input : null;
         if (context != null && !ProxyIdentifier(context)) return null;
-        string? result = function.ReturnProperty is { } value ? NativeType(value, references) : "void";
+        string? result = function.ReturnProperty is UhtDelegateProperty { ArrayDimensions: null } ? "delegate" :
+            function.ReturnProperty is { } value ? NativeType(value, references) : "void";
         if (result == null || function.ReturnProperty is { } ret &&
             (ret.PropertyFlags & (EPropertyFlags.ReferenceParm | EPropertyFlags.ConstParm)) != 0)
             return null;
@@ -569,7 +570,7 @@ public static partial class OrbitExport
                 else if (arg.PropertyFlags.HasFlag(EPropertyFlags.ReferenceParm))
                     return null;
             }
-            if (kind == "delegate" && direction != null || deferred && (direction != null || kind == "delegate")) return null;
+            if (deferred && (direction != null || kind == "delegate")) return null;
             if (context == arg.SourceName)
             {
                 if (kind != "UObject*" || direction != null) return null;
@@ -607,7 +608,8 @@ public static partial class OrbitExport
             UhtArrayProperty { ValueProperty: UhtIntProperty } => "TArray<int32>",
             UhtSetProperty { ValueProperty: UhtIntProperty } => "TSet<int32>",
             UhtMapProperty { KeyProperty: UhtIntProperty, ValueProperty: UhtIntProperty } => "TMap<int32,int32>",
-            UhtStructProperty { ScriptStruct: { SourceName: "FVector" or "FRotator" or "FTransform" or "FLinearColor",
+            UhtStructProperty { ScriptStruct: { SourceName: "FVector" or "FRotator" or "FTransform" or "FLinearColor" or
+                "FVector2D" or "FVector4" or "FQuat",
                 Package.SourceName: "/Script/CoreUObject" } } math => math.ScriptStruct.SourceName,
             UhtStructProperty { ScriptStruct: { SourceName: "FInstancedStruct", Package.SourceName: "/Script/CoreUObject" } } => "FInstancedStruct",
             UhtStructProperty { ScriptStruct: { SourceName: "FGameplayTag", Package.SourceName: "/Script/GameplayTags" } } => "FGameplayTag",

@@ -1146,7 +1146,45 @@ int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count
     {
         // A delegate holds a weak UE object and reflected name. Never persist a managed function pointer.
         constexpr int32 Header = 1 + sizeof(uint64);
-        if (!bWrite || !IsInGameThread() || Count <= Header || Count >= Header + NAME_SIZE * int32(sizeof(TCHAR)) ||
+        if (!IsInGameThread()) return -2;
+        if (!bWrite)
+        {
+            FScriptDelegate Delegate;
+            if (!Get(Index, Delegate)) return -2;
+            if (!Delegate.IsBound()) return 0;
+            UObject* Target = Delegate.GetUObject();
+            if (!IsValid(Target) || Target->IsTemplate()) return -1;
+            const UFunction* Handler = Target->FindFunction(Delegate.GetFunctionName());
+            if (!Handler || !Handler->HasAllFunctionFlags(FUNC_Public | FUNC_BlueprintCallable) ||
+                Handler->HasAnyFunctionFlags(FUNC_Static | FUNC_Net | FUNC_EditorOnly | FUNC_Delegate |
+                    FUNC_MulticastDelegate | FUNC_UbergraphFunction | FUNC_BlueprintAuthorityOnly)) return -4;
+            const FString Name = Handler->GetName();
+            if (Name.IsEmpty() || Name.Len() >= NAME_SIZE) return -4;
+            const int32 Length = Header + Name.Len() * sizeof(TCHAR);
+            if (Count < Length) return Length;
+            uint64 Key = 0;
+            uint8* Bytes = static_cast<uint8*>(Data);
+            if (auto* Actor = Cast<AActor>(Target))
+            {
+                Bytes[0] = 1;
+                Key = OrbitNative::FindActorKey(Actor);
+            }
+            else if (auto* Part = Cast<UActorComponent>(Target))
+            {
+                Bytes[0] = 2;
+                if (OrbitNative::TrackActorComponent(Part, &Key) != 0) return -3;
+            }
+            else
+            {
+                Bytes[0] = 3;
+                if (OrbitNative::TrackObject(Target, &Key) != 0) return -3;
+            }
+            if (!Key) return -3;
+            FMemory::Memcpy(Bytes + 1, &Key, sizeof(Key));
+            FMemory::Memcpy(Bytes + Header, *Name, Length - Header);
+            return Length;
+        }
+        if (Count <= Header || Count >= Header + NAME_SIZE * int32(sizeof(TCHAR)) ||
             (Count - Header) % sizeof(TCHAR) != 0) return -2;
         const uint8* Bytes = static_cast<const uint8*>(Data);
         uint64 Key;

@@ -43,6 +43,7 @@ public sealed partial class ShiftRelayView : BlueprintProxy
 public sealed partial class WrongBeaconView : BlueprintProxy
 {
     [BlueprintMember("EchoBeacon")] public partial AShiftBeaconProxy? Wrong(AShiftReceiverProxy? other);
+    [BlueprintMember] public partial DynamicDelegate Exchange(ref DynamicDelegate current, out DynamicDelegate saved);
 }
 
 [UClass]
@@ -166,6 +167,18 @@ public sealed partial class AShiftModulesProbe : AActor
         try { plugin.Evaluate(new(this, nameof(ReceivePulse)), 21); return -27; }
         catch (System.InvalidOperationException) { }
         if (plugin.Evaluations != 1 || _total != 6) return -28;
+        DynamicDelegate current = new(this, nameof(DoubleInput));
+        var returned = plugin.ForwardHandler(current);
+        if (!returned.HasTarget || plugin.Evaluate(returned, 7) != 14) return -37;
+        returned = beacon.As<WrongBeaconView>().Exchange(ref current, out var saved);
+        if (current.HasTarget || !saved.HasTarget || plugin.Evaluate(saved, 9) != 18 ||
+            plugin.Evaluate(returned, 8) != 16) return -38;
+        var uv = new FVector2D(1.25, -.5);
+        var rotation = new FQuat(.1, .2, .3, .4);
+        if (plugin.PackCoordinates(uv, ref rotation, out var echoed) != new FVector4(1.25, -.5, .1, .4) ||
+            rotation != FQuat.Identity || echoed != uv) return -39;
+        try { plugin.PackCoordinates(new FVector2D(double.NaN, 1), ref rotation, out _); return -40; }
+        catch (System.ArgumentOutOfRangeException) { }
         if (UE.UKismetMathLibrary.Sqrt(World, 2.25) != 1.5 ||
             UE.UKismetStringLibrary.Len(World, "游戏🙂") != 4) return -29;
         if (UE.UGameplayStatics.GetCurrentLevelName(World, true) != "Calibration" ||
@@ -416,6 +429,35 @@ public:
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Probe")
     int32 Evaluations = 0;
+
+    UFUNCTION(BlueprintCallable, Category = "Probe")
+    FShiftEvaluate ForwardHandler(const FShiftEvaluate& Current) { return Current; }
+
+    // UE 5.9's generated thunk makes a temporary FShiftEvaluate for each delegate pin.
+    // Use the original FScriptDelegate references in the UE stack to test writeback.
+    UFUNCTION(BlueprintCallable, CustomThunk, Category = "Probe")
+    FShiftEvaluate Exchange(UPARAM(ref) FShiftEvaluate& Current, FShiftEvaluate& Saved);
+
+    DECLARE_FUNCTION(execExchange)
+    {
+        P_GET_PROPERTY_REF(FDelegateProperty, Current);
+        P_GET_PROPERTY_REF(FDelegateProperty, Saved);
+        P_FINISH;
+        P_NATIVE_BEGIN;
+        Saved = Current;
+        Current.Unbind();
+        *static_cast<FShiftEvaluate*>(RESULT_PARAM) = FShiftEvaluate(Saved);
+        P_NATIVE_END;
+    }
+
+    UFUNCTION(BlueprintCallable, Category = "Probe")
+    FVector4 PackCoordinates(FVector2D UV, UPARAM(ref) FQuat& Rotation, FVector2D& Echoed)
+    {
+        const FVector4 Packed(UV.X, UV.Y, Rotation.X, Rotation.W);
+        Rotation = FQuat::Identity;
+        Echoed = UV;
+        return Packed;
+    }
 
     UFUNCTION(BlueprintCallable, Category = "Probe")
     int32 Evaluate(const FShiftEvaluate& Handler, int32 Input)

@@ -196,8 +196,7 @@ public static partial class OrbitExport
             if (!ProxyIdentifier(arg.SourceName) || arg.SourceName.StartsWith("__orbit", StringComparison.Ordinal))
                 return "参数标识符受限 · " + arg.SourceName;
             if (!arg.PropertyFlags.HasFlag(EPropertyFlags.ConstParm) &&
-                (arg.PropertyFlags.HasFlag(EPropertyFlags.ReferenceParm) && !arg.PropertyFlags.HasFlag(EPropertyFlags.OutParm) ||
-                 arg is UhtDelegateProperty && arg.PropertyFlags.HasFlag(EPropertyFlags.OutParm)))
+                arg.PropertyFlags.HasFlag(EPropertyFlags.ReferenceParm) && !arg.PropertyFlags.HasFlag(EPropertyFlags.OutParm))
                 return "不支持的参数方向 · " + arg.SourceName;
             if (arg is not UhtDelegateProperty && NativeType(arg, catalog) == null)
                 return "缺少参数转换 · " + TypeName(arg) + " " + arg.SourceName;

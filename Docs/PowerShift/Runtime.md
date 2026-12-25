@@ -49,3 +49,13 @@ if (value.TryGet<FVector>(out var point)) { /* 使用坐标 */ }
 `FInstancedStruct` 是值快照，支持空值、FVector、FRotator、FTransform、FLinearColor 和 FGameplayTag。未知载荷会导致调用报错。带 BaseStruct 限制或 TInstancedStruct 模板的参数和属性不自动绑定。不能用此 API 修改正在被 UE 引用的原生内存。
 
 测试在隔离插件中定义 FShiftReading3D 和父结构体 FShiftReading。PIE 传入 Power 与 Signal 标志的组合，UE 检查父类字符串和标志、修改子类向量后传回。测试还检查非法位拒绝、空值、五种载荷往返，以及带约束字段未导出。
+
+## P0-4 数学参数和动态委托回写
+
+引擎反射调用和蓝图代理支持 `FVector2D`、`FVector4`、`FQuat` 的输入、输出和返回值。各分量传输为有限 double，不复制 UE 的 SIMD 对齐填充。单独的四元数可以是运算中间值，在 FTransform 中仍须归一化。
+
+`DynamicDelegate` 可作为同步函数返回值、ref 或 out 参数。用 `HasTarget` 区分空结果和有目标的结果，实际调用时还会检查接收者、方法与签名。只支持可追踪的 UE 实例和公开的 BlueprintCallable 方法。UE 侧持有弱引用，不能用它延长对象寿命。空结果不能当作有效订阅或回调输入，也不接收任意 C# 闭包。
+
+PowerShift 的跨模块测试通过自动生成的普通函数返回委托，交回 UE 执行并验证结果。UE 5.9 的默认 C++ thunk 给动态委托引用构造临时值，无法编译常见的可写引用形式。测试插件为此使用保留原始参数引用的 CustomThunk，经显式 `[BlueprintMember]` 代理验证 ref 清空、out 和返回值再次调用。CustomThunk 仍不自动导出。另验证了三种数学类型在同一个函数内的往返，以及 NaN 被拒绝。
+
+每次新增源码可先执行 `./Tools/Tests/Test-SdkCompatibility.ps1 -ArchiveOnly`，检查两次打包一致、SDK 文件清单、源码哈希和脚本语法。去掉参数才能执行完整的托管兼容性测试。

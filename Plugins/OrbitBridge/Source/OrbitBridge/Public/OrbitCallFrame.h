@@ -18,6 +18,7 @@ class IOrbitObjectBinding;
 struct ORBITBRIDGE_API FOrbitCallFrame
 {
     bool Put(int32 Index, const FString& Value);
+    bool Put(int32 Index, const FScriptDelegate& Value) { return Store(Index, Value); }
     bool Put(int32 Index, const FName& Value) { return Store(Index, Value); }
     bool Put(int32 Index, const FText& Value) { return Store(Index, Value); }
     bool Put(int32 Index, const FVector& Value);
