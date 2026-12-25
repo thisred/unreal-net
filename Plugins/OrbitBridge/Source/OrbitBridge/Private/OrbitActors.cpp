@@ -34,6 +34,9 @@
 #include "OrbitBridge.h"
 #include "OrbitManagedActor.h"
 #include "OrbitManagedObject.h"
+#include "OrbitAsync.h"
+#include "Engine/LatentActionManager.h"
+#include "UObject/StrongObjectPtr.h"
 #include "OrbitScriptComponent.h"
 #include "OrbitScriptTypes.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
@@ -113,10 +116,16 @@ struct FAssetLoad
 {
     TSharedPtr<FStreamableHandle> Handle;
     UClass* AssetClass = nullptr;
+    TStrongObjectPtr<UOrbitAsyncAsset> Node;
 
     void Release() const
     {
-        if (!Handle->IsActive())
+        if (Node.IsValid())
+        {
+            Node->Cancel();
+            return;
+        }
+        if (!Handle || !Handle->IsActive())
             return;
         if (Handle->HasLoadCompleted())
             Handle->ReleaseHandle();
@@ -137,6 +146,7 @@ struct FActorSession
     TMap<FObjectKey, uint64> ActorKeys;
     TMap<uint64, FTrackedComponent> TrackedComponents;
     TMap<uint64, FAssetLoad> AssetLoads;
+    TMap<uint64, TStrongObjectPtr<UOrbitLatentCallback>> LatentTargets;
     TMap<uint64, FObjectKey> TrackedObjects;
     TMap<FObjectKey, uint64> ObjectKeys;
     int32 NextObjectSweep = 64;
@@ -390,11 +400,14 @@ void UnmountActors(uint32 Mount)
     auto Retired = MoveTemp(State->Actors);
     auto RetiredComponents = MoveTemp(State->TrackedComponents);
     auto RetiredLoads = MoveTemp(State->AssetLoads);
+    auto RetiredTargets = MoveTemp(State->LatentTargets);
     State->ActorKeys.Reset();
     State->TrackedObjects.Reset();
     State->ObjectKeys.Reset();
     State->ClassKeys.Reset();
     State->ActorClasses.Reset();
+    for (const auto& Pair : RetiredTargets)
+        if (Pair.Value.IsValid()) Pair.Value->Cancel();
     for (const auto& Pair : RetiredLoads)
         Pair.Value.Release();
     // Borrowed actors belong to UE. Clear their bindings before destroying anything that can re-enter gameplay.
@@ -1257,7 +1270,7 @@ static int32 RequestAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Len
         auto Handle = UAssetManager::GetStreamableManager().RequestAsyncLoad(FSoftObjectPath(ObjectPath));
         if (!Handle)
             return -4;
-        FAssetLoad Load{MoveTemp(Handle), AssetClass};
+        FAssetLoad Load{MoveTemp(Handle), AssetClass, {}};
         if (ResolveWorld(Mount) != World)
         {
             Load.Release();
@@ -1301,6 +1314,67 @@ int32 CDECL BeginLoadAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Le
     return RequestAsset(Mount, Kind, Path, Length, Out, true);
 }
 
+int32 CDECL BeginPrimaryAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length, uint64* Out)
+{
+    if (!IsInGameThread() || !Path || !Out || Length <= 0 || Length >= NAME_SIZE) return -2;
+    *Out = 0;
+    UWorld* World = ResolveWorld(Mount);
+    if (!World || !UAssetManager::IsInitialized()) return -1;
+    int32 Null;
+    if (FStringView(Path, Length).FindChar(0, Null)) return -2;
+    FOrbitMountScope Scope(Mount);
+    FAssetLoad Load;
+    Load.AssetClass = ResolveAssetClass(static_cast<EOrbitObjectKind>(Kind));
+    if (!Load.AssetClass) return -3;
+    const FSoftObjectPath ObjectPath(FString(Length, Path));
+    const FPrimaryAssetId Id = UAssetManager::Get().GetPrimaryAssetIdForPath(ObjectPath);
+    if (!Id.IsValid()) return -4;
+    const uint64 Key = ActorsForMount(Mount)->IssueWorldKey();
+    if (!Key) return -2;
+    Load.Node.Reset(UOrbitAsyncAsset::PreloadPrimaryAsset(World, Id));
+    if (!Load.Node.IsValid()) return -4;
+    Load.Node->Activate();
+    if (ResolveWorld(Mount) != World)
+    {
+        Load.Release();
+        return -1;
+    }
+    ActorsForMount(Mount)->AssetLoads.Add(Key, MoveTemp(Load));
+    *Out = Key;
+    return 0;
+}
+
+// 0 allocates an isolated callback, 1 polls, 2 unconditionally releases it.
+int32 CDECL LatentAction(uint32 Mount, int32 Operation, uint64* Key)
+{
+    if (!IsInGameThread() || !Key || Operation < 0 || Operation > 2) return -2;
+    auto* State = ActorsForMount(Mount);
+    if (!State) return -1;
+    FOrbitMountScope Scope(Mount);
+    if (Operation == 2)
+    {
+        if (auto* Target = State->LatentTargets.Find(*Key))
+        {
+            if (Target->IsValid()) (*Target)->Cancel();
+            State->LatentTargets.Remove(*Key);
+        }
+        return 0;
+    }
+    UWorld* World = ResolveWorld(Mount);
+    if (!World) return -1;
+    if (Operation == 0)
+    {
+        auto* Callback = NewObject<UOrbitLatentCallback>(World);
+        const int32 Status = TrackObject(Callback, Key);
+        if (Status == 0) State->LatentTargets.Emplace(*Key, TStrongObjectPtr<UOrbitLatentCallback>(Callback));
+        return Status;
+    }
+    const auto* Target = State->LatentTargets.Find(*Key);
+    if (!Target || !Target->IsValid()) return -1;
+    if ((*Target)->bDone) return 0;
+    return World->GetLatentActionManager().GetNumActionsForObject(Target->Get()) > 0 ? 1 : -4;
+}
+
 int32 CDECL PollLoadAsset(uint64 Request, uint64* Out)
 {
     if (!IsInGameThread() || !Out)
@@ -1311,7 +1385,9 @@ int32 CDECL PollLoadAsset(uint64 Request, uint64* Out)
     if (!Load || !ResolveWorld(State->ActorMount))
         return -1;
     FOrbitMountScope Scope(State->ActorMount);
-    if (!Load->Handle->IsActive())
+    if (Load->Node.IsValid())
+        return Load->Node->IsFinished() ? TrackLoadedAsset(Load->Node->GetResult(), Load->AssetClass, Out) : 1;
+    if (!Load->Handle || !Load->Handle->IsActive())
         return -4;
     if (!Load->Handle->HasLoadCompleted())
         return 1;

@@ -46,6 +46,17 @@ public sealed partial class ActorWorld
     /// <summary>Await once on the game thread. A successful load resumes at world tick end, even on a cache hit.
     /// Assign the borrowed asset to a UE owner before yielding again. Reload and world teardown cancel pending loads.</summary>
     public ValueTask<T> LoadAsync<T>(string path, CancellationToken cancellationToken = default) where T : UObject
+        => ScheduleAsset<T>(path, false, cancellationToken);
+
+    /// <summary>Await the same preload node used by Blueprint. Retain the result on a UE owner across GC.</summary>
+    public ValueTask<T> LoadPrimaryAssetAsync<T>(FPrimaryAssetId id, CancellationToken cancellationToken = default) where T : UObject
+    {
+        if (cancellationToken.IsCancellationRequested) return ValueTask.FromCanceled<T>(cancellationToken);
+        string path = GetPrimaryAssetPath(id) ?? throw new FileNotFoundException($"Unknown primary asset {id}.");
+        return ScheduleAsset<T>(path, true, cancellationToken);
+    }
+
+    private ValueTask<T> ScheduleAsset<T>(string path, bool primary, CancellationToken cancellationToken) where T : UObject
     {
         ObjectDisposedException.ThrowIf(!IsConnected, this);
         var owner = CurrentInvocation();
@@ -53,7 +64,7 @@ public sealed partial class ActorWorld
         {
             return ValueTask.FromCanceled<T>(canceled);
         }
-        ulong id = StartAssetLoad<T>(path, BeginLoadAssetSlot);
+        ulong id = StartAssetLoad<T>(path, primary ? BeginPrimaryAssetSlot : BeginLoadAssetSlot, primary);
         var request = new AssetRequest<T>(id, path, owner, cancellationToken);
         owner.Schedule.Assets.Add(request);
         return request.AsValueTask();

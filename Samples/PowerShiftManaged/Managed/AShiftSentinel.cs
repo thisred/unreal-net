@@ -92,19 +92,38 @@ public sealed partial class AShiftSentinel : ACharacter
             !Tags.HasTag(World, signals, new("PowerShift.Scan"), false) || system.AreAbilityTagsBlocked(signals)) return;
         if (!AbilitySystem.ApplyToSelf<UShiftScanEffect>(system, Active)) return;
         ScanCount++;
-        ShowPulse();
     }
 
-    private void ShowPulse()
+    [UProperty(0, VisibleInstanceOnly = true)] public partial int PulseStage { get; set; }
+    private int _shown;
+    private Task? _pulse;
+    private CancellationTokenSource? _stopPulse;
+
+    // Restart only the presentation. The server's active GameplayEffect is unaffected.
+    [UFunction]
+    public void RestartPulse()
     {
+        if (ScanCount == 0) return;
+        _shown = ScanCount;
+        _stopPulse?.Cancel();
+        _stopPulse?.Dispose();
+        _stopPulse = new CancellationTokenSource();
+        _pulse = ShowPulseAsync(_stopPulse.Token);
+    }
+
+    private async Task ShowPulseAsync(CancellationToken cancellation)
+    {
+        PulseStage = 1;
         var effect = FindComponentByTag<UNiagaraComponent>("ShiftPulse");
         if (effect == null)
         {
             var id = new FPrimaryAssetId("ShiftFX", "DefaultSystem");
             Engine.UKismetSystemLibrary.GetPrimaryAssetIdList(World, id.PrimaryAssetType, out var systems);
-            if (!systems.Contains(id) || World.GetPrimaryAssetPath(id) == null) return;
-            var template = World.LoadPrimaryAsset<UObject>(id);
-            if (Engine.UKismetSystemLibrary.GetPrimaryAssetIdFromObject(World, template) != id) return;
+            if (!systems.Contains(id) || World.GetPrimaryAssetPath(id) == null)
+                throw new InvalidOperationException("No registered ShiftFX primary asset.");
+            var template = await World.LoadPrimaryAssetAsync<UObject>(id, cancellation);
+            if (Engine.UKismetSystemLibrary.GetPrimaryAssetIdFromObject(World, template) != id)
+                throw new InvalidOperationException("Unexpected primary asset ID.");
             effect = AddComponent<UNiagaraComponent>();
             effect.AddComponentTag("ShiftPulse");
             effect.SetAutoDestroy(false);
@@ -112,6 +131,10 @@ public sealed partial class AShiftSentinel : ACharacter
         }
         effect.SetVariableFloat("User.Radius", 600f);
         effect.Activate(true);
+        PulseStage = 2;
+        await Engine.UKismetSystemLibrary.Delay(World, .45f, cancellation);
+        if (effect.IsValid()) effect.Deactivate();
+        PulseStage = 3;
     }
 
     private void StartPatrol()
@@ -138,9 +161,17 @@ public sealed partial class AShiftSentinel : ACharacter
     {
         if (Abilities is { } system)
         {
+            if (_pulse is { IsCompleted: true } finished)
+            {
+                _pulse = null;
+                _stopPulse?.Dispose();
+                _stopPulse = null;
+                if (!finished.IsCanceled) finished.GetAwaiter().GetResult();
+            }
             _interval -= deltaSeconds;
             if (_interval <= 0 && World.GetPlayerPawn(out _) is { } player &&
                 FVector.Dist2D(player.GetActorLocation(), GetActorLocation()) < 600 && TryScan()) _interval = 4;
+            if (_shown != ScanCount) RestartPulse();
             double size = system.GetGameplayTagCount(Active) > 0 ? .72 : .44;
             GetMesh().SetRelativeScale3D(new FVector(size, size, size));
         }

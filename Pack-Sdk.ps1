@@ -23,7 +23,7 @@ $files = [ordered]@{
         'Test-ShiftMath.ps1','Test-ShiftNames.ps1','Test-ShiftClasses.ps1','Test-ShiftSoft.ps1',
         'Test-ShiftWeak.ps1','Test-ShiftInterfaces.ps1','Test-ShiftBases.ps1',
         'Test-ShiftActorBases.ps1','Test-ShiftSubsystems.ps1','Test-ShiftFramework.ps1',
-        'Test-ShiftAI.ps1','Test-ShiftAbility.ps1','Test-ShiftAssets.ps1','Test-ShiftAnimation.ps1','Test-ShiftWidgets.ps1','Test-ShiftProxies.ps1','Test-ShiftData.ps1',
+        'Test-ShiftAI.ps1','Test-ShiftAbility.ps1','Test-ShiftAssets.ps1','Test-ShiftAsync.ps1','Test-ShiftAnimation.ps1','Test-ShiftWidgets.ps1','Test-ShiftProxies.ps1','Test-ShiftData.ps1',
         'Test-ShiftModules.ps1','Test-ShiftWorlds.ps1','Test-ShiftNet.ps1',
         'Test-ShiftReplication.ps1','Test-ShiftServer.ps1','Test-ShiftStartup.ps1','StartupUpdateTests.cs',
         'Test-ShiftStress.ps1',
@@ -55,6 +55,7 @@ $files = [ordered]@{
         'Private/UnrealNetShiftAITest.cpp',
         'Private/UnrealNetShiftAbilityTest.cpp',
         'Private/UnrealNetShiftAssetsTest.cpp',
+        'Private/UnrealNetShiftAsyncTest.cpp',
         'Private/UnrealNetShiftAnimationTest.cpp','Private/UnrealNetShiftWidgetsTest.cpp','Private/UnrealNetShiftProxiesTest.cpp',
         'Private/UnrealNetShiftDataTest.cpp',
         'Private/UnrealNetShiftModulesTest.cpp',
@@ -112,7 +113,7 @@ $files = [ordered]@{
     $runtime = @('OrbitBridge.Build.cs')
     "$runtime/Private" = @(
         'OrbitTravel.cpp','OrbitTravel.h','OrbitReflectedCall.h',
-        'OrbitActors.cpp','OrbitActors.h','OrbitWidgets.cpp','OrbitAnimation.cpp','OrbitNavigation.cpp','OrbitAbilities.cpp','OrbitPrimaryAssets.cpp','OrbitBlueprintProxy.cpp','OrbitCookedFactories.inl','OrbitBridge.cpp','OrbitClick.h','OrbitHost.cpp','OrbitHost.h',
+        'OrbitActors.cpp','OrbitActors.h','OrbitWidgets.cpp','OrbitAnimation.cpp','OrbitNavigation.cpp','OrbitAbilities.cpp','OrbitPrimaryAssets.cpp','OrbitAsync.cpp','OrbitBlueprintProxy.cpp','OrbitCookedFactories.inl','OrbitBridge.cpp','OrbitClick.h','OrbitHost.cpp','OrbitHost.h',
         'OrbitDataTable.cpp',
         'OrbitHUD.cpp','OrbitScenePreview.cpp',
         'OrbitElementCodec.h','OrbitElements.cpp','OrbitInput.cpp','OrbitInput.h','OrbitMapping.cpp','OrbitMapping.h',
@@ -124,7 +125,7 @@ $files = [ordered]@{
     "$runtime/Public" = @(
         'OrbitBridge.h','OrbitBlueprintInspection.h','OrbitCallFrame.h','OrbitComponentReference.h','OrbitManagedActor.h','OrbitBlueprintCalls.h','OrbitBlueprintComponent.h',
         'OrbitHUD.h','OrbitScenePreview.h',
-        'OrbitManagedObject.h','OrbitBlueprintObject.h','OrbitScriptBuffer.h','OrbitScriptComponent.h','OrbitWorldSubsystem.h'
+        'OrbitAsync.h','OrbitManagedObject.h','OrbitBlueprintObject.h','OrbitScriptBuffer.h','OrbitScriptComponent.h','OrbitWorldSubsystem.h'
     )
     $sample = @(
         '.gitignore','README.md','FirstGame.uproject','Config/DefaultEngine.ini','Config/DefaultGame.ini','Content/.gitkeep',

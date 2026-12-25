@@ -1,4 +1,6 @@
 #include "OrbitActors.h"
+#include "OrbitAsync.h"
+#include "Engine/LatentActionManager.h"
 
 #include "Components/ActorComponent.h"
 #include "Components/SceneComponent.h"
@@ -354,7 +356,7 @@ bool Callable(const UFunction* Function, bool bLibrary)
                                       FUNC_UbergraphFunction | FUNC_EditorOnly | FUNC_BlueprintAuthorityOnly))
         return false;
 #if WITH_METADATA
-    if (Function->HasMetaData(TEXT("Latent")) || Function->HasMetaData(TEXT("LatentInfo")) ||
+    if ((!bLibrary && (Function->HasMetaData(TEXT("Latent")) || Function->HasMetaData(TEXT("LatentInfo")))) ||
         Function->HasMetaData(TEXT("BlueprintProtected")) || Function->HasMetaData(TEXT("BlueprintInternalUseOnly")))
         return false;
 #endif
@@ -372,6 +374,7 @@ bool Signature(const UFunction* Function, const FString& Name, const uint8* Kind
     int32 Index = 0;
     bool bFoundReturn = false;
     bool bFoundContext = false;
+    bool bFoundLatent = false;
     for (TFieldIterator<FProperty> It(Function, EFieldIterationFlags::IncludeDeprecated); It; ++It)
     {
         const FProperty* Field = *It;
@@ -413,14 +416,29 @@ bool Signature(const UFunction* Function, const FString& Name, const uint8* Kind
             Params[Index++] = {Field, nullptr};
             continue;
         }
-        // Latent calls always carry FLatentActionInfo. It has no codec, even when metadata is stripped.
+        if (Kind == 41)
+        {
+            const auto* Info = CastField<FStructProperty>(Field);
+            if (!bLibrary || bReturn || bReturns || bFoundLatent || !Info || Info->ArrayDim != 1 ||
+                Info->Struct != FLatentActionInfo::StaticStruct() || !Types[Index].Equals(Field->GetName(), ESearchCase::CaseSensitive))
+                return false;
+#if WITH_METADATA
+            if (Function->GetMetaData(TEXT("LatentInfo")) != Field->GetName()) return false;
+#endif
+            for (int32 Pin = 0; Pin < NumArgs; ++Pin)
+                if ((Kinds[Pin] & (ByRef | Out)) || Kinds[Pin] == 36) return false;
+            bFoundLatent = true;
+            Params[Index++] = {Field, nullptr};
+            continue;
+        }
         const FCopy Copy = FindCodec(Field, Kind & 0x3f, Types[bReturn ? NumArgs : Index]);
         if (!Copy)
             return false;
         Params[bReturn ? ReturnSlot : Index++] = {Field, Copy};
     }
 #if WITH_METADATA
-    if (bLibrary && Function->HasMetaData(TEXT("WorldContext")) != bFoundContext) return false;
+    if (bLibrary && (Function->HasMetaData(TEXT("WorldContext")) != bFoundContext ||
+        Function->HasMetaData(TEXT("Latent")) != bFoundLatent || Function->HasMetaData(TEXT("LatentInfo")) != bFoundLatent)) return false;
 #endif
     return Index == NumArgs && bFoundReturn == bReturns;
 }
@@ -441,6 +459,16 @@ int32 Call(UObject* Target, UClass* Base, const FString& Name, FName Id, const u
     for (int32 Index = 0; Index < NumArgs; ++Index)
     {
         const auto& Param = Params[Index];
+        if (Kinds[Index] == 41)
+        {
+            UObject* Object = nullptr;
+            if (!Frame.Get(Index, Object)) return -4;
+            auto* Callback = Cast<UOrbitLatentCallback>(Object);
+            if (!IsValid(Callback) || Callback->bDone || Callback->GetWorld() != World) return -4;
+            *Param.Field->ContainerPtrToValuePtr<FLatentActionInfo>(Data) =
+                FLatentActionInfo(0, 1, GET_FUNCTION_NAME_STRING_CHECKED(UOrbitLatentCallback, Resume), Callback);
+            continue;
+        }
         if (Kinds[Index] == 37)
         {
             static_cast<const FObjectProperty*>(Param.Field)->SetObjectPropertyValue_InContainer(Data, World);

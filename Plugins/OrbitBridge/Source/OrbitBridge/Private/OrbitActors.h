@@ -100,6 +100,8 @@ int32 CDECL CreateMoveSequence(uint32 Mount, int32 Count, float WaitSeconds, int
 int32 CDECL ProjectNavigation(uint32 Mount, const FVector* Point, const FVector* Extent, FVector* Out);
 int32 CDECL AbilityCommand(uint64 Component, int32 Action, const TCHAR* Type, int32 Length, const TCHAR* Tag, int32 TagLength);
 int32 CDECL PrimaryAssetPath(uint32 Mount, const TCHAR* Type, int32 TypeLength, const TCHAR* Name, int32 NameLength, TCHAR* Out, int32 Capacity);
+int32 CDECL BeginPrimaryAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length, uint64* Out);
+int32 CDECL LatentAction(uint32 Mount, int32 Operation, uint64* Key);
 int32 CDECL ManagedWidget(uint64 Key, int32 Op, const TCHAR* Text, int32 Count, TCHAR* Buffer, int32 Capacity,
                           uint64* Out);
 int32 CDECL ReadManagedObjectType(uint64 Key, TCHAR* Out, int32 Capacity);

@@ -517,11 +517,14 @@ public static partial class OrbitExport
             EFunctionFlags.UbergraphFunction | EFunctionFlags.Delegate | EFunctionFlags.MulticastDelegate;
         if (!function.FunctionFlags.HasFlag(required) || (function.FunctionFlags & excluded) != 0 ||
             function.FunctionExportFlags.HasFlag(UhtFunctionExportFlags.CustomThunk) ||
-            function.MetaData.ContainsKey("Latent") || function.MetaData.ContainsKey("LatentInfo") ||
             function.FunctionFlags.HasFlag(EFunctionFlags.Static) != library ||
             (!library && function.MetaData.ContainsKey("WorldContext")) ||
             function.MetaData.ContainsKey("CustomStructureParam") || function.MetaData.ContainsKey("ArrayParm") ||
             function.MetaData.ContainsKey("MapParam") || function.MetaData.ContainsKey("SetParam")) return null;
+        string? latent = function.MetaData.TryGetValue("LatentInfo", out string? info) ? info : null;
+        bool deferred = function.MetaData.ContainsKey("Latent");
+        if (deferred != (latent != null) || deferred && (!library || function.ReturnProperty != null ||
+            !ProxyIdentifier(latent!))) return null;
         string? context = function.MetaData.TryGetValue("WorldContext", out string? input) ? input : null;
         if (context != null && !ProxyIdentifier(context)) return null;
         string? result = function.ReturnProperty is { } value ? NativeType(value, references) : "void";
@@ -531,6 +534,16 @@ public static partial class OrbitExport
         var args = new List<NativeParameter>();
         foreach (UhtProperty arg in function.ParameterProperties.Span)
         {
+            // Only input values can survive the argument frame. UE resumes a distinct callback object per call.
+            if (deferred && arg.SourceName == latent)
+            {
+                if (args.Count >= 16 || arg is not UhtStructProperty { ScriptStruct: { SourceName: "FLatentActionInfo",
+                    Package.SourceName: "/Script/Engine" } } || arg.ArrayDimensions != null ||
+                    (arg.PropertyFlags & (EPropertyFlags.ReferenceParm | EPropertyFlags.OutParm)) != 0) return null;
+                args.Add(new(arg.SourceName, "latent:" + arg.SourceName, null));
+                latent = null;
+                continue;
+            }
             string? parameter = arg is UhtDelegateProperty && arg.ArrayDimensions == null &&
                 arg.DefineScope == UhtDefineScope.None && !arg.Deprecated ? "delegate" : NativeType(arg, references);
             if (args.Count >= 16 || parameter is not { } kind || !ProxyIdentifier(arg.SourceName) ||
@@ -543,7 +556,7 @@ public static partial class OrbitExport
                 else if (arg.PropertyFlags.HasFlag(EPropertyFlags.ReferenceParm))
                     return null;
             }
-            if (kind == "delegate" && direction != null) return null;
+            if (kind == "delegate" && direction != null || deferred && (direction != null || kind == "delegate")) return null;
             if (context == arg.SourceName)
             {
                 if (kind != "UObject*" || direction != null) return null;
@@ -552,7 +565,7 @@ public static partial class OrbitExport
             }
             args.Add(new(arg.SourceName, kind, direction));
         }
-        return context == null ? new(function.EngineName, result, Parameters: args.ToArray()) : null;
+        return context == null && latent == null ? new(function.EngineName, result, Parameters: args.ToArray()) : null;
     }
 
     // Exact FProperty codecs supported by OrbitBlueprintProxy.cpp. Never widen a subclass pin to UObject.

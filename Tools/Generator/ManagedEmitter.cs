@@ -348,6 +348,16 @@ internal static class ManagedEmitter
         var context = args.Where(a => a.Type.StartsWith("context:", StringComparison.Ordinal)).ToArray();
         if (context.Length > (library ? 1 : 0) || context.Any(a => a.Type != "context:" + a.Name || a.Direction != null))
             throw new InvalidDataException($"Invalid WorldContext on {member.Name}.");
+        var latent = args.Where(a => a.Type.StartsWith("latent:", StringComparison.Ordinal)).ToArray();
+        if (latent.Length != 0)
+        {
+            if (!library || latent.Length != 1 || latent[0].Type != "latent:" + latent[0].Name ||
+                member.Type != "void" || args.Any(a => a.Direction != null || a.Type == "delegate"))
+                throw new InvalidDataException($"Unsafe latent signature for {member.Name}.");
+            var inputs = args.Except(context).Except(latent).Select(Parameter)
+                .Prepend($"{Bindings}ActorWorld __orbitWorld").Append("global::System.Threading.CancellationToken __orbitCancellation = default");
+            return $"static global::System.Threading.Tasks.ValueTask {Identifier(member.Name)}({string.Join(", ", inputs)})";
+        }
         var parameters = args.Except(context).Select(Parameter);
         if (library) parameters = parameters.Prepend($"{Bindings}ActorWorld __orbitWorld");
         return $"{(library ? "static " : "")}{NativeCodec(member.Type).Type} {Identifier(member.Name)}({string.Join(", ", parameters)})";
@@ -361,10 +371,18 @@ internal static class ManagedEmitter
             (arg.Direction == "ref" ? 0x40 : arg.Direction == "out" ? 0x80 : 0)).Append(result.Kind);
         code.AppendLine($"    public {declaration}\n    {{");
         code.AppendLine($"        using var __orbitFrame = {open}\"{name}\", [{string.Join(", ", kinds)}]{FrameCodec.Constraints(codecs.Append(result))});");
+        int latent = Array.FindIndex(codecs, codec => codec.Kind == 41);
+        if (latent >= 0)
+        {
+            code.AppendLine("        if (__orbitCancellation.IsCancellationRequested) return global::System.Threading.Tasks.ValueTask.FromCanceled(__orbitCancellation);");
+            code.AppendLine($"        using var __orbitLatent = new {Bindings}ActorWorld.LatentLease(__orbitWorld, __orbitCancellation);");
+            code.AppendLine($"        __orbitFrame[{latent}].WriteObjectReference(__orbitLatent.Target);");
+        }
         for (int i = 0; i < args.Length; i++)
-            if (args[i].Direction != "out" && codecs[i].Kind != 37)
+            if (args[i].Direction != "out" && codecs[i].Kind is not (37 or 41))
                 code.AppendLine($"        __orbitFrame[{i}].Write{codecs[i].Accessor}({Identifier(args[i].Name)});");
         code.AppendLine("        __orbitFrame.Invoke();");
+        if (latent >= 0) code.AppendLine("        return __orbitLatent.Commit();");
         if (result.Kind != 0)
             code.AppendLine($"        var __orbitResult = __orbitFrame[16].Read{result.Accessor}();");
         for (int i = 0; i < args.Length; i++)

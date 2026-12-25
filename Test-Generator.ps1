@@ -164,7 +164,7 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         'PlaySound2D', 'AddRuntimeInputMapping', 'SetControllerInput',
         'HasLaunchFlag', 'GetSavedDirectory', 'RequestGameScreenshot', 'SendPlayerKey', 'RequestGameExit',
         'ReadActorClassProperty', 'ReadMapPackageName', 'MountIoStoreChunk', 'OpenGameLevel',
-        'GetObjectClassPath', 'GetObjectPath', 'NewManagedObject', 'ReadManagedObjectType', 'AddManagedComponent', 'ManagedWidget', 'BlueprintMember', 'ReadDataTable', 'AddNamedComponent', 'NetworkSubobject', 'ConnectToServer', 'BindAnimation', 'CreateMoveSequence', 'ProjectNavigation', 'AbilityCommand', 'PrimaryAssetPath')
+        'GetObjectClassPath', 'GetObjectPath', 'NewManagedObject', 'ReadManagedObjectType', 'AddManagedComponent', 'ManagedWidget', 'BlueprintMember', 'ReadDataTable', 'AddNamedComponent', 'NetworkSubobject', 'ConnectToServer', 'BindAnimation', 'CreateMoveSequence', 'ProjectNavigation', 'AbilityCommand', 'PrimaryAssetPath', 'BeginPrimaryAsset', 'LatentAction')
     $next = $adapters - $trailingAdapters.Count
     if ($next -ne 58) { throw 'The original world adapter prefix must retain its 58 slots.' }
     foreach ($row in $report.methods | Sort-Object slot) {

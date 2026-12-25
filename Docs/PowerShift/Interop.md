@@ -212,6 +212,19 @@ PowerShiftManaged 开启 GameplayAbilities，`-ShiftChallenge` 下的巡逻单�
 
 `Test-ShiftAssets.ps1 -Prepared` 在隔离的 PowerShift 中使用唯一的测试槽位，记录 12345、15432 毫秒，独立读盘检查完成两次、最佳 12345 毫秒，最后清理并验证槽位不存在。加 `-Render` 可在启用离屏渲染的 PIE 中检查同一流程。
 
-## 后续验收顺序
+## P1-8 Latent Action、异步蓝图节点与 C# 等待
 
-- P1-8 验证异步蓝图调用、Latent Action 和异步节点。
+UE 5.9 的静态蓝图函数库若提供明确的 Latent、LatentInfo 和匹配的 FLatentActionInfo 输入，生成器可将其映射为同名 `ValueTask` 方法。入口自动注入 WorldContext 和回调，末尾可传 CancellationToken。限无返回值且无 ref、out 或委托参数的受支持签名。异步完成后 UE 的栈参数已失效。每次调用使用独立的回调目标，因此两次 RetriggerableDelay 也互不覆盖。主动取消、所属脚本结束或模块退役时清理等待与回调。取消等待不保证回滚已开始的游戏行为，例如关卡加载。
+
+`UOrbitAsyncAsset.PreloadPrimaryAsset` 是 C++ 插件提供的 Blueprint 异步节点，带 Completed 和 Failed 两个出口。C# 的 `World.LoadPrimaryAssetAsync<T>` 使用同一个节点，UE 保持引用到回调完成，C# 在游戏线程恢复。资源需要跨 GC 使用时应立刻赋给 UE 组件或 UPROPERTY。预加载不改变 AssetManager 的长期加载策略。
+
+```csharp
+var id = new FPrimaryAssetId("ShiftFX", "DefaultSystem");
+var asset = await World.LoadPrimaryAssetAsync<UObject>(id, cancellation);
+effect.SetAsset(new Orbit.Bindings.Native.Niagara.UNiagaraSystemProxy(asset), true);
+effect.Activate(true);
+await Orbit.Bindings.Native.Engine.UKismetSystemLibrary.Delay(World, .45f, cancellation);
+if (effect.IsValid()) effect.Deactivate();
+```
+
+PowerShift 的 `Test-ShiftAsync.ps1 -Prepared` 在 PIE 检查节点成功与无效 ID、UE 潜在动作数量、重启扫描时旧动作取消、新目标计时并恢复，最后没有待处理的扫描动作。本次自动生成 Delay、DelayUntilNextFrame、DelayUntilNextTick、RetriggerableDelay、LoadStreamLevel 和 UnloadStreamLevel，运行时验证的是 Delay 和主资源预加载。未遍历任意第三方异步节点。

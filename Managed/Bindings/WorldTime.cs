@@ -218,7 +218,67 @@ public sealed partial class ActorWorld
         }
     }
 
-    private sealed class GameWait(Invocation owner, CancellationToken token, ulong? origin, double due) : IValueTaskSource
+    // The generated call holds this lease until UE accepts the frame. A failing argument
+    // conversion or invocation releases the callback before any wait is put on the schedule.
+    internal sealed class LatentLease : IDisposable
+    {
+        private readonly ActorWorld _world;
+        private readonly Invocation _owner;
+        private readonly CancellationToken _token;
+        private ulong _key;
+        internal UObject Target { get; }
+
+        internal LatentLease(ActorWorld world, CancellationToken token)
+        {
+            _world = world;
+            _owner = world.CurrentInvocation();
+            _token = token;
+            if (_owner.Canceled(token) is { } canceled) throw new OperationCanceledException(canceled);
+            _key = world.CreateLatent();
+            try
+            {
+                Target = world.GetObjectProxy<UObject>(_key) ?? throw new InvalidOperationException("Missing latent target.");
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        internal ValueTask Commit()
+        {
+            if (_owner.Canceled(_token) is { } canceled) return ValueTask.FromCanceled(canceled);
+            var wait = new GameWait(_owner, _token, 0, 0, _world, _key);
+            _owner.Schedule.Waits.Enqueue(wait);
+            _key = 0;
+            return wait.Task;
+        }
+
+        public void Dispose()
+        {
+            if (_key == 0) return;
+            _world.LatentCommand(2, _key);
+            _key = 0;
+        }
+    }
+
+    private unsafe ulong CreateLatent()
+    {
+        var call = (delegate* unmanaged[Cdecl]<uint, int, ulong*, int>)Function(LatentActionSlot);
+        ulong key = 0;
+        AActor.Check(call(_mount, 0, &key));
+        return key;
+    }
+
+    private unsafe int LatentCommand(int op, ulong key)
+    {
+        var call = (delegate* unmanaged[Cdecl]<uint, int, ulong*, int>)Function(LatentActionSlot);
+        return call(_mount, op, &key);
+    }
+
+    private sealed class GameWait(Invocation owner, CancellationToken token, ulong? origin, double due,
+        ActorWorld? latentWorld = null, ulong callback = 0) : IValueTaskSource
     {
         private ManualResetValueTaskSourceCore<bool> _source;
 
@@ -231,7 +291,16 @@ public sealed partial class ActorWorld
         {
             if (owner.Canceled(token) is { } canceled)
             {
+                latentWorld?.LatentCommand(2, callback);
                 _source.SetException(new OperationCanceledException(canceled));
+            }
+            else if (latentWorld != null)
+            {
+                int status = latentWorld.LatentCommand(1, callback);
+                if (status == 1) return false;
+                latentWorld.LatentCommand(2, callback);
+                if (status == 0) _source.SetResult(true);
+                else _source.SetException(new InvalidOperationException("The UE latent action ended without invoking its callback."));
             }
             else if (origin.HasValue && (frame <= origin.Value || time < due))
             {
