@@ -11,7 +11,7 @@ using EpicGames.UHT.Utils;
 namespace Orbit.Tools;
 
 [UnrealHeaderTool]
-public static class OrbitExport
+public static partial class OrbitExport
 {
     private sealed record Method(string Owner, string Name, string Result, string[] Args,
         string[]? ParameterNames = null, bool? BlueprintCallable = null, bool? InternalOnly = null,
@@ -92,6 +92,7 @@ public static class OrbitExport
             components,
             properties,
             nativeClasses,
+            inventory = automatic ? Inventory(session, componentRoot, components) : null,
             nativeHooks = references?.Hooks.OrderBy(h => h.Module, StringComparer.Ordinal).ThenBy(h => h.Owner, StringComparer.Ordinal)
                 .ThenBy(h => h.Function.Name, StringComparer.Ordinal),
             nativeBases = references?.Bases.OrderBy(t => t.Module, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal),

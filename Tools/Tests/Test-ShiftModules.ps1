@@ -451,6 +451,46 @@ if (!$recordProxy -or $recordProxy -match '\b(?:EditorCount|OldCharge)\b') {
 }
 $inputs = @("$game/PowerShiftManaged.uproject", "$game/Source/PowerShiftManaged/PowerShiftManaged.Build.cs",
     "$game/Content/PowerShift/Calibration.umap") + @($files.Keys | ForEach-Object { "$game/$_" })
+function Assert-ShiftInventory {
+    $directory = "$game/out/Bindings"
+    $inventory = Get-Content -Raw -LiteralPath "$directory/inventory.json" | ConvertFrom-Json -AsHashtable
+    $api = Get-Content -Raw -LiteralPath "$directory/coverage.json" | ConvertFrom-Json -AsHashtable
+    if ($inventory.schema -cne $api.schema -or
+        ![IO.File]::ReadAllText("$directory/index.html").Contains('href="inventory.html"') -or
+        ![IO.File]::ReadAllText("$directory/inventory.html").Contains('href="index.html"')) {
+        throw 'Missing or stale UHT inventory links.'
+    }
+    $expected = @{
+        'PowerShiftManaged.UShiftRecord.OldCharge.method' = '^skipped 已废弃'
+        'PowerShiftManaged.UShiftRecord.EditorCount.property' = '^skipped 条件编译'
+        'ShiftPlugin.UShiftRelay.OnPulse.event' = '^automatic BlueprintAssignable'
+        'Engine.UGameplayStatics.GetTimeSeconds.method' = '^automatic '
+        'Engine.AActor.ReceiveActorBeginOverlap.method' = '^override Event'
+    }
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $counts = @{ automatic = 0; required = 0; override = 0; skipped = 0 }
+    foreach ($row in $inventory.methods) {
+        $key = "$($row.module).$($row.owner).$($row.name).$($row.kind)"
+        if (!$seen.Add($key) -or !$counts.ContainsKey($row.status) -or
+            ($row.status -eq 'skipped' -and (!$row.reason -or $row.reason -match '未通过代理筛选'))) {
+            throw "Invalid inventory row $key"
+        }
+        if ($expected.ContainsKey($key)) {
+            if ("$($row.status) $($row.reason)" -notmatch $expected[$key]) { throw "Unexpected filter for $key" }
+            $expected.Remove($key)
+        }
+        if ($row.kind -in 'event','method','property') { $counts[$row.status]++ }
+    }
+    $members = $inventory.members
+    if ($expected.Count -or $members.exposed -ne ($counts.required + $counts.automatic) -or
+        $members.overridesOnly -ne $counts.override -or $members.skipped -ne $counts.skipped -or
+        $members.total -ne ($members.exposed + $counts.override + $counts.skipped) -or
+        $members.total -ne ($inventory.modules.counts.total | Measure-Object -Sum).Sum) {
+        throw "Invalid inventory counts or missing declarations $($expected.Keys)"
+    }
+    Write-Host "Verified $($seen.Count) UHT declarations including $($members.total) members."
+}
+Assert-ShiftInventory
 $before = (Get-FileHash -LiteralPath $inputs).Hash
 Invoke-PowerShiftProbe 'Native'
 if (Compare-Object $before (Get-FileHash -LiteralPath $inputs).Hash) { throw 'The project or a probe input changed.' }

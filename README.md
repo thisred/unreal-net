@@ -2168,7 +2168,7 @@ public sealed class CounterScript : ActorScript<int>
 
 没有 `Managed/Api.json` 时，生成器还会按模块生成 `Orbit.Bindings.Native.<模块名>` 下的强类型代理。已有 Actor 引用 `actor` 可以用 `new Orbit.Bindings.Native.Engine.AActorProxy(actor).K2_GetActorLocation()` 读取位置。类路径必须对应已加载的原生类型。代理通过反射检查对象、签名和属性写入权限，适合接入已有项目和插件。高频调用优先用已有直接绑定。
 
-`out/Bindings/coverage.json` 的 `modules` 按模块统计类、方法和属性。仅导出支持的运行时实例成员，跳过编辑器专用、已弃用、可选类和不支持的签名。原生模块新增声明后重新运行 `prepare`。显式维护清单的项目保留原生成范围。
+`out/Bindings/coverage.json` 的 `modules` 按模块统计绑定入口。自动扫描项目还可以打开 `out/Bindings/inventory.html`，按 UHT 声明查看类、方法、字段、事件、结构体和枚举，查找仅可重写的函数和跳过原因。[统计口径和验收结果](Docs/PowerShift/Interop.md)。原生模块新增声明后重新运行 `prepare`。显式维护清单的项目保留原生成范围。
 
 ```csharp
 using Orbit.Bindings;

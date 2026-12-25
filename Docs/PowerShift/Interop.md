@@ -130,8 +130,15 @@ public sealed partial class ACheckpoint : Orbit.Bindings.Native.Engine.Bases.ATa
 
 ShiftActorBases 用真实虚函数调用核对 `GetLifeSpan`，用角色的 `CanJump` 验证 `CanJumpInternal` 的返回值和调用次数，通过 UE 反射派发 `ReceiveActorBeginOverlap` 并核对实例身份。重叠测试直接派发事件，未模拟物理碰撞。
 
+## P0-8 查看声明覆盖率和过滤原因
+
+自动扫描项目运行 `generate` 或 `prepare` 后，从项目的 `out/Bindings/index.html` 进入 `inventory.html`。前者按调用入口统计，后者按运行时模块的 UHT 声明去重。可按状态、模块、类、声明类型和排除原因筛选，或搜索签名和 C# 名称。离线报告每页显示 80 条。
+
+`inventory.json` 的 `members` 只统计类直接声明的函数、字段和事件，包括私有、废弃、带条件编译标记的声明。可直接访问与仅支持重写的入口分开计算，同一函数有两种入口只计一次。类、结构体和枚举单独列在 `kinds`，不计入成员百分比。`excludedModules` 列出未进入清单的模块。此范围限于该目标交给 UHT 的头文件，不覆盖普通 C++、预处理已移除的声明和未启用的插件。过滤信息不参与接口哈希。
+
+UE 5.9 PowerShiftManaged 的 ShiftModules 验收包含临时的项目和插件声明。实测 53,009 条声明、36,969 个类成员，12,605 个可访问（34.10%），130 个仅支持重写、24,234 个跳过。验收逐行检查唯一性、跳过原因与合计，抽查编辑器字段、弃用方法、事件、静态函数及重写入口，并在 PIE 执行跨模块调用。统计代表生成范围，未逐一运行每个入口。
+
 ## 后续验收顺序
 
-- P0-8 完整过滤原因与覆盖报告。
 - P1-1 到 P1-3 验证蓝图资产生成、编辑器动态注册与 UI。
 - P1-4 到 P1-8 验证动画、AI、技能、特效与存档、异步调用。

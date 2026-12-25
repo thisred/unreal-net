@@ -32,7 +32,8 @@ internal sealed record ValueTypeInfo(string Descriptor, NativeParameter[]? Field
 internal sealed record Surface(Method[] Methods, Signal[] Events, Widget[] Widgets, EnumDefinition[] Enums,
     ComponentDefinition[] Components, ComponentProperty[]? Properties = null, bool AutomaticComponents = false,
     NativeClass[]? NativeClasses = null, FrameBinding[]? FrameCalls = null, ValueTypeInfo[]? ValueTypes = null, NativeEvent[]? NativeEvents = null,
-    NativeLibrary[]? Libraries = null, NativeBase[]? NativeBases = null, NativeHook[]? NativeHooks = null);
+    NativeLibrary[]? Libraries = null, NativeBase[]? NativeBases = null, NativeHook[]? NativeHooks = null,
+    ApiInventory? Inventory = null);
 
 internal static class Program
 {
@@ -175,7 +176,7 @@ internal static class Program
         {
             Save(root, "iOS/Probe/OrbitTable.inc", NativeEmitter.GenerateProbeTable(model, schema));
         }
-        CoverageReport.Write(root, schema, plan.Coverage, proxies);
+        CoverageReport.Write(root, schema, plan.Coverage, proxies, model);
         Console.WriteLine($"Orbit {schema} | {model.Methods.Length} UMG calls | {actors} actor calls | " +
             $"{components} component calls | " + (propertyCount == 0 ? "" : $"{propertyCount} component properties | ") +
             (libraryCalls == 0 ? "" : $"{libraryCalls} library calls | ") +
