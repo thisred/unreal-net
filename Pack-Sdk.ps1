@@ -79,7 +79,7 @@ $files = [ordered]@{
         'Private/UnrealNetFrameTest.h','Private/UnrealNetFrameTest.cpp'
     )
     'Tools/UhtExport' = @('UhtExport.csproj','OrbitExport.cs','OrbitInventory.cs')
-    'Tools/BehaviorGenerator' = @('Orbit.BehaviorGenerator.csproj','BehaviorGenerator.cs','BehaviorGenerator.Calls.cs','BehaviorGenerator.Structs.cs','BehaviorGenerator.Containers.cs','BehaviorGenerator.Components.cs','BehaviorGenerator.Widgets.cs','BehaviorGenerator.Proxies.cs')
+    'Tools/BehaviorGenerator' = @('Orbit.BehaviorGenerator.csproj','BindingAnalyzer.cs','BindingCodeFixes.cs','BehaviorGenerator.cs','BehaviorGenerator.Calls.cs','BehaviorGenerator.Structs.cs','BehaviorGenerator.Containers.cs','BehaviorGenerator.Components.cs','BehaviorGenerator.Widgets.cs','BehaviorGenerator.Proxies.cs')
     'Tools/Generator' = @(
         'Orbit.Generator.csproj','Program.cs','Api.json','BlueprintEmitter.cs','ActorEmitter.cs','ArrayEmitter.cs','ComponentCatalog.cs',
         'ComponentQueryEmitter.cs','CoverageReport.cs','CoverageReport.html','DirectEmitter.cs','EnumCatalog.cs',

@@ -5,10 +5,14 @@
     <Nullable>enable</Nullable>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <IsRoslynComponent>true</IsRoslynComponent>
+    <RoslynTools>$(MSBuildToolsPath)/DotnetTools/dotnet-format</RoslynTools>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Generator/FrameCodec.cs" Link="FrameCodec.cs" />
     <Reference Include="Microsoft.CodeAnalysis" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.dll" Private="false" />
     <Reference Include="Microsoft.CodeAnalysis.CSharp" HintPath="$(MSBuildToolsPath)/Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll" Private="false" />
+    <!-- Compiler hosts only load the analyzer and generator. IDE hosts supply the code fix services. -->
+    <Reference Include="Microsoft.CodeAnalysis.Workspaces" HintPath="$(RoslynTools)/Microsoft.CodeAnalysis.Workspaces.dll" Private="false" />
+    <Reference Include="System.Composition.AttributedModel" HintPath="$(RoslynTools)/System.Composition.AttributedModel.dll" Private="false" />
   </ItemGroup>
 </Project>

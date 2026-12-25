@@ -90,3 +90,9 @@ public override void Override_SetLifeSpan(float seconds) => base.Override_SetLif
 在 UE 5.9 编辑器的工具菜单选择“同步蓝图到 C#”，或运行一次 `unreal-net blueprints`。项目存在 `Managed/UnrealNetBlueprints.g.cs` 时，编辑器监听蓝图保存、磁盘更新、重命名和删除，合并短时间内的变动，PIE 或 C# 编译结束后再处理。首次同步建立会话缓存，以后仍查询资产注册表，只重新读取新资产、改动项及继承受影响的蓝图。手动再次同步可强制全量读取。外部生成器在后台按固定顺序合并输出，内容相同时不写文件，签名校验保护手工修改，失败时保留上次输出。新接口在下次编译进入 DLL。
 
 PowerShift 的 `Test-ShiftProxies.ps1 -Scan` 验证真实磁盘资产的新增、二次保存与删除。测试中扫描量依次为 4/4、1/4、0/3，最后输出与原始全量扫描逐字一致。重命名监听和祖先依赖失效未单独做资产实测。
+
+## P0-9 Roslyn 诊断和快速修复
+
+更新 SDK 并重新生成项目引用后，现有 Analyzer 引用包含四条实时规则。ORBIT101 校验 Actor 的 A 前缀和对象、组件的 U 前缀，修复使用语义重命名并更新引用。ORBIT102 校验实时属性声明，简单公共自动属性可一次补齐类和属性的 partial。保留用户自定义访问器、初始化器和受限 setter，此时只提示。ORBIT103 可为复制条件补 Replicated，ORBIT104 可在两个冲突标记中保留 BlueprintReadWrite。快速修复由支持 Roslyn CodeFixProvider 的 IDE 提供，命令行编译只报告问题。
+
+`dotnet run --project Tools/Tests/Roslyn -- <项目>/Intermediate/UnrealNet/References` 以当前项目编译引用创建双文档工作区，执行四个修复，再运行源码生成器和 C# 编译器。已用 PowerShift 的 UE 5.9 引用验证，未逐一验证 IDE 的交互界面。
