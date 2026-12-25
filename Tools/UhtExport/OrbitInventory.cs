@@ -128,11 +128,11 @@ public static partial class OrbitExport
     {
         if (type is UhtEnum e)
         {
-            if (e.EnumFlags.HasFlag(EEnumFlags.Flags) || e.MetaData.ContainsKey("Bitflags")) return "位标志枚举";
+            if (!e.EnumFlags.HasFlag(EEnumFlags.Flags) && e.MetaData.ContainsKey("Bitflags")) return "仅编辑器位掩码元数据";
             if (e.EnumValues.Any(v => v.Value is < 0 or > int.MaxValue)) return "负值、未解析或超出范围的枚举";
             return "缺少可公开的枚举值或声明受限";
         }
-        if (type is UhtScriptStruct s && s.SuperScriptStruct != null) return "带原生父结构体";
+        if (type is UhtScriptStruct s && s.SuperScriptStruct != null) return "原生父结构体或派生字段受限";
         if (!type.MetaData.ContainsKey("BlueprintType")) return "未声明 BlueprintType";
         foreach (var field in type.Children.OfType<UhtProperty>())
         {

@@ -10,6 +10,7 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
     [
         new("void", "void", "", 0),
         new("FString", "string", "String", 1),
+        Packet("FInstancedStruct", B + "FInstancedStruct", B + "FInstancedStruct"),
         new("FVector", B + "FVector", "LiveVector", 2, "FStructProperty"),
         new("TArray<int32>", "int[]", "IntArray", 3),
         new("AActor*", B + "AActor?", "ActorReference", 4),

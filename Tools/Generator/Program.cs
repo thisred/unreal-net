@@ -28,7 +28,8 @@ internal sealed record NativeBase(string Module, string Name, string Header, boo
 internal sealed record NativeLibrary(string Module, string Name, string Path, NativeMember[] Functions);
 internal sealed record NativeMember(string Name, string Type, bool? Writable, NativeParameter[]? Parameters);
 internal sealed record NativeClass(string Module, string Name, string Path, bool Actor, string? Parent, NativeMember[] Members);
-internal sealed record ValueTypeInfo(string Descriptor, NativeParameter[]? Fields, EnumValue[]? Values);
+internal sealed record ValueTypeInfo(string Descriptor, NativeParameter[]? Fields, EnumValue[]? Values,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Flags = false);
 internal sealed record Surface(Method[] Methods, Signal[] Events, Widget[] Widgets, EnumDefinition[] Enums,
     ComponentDefinition[] Components, ComponentProperty[]? Properties = null, bool AutomaticComponents = false,
     NativeClass[]? NativeClasses = null, FrameBinding[]? FrameCalls = null, ValueTypeInfo[]? ValueTypes = null, NativeEvent[]? NativeEvents = null,

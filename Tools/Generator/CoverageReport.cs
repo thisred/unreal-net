@@ -78,6 +78,7 @@ internal static class CoverageReport
         values.TryAdd("struct:/Script/GameplayTags.GameplayTag", "Orbit.Bindings.FGameplayTag");
         values.TryAdd("struct:/Script/GameplayTags.GameplayTagContainer", "Orbit.Bindings.FGameplayTagContainer");
         values.TryAdd("struct:/Script/CoreUObject.PrimaryAssetType", "Orbit.Bindings.FPrimaryAssetType");
+        values.TryAdd("struct:/Script/CoreUObject.InstancedStruct", "Orbit.Bindings.FInstancedStruct");
         values.TryAdd("struct:/Script/CoreUObject.PrimaryAssetId", "Orbit.Bindings.FPrimaryAssetId");
 
         Entry Resolve(Declaration d)

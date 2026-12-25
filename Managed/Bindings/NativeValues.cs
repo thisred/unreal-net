@@ -105,6 +105,11 @@ public static class NativeValues
     public readonly struct Enumeration<T> : IScriptElement<T> where T : unmanaged, Enum
     {
         public static bool SupportsWriterReuse => true;
+        private static readonly long Mask = typeof(T).IsDefined(typeof(FlagsAttribute), false)
+            ? Enum.GetValues<T>().Aggregate(0L, (mask, bit) => mask | Convert.ToInt64(bit)) : -1;
+
+        private static bool Accepts(T value) => Mask == -1 ? Enum.IsDefined(value) :
+            (Unsafe.As<T, long>(ref value) & ~Mask) == 0;
         public static T Read(ref ScriptStructReader reader)
         {
             if (Enum.GetUnderlyingType(typeof(T)) != typeof(long)) throw new InvalidDataException("Invalid enum storage.");
@@ -113,7 +118,7 @@ public static class NativeValues
         }
         public static void Write(ScriptStructWriter writer, T value)
         {
-            if (Enum.GetUnderlyingType(typeof(T)) != typeof(long) || !Enum.IsDefined(value))
+            if (Enum.GetUnderlyingType(typeof(T)) != typeof(long) || !Accepts(value))
                 throw new ArgumentOutOfRangeException(nameof(value));
             BinaryPrimitives.WriteInt64LittleEndian(writer.Append(ScriptValueKind.NativeEnum, 8), Unsafe.As<T, long>(ref value));
         }

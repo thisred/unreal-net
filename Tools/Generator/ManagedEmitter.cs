@@ -132,6 +132,7 @@ internal static class ManagedEmitter
         code.AppendLine($"[{Bindings}NativeReference(\"{value.Descriptor}\")]");
         if (value.Values is { Length: > 0 } entries && value.Descriptor.StartsWith("enum:", StringComparison.Ordinal))
         {
+            if (value.Flags) code.AppendLine("[global::System.Flags]");
             code.AppendLine($"public enum {name} : long\n{{");
             foreach (var item in entries)
                 code.AppendLine($"    {Identifier(item.Name)} = {item.Value},");

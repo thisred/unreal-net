@@ -129,6 +129,24 @@ public sealed partial class AShiftModulesProbe : AActor
         try { rank = (EShiftRank)2; relay.TransformSamples(samples, ref rank, out labels); return -18; }
         catch (System.ArgumentOutOfRangeException) { }
         if (relay.ValueCalls != 3) return -19;
+        var reading = new FShiftReading3D { Channels = EShiftChannel.Power | EShiftChannel.Signal,
+            Zone = "Lab", Detail = new FInstancedStruct(new FVector(3, 7, 11)) };
+        var changed = relay.ReadZone(reading);
+        if (changed.Zone != "Lab3D" || changed.Channels != EShiftChannel.Signal ||
+            !changed.Detail.TryGet<FVector>(out var point) || point != new FVector(8, 7, 11) ||
+            changed.Detail.TryGet<FRotator>(out _) || !relay.EchoDetail(default).IsEmpty) return -33;
+        var turn = new FRotator(1, 2, 3);
+        if (!relay.EchoDetail(new FInstancedStruct(turn)).TryGet<FRotator>(out var resultTurn) ||
+            turn != resultTurn) return -34;
+        var pose = FTransform.Identity with { Translation = point };
+        var color = new FLinearColor(1, 0, .5f, 1);
+        var tag = new FGameplayTag("PowerShift.Scan.Active");
+        if (!relay.EchoDetail(new FInstancedStruct(pose)).TryGet<FTransform>(out var echoedPose) || echoedPose != pose ||
+            !relay.EchoDetail(new FInstancedStruct(color)).TryGet<FLinearColor>(out var echoedColor) || echoedColor != color ||
+            !relay.EchoDetail(new FInstancedStruct(tag)).TryGet<FGameplayTag>(out var echoedTag) || !tag.Equals(echoedTag))
+            return -36;
+        try { reading.Channels = (EShiftChannel)2; relay.ReadZone(reading); return -35; }
+        catch (System.ArgumentOutOfRangeException) { }
         var parts = relay.RoundTripParts([relay, null]);
         if (parts.Length != 2 || !ReferenceEquals(parts[0], relay) || parts[1] != null) return -20;
         var instances = plugin.RoundTripActors([plugin, null]);
@@ -266,6 +284,7 @@ IMPLEMENT_MODULE(FDefaultModuleImpl, ShiftPlugin)
 #include "GameFramework/Actor.h"
 #include "Components/ActorComponent.h"
 #include "Kismet/BlueprintFunctionLibrary.h"
+#include "StructUtils/InstancedStruct.h"
 #include "ShiftBeacon.generated.h"
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShiftPulse, int32, Amount);
@@ -275,6 +294,31 @@ UENUM(BlueprintType)
 enum class EShiftRank : uint8
 {
     Low = 0, Unused = 3 UMETA(Hidden), High = 7
+};
+
+UENUM(BlueprintType, Flags)
+enum class EShiftChannel : uint8
+{
+    None = 0, Power = 1, Signal = 4
+};
+ENUM_CLASS_FLAGS(EShiftChannel)
+
+USTRUCT(BlueprintType)
+struct SHIFTPLUGIN_API FShiftReading
+{
+    GENERATED_BODY()
+    UPROPERTY(BlueprintReadWrite, Category = "Probe")
+    EShiftChannel Channels = EShiftChannel::None;
+    UPROPERTY(BlueprintReadWrite, Category = "Probe")
+    FString Zone;
+};
+
+USTRUCT(BlueprintType)
+struct SHIFTPLUGIN_API FShiftReading3D : public FShiftReading
+{
+    GENERATED_BODY()
+    UPROPERTY(BlueprintReadWrite, Category = "Probe")
+    FInstancedStruct Detail;
 };
 
 USTRUCT(BlueprintType)
@@ -303,6 +347,25 @@ public:
 
     UFUNCTION(BlueprintCallable, Category = "Probe")
     void SendPulse(int32 Amount) { OnPulse.Broadcast(Amount); }
+
+    UFUNCTION(BlueprintCallable, Category = "Probe")
+    FShiftReading3D ReadZone(FShiftReading3D Input)
+    {
+        if (Input.Channels == (EShiftChannel::Power | EShiftChannel::Signal) && Input.Zone == TEXT("Lab"))
+            if (auto* Position = Input.Detail.GetMutablePtr<FVector>())
+            {
+                Position->X += 5;
+                Input.Channels = EShiftChannel::Signal;
+                Input.Zone += TEXT("3D");
+            }
+        return Input;
+    }
+
+    UFUNCTION(BlueprintCallable, Category = "Probe")
+    FInstancedStruct EchoDetail(const FInstancedStruct& Input) { return Input; }
+
+    UPROPERTY(BlueprintReadWrite, Category = "Probe", meta=(BaseStruct="/Script/ShiftPlugin.ShiftReading"))
+    FInstancedStruct ConstrainedDetail;
 
     UFUNCTION(BlueprintCallable, Category = "Probe")
     UShiftRelay* Echo(UShiftRelay* Component) { return Component; }
@@ -481,6 +544,7 @@ function Assert-ShiftInventory {
         'PowerShiftManaged.UShiftProbeRecord.InternalCount.property' = '^skipped 非公开字段'
         'PowerShiftManaged.UShiftProbeRecord.NativeOnly.method' = '^skipped 方法未对蓝图公开'
         'PowerShiftManaged.UShiftProbeRecord.Charge.method' = '^automatic '
+        'ShiftPlugin.UShiftRelay.ConstrainedDetail.property' = '^skipped '
         'ShiftPlugin.UShiftRelay.OnPulse.event' = '^automatic BlueprintAssignable'
         'Engine.UGameplayStatics.GetTimeSeconds.method' = '^automatic '
         'Engine.AActor.ReceiveActorBeginOverlap.method' = '^override Event'

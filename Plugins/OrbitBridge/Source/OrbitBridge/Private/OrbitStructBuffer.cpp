@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "GameplayTagContainer.h"
 #include "UObject/PrimaryAssetId.h"
+#include "StructUtils/InstancedStruct.h"
 #include "Internationalization/StringTableRegistry.h"
 #include "Internationalization/Text.h"
 #include "Misc/PackageName.h"
@@ -409,7 +410,7 @@ class FOrbitStructTransfer
         {
             // Native enums preserve their declared values, including gaps and aliases.
             int64 Raw = Source ? 0 : Number->GetSignedIntPropertyValue(Address);
-            if (!Tag(32) || !Bytes(&Raw, sizeof(Raw)) || !Number->CanHoldValue(Raw) || !Enum->IsValidEnumValue(Raw))
+            if (!Tag(32) || !Bytes(&Raw, sizeof(Raw)) || !Number->CanHoldValue(Raw) || !Enum->IsValidEnumValueOrBitfield(Raw))
                 return false;
             if (Source) Number->SetIntPropertyValue(Address, Raw);
             return true;
@@ -691,6 +692,8 @@ class FOrbitStructTransfer
         const auto* Struct = CastField<FStructProperty>(Field);
         if (!Struct || !Struct->Struct)
             return false;
+        if (bNativePacket && Struct->Struct == FInstancedStruct::StaticStruct())
+            return TransferInstanced(*static_cast<FInstancedStruct*>(Address), Depth);
         if (Struct->Struct != TBaseStructure<FVector>::Get())
         {
             const auto& Members = NestedMembers(Struct->Struct);
@@ -801,6 +804,42 @@ class FOrbitStructTransfer
         for (const auto& Member : Named)
             Members->Fields.Add(Member.Field);
         return Members;
+    }
+
+    bool TransferInstanced(FInstancedStruct& Value, int32 Depth)
+    {
+        // Only construct known value types. Never resolve an arbitrary asset or class from a packet.
+        if (Depth >= 16 || !Tag(10) || !Tag(35)) return false;
+        const UScriptStruct* Type = Source ? nullptr : Value.GetScriptStruct();
+        uint8 Kind = !Type ? 0 : Type == TBaseStructure<FVector>::Get() ? 2 :
+            Type == TBaseStructure<FRotator>::Get() ? RotatorTag :
+            Type == TBaseStructure<FTransform>::Get() ? TransformTag :
+            Type == TBaseStructure<FLinearColor>::Get() ? LinearColorTag :
+            Type == FGameplayTag::StaticStruct() ? GameplayTag : 255;
+        if (!Bytes(&Kind, 1)) return false;
+        if (Kind == 0)
+        {
+            if (Source) Value.Reset();
+            return true;
+        }
+        UScriptStruct* Payload;
+        switch (Kind)
+        {
+        case 2: Payload = TBaseStructure<FVector>::Get(); break;
+        case RotatorTag: Payload = TBaseStructure<FRotator>::Get(); break;
+        case TransformTag: Payload = TBaseStructure<FTransform>::Get(); break;
+        case LinearColorTag: Payload = TBaseStructure<FLinearColor>::Get(); break;
+        case GameplayTag: Payload = FGameplayTag::StaticStruct(); break;
+        default: return false;
+        }
+        if (Source) Value.InitializeAs(Payload);
+        if (Kind == 2)
+        {
+            auto& V = Value.GetMutable<FVector>();
+            return Tag(2) && Bytes(&V.X, sizeof(double)) && Bytes(&V.Y, sizeof(double)) &&
+                   Bytes(&V.Z, sizeof(double)) && !V.ContainsNaN();
+        }
+        return Tag(10) && TransferMembers(NestedMembers(Payload), Value.GetMutableMemory(), Depth + 1);
     }
 
     bool TransferTransform(FTransform& Value)

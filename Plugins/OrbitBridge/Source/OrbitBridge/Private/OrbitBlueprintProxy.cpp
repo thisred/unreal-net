@@ -17,6 +17,7 @@
 #include "UObject/EnumProperty.h"
 #include "UObject/ScriptInterface.h"
 #include "UObject/StructOnScope.h"
+#include "StructUtils/InstancedStruct.h"
 #include "UObject/UnrealType.h"
 
 namespace OrbitNative
@@ -114,8 +115,8 @@ FString NativeShape(const FProperty* Field, bool bElement = false)
         if (Type == FPrimaryAssetType::StaticStruct()) return TEXT("FPrimaryAssetType");
         if (Type == FPrimaryAssetId::StaticStruct()) return TEXT("FPrimaryAssetId");
         const FString Path = Type->GetPathName();
-        if (!Path.StartsWith(TEXT("/Script/")) || Path == TEXT("/Script/Engine.LatentActionInfo") ||
-            Path == TEXT("/Script/CoreUObject.InstancedStruct")) return {};
+        if (Type == FInstancedStruct::StaticStruct()) return TEXT("FInstancedStruct");
+        if (!Path.StartsWith(TEXT("/Script/")) || Path == TEXT("/Script/Engine.LatentActionInfo")) return {};
         return TEXT("struct:") + Path;
     }
     if (bElement)

@@ -34,3 +34,18 @@ if (controller.UseBlackboard(route.Blackboard, out var board) && board != null)
 显式选择视图用 `source.As<TView>()`。同一写法支持原生代理和标记了 `[BlueprintProxy]` 的生成类。组件可通过该方法访问蓝图代理，原生组件使用已有强类型。视图按创建时的世界和实例校验，类型错误抛出 `InvalidCastException`。隐式转换不保证任意 UE 对象能匹配所需类型。重复使用时保留局部变量即可，视图不会阻止 UE 回收对象。
 
 [巡逻与技能](../../Samples/PowerShiftManaged/Managed/AShiftSentinel.cs)、[存档](../../Samples/PowerShiftManaged/Managed/UShiftRecord.cs) 和 [UMG](../../Samples/PowerShiftManaged/Managed/UPowerSummary.cs) 使用上述 API。跨模块测试同时验证同一对象、空值、错误类型和组件蓝图代理。
+
+## P0-3 原生结构体继承、动态值与位标志
+
+生成器沿父结构体收集可导出的反射字段。派生值在 C# 中保持值类型，直接读写继承字段，字段传输顺序与 UE 端一致。只处理当前可生成的父结构体和没有反射字段的 FTableRowBase。父级包含不支持的字段、字段同名或总数超过 128 时跳过。不会把非反射的私有状态复制到 C#。
+
+带 `UENUM(Flags)` 的原生枚举生成 `[Flags]`，允许公开掩码的组合。仅有编辑器 Bitflags 元数据、未解析、负值或超过 int.MaxValue 的声明不自动转换。发给 UE 前验证掩码，普通枚举仍仅允许已声明值。
+
+```csharp
+var value = new FInstancedStruct(new FVector(3, 7, 11));
+if (value.TryGet<FVector>(out var point)) { /* 使用坐标 */ }
+```
+
+`FInstancedStruct` 是值快照，支持空值、FVector、FRotator、FTransform、FLinearColor 和 FGameplayTag。未知载荷会导致调用报错。带 BaseStruct 限制或 TInstancedStruct 模板的参数和属性不自动绑定。不能用此 API 修改正在被 UE 引用的原生内存。
+
+测试在隔离插件中定义 FShiftReading3D 和父结构体 FShiftReading。PIE 传入 Power 与 Signal 标志的组合，UE 检查父类字符串和标志、修改子类向量后传回。测试还检查非法位拒绝、空值、五种载荷往返，以及带约束字段未导出。

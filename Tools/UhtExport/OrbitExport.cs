@@ -31,7 +31,8 @@ public static partial class OrbitExport
     private sealed record NativeLibrary(string Module, string Name, string Path, NativeMember[] Functions);
     private sealed record NativeMember(string Name, string Type, bool? Writable = null, NativeParameter[]? Parameters = null);
     private sealed record NativeClass(string Module, string Name, string Path, bool Actor, string? Parent, NativeMember[] Members);
-    private sealed record ValueTypeInfo(string Descriptor, NativeParameter[]? Fields, EnumValue[]? Values);
+    private sealed record ValueTypeInfo(string Descriptor, NativeParameter[]? Fields, EnumValue[]? Values,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Flags = false);
 
     private static readonly string[] WidgetClasses = ["UButton", "UProgressBar", "UTextBlock"];
     private static readonly string[] WorldClasses =
@@ -238,14 +239,25 @@ public static partial class OrbitExport
                     !ProxyIdentifier(module.ShortName) || !ProxyIdentifier(type.EngineName) || HasProxyAnnotation(type)) return null;
                 if (type is UhtEnum e)
                 {
-                    var values = ReadEnums([e]).SingleOrDefault()?.Values;
+                    bool flags = e.EnumFlags.HasFlag(EEnumFlags.Flags);
+                    var values = ReadEnums([e], allowFlags: true).SingleOrDefault()?.Values;
                     if (values == null || values.Any(v => !ProxyIdentifier(v.Name) || v.Name == "value__" || v.Name == e.EngineName)) return null;
-                    Values.Add(key, new(key, null, values));
+                    Values.Add(key, new(key, null, values, flags));
                     return key;
                 }
-                if (type is not UhtScriptStruct data || data.SuperScriptStruct != null || !data.MetaData.ContainsKey("BlueprintType") ||
+                if (type is not UhtScriptStruct data || !data.MetaData.ContainsKey("BlueprintType") ||
                     data.SourceName != "F" + data.EngineName || data.SourceName is "FLatentActionInfo" or "FInstancedStruct") return null;
                 var fields = new List<NativeParameter>();
+                // Native record packets sort all inherited fields by name. Avoid flattening a
+                // parent with special storage, a private header or an unsupported field.
+                if (data.SuperScriptStruct is { } parent &&
+                    !(parent.SourceName == "FTableRowBase" && parent.Package.SourceName == "/Script/Engine" &&
+                        !parent.Children.OfType<UhtProperty>().Any()))
+                {
+                    if (Value(parent) is not { } inherited || Values[inherited].Fields is not { } baseFields ||
+                        baseFields.Any(f => f.Name == data.SourceName)) return null;
+                    fields.AddRange(baseFields);
+                }
                 foreach (var field in data.Children.OfType<UhtProperty>())
                 {
                     if (!ProxyIdentifier(field.SourceName) || field.SourceName != field.EngineName ||
@@ -255,7 +267,8 @@ public static partial class OrbitExport
                         return null;
                     fields.Add(new(field.SourceName, descriptor, null));
                 }
-                if (fields.Count is 0 or > 128) return null;
+                if (fields.Count is 0 or > 128 ||
+                    fields.Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != fields.Count) return null;
                 Values.Add(key, new(key, fields.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToArray(), null));
                 return key;
             }
@@ -574,6 +587,9 @@ public static partial class OrbitExport
         if (field.DefineScope != UhtDefineScope.None || field.ArrayDimensions != null ||
             (field.PropertyFlags & (EPropertyFlags.EditorOnly | EPropertyFlags.Deprecated)) != 0)
             return null;
+        // A TInstancedStruct<T> only accepts a specific payload family. The generic
+        // snapshot API deliberately does not erase template or BaseStruct constraints.
+        if (field is UhtTemplateStructProperty || field.MetaData.ContainsKey("BaseStruct")) return null;
         // UhtClassProperty and UhtSoftObjectProperty use different storage and constraints.
         if (field is UhtClassProperty) return null;
         if (field is UhtEnumProperty enumProperty) return references.Value(enumProperty.Enum);
@@ -593,6 +609,7 @@ public static partial class OrbitExport
             UhtMapProperty { KeyProperty: UhtIntProperty, ValueProperty: UhtIntProperty } => "TMap<int32,int32>",
             UhtStructProperty { ScriptStruct: { SourceName: "FVector" or "FRotator" or "FTransform" or "FLinearColor",
                 Package.SourceName: "/Script/CoreUObject" } } math => math.ScriptStruct.SourceName,
+            UhtStructProperty { ScriptStruct: { SourceName: "FInstancedStruct", Package.SourceName: "/Script/CoreUObject" } } => "FInstancedStruct",
             UhtStructProperty { ScriptStruct: { SourceName: "FGameplayTag", Package.SourceName: "/Script/GameplayTags" } } => "FGameplayTag",
             UhtStructProperty { ScriptStruct: { SourceName: "FGameplayTagContainer", Package.SourceName: "/Script/GameplayTags" } } => "FGameplayTagContainer",
             UhtStructProperty { ScriptStruct: { SourceName: "FPrimaryAssetType", Package.SourceName: "/Script/CoreUObject" } } => "FPrimaryAssetType",
@@ -771,12 +788,15 @@ public static partial class OrbitExport
         }
     }
 
-    private static IEnumerable<EnumDefinition> ReadEnums(IEnumerable<UhtEnum> enums)
+    private static IEnumerable<EnumDefinition> ReadEnums(IEnumerable<UhtEnum> enums, bool allowFlags = false)
     {
         foreach (var type in enums.OrderBy(e => e.FullyQualifiedCppType, StringComparer.Ordinal))
         {
             // UHT uses -1 for expressions it cannot resolve. Flags need a separate mask contract.
-            if (type.EnumFlags.HasFlag(EEnumFlags.Flags) || type.MetaData.ContainsKey("Bitflags") ||
+            // Bitflags metadata alone may store bit indices, not masks. Only UENUM(Flags)
+            // gives us a bitfield contract that survives cooking.
+            bool flags = type.EnumFlags.HasFlag(EEnumFlags.Flags);
+            if ((flags ? !allowFlags : type.MetaData.ContainsKey("Bitflags")) ||
                 type.EnumValues.Any(v => v.Value is < 0 or > int.MaxValue))
             {
                 continue;
