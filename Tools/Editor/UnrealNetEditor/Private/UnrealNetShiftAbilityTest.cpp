@@ -22,6 +22,7 @@ class FCheck final : public IAutomationLatentCommand
 {
     FAutomationTestBase& Test;
     float First = -1;
+    bool bEchoed = false;
     double Deadline = FPlatformTime::Seconds() + 90;
     bool bStopping = false;
 
@@ -62,11 +63,11 @@ class FCheck final : public IAutomationLatentCommand
         auto* Total = Query ? CastField<FIntProperty>(Query->GetReturnProperty()) : nullptr;
         if (!Result || !Count || !Argument || Argument->Struct != FGameplayTag::StaticStruct() || !Total)
             return Fail(TEXT("Incompatible ability system signature."));
-        auto TagCount = [&]()
+        auto TagCount = [&](FName Key = TEXT("PowerShift.Scan.Active"))
         {
             FStructOnScope Packet(Query);
             *Argument->ContainerPtrToValuePtr<FGameplayTag>(Packet.GetStructMemory()) =
-                FGameplayTag::RequestGameplayTag(TEXT("PowerShift.Scan.Active"));
+                FGameplayTag::RequestGameplayTag(Key);
             System->ProcessEvent(Query, Packet.GetStructMemory());
             return Total->GetPropertyValue_InContainer(Packet.GetStructMemory());
         };
@@ -76,19 +77,39 @@ class FCheck final : public IAutomationLatentCommand
             Pawn->ProcessEvent(Activate, Packet.GetStructMemory());
             return Result->GetPropertyValue_InContainer(Packet.GetStructMemory());
         };
+        auto* Power = Pawn->FindFunction(TEXT("GetScanPower"));
+        auto* Reading = Power ? CastField<FIntProperty>(Power->GetReturnProperty()) : nullptr;
+        auto* Echoes = FindFProperty<FIntProperty>(Type, TEXT("CompletedEchoes"));
+        if (!Reading || !Echoes) return Fail(TEXT("Missing the GAS attribute or ability task counters."));
+        const auto ScanPower = [&]()
+        {
+            FStructOnScope Packet(Power);
+            Pawn->ProcessEvent(Power, Packet.GetStructMemory());
+            return Reading->GetPropertyValue_InContainer(Packet.GetStructMemory());
+        };
+        const FName Cue(TEXT("GameplayCue.PowerShift.Scan"));
         const int32 Pulses = Count->GetPropertyValue_InContainer(Pawn);
         if (!Pulses) return false;
         if (Pulses != 1) return Fail(TEXT("Unexpected repeated scan before reactivation."));
         if (First < 0)
         {
+            if (ScanPower() != 19 || TagCount(Cue) != 1 || Echoes->GetPropertyValue_InContainer(Pawn) != 0)
+                return Fail(TEXT("Expected the additive attribute, active GameplayCue and pending task."));
             if (TagCount() != 1 || TryScan() || Count->GetPropertyValue_InContainer(Pawn) != 1)
                 return Fail(TEXT("Expected a single timed tag and blocked repeat cast."));
             First = Now;
             return false;
         }
-        if (TagCount() == 1) return false;
+        if (TagCount() == 1)
+        {
+            if (TagCount(Cue) == 0 && Echoes->GetPropertyValue_InContainer(Pawn) == 1 && ScanPower() == 19)
+                bEchoed = Now - First >= .10f;
+            return false;
+        }
+        if (!bEchoed || ScanPower() != 12 || TagCount(Cue) != 0)
+            return Fail(TEXT("Delayed GAS task, cue removal or attribute restoration failed."));
         if (Now - First < .95f || Now - First > 1.65f || !TryScan() ||
-            Count->GetPropertyValue_InContainer(Pawn) != 2 || TagCount() != 1)
+            Count->GetPropertyValue_InContainer(Pawn) != 2 || TagCount() != 1 || ScanPower() != 19 || TagCount(Cue) != 1)
             return Fail(TEXT("GameplayEffect expiration or the second activation failed."));
         FEndPlayMapCommand().Update();
         bStopping = true;

@@ -11,6 +11,30 @@ public sealed class TimedGameplayEffectAttribute(float seconds) : Attribute
     public float Seconds { get; } = seconds;
 }
 
+/// <summary>One reflected FGameplayAttributeData field on a generated UAttributeSet.</summary>
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
+public sealed class GameplayAttributeAttribute(string name, float initial) : Attribute
+{
+    public string Name { get; } = name;
+    public float Initial { get; } = initial;
+}
+
+/// <summary>Additive modifier for the lifetime of a generated GameplayEffect.</summary>
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
+public sealed class GameplayModifierAttribute(Type set, string name, float amount) : Attribute
+{
+    public Type Set { get; } = set;
+    public string Name { get; } = name;
+    public float Amount { get; } = amount;
+}
+
+/// <summary>Commit on the server, await a GAS WaitDelay task, invoke the managed action and end.</summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class DelayedServerAbilityAttribute(float seconds) : Attribute
+{
+    public float Seconds { get; } = seconds;
+}
+
 /// <summary>Authority-side GAS operations on an actor-owned AbilitySystemComponent.</summary>
 public static unsafe class AbilitySystem
 {
@@ -23,6 +47,39 @@ public static unsafe class AbilitySystem
     /// <summary>Applies an effect to its owner. Optional granted tag lasts until the active effect is removed.</summary>
     public static bool ApplyToSelf<T>(UActorComponent component, FGameplayTag grantedTag = default) where T : UObject
         => Command(component, 2, typeof(T), grantedTag);
+
+    public static bool RegisterAttributes<T>(UActorComponent component) where T : UObject =>
+        Command(component, 3, typeof(T));
+
+    public static bool AddCue(UActorComponent component, FGameplayTag cue) => Command(component, 4, null, cue);
+    public static bool RemoveCue(UActorComponent component, FGameplayTag cue) => Command(component, 5, null, cue);
+
+    public static float GetAttribute<T>(UActorComponent component, string attribute, bool baseValue = false) where T : UObject =>
+        AttributeValue<T>(component, attribute, baseValue ? 1 : 0, 0f);
+
+    public static void SetAttributeBase<T>(UActorComponent component, string attribute, float value) where T : UObject
+    {
+        if (!float.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value));
+        AttributeValue<T>(component, attribute, 2, value);
+    }
+
+    private static float AttributeValue<T>(UActorComponent component, string attribute, int action, float value) where T : UObject
+    {
+        ArgumentNullException.ThrowIfNull(component);
+        ArgumentException.ThrowIfNullOrWhiteSpace(attribute);
+        var world = component.World;
+        if (action == 2 && (world.IsReloading || !world.ActiveObjects.Writable))
+            throw new InvalidOperationException("Cannot modify GAS attributes during recovery.");
+        var type = world.ActiveObjects.CheckObjectType(typeof(T));
+        var call = (delegate* unmanaged[Cdecl]<ulong, int, char*, int, char*, int, float*, int>)
+            world.Function(ActorWorld.AbilityAttributeSlot);
+        fixed (char* owner = type, name = attribute)
+        {
+            int status = call(component.GetNativeKey(world), action, owner, type.Length, name, attribute.Length, &value);
+            if (status != 0) throw new InvalidOperationException($"Cannot access GAS attribute {type}.{attribute} (status {status}).");
+        }
+        return value;
+    }
 
     private static bool Command(UActorComponent component, int action, Type? type, FGameplayTag granted = default)
     {

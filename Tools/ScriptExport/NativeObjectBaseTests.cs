@@ -10,6 +10,9 @@ internal static partial class SurfaceTests
     {
         Reject("directly derive from UGameplayAbility", typeof(UInvalidServerAbility));
         Reject("directly derive from UGameplayEffect", typeof(UInvalidTimedEffect));
+        Reject("requires a UAttributeSet base", typeof(UBadAttribute));
+        Reject("Expected a timed effect", typeof(UBadModifier));
+        Reject("directly derive from UGameplayAbility", typeof(UBadTask));
         Type[] family = [typeof(UBaseRecord), typeof(UDerivedRecord)];
         VerifyReferenceGroups([.. family, typeof(USaveObserver)], family);
         string header = Program.Generate(family, report: false);
@@ -24,6 +27,9 @@ internal static partial class SurfaceTests
     }
 }
 
+[UClass, GameplayAttribute("Health", 12)] public sealed class UBadAttribute : UObject { }
+[UClass, GameplayModifier(typeof(UBaseRecord), "Unknown", 1)] public sealed class UBadModifier : UObject { }
+[UClass, DelayedServerAbility(.25f)] public sealed class UBadTask : UObject { }
 [UClass, InstantServerAbility] public sealed class UInvalidServerAbility : UObject { }
 [UClass, TimedGameplayEffect(1f)] public sealed class UInvalidTimedEffect : USaveGame { }
 

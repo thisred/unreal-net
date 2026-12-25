@@ -424,13 +424,39 @@ internal sealed partial class ScriptSurface
             IsSceneComponent ? "orbit-scene-component-v1/" : IsComponent ? "orbit-component-v1/" : "orbit-script-v2/";
         var shape = new StringBuilder(prefix).Append(type.FullName);
         if (NativeObjectHeader != null) shape.Append("|native-object:").Append(type.BaseType!.FullName);
-        if (type.IsDefined(typeof(InstantServerAbilityAttribute), false))
+        var gasAttributes = type.GetCustomAttributes<GameplayAttributeAttribute>(false).OrderBy(a => a.Name, StringComparer.Ordinal);
+        foreach (var attribute in gasAttributes)
+        {
+            if (type.BaseType?.FullName != "Orbit.Bindings.Native.GameplayAbilities.Bases.UAttributeSet" ||
+                string.IsNullOrEmpty(attribute.Name) || !float.IsFinite(attribute.Initial))
+                throw new InvalidDataException($"{type.Name} requires a UAttributeSet base, an attribute name and a finite initial value.");
+            CheckName(names, attribute.Name);
+            shape.Append("|gas-attribute:").Append(attribute.Name).Append('=').Append(attribute.Initial.ToString("R", CultureInfo.InvariantCulture));
+        }
+        foreach (var modifier in type.GetCustomAttributes<GameplayModifierAttribute>(false))
+        {
+            if (!type.IsDefined(typeof(TimedGameplayEffectAttribute), false) || !float.IsFinite(modifier.Amount) ||
+                modifier.Set == null || !modifier.Set.IsDefined(typeof(UClassAttribute), false) ||
+                !modifier.Set.GetCustomAttributes<GameplayAttributeAttribute>(false).Any(a => a.Name == modifier.Name))
+                throw new InvalidDataException($"Expected a timed effect modifying a declared [GameplayAttribute] on {type.Name}.");
+            shape.Append("|gas-modifier:").Append(modifier.Set.FullName).Append('.').Append(modifier.Name)
+                .Append('=').Append(modifier.Amount.ToString("R", CultureInfo.InvariantCulture));
+        }
+        var delay = type.GetCustomAttribute<DelayedServerAbilityAttribute>(false);
+        if (type.IsDefined(typeof(InstantServerAbilityAttribute), false) || delay != null)
         {
             if (NativeObjectHeader == null || type.BaseType?.FullName != "Orbit.Bindings.Native.GameplayAbilities.Bases.UGameplayAbility" ||
                 type.GetMethod("Override_K2_ActivateAbility", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly,
                     null, Type.EmptyTypes, null)?.GetBaseDefinition().DeclaringType != type.BaseType)
                 throw new InvalidDataException($"{type.Name} must directly derive from UGameplayAbility and override Override_K2_ActivateAbility.");
-            shape.Append("|instant-server-ability");
+            if (delay == null) shape.Append("|instant-server-ability");
+            else
+            {
+                if (type.IsDefined(typeof(InstantServerAbilityAttribute), false) || !float.IsFinite(delay.Seconds) || delay.Seconds <= 0)
+                    throw new InvalidDataException($"{type.Name} requires a single server ability mode and a finite positive delay.");
+                CheckName(names, "OrbitAbilityTaskFinished");
+                shape.Append("|delayed-server-ability:").Append(delay.Seconds.ToString("R", CultureInfo.InvariantCulture));
+            }
         }
         if (type.GetCustomAttribute<TimedGameplayEffectAttribute>() is { } timed)
         {

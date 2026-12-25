@@ -249,6 +249,8 @@ internal static class Program
                 throw new InvalidDataException($"[FormerlySerializedAs] requires a [UStruct] on {type.FullName}.");
             var surface = new ScriptSurface(type);
             if (surface.IsInterface) extraHeaders.Add("UObject/Interface.h");
+            if (type.IsDefined(typeof(DelayedServerAbilityAttribute), false))
+                extraHeaders.Add("Abilities/Tasks/AbilityTask_WaitDelay.h");
             if (surface.InterfaceReferences.Count != 0) extraHeaders.Add("UObject/ScriptInterface.h");
             if (surface.Properties.Any(p => p.Replicated)) extraHeaders.Add("Net/UnrealNetwork.h");
             foreach (Type value in surface.Properties.Select(p => p.Property.PropertyType)
@@ -314,6 +316,9 @@ internal static class Program
         var exportedInterfaces = entries.Where(entry => entry.Surface.IsInterface).Select(entry => entry.Type).ToHashSet();
         foreach (var entry in entries)
         {
+            foreach (var modifier in entry.Type.GetCustomAttributes<GameplayModifierAttribute>(false))
+                if (!exportedClasses.Contains(modifier.Set))
+                    throw new InvalidDataException($"Attribute set {modifier.Set.FullName} is not included in this export.");
             foreach (var contract in entry.Surface.InterfaceReferences)
                 if (!exportedInterfaces.Contains(contract))
                     throw new InvalidDataException($"Interface {contract.FullName} on {entry.Type.FullName} is not included in this export.");
@@ -420,7 +425,8 @@ internal static class Program
         // Default subobjects and the classes assigned by a GameMode constructor
         // need complete definitions. Keep managed parents before their children.
         foreach (var (type, name, surface, defaults) in entries.Where(e => !e.Surface.IsInterface)
-            .OrderByDescending(entry => entry.Surface.IsComponent)
+            .OrderByDescending(entry => entry.Type.IsDefined(typeof(GameplayAttributeAttribute), false))
+            .ThenByDescending(entry => entry.Surface.IsComponent)
             .ThenBy(entry => entry.Surface.IsGameMode)
             .ThenBy(entry => InheritanceDepth(entry.Surface.ManagedBase)))
         {
@@ -605,7 +611,13 @@ internal static class Program
         code.AppendLine("  public:");
         if (surface.IsObject)
         {
-            if (type.IsDefined(typeof(InstantServerAbilityAttribute), false))
+            foreach (var attribute in type.GetCustomAttributes<GameplayAttributeAttribute>(false).OrderBy(a => a.Name, StringComparer.Ordinal))
+            {
+                code.AppendLine("    UPROPERTY(BlueprintReadOnly, Category = \"Orbit|Attributes\")");
+                code.AppendLine(FormattableString.Invariant($"    FGameplayAttributeData {attribute.Name} = FGameplayAttributeData(static_cast<float>({attribute.Initial:R}));"));
+            }
+            var delay = type.GetCustomAttribute<DelayedServerAbilityAttribute>(false);
+            if (type.IsDefined(typeof(InstantServerAbilityAttribute), false) || delay != null)
             {
                 code.AppendLine($"    {name}(const FObjectInitializer& Init) : Super(Init)");
                 code.AppendLine("    {");
@@ -616,9 +628,31 @@ internal static class Program
                 code.AppendLine("        FGameplayAbilityActivationInfo Activation, const FGameplayEventData* Event) override");
                 code.AppendLine("    {");
                 code.AppendLine("        const bool bCommitted = CommitAbility(Handle, Info, Activation);");
-                code.AppendLine("        if (bCommitted && IsActive()) K2_ActivateAbility();");
+                if (delay == null)
+                    code.AppendLine("        if (bCommitted && IsActive()) K2_ActivateAbility();");
+                else
+                {
+                    code.AppendLine("        if (bCommitted && IsActive())");
+                    code.AppendLine("        {");
+                    code.AppendLine(FormattableString.Invariant($"            if (auto* OrbitDelay = UAbilityTask_WaitDelay::WaitDelay(this, static_cast<float>({delay.Seconds:R})))"));
+                    code.AppendLine("            {");
+                    code.AppendLine($"                OrbitDelay->OnFinish.AddDynamic(this, &{name}::OrbitAbilityTaskFinished);");
+                    code.AppendLine("                OrbitDelay->ReadyForActivation();");
+                    code.AppendLine("                return;");
+                    code.AppendLine("            }");
+                    code.AppendLine("        }");
+                }
                 code.AppendLine("        if (IsActive()) EndAbility(Handle, Info, Activation, true, !bCommitted);");
                 code.AppendLine("    }");
+                if (delay != null)
+                {
+                    code.AppendLine("    UFUNCTION()");
+                    code.AppendLine("    void OrbitAbilityTaskFinished()");
+                    code.AppendLine("    {");
+                    code.AppendLine("        if (IsActive()) K2_ActivateAbility();");
+                    code.AppendLine("        if (IsActive()) K2_EndAbility();");
+                    code.AppendLine("    }");
+                }
             }
             if (type.GetCustomAttribute<TimedGameplayEffectAttribute>() is { } timed)
             {
@@ -626,6 +660,15 @@ internal static class Program
                 code.AppendLine("    {");
                 code.AppendLine("        DurationPolicy = EGameplayEffectDurationType::HasDuration;");
                 code.AppendLine(FormattableString.Invariant($"        DurationMagnitude = FGameplayEffectModifierMagnitude(FScalableFloat(static_cast<float>({timed.Seconds:R})));"));
+                foreach (var modifier in type.GetCustomAttributes<GameplayModifierAttribute>(false))
+                {
+                    code.AppendLine("        {");
+                    code.AppendLine("            FGameplayModifierInfo& OrbitMod = Modifiers.AddDefaulted_GetRef();");
+                    code.AppendLine($"            OrbitMod.Attribute = FGameplayAttribute(FindFProperty<FStructProperty>({modifier.Set.Name}::StaticClass(), TEXT(\"{modifier.Name}\")));");
+                    code.AppendLine("            OrbitMod.ModifierOp = EGameplayModOp::Additive;");
+                    code.AppendLine(FormattableString.Invariant($"            OrbitMod.ModifierMagnitude = FGameplayEffectModifierMagnitude(FScalableFloat(static_cast<float>({modifier.Amount:R})));"));
+                    code.AppendLine("        }");
+                }
                 code.AppendLine("    }");
             }
             if (type.BaseType == typeof(UWorldSubsystem))

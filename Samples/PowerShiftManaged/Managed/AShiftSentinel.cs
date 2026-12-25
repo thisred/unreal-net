@@ -32,7 +32,17 @@ public sealed partial class UShiftPulseNotify : UAnimNotify
     }
 }
 
-[UClass, TimedGameplayEffect(1.2f)]
+[UClass, GameplayAttribute("ScanPower", 10f)]
+public sealed partial class UShiftAttributes : GAS.Bases.UAttributeSet { }
+
+[UClass, DelayedServerAbility(.18f)]
+public sealed partial class UShiftEchoAbility : GAS.Bases.UGameplayAbility
+{
+    public override void Override_K2_ActivateAbility() =>
+        NativeView.GetAvatarActorFromActorInfo()?.GetScript<AShiftSentinel>()?.EndScanCue();
+}
+
+[UClass, TimedGameplayEffect(1.2f), GameplayModifier(typeof(UShiftAttributes), "ScanPower", 7f)]
 public sealed partial class UShiftScanEffect : GAS.Bases.UGameplayEffect { }
 
 [UClass, InstantServerAbility]
@@ -54,6 +64,16 @@ public sealed partial class AShiftSentinel : ACharacter
 
     [UProperty(0, VisibleInstanceOnly = true)] public partial int PatrolMode { get; set; }
 
+    private static readonly FGameplayTag ScanCue = new("GameplayCue.PowerShift.Scan");
+    [UProperty(0, VisibleInstanceOnly = true)] public partial int CompletedEchoes { get; set; }
+    [UFunction] public int GetScanPower() => Abilities is { } system
+        ? (int)AbilitySystem.GetAttribute<UShiftAttributes>(system, "ScanPower") : 0;
+
+    internal void EndScanCue()
+    {
+        if (Abilities is { } system && AbilitySystem.RemoveCue(system, ScanCue)) CompletedEchoes++;
+    }
+
     private static readonly FGameplayTag Active = new("PowerShift.Scan.Active");
     private UAbilitySystemComponent? _abilities;
     private UAbilitySystemComponent? Abilities => _abilities ??= PatrolMode == 0
@@ -71,7 +91,12 @@ public sealed partial class AShiftSentinel : ACharacter
         {
             StartPatrol();
             var system = AddComponent<UAbilitySystemComponent>();
-            if (AbilitySystem.Initialize(system) && system.AddComponentTag("ShiftAbilities")) _abilities = system;
+            if (AbilitySystem.Initialize(system) && AbilitySystem.RegisterAttributes<UShiftAttributes>(system) &&
+                system.AddComponentTag("ShiftAbilities"))
+            {
+                _abilities = system;
+                AbilitySystem.SetAttributeBase<UShiftAttributes>(system, "ScanPower", 12f);
+            }
         }
     }
 
@@ -80,7 +105,11 @@ public sealed partial class AShiftSentinel : ACharacter
     {
         if (Abilities is not { } system || system.GetGameplayTagCount(Active) > 0) return false;
         int before = ScanCount;
-        return AbilitySystem.TryActivate<UShiftScanAbility>(system) && ScanCount == before + 1;
+        if (!AbilitySystem.TryActivate<UShiftScanAbility>(system) || ScanCount != before + 1) return false;
+        // GAS defers a nested GiveAbility until the outer activation releases its ability list lock.
+        if (AbilitySystem.AddCue(system, ScanCue) && !AbilitySystem.TryActivate<UShiftEchoAbility>(system))
+            AbilitySystem.RemoveCue(system, ScanCue);
+        return true;
     }
 
     internal void EmitScan()

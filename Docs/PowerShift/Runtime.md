@@ -102,3 +102,9 @@ PowerShift 的 `Test-ShiftProxies.ps1 -Scan` 验证真实磁盘资产的新增�
 关闭编辑器后使用 `./unreal-net.ps1 compile <项目> -Engine <UE5.9>`，加 `-Open` 可在成功后进入编辑器。首次运行、插件或工具源码变化、原生输入和静态声明变化会自动走原生构建。仅 C# 逻辑变化走 Managed，可动态注册的声明变化走 Layout，在后台 UE 实例复用编辑器的发布和回滚流程。删除已有反射类等明确需要 prepare 的变更自动走 Native。已有工程的快捷方式会在下一次原生构建时更新。显式 `prepare` 仍可强制重建，尤其适用于变更未被自动识别的外部引擎模块或第三方插件。
 
 编辑器运行期间仍使用菜单“编译 C#”。离线命令检查插件 DLL 占用，不会自动关闭编辑器。编译器错误、写入错误和一般资产校验失败不会被当作原生构建请求。隔离验收 `Tools/Tests/Test-ShiftCompile.ps1` 依次检查动态类、方法变化、错误代码、独占冲突、真实 PIE 和移除类型后的原生回退。已验证 PowerShift Win64，未实测交互式快捷方式启动。
+
+## P1-1 GAS 属性、效果、任务与 GameplayCue
+
+在生成的 `GAS.Bases.UAttributeSet` 子类上用 `[GameplayAttribute("ScanPower", 10f)]` 声明 UE 属性。使用 `AbilitySystem.RegisterAttributes<T>` 注册，`SetAttributeBase<T>` 写入基础值，`GetAttribute<T>` 读取当前值或基础值。`[GameplayModifier(typeof(UShiftAttributes), "ScanPower", 7f)]` 与 TimedGameplayEffect 搭配，使用 GAS 加法修饰器。用 `[DelayedServerAbility(.18f)]` 等待原生 WaitDelay 任务，任务成功后进入 C# 的 Override_K2_ActivateAbility。首次授予下一个技能需等当前激活返回，避免 GAS 的能力列表锁延后注册。AddCue 与 RemoveCue 使用已注册的 GameplayCue 层级标签。
+
+PowerShift 在 ShiftChallenge 模式下实测服务端属性 12 → 19 → 12、技能再激活、任务延迟和 Cue 标签生命周期。入口为 `Test-ShiftAbility.ps1 -Prepared`。当前范围为服务端技能、加法效果、WaitDelay 和 Cue 的添加移除，未验证客户端预测、属性集网络复制和独立 Cue 特效资产。
