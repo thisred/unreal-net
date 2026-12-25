@@ -64,6 +64,9 @@ internal static class DownloadTests
 
     public static unsafe void Main()
     {
+        // The range fixture must see each request exactly once, including deliberately truncated responses.
+        // An environment proxy can retry those requests before the test client ever sees them.
+        Environment.SetEnvironmentVariable("NO_PROXY", IPAddress.Loopback.ToString());
         nint[] table = new nint[ActorWorld.FunctionCount];
         table[ActorWorld.GetSavedDirectorySlot] = (nint)(delegate* unmanaged[Cdecl]<uint, char*, int, int>)&SavedPath;
         table[ActorWorld.MountIoStoreChunkSlot] = (nint)(delegate* unmanaged[Cdecl]<uint, char*, int, int>)&Mount;
@@ -183,7 +186,7 @@ internal static class DownloadTests
             string? range = null;
             while (await reader.ReadLineAsync() is { Length: > 0 } header)
                 if (header.StartsWith("Range:", StringComparison.OrdinalIgnoreCase)) range = header[6..].Trim();
-            Check(range == (reply.Offset == 0 ? null : $"bytes={reply.Offset}-"), "Wrong Range.");
+            Check(range == (reply.Offset == 0 ? null : $"bytes={reply.Offset}-"), $"Wrong Range for {reply.File}, expected offset {reply.Offset}, got '{range}'.");
             string response = $"HTTP/1.1 {reply.Status}\r\nConnection: close\r\nContent-Length: {reply.Length ?? reply.Bytes.Length}\r\n" +
                 (reply.Extra == null ? "" : $"{reply.Extra}\r\n") + "\r\n";
             await stream.WriteAsync(Encoding.ASCII.GetBytes(response));
