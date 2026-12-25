@@ -57,36 +57,124 @@ public sealed partial class APowerRules
 
         if (Encounter is Engaged or KnockedOut)
         {
-            var threat = new FLinearColor(1f, .29f, .12f);
-            Fill(cx - 232, margin, 464, 84, ink);
-            Print("SUIT", cx - 210, margin + 25, 12, soft);
-            Print($"{Integrity} / {MaxIntegrity}", cx - 35, margin + 25, 14, white, true);
-            Print("SENTINEL", cx + 22, margin + 25, 12, soft);
-            Print($"{Cells} / {TargetCells}", cx + 182, margin + 25, 14, white, true);
-            Fill(cx - 210, margin + 48, 188, 9, track);
-            if (Integrity > 0) Fill(cx - 210, margin + 48, 188f * Integrity / MaxIntegrity, 9, live);
+            var red = new FLinearColor(1, .109f, .045f);
+            var ice = new FLinearColor(.11f, .82f, 1);
+            var pulse = _blockedShot ? ice : red;
+            bool warning = WarningLeft > 0 && _inRange;
+            float flash = _impact / FeedbackTime;
+            float charge = warning ? 1 - WarningLeft / WarningTime : 0;
+            float rim = flash > 0 ? flash * .76f : _guard ? .20f : warning ? .07f + .24f * charge : 0;
+            if (rim > 0)
+            {
+                var edge = flash > 0 ? pulse : _guard ? ice : red;
+                if (flash > .55f)
+                    Fill(0, 0, w, h, new(edge.R, edge.G, edge.B, (flash - .55f) * .30f));
+                const int layers = 64;
+                float spread = 32 + 85 * flash;
+                for (int i = 0; i < layers; ++i)
+                {
+                    float k = 1 - (float)i / layers;
+                    float d = Pixel(i * spread / layers);
+                    float s = Pixel((i + 1) * spread / layers) - d;
+                    if (s <= 0) continue;
+                    var tint = new FLinearColor(edge.R, edge.G, edge.B, rim * k * k);
+                    _hud.DrawRect(d, 0, s, height, tint);
+                    _hud.DrawRect(width - d - s, 0, s, height, tint);
+                    _hud.DrawRect(0, d, width, s, tint);
+                    _hud.DrawRect(0, height - d - s, width, s, tint);
+                }
+            }
+            // Keep the sightline free. The two status cards mirror the physical suit and drone.
+            float right = w - margin - 268;
+            var suit = _guard ? ice : Integrity < 15 ? red : live;
+            Fill(margin, margin, 268, 87, ink);
+            Fill(margin, margin, 4, 87, suit);
+            Print("SUIT     /     HP", margin + 21, margin + 27, 13, soft);
+            Print($"{Integrity} / {MaxIntegrity}", margin + 206, margin + 27, 18, white, true);
+            for (int i = 0; i < MaxIntegrity; i++)
+                Fill(margin + 21 + i * 7.6f, margin + 54, 6, 13,
+                    i < Integrity ? suit : i < Integrity + _lostHp && flash > .45f ? white : track);
+            Fill(right, margin, 268, 87, ink);
+            Fill(right + 264, margin, 4, 87, red);
+            Print("SENTINEL", right + 20, margin + 27, 15, white);
+            Print($"{Cells} / {TargetCells}", right + 208, margin + 27, 17, red, true);
             for (int i = 0; i < TargetCells; ++i)
-                Fill(cx + 22 + i * 64, margin + 48, 59, 9, i < Cells ? threat : track);
-            if (WarningLeft > 0) Fill(cx - 232, margin + 80, 464 * WarningLeft / WarningTime, 4, threat);
+                Fill(right + 20 + i * 78, margin + 54, 73, 13, i < Cells ? red : track);
+
             if (Encounter == KnockedOut)
             {
-                Fill(cx - 207, cy - 58, 414, 116, ink);
-                Print("SIGNAL LOST", cx, cy - 21, 22, threat, true);
-                Print("Hold R to retry", cx, cy + 20, 14, white, true);
-                if (hold > 0) Fill(cx - 207, cy + 54, 414 * hold, 4, live);
+                Fill(0, 0, w, h, new(.018f, .008f, .012f, .6f));
+                Fill(cx - 228, cy - 98, 456, 196, ink);
+                Fill(cx - 228, cy - 98, 456, 4, red);
+                Print("SIGNAL LOST", cx, cy - 45, 26, white, true);
+                Print("Hold RMB to block the red pulse.", cx, cy, 14, soft, true, false);
+                Print("HOLD   R   TO RETRY", cx, cy + 53, 15, amber, true);
+                if (hold > 0) Fill(cx - 228, cy + 93, 456 * hold, 5, amber);
             }
             else
             {
-                var reticle = _guard ? live : _locked ? threat : white;
-                float gap = 5 + FireDelay * 24;
-                Fill(cx - gap - 9, cy - 1, 9, 2, reticle);
-                Fill(cx + gap, cy - 1, 9, 2, reticle);
-                Fill(cx - 1, cy - gap - 9, 2, 9, reticle);
-                Fill(cx - 1, cy + gap, 2, 9, reticle);
-                Fill(cx - 196, h - 105, 392, 70, ink);
-                Print(_guard ? "SHIELD UP" : WarningLeft > 0 ? "PULSE INCOMING" : _locked ? "TARGET LOCKED" : "DISABLE THE SENTINEL",
-                    cx, h - 83, 14, _guard ? live : WarningLeft > 0 ? threat : white, true);
-                Print("LMB   Fire     /     RMB   Shield     /     Hold R   Reset", cx, h - 54, 12, soft, true);
+                var accent = _guard ? ice : warning ? red : _locked ? amber : white;
+                bool projected = player.As<Orbit.Bindings.Native.Engine.APlayerControllerProxy>()
+                    .ProjectWorldLocationToScreen(_dronePoint, out var screen, true);
+                float dx = (float)screen.X / unit, dy = (float)screen.Y / unit;
+                if (projected && _inSight && dx > 0 && dx < w && dy > 0 && dy < h)
+                {
+                    float span = Math.Clamp(w * 40 / Math.Max(1, _distance), 45, cx * .62f);
+                    float ySpan = span * .57f;
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        float x = dx + ((i & 1) == 0 ? -span : span);
+                        float y = dy + (i < 2 ? -ySpan : ySpan);
+                        Fill(x - ((i & 1) == 0 ? 0 : 14), y, 16, 2, accent);
+                        Fill(x, y - (i < 2 ? 0 : 12), 2, 14, accent);
+                    }
+                    if (dy > ySpan + 54 && dx > 56 && dx < w - 56)
+                    {
+                        Fill(dx - 56, dy - ySpan - 39, 112, 26, ink);
+                        Print(_locked ? "LOCKED" : "SENTRY", dx, dy - ySpan - 26, 11, accent, true);
+                    }
+                }
+                else if (warning)
+                    Print("PULSE NEARBY", cx, margin + 40, 15, red, true);
+
+                float gap = 6 + _fire * 72;
+                Fill(cx - gap - 10, cy - 1, 10, 2, accent);
+                Fill(cx + gap, cy - 1, 10, 2, accent);
+                Fill(cx - 1, cy - gap - 10, 2, 10, accent);
+                Fill(cx - 1, cy + gap, 2, 10, accent);
+                Fill(cx - 1, cy - 1, 3, 3, white);
+                if (_hit > 0)
+                {
+                    for (int i = 0; i < 4; i++)
+                        for (int j = 0; j < 5; j++)
+                        {
+                            float d = 12 + j * 3 + _hit * 23;
+                            Fill(cx + ((i & 1) == 0 ? -d : d) - 2, cy + (i < 2 ? -d : d) - 2, 4, 4, white);
+                        }
+                    Fill(cx + 45, cy - 46, 55, 28, ink);
+                    Print("HIT", cx + 72, cy - 32, 14, white, true);
+                }
+
+                float alertY = h - 257;
+                if (flash > 0)
+                {
+                    Fill(cx - 161, alertY, 322, 64, ink);
+                    Fill(cx - 161, alertY, 6, 64, pulse);
+                    Print(_blockedShot ? "PULSE BLOCKED" : $"PULSE HIT     -{_lostHp} HP", cx, alertY + 32, 20, pulse, true);
+                }
+                else if (warning)
+                {
+                    Fill(cx - 192, alertY, 384, 109, ink);
+                    Fill(cx - 192, alertY, 384, 4, accent);
+                    Print(_guard ? "SHIELD READY" : "INCOMING PULSE", cx - 167, alertY + 30, 18, accent);
+                    Print($"{WarningLeft:0.0} s", cx + 138, alertY + 30, 17, white, true);
+                    Fill(cx - 167, alertY + 53, 334, 7, track);
+                    Fill(cx - 167, alertY + 53, 334 * charge, 7, accent);
+                    Print(_guard ? "KEEP HOLDING RMB" : "HOLD RIGHT MOUSE TO BLOCK", cx, alertY + 84, 14, white, true);
+                }
+                Fill(cx - 219, h - 105, 438, 70, ink);
+                Print(_guard ? "SHIELD UP    /    RELEASE TO FIRE" : "DISABLE THE SENTINEL", cx, h - 83, 14, _guard ? ice : white, true);
+                Print("LMB   Fire     /     RMB   Shield     /     Hold R   Reset", cx, h - 54, 13, soft, true);
             }
             player.SubmitHud(_hud);
             return;
@@ -162,6 +250,11 @@ public sealed partial class APowerRules
             Fill(cx - 9, y - 11, 1, 22, track);
             Key("MOUSE", cx + 14, y, 76, white);
             Print("Look", cx + 103, y, 13, white);
+        }
+        if (_victory > 0)
+        {
+            Fill(cx - 172, cy - 126, 344, 50, ink);
+            Print("SENTINEL DISABLED", cx, cy - 101, 17, live, true);
         }
         player.SubmitHud(_hud);
     }

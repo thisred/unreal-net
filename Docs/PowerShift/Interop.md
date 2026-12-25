@@ -197,7 +197,7 @@ Actor、Pawn、Character 和 PlayerController 的 C# 继承链可以在编辑器
 
 ## P1-4 骨骼网格、动画实例和通知
 
-[AShiftSentinel.cs](../../Samples/PowerShiftManaged/Managed/AShiftSentinel.cs) 展示了三个 C# 类型。角色加载引擎 SkeletalCube，在已注册网格上调用 `UAnimInstance.Bind<UShiftScanAnimation>(mesh)`。UE 按照 Within 约束创建实例，重复绑定同一类会复用实例。C# 可重写 `Override_NativeInitializeAnimation`、`Override_NativeUpdateAnimation`、`Override_NativeUninitializeAnimation`。只在游戏线程派发，不支持并行动画求值中的任意托管回调。示例用相位驱动巡逻单位外壳的旋转和上下浮动。
+[AShiftSentinel.cs](../../Samples/PowerShiftManaged/Managed/AShiftSentinel.cs) 展示了角色、动画实例和动画通知的绑定。角色加载示例自带的 `SK_Sentinel` 骨骼网格体，在已注册网格上调用 `UAnimInstance.Bind<UShiftScanAnimation>(mesh)`。UE 按照 Within 约束创建实例，重复绑定同一类会复用实例。C# 可重写 `Override_NativeInitializeAnimation`、`Override_NativeUpdateAnimation`、`Override_NativeUninitializeAnimation`。只在游戏线程派发，不支持并行动画求值中的任意托管回调。[AShiftSentinel.Visuals.cs](../../Samples/PowerShiftManaged/Managed/AShiftSentinel.Visuals.cs) 用相位驱动无人机悬浮，机身朝向、受击偏转和瞄准光束由 C# 更新。
 
 通过 `UAnimInstanceProxy` 调用 Montage 播放和状态查询。继承 `UAnimNotify` 后实现 `Override_Received_Notify(AActor? owner, UObject? animation)`。UE 在通知期间保存网格上下文，绑定传入该网格的拥有者和动画对象。不要把每个角色的状态放在共享的通知资源上。原生事件引用留在 UE 栈中。新增原生类与绑定入口后需要更新插件和 `prepare`。
 
@@ -213,7 +213,7 @@ PowerShiftManaged 以 `-ShiftChallenge` 启动时，在房间设备就绪后由�
 
 ## P1-6 GAS 即时技能与计时效果
 
-PowerShiftManaged 开启 GameplayAbilities，`-ShiftChallenge` 下的巡逻单位在玩家进入 6 米内施放扫描。C# 创建 UAbilitySystemComponent，调用 `AbilitySystem.Initialize`，以拥有者同时作为 Avatar。首次 `AbilitySystem.TryActivate<UShiftScanAbility>` 授予技能，后续复用同一份能力规格。技能通过 `UGameplayAbilityProxy` 查找拥有者，使用标签库检查信号，再通过 `AbilitySystem.ApplyToSelf<UShiftScanEffect>` 施加 1.2 秒的效果和 `PowerShift.Scan.Active` 标签。有效期间模型放大且不能重施，超时由 GAS 删除标签。默认解谜流程不开启扫描。
+PowerShiftManaged 开启 GameplayAbilities，`-ShiftChallenge` 下的巡逻单位在玩家进入 6 米内施放扫描。C# 创建 UAbilitySystemComponent，调用 `AbilitySystem.Initialize`，以拥有者同时作为 Avatar。首次 `AbilitySystem.TryActivate<UShiftScanAbility>` 授予技能，后续复用同一份能力规格。技能通过 `UGameplayAbilityProxy` 查找拥有者，使用标签库检查信号，再通过 `AbilitySystem.ApplyToSelf<UShiftScanEffect>` 施加 1.2 秒的效果和 `PowerShift.Scan.Active` 标签。有效期间不能重施，超时由 GAS 删除标签。巡逻模式播放 Niagara 特效。`-ShiftCombat` 模式在技能激活时记录伤害值，独立显示 1.35 秒瞄准光束和倒计时，结束时再次检查距离、视线和格挡状态。默认解谜流程不开启扫描。
 
 - `[InstantServerAbility]` 用于直接继承生成的 `GameplayAbilities.Bases.UGameplayAbility` 并实现 `Override_K2_ActivateAbility` 的类。原生端每个 Actor 一份实例，服务端执行并自动提交和结束。本入口适用于即时技能，不支持跨帧任务或客户端预测。
 - `[TimedGameplayEffect(seconds)]` 直接用于生成的 `UGameplayEffect` 子类。两种标注进入原生类型签名，新增或更改需 `prepare`。生成的基类依赖决定是否编译 GAS 操作，未用相关基类的项目无需新增 GameplayAbilities 依赖。

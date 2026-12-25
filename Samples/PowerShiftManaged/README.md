@@ -22,7 +22,17 @@ $game = './Samples/PowerShiftManaged'
 
 在现有 Win64 打包版后加 `-ShiftChallenge`，或者启动编辑器时传入该参数再进入单人 PIE。第一间房增加一个往返巡逻的扫描单位，玩家靠近时激活短时技能。通关面板显示次数和最佳用时。默认启动保留原解谜路线，不写挑战存档。
 
-加 `-ShiftCombat` 可在第一间房开启单人战斗。瞄准哨兵，准星锁定时按住鼠标左键射击，命中三次解除封锁。看到脉冲预警时按住右键举盾，举盾期间无法射击。受到两次完整扫描会倒下，按住 R 一秒重新挑战。击败哨兵后继续三间房解谜，完成后可重玩。
+加 `-ShiftCombat` 可在第一间房开启单人战斗。完成上面的编译后，也可以在编辑器关闭时从仓库根目录直接启动战斗版。
+
+```powershell
+& "$engine/Engine/Binaries/Win64/UnrealEditor.exe" "$((Resolve-Path $game).Path)/PowerShiftManaged.uproject" -ShiftCombat
+```
+
+- 瞄准无人机，出现 LOCKED 后按住鼠标左键。命中时准星旁出现 HIT，无人机后仰，中央镜片闪白。打中三次即可继续三间房解谜。
+- 红色瞄准线出现后有 1.35 秒预警。看到倒计时或听到加速的提示音时按住鼠标右键，等蓝色 PULSE BLOCKED 出现后再松开还击。举盾期间无法射击。
+- 初始生命值为 30。第一次未格挡时，屏幕边缘闪红，出现 −19 HP，剩余 11 点生命值。再中一次会倒下，按住 R 一秒重新挑战。
+
+[Combat](Content/PowerShift/Combat/) 已包含骨骼网格体、材质和五种音效。模型源文件由 [MakeSentinel.py](../PowerShiftShared/MakeSentinel.py) 在 Blender 5.x 后台生成。需要重做美术时，在测试副本中把 `SHIFT_ART_DIR` 环境变量指向包含 `SK_Sentinel.fbx` 的目录，通过 UE 5.9 的 `-run=pythonscript -AllowCommandletRendering -RenderOffscreen` 运行 [ImportSentinel.py](../PowerShiftShared/ImportSentinel.py)。脚本会生成音效并覆盖同名资产。
 
 从仓库根目录运行下面的命令，可在已有打包版上用专用的测试目录验证战斗失败、重试、格挡、胜利、挑战通关、同进程版本切换、UE 存档和包含 UMG 的截图。
 
@@ -43,6 +53,7 @@ $game = './Samples/PowerShiftManaged'
 | 房间进度、准星、交互提示、重置进度 | [APowerRules.Hud.cs](Managed/APowerRules.Hud.cs) 的 `PresentHud` |
 | 结算面板、进度条、重玩按钮 | [UPowerSummary.cs](Managed/UPowerSummary.cs) |
 | 巡逻、动画、扫描技能、Niagara 和异步等待 | [AShiftSentinel.cs](Managed/AShiftSentinel.cs) |
+| 无人机悬浮、瞄准线、发光和受击动作 | [AShiftSentinel.Visuals.cs](Managed/AShiftSentinel.Visuals.cs) |
 | 射击、脉冲预警、护盾和战斗状态 | [APowerRules.Combat.cs](Managed/APowerRules.Combat.cs) |
 | 挑战完成次数和最佳成绩 | [UShiftRecord.cs](Managed/UShiftRecord.cs) |
 | E/R 输入、相机射线、物理手柄、放置阻挡和吸附 | [APowerRules.Interaction.cs](Managed/APowerRules.Interaction.cs) 的 `UpdateLab` 和 `Carry` |

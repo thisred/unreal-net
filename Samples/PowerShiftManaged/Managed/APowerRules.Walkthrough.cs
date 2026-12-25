@@ -12,6 +12,7 @@ public sealed partial class APowerRules
     private bool _noShots, _testReload;
     private string? _combatInput;
     private bool _combatVerified;
+    private int _combatShots;
 
     private void Walkthrough(float dt, APawn player, UStaticMeshComponent cube, ref bool requestReset)
     {
@@ -90,7 +91,20 @@ public sealed partial class APowerRules
                 End(false);
                 return;
             }
-            if (Defender is { } target) Aim(target.GetActorLocation());
+            if (Defender?.GetScript<AShiftSentinel>() is { } target) Aim(target.AimPoint);
+            if (!_noShots)
+            {
+                void Capture(int bit, string name)
+                {
+                    if ((_combatShots & bit) == 0 && World.RequestScreenshot("ShiftTest/" + name)) _combatShots |= bit;
+                }
+                if (Defeats == 0 && SeenScan == 0 && State.Elapsed > 1) Capture(1, "00-Sentinel");
+                else if (Defeats == 0 && WarningLeft is > .3f and < .65f) Capture(2, "00-Charge");
+                else if (Encounter == KnockedOut) Capture(4, "00-Knockout");
+                else if (_impact is > .3f and < .66f && !_blockedShot) Capture(8, "00-Damage");
+                else if (_impact > .35f && _blockedShot) Capture(16, "00-Block");
+                else if (_hit > .07f && Cells == 1) Capture(32, "00-Hit");
+            }
             // Lose to two unguarded scans, hold reset, block a scan, then aim and fire.
             string? key = Encounter == Cleared ? null : Encounter == KnockedOut ? "R" :
                 Defeats == 0 ? null : Parried == 0 ? "RightMouseButton" : "LeftMouseButton";

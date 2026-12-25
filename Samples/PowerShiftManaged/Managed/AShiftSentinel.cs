@@ -145,8 +145,10 @@ public sealed partial class AShiftSentinel : ACharacter
     public override void BeginPlay()
     {
         var mesh = GetMesh();
-        mesh.SetSkeletalMeshAsset(World.Load<UObject>("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
-        mesh.SetRelativeScale3D(new FVector(.44, .44, .44));
+        mesh.SetSkeletalMeshAsset(World.Load<UObject>("/Game/PowerShift/Combat/SK_Sentinel"));
+        mesh.SetCollisionEnabled(ECollisionEnabled.NoCollision);
+        mesh.SetRelativeLocation(new FVector(0, 0, HoverHeight));
+        if (World.HasLaunchFlag("ShiftCombat")) ResetWindup();
         Scanner = UAnimInstance.Bind<UShiftScanAnimation>(mesh);
         if ((World.HasLaunchFlag("ShiftChallenge") || World.HasLaunchFlag("ShiftCombat")) && HasAuthority())
         {
@@ -247,7 +249,7 @@ public sealed partial class AShiftSentinel : ACharacter
         if (GetController() == null) SpawnDefaultController();
         if (GetController<AI.AAIControllerProxy>() is not { } controller) return;
         var home = GetActorLocation();
-        var turn = home + new FVector(520, 0, 0);
+        var turn = home + (World.HasLaunchFlag("ShiftCombat") ? new FVector(80, 255, 0) : new FVector(520, 0, 0));
         var extent = new FVector(60, 60, 140);
         var from = World.TryProjectToNavigation(home, extent, out var start);
         var to = World.TryProjectToNavigation(turn, extent, out var end);
@@ -284,14 +286,14 @@ public sealed partial class AShiftSentinel : ACharacter
             _interval -= deltaSeconds;
             if (_interval <= 0 && World.GetPlayerPawn(out _) is { } player &&
                 FVector.Dist2D(player.GetActorLocation(), GetActorLocation()) < 600 && TryScan()) _interval = 4;
-            if (_shown != ScanCount) RestartPulse();
-            double size = system.GetGameplayTagCount(Active) > 0 ? .72 : .44;
-            GetMesh().SetRelativeScale3D(new FVector(size, size, size));
+            // Combat has a dedicated sight beam. Keep the sample Niagara effect for the patrol.
+            if (_shown != ScanCount)
+            {
+                if (World.HasLaunchFlag("ShiftCombat")) _shown = ScanCount;
+                else RestartPulse();
+            }
         }
-        if (Scanner is not { } scanner) return;
-        float wave = MathF.Sin(scanner.Phase);
-        GetMesh().SetRelativeLocationAndRotation(new FVector(0, 0, 12 + wave * 6),
-            new FRotator(0, scanner.Phase * 57.29578, wave * 8));
+        UpdateDrone(deltaSeconds);
     }
 
     [UFunction]
