@@ -139,6 +139,13 @@ class FCheck final : public IAutomationLatentCommand
         if (!bOutbound || !bMoving || FVector::Dist2D(At, Home) >= 75)
             return World->GetTimeSeconds() > 22 ? Fail(FString::Printf(TEXT("Patrol stalled at %s, route %d, moving %d, turn %d."),
                 *At.ToString(), Route, bMoving, bOutbound)) : false;
+        const auto* Checks = FindFProperty<FIntProperty>(Type, TEXT("WaypointChecks"));
+        const auto* Detected = FindFProperty<FIntProperty>(Type, TEXT("DetectionMask"));
+        const int32 Visits = Checks ? Checks->GetPropertyValue_InContainer(Pawn) : -1;
+        const int32 Mask = Detected ? Detected->GetPropertyValue_InContainer(Pawn) : -1;
+        if (Visits < 2 || Mask < 2)
+            return Fail(FString::Printf(TEXT("Expected two managed tasks and hearing, got %d visits, mask %d."), Visits, Mask));
+        Test.AddInfo(FString::Printf(TEXT("Managed tasks %d, sight/hearing mask %d."), Visits, Mask));
         Test.AddInfo(FString::Printf(TEXT("Completed round trip using %s."), Route == 2 ? TEXT("MoveTo") : TEXT("MoveDirectlyToward")));
         FEndPlayMapCommand().Update();
         bStopping = true;

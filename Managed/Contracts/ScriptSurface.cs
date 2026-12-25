@@ -424,6 +424,15 @@ internal sealed partial class ScriptSurface
             IsSceneComponent ? "orbit-scene-component-v1/" : IsComponent ? "orbit-component-v1/" : "orbit-script-v2/";
         var shape = new StringBuilder(prefix).Append(type.FullName);
         if (NativeObjectHeader != null) shape.Append("|native-object:").Append(type.BaseType!.FullName);
+        if (type.GetCustomAttribute<BehaviorTaskAttribute>(false) is { } task)
+        {
+            if (type.BaseType?.FullName != "Orbit.Bindings.Native.AIModule.Bases.UBTTaskNode" ||
+                !Functions.Any(m => m.Name == task.Method && KindOf(m) == FunctionKind.Callable &&
+                    m.ReturnType == typeof(bool) && m.GetParameters() is [var actorPin] && actorPin.ParameterType == typeof(AActor)))
+                throw new InvalidDataException($"{type.Name} requires a UBTTaskNode base and a [UFunction] bool method taking AActor.");
+            CheckName(names, "ExecuteTask");
+            shape.Append("|bt-task:").Append(task.Method);
+        }
         var gasAttributes = type.GetCustomAttributes<GameplayAttributeAttribute>(false).OrderBy(a => a.Name, StringComparer.Ordinal);
         foreach (var attribute in gasAttributes)
         {

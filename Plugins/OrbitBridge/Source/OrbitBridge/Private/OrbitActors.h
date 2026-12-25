@@ -98,6 +98,8 @@ int32 CDECL NewManagedObject(uint32 Mount, const TCHAR* ManagedType, int32 Lengt
 int32 CDECL BindAnimation(uint64 Key, const TCHAR* Type, int32 Length, uint64* Out);
 int32 CDECL CreateMoveSequence(uint32 Mount, int32 Count, float WaitSeconds, int32 Pathfinding, uint64* Tree, uint64* Board);
 int32 CDECL ProjectNavigation(uint32 Mount, const FVector* Point, const FVector* Extent, FVector* Out);
+int32 CDECL InsertBehaviorTask(uint64 TreeKey, const TCHAR* Type, int32 Length);
+int32 CDECL Perception(uint64 Key, int32 Action, uint64 Target, float A, float B);
 int32 CDECL AbilityAttribute(uint64 Component, int32 Action, const TCHAR* Type, int32 Length,
                               const TCHAR* Field, int32 FieldLength, float* Value);
 int32 CDECL AbilityCommand(uint64 Component, int32 Action, const TCHAR* Type, int32 Length, const TCHAR* Tag, int32 TagLength);

@@ -10,6 +10,7 @@ internal static partial class SurfaceTests
     {
         Reject("directly derive from UGameplayAbility", typeof(UInvalidServerAbility));
         Reject("directly derive from UGameplayEffect", typeof(UInvalidTimedEffect));
+        Reject("requires a UBTTaskNode base", typeof(UBadBehavior));
         Reject("requires a UAttributeSet base", typeof(UBadAttribute));
         Reject("Expected a timed effect", typeof(UBadModifier));
         Reject("directly derive from UGameplayAbility", typeof(UBadTask));
@@ -27,6 +28,7 @@ internal static partial class SurfaceTests
     }
 }
 
+[UClass, BehaviorTask("Run")] public sealed class UBadBehavior : UObject { }
 [UClass, GameplayAttribute("Health", 12)] public sealed class UBadAttribute : UObject { }
 [UClass, GameplayModifier(typeof(UBaseRecord), "Unknown", 1)] public sealed class UBadModifier : UObject { }
 [UClass, DelayedServerAbility(.25f)] public sealed class UBadTask : UObject { }

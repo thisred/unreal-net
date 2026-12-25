@@ -108,3 +108,9 @@ PowerShift 的 `Test-ShiftProxies.ps1 -Scan` 验证真实磁盘资产的新增�
 在生成的 `GAS.Bases.UAttributeSet` 子类上用 `[GameplayAttribute("ScanPower", 10f)]` 声明 UE 属性。使用 `AbilitySystem.RegisterAttributes<T>` 注册，`SetAttributeBase<T>` 写入基础值，`GetAttribute<T>` 读取当前值或基础值。`[GameplayModifier(typeof(UShiftAttributes), "ScanPower", 7f)]` 与 TimedGameplayEffect 搭配，使用 GAS 加法修饰器。用 `[DelayedServerAbility(.18f)]` 等待原生 WaitDelay 任务，任务成功后进入 C# 的 Override_K2_ActivateAbility。首次授予下一个技能需等当前激活返回，避免 GAS 的能力列表锁延后注册。AddCue 与 RemoveCue 使用已注册的 GameplayCue 层级标签。
 
 PowerShift 在 ShiftChallenge 模式下实测服务端属性 12 → 19 → 12、技能再激活、任务延迟和 Cue 标签生命周期。入口为 `Test-ShiftAbility.ps1 -Prepared`。当前范围为服务端技能、加法效果、WaitDelay 和 Cue 的添加移除，未验证客户端预测、属性集网络复制和独立 Cue 特效资产。
+
+## P1-2 C# 行为树任务与感知
+
+在 `AIModule.Bases.UBTTaskNode` 子类加 `[UClass, BehaviorTask(nameof(VisitWaypoint))]`，用 `[UFunction] public bool VisitWaypoint(AActor? pawn)` 决定本次执行成败。`World.CreateMoveSequence<TTask>` 会在每个 MoveTo 前插入任务。UE 节点按行为树实例创建，模板缓存区分任务类型。当前支持同步任务，异步完成、Service 和 Decorator 不在此接口内。
+
+在有 AIController 的 Pawn 上调用 `ConfigurePerception` 配置视距和听距，使用 `Sees` 与 `Hears` 查询感知，声源通过 `ReportNoise` 发出刺激。该配置会设置控制器上的视觉和听觉参数，包括友军、中立和敌军。PowerShift 挑战模式中玩家发出听觉刺激，哨兵记录感知结果。`Test-ShiftAI.ps1 -Prepared` 在 NavMesh 和直接移动两种情况下分别完成往返，两次均执行 2 个 C# 节点，观察到视觉及听觉两位均为真。

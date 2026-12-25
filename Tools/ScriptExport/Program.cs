@@ -249,6 +249,11 @@ internal static class Program
                 throw new InvalidDataException($"[FormerlySerializedAs] requires a [UStruct] on {type.FullName}.");
             var surface = new ScriptSurface(type);
             if (surface.IsInterface) extraHeaders.Add("UObject/Interface.h");
+            if (type.IsDefined(typeof(BehaviorTaskAttribute), false))
+            {
+                extraHeaders.Add("AIController.h");
+                extraHeaders.Add("BehaviorTree/BehaviorTreeComponent.h");
+            }
             if (type.IsDefined(typeof(DelayedServerAbilityAttribute), false))
                 extraHeaders.Add("Abilities/Tasks/AbilityTask_WaitDelay.h");
             if (surface.InterfaceReferences.Count != 0) extraHeaders.Add("UObject/ScriptInterface.h");
@@ -615,6 +620,16 @@ internal static class Program
             {
                 code.AppendLine("    UPROPERTY(BlueprintReadOnly, Category = \"Orbit|Attributes\")");
                 code.AppendLine(FormattableString.Invariant($"    FGameplayAttributeData {attribute.Name} = FGameplayAttributeData(static_cast<float>({attribute.Initial:R}));"));
+            }
+            if (type.GetCustomAttribute<BehaviorTaskAttribute>(false) is { } task)
+            {
+                code.AppendLine($"    {name}(const FObjectInitializer& Init) : Super(Init) {{ bCreateNodeInstance = true; }}");
+                code.AppendLine("    virtual EBTNodeResult::Type ExecuteTask(UBehaviorTreeComponent& OrbitTree, uint8*) override");
+                code.AppendLine("    {");
+                code.AppendLine("        auto* OrbitController = OrbitTree.GetAIOwner();");
+                code.AppendLine("        APawn* OrbitPawn = OrbitController ? OrbitController->GetPawn() : nullptr;");
+                code.AppendLine($"        return OrbitPawn && this->{task.Method}(OrbitPawn) ? EBTNodeResult::Succeeded : EBTNodeResult::Failed;");
+                code.AppendLine("    }");
             }
             var delay = type.GetCustomAttribute<DelayedServerAbilityAttribute>(false);
             if (type.IsDefined(typeof(InstantServerAbilityAttribute), false) || delay != null)

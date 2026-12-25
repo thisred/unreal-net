@@ -32,6 +32,18 @@ public sealed partial class UShiftPulseNotify : UAnimNotify
     }
 }
 
+[UClass, BehaviorTask(nameof(VisitWaypoint))]
+public sealed partial class UShiftPatrolTask : AI.Bases.UBTTaskNode
+{
+    [UFunction]
+    public bool VisitWaypoint(AActor? pawn)
+    {
+        if (pawn?.GetScript<AShiftSentinel>() is not { } sentinel) return false;
+        sentinel.WaypointChecks++;
+        return true;
+    }
+}
+
 [UClass, GameplayAttribute("ScanPower", 10f)]
 public sealed partial class UShiftAttributes : GAS.Bases.UAttributeSet { }
 
@@ -165,6 +177,10 @@ public sealed partial class AShiftSentinel : ACharacter
         PulseStage = 3;
     }
 
+    [UProperty(0, VisibleInstanceOnly = true)] public partial int WaypointChecks { get; set; }
+    [UProperty(0, VisibleInstanceOnly = true)] public partial int DetectionMask { get; set; }
+    private float _senseInterval;
+
     private void StartPatrol()
     {
         if (GetController() == null) SpawnDefaultController();
@@ -175,7 +191,8 @@ public sealed partial class AShiftSentinel : ACharacter
         var from = World.TryProjectToNavigation(home, extent, out var start);
         var to = World.TryProjectToNavigation(turn, extent, out var end);
         bool navigate = from && to;
-        var route = World.CreateMoveSequence(2, .35f, navigate);
+        ConfigurePerception(1500f, 1800f);
+        var route = World.CreateMoveSequence<UShiftPatrolTask>(2, .35f, navigate);
         if (!controller.UseBlackboard(route.Blackboard, out var board) || board == null) return;
         board.SetValueAsVector(route.Key(0), navigate ? end : turn);
         board.SetValueAsVector(route.Key(1), navigate ? start : home);
@@ -194,6 +211,14 @@ public sealed partial class AShiftSentinel : ACharacter
                 _stopPulse?.Dispose();
                 _stopPulse = null;
                 if (!finished.IsCanceled) finished.GetAwaiter().GetResult();
+            }
+            _senseInterval -= deltaSeconds;
+            if (_senseInterval <= 0 && World.GetPlayerPawn(out _) is { } target)
+            {
+                _senseInterval = .25f;
+                if (Sees(target)) DetectionMask |= 1;
+                if (Hears(target)) DetectionMask |= 2;
+                if ((DetectionMask & 2) == 0) target.ReportNoise();
             }
             _interval -= deltaSeconds;
             if (_interval <= 0 && World.GetPlayerPawn(out _) is { } player &&
