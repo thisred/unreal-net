@@ -23,7 +23,7 @@ $files = [ordered]@{
         'Test-ShiftMath.ps1','Test-ShiftNames.ps1','Test-ShiftClasses.ps1','Test-ShiftSoft.ps1',
         'Test-ShiftWeak.ps1','Test-ShiftInterfaces.ps1','Test-ShiftBases.ps1',
         'Test-ShiftActorBases.ps1','Test-ShiftSubsystems.ps1','Test-ShiftFramework.ps1',
-        'Test-ShiftAI.ps1','Test-ShiftAbility.ps1','Test-ShiftAssets.ps1','Test-ShiftAsync.ps1','Test-ShiftAnimation.ps1','Test-ShiftWidgets.ps1','Test-ShiftProxies.ps1','Test-ShiftData.ps1',
+        'Test-ShiftAI.ps1','Test-ShiftAbility.ps1','Test-ShiftAssets.ps1','Test-ShiftAsync.ps1','Test-ShiftAnimation.ps1','Test-ShiftWidgets.ps1','Test-ShiftProxies.ps1','Test-ShiftCompile.ps1','Test-ShiftData.ps1',
         'Test-ShiftModules.ps1','Test-ShiftWorlds.ps1','Test-ShiftNet.ps1',
         'Test-ShiftReplication.ps1','Test-ShiftServer.ps1','Test-ShiftStartup.ps1','StartupUpdateTests.cs',
         'Test-ShiftStress.ps1',

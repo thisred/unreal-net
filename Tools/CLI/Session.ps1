@@ -5,7 +5,9 @@ $sessionFile = "$patchDir/session.txt"
 # callers still receive the original exception, including the suggested next step.
 function Stop-UnrealNetBuild([string] $Message, [string] $Reason = 'Prepare', [string] $Detail = $Message) {
     if ($Candidate) { Write-Host "[UnrealNet:$Reason] $Detail" }
-    throw $Message
+    $errorRecord = [InvalidOperationException]::new($Message)
+    $errorRecord.Data['UnrealNetReason'] = $Reason
+    throw $errorRecord
 }
 
 function Get-UnrealNetSession {
@@ -195,7 +197,7 @@ function Get-UnrealNetChangedDeclaration($Before, $After, [switch] $Native) {
     return $fallback
 }
 
-function Publish-UnrealNetModule([int] $Version, [string] $Destination) {
+function Publish-UnrealNetModule([int] $Version, [string] $Destination, [switch] $Offline) {
     if ($Version -eq 2 -and ($features.Count -or [IO.File]::Exists("$managed/Orbit.Features.json"))) {
         Stop-UnrealNetBuild 'V1/V2 patching is for single-entry projects. For gameplay packages use method updates in PIE or rebuild the package.' Feature 'Orbit.Features.json'
     }
@@ -204,7 +206,7 @@ function Publish-UnrealNetModule([int] $Version, [string] $Destination) {
     if ($editorMode) {
         $types = "$work/Check/Intermediate/UnrealNet/EditorTypes.json"
         $index = "$work/Check/Intermediate/UnrealNet/EditorIndex.json"
-        if ($Candidate) {
+        if ($Candidate -or $Offline) {
             if (![IO.File]::Exists("$managed/NativeTypes.json") -or ![IO.File]::Exists("$managed/EditorTypes.json")) {
                 Stop-UnrealNetBuild 'Missing editor type descriptions. Close the editor and run prepare.'
             }
@@ -219,11 +221,16 @@ function Publish-UnrealNetModule([int] $Version, [string] $Destination) {
         # currently published layout, which can differ from the last native build.
         if ((!$Candidate -or $Version -eq 2) -and
             (Get-FileHash -LiteralPath $types).Hash -cne (Get-FileHash -LiteralPath "$managed/EditorTypes.json").Hash) {
-            $message = 'UE reflection types changed. Stop PIE and use Compile C# in the editor.'
-            if (!$Candidate) { throw $message }
-            $active = Get-Content -LiteralPath "$managed/EditorTypes.json" -Raw | ConvertFrom-Json
-            $change = Get-UnrealNetChangedDeclaration $active $proposed
-            Stop-UnrealNetBuild "$message ($change)" StopPIE $change
+            if ($Offline) {
+                # Use the same validated transaction as the editor when layouts change.
+                $Candidate = [guid]::NewGuid().ToString('N')
+            } else {
+                $message = 'UE reflection types changed. Stop PIE and use Compile C# in the editor.'
+                if (!$Candidate) { throw $message }
+                $active = Get-Content -LiteralPath "$managed/EditorTypes.json" -Raw | ConvertFrom-Json
+                $change = Get-UnrealNetChangedDeclaration $active $proposed
+                Stop-UnrealNetBuild "$message ($change)" StopPIE $change
+            }
         }
         if ($Candidate) {
             $Destination = "$managed/Stage/$Candidate"
@@ -248,6 +255,10 @@ function Publish-UnrealNetModule([int] $Version, [string] $Destination) {
             Copy-Item -LiteralPath $index -Destination "$Destination/EditorIndex.json" -Force
         }
     } finally { [IO.File]::Delete($temp) }
+    if ($Offline) {
+        if ($Candidate) { Invoke-UnrealNetLayout $Candidate }
+        else { Write-Host '[UnrealNet:Managed] Updated the game module.' }
+    }
 }
 
 function Update-UnrealNetGame([switch] $UseOriginal, [int] $VerifyPid = 0) {

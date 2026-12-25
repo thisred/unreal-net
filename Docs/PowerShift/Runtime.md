@@ -96,3 +96,9 @@ PowerShift 的 `Test-ShiftProxies.ps1 -Scan` 验证真实磁盘资产的新增�
 更新 SDK 并重新生成项目引用后，现有 Analyzer 引用包含四条实时规则。ORBIT101 校验 Actor 的 A 前缀和对象、组件的 U 前缀，修复使用语义重命名并更新引用。ORBIT102 校验实时属性声明，简单公共自动属性可一次补齐类和属性的 partial。保留用户自定义访问器、初始化器和受限 setter，此时只提示。ORBIT103 可为复制条件补 Replicated，ORBIT104 可在两个冲突标记中保留 BlueprintReadWrite。快速修复由支持 Roslyn CodeFixProvider 的 IDE 提供，命令行编译只报告问题。
 
 `dotnet run --project Tools/Tests/Roslyn -- <项目>/Intermediate/UnrealNet/References` 以当前项目编译引用创建双文档工作区，执行四个修复，再运行源码生成器和 C# 编译器。已用 PowerShift 的 UE 5.9 引用验证，未逐一验证 IDE 的交互界面。
+
+## P0-10 统一编译入口
+
+关闭编辑器后使用 `./unreal-net.ps1 compile <项目> -Engine <UE5.9>`，加 `-Open` 可在成功后进入编辑器。首次运行、插件或工具源码变化、原生输入和静态声明变化会自动走原生构建。仅 C# 逻辑变化走 Managed，可动态注册的声明变化走 Layout，在后台 UE 实例复用编辑器的发布和回滚流程。删除已有反射类等明确需要 prepare 的变更自动走 Native。已有工程的快捷方式会在下一次原生构建时更新。显式 `prepare` 仍可强制重建，尤其适用于变更未被自动识别的外部引擎模块或第三方插件。
+
+编辑器运行期间仍使用菜单“编译 C#”。离线命令检查插件 DLL 占用，不会自动关闭编辑器。编译器错误、写入错误和一般资产校验失败不会被当作原生构建请求。隔离验收 `Tools/Tests/Test-ShiftCompile.ps1` 依次检查动态类、方法变化、错误代码、独占冲突、真实 PIE 和移除类型后的原生回退。已验证 PowerShift Win64，未实测交互式快捷方式启动。

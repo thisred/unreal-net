@@ -12,6 +12,9 @@
 #include "Framework/Commands/UIAction.h"
 #include "Framework/Notifications/NotificationManager.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/App.h"
 #include "Misc/FileHelper.h"
@@ -452,6 +455,24 @@ bool StartBuild(const FString& Command, const FString& ActorName, bool bAutomati
     return true;
 }
 } // namespace
+
+// Offline compile runs the same layout validation, rollback and publication
+// as the interactive editor. The caller holds Command.lock for this operation.
+static FAutoConsoleCommand ApplyCandidate(TEXT("UnrealNet.ApplyCandidate"), TEXT("Apply an offline C# compile."),
+    FConsoleCommandDelegate::CreateLambda([]
+    {
+        FString Id;
+        FGuid Parsed;
+        if (!FApp::IsUnattended() || !FParse::Value(FCommandLine::Get(), TEXT("OrbitApply="), Id) ||
+            !FGuid::ParseExact(Id, EGuidFormats::Digits, Parsed) || !GEditor || GEditor->PlayWorld)
+            return;
+        FString Error;
+        const bool bDone = FUnrealNetReflection::Publish(Id, Error);
+        const FString Result = FPaths::ProjectIntermediateDir() / TEXT("UnrealNet") / (TEXT("Apply-") + Id + TEXT(".txt"));
+        if (!FFileHelper::SaveStringToFile(bDone ? FString(TEXT("OK")) : Error, *Result,
+                                          FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+            UE_LOG(LogUnrealNetEditor, Error, TEXT("Cannot write %s"), *Result);
+    }));
 
 class FUnrealNetEditorModule final : public IModuleInterface
 {

@@ -226,9 +226,14 @@ static bool Tick(float)
     Dirty.Reset();
     const FString Root = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir());
     const FString Work = Root / TEXT("Intermediate/UnrealNet");
-    const FString Tool = Work / TEXT("Build/bin/Orbit.Generator/release/Orbit.Generator.dll");
+    FString Tool;
+    if (!FFileHelper::LoadFileToString(Tool, *(Work / TEXT("EditorGenerator.txt"))))
+        Tool = Work / TEXT("Build/bin/Orbit.Generator/release/Orbit.Generator.dll");
+    FPaths::NormalizeFilename(Tool);
     RequestFile = Work / (TEXT("Scan-") + FGuid::NewGuid().ToString(EGuidFormats::Digits) + TEXT(".json"));
-    if (!FPaths::FileExists(Tool) || !Export(Registry, RequestFile, Batch))
+    if (Tool.Contains(TEXT("\"")) || !FPaths::IsUnderDirectory(Tool, Work / TEXT("Build")) ||
+        FPaths::GetCleanFilename(Tool) != TEXT("Orbit.Generator.dll") ||
+        !FPaths::FileExists(Tool) || !Export(Registry, RequestFile, Batch))
     {
         Cache.Reset();
         ClearRequest();

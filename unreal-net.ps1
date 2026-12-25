@@ -15,7 +15,7 @@ Set-StrictMode -Version Latest
 $sdkRoot = $PSScriptRoot
 . "$sdkRoot/Tools/CLI/Project.ps1"
 if ($Restore -and $Command -ne 'hotfix') { throw '-Restore applies to hotfix only.' }
-if ($Open -and $Command -ne 'prepare') { throw '-Open applies to prepare only.' }
+if ($Open -and ($Command -notin 'prepare','compile' -or $Candidate)) { throw '-Open applies to offline compile or prepare.' }
 if ($ActorName -and $Command -ne 'actor') { throw '-ActorName applies to actor only.' }
 if ($Candidate -and $Command -notin 'actor','compile','patch') { throw 'Only the editor compiler can stage candidates.' }
 if ($Command -eq 'init') {
@@ -85,8 +85,14 @@ try {
             Export-UnrealNetBlueprints
         }
         compile {
-            Assert-UnrealNetPackage
-            Publish-UnrealNetModule 1 $managed
+            if ($Candidate) {
+                Assert-UnrealNetPackage
+                Publish-UnrealNetModule 1 $managed
+            } else {
+                . "$sdkRoot/Tools/CLI/Build.ps1"
+                . "$sdkRoot/Tools/CLI/Editor.ps1"
+                Invoke-UnrealNetCompile
+            }
         }
         patch {
             Assert-UnrealNetPackage

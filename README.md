@@ -14,10 +14,10 @@
 
 ```powershell
 ./unreal-net.ps1 init D:\Games\MyGame
-./unreal-net.ps1 prepare D:\Games\MyGame -Open
+./unreal-net.ps1 compile D:\Games\MyGame -Open
 ```
 
-`prepare` 为本项目生成绑定、编译 UE 编辑器模块和 C# 代码，安装本地 .NET 运行时。`-Open` 在成功后打开项目。使用现成模板时跳过 `init`，把路径换成 `./Samples/FirstGame`。UE 安装在其他位置时，给 `prepare`、`generate` 或 `build` 加上 `-Engine 'D:\Epic\UE_5.9'`。也可以执行 `./Pack-Sdk.ps1`，解压 `out/UnrealNet-SDK.zip`，在解压目录运行上面的命令。源码包不含 Orbit 游戏、蓝图资产或预生成的绑定。
+关闭编辑器后运行 `compile`。首次构建或原生输入变更时，它会生成绑定、编译 UE 模块和 C# 代码并安装本地 .NET 运行时。只改方法时直接更新 DLL，可动态注册的反射变化在后台启动 UE 校验并发布。`-Open` 在成功后打开项目。需要强制重建时仍可运行 `prepare`。使用现成模板时跳过 `init`，把路径换成 `./Samples/FirstGame`。UE 安装在其他位置时，给 `compile`、`prepare`、`generate` 或 `build` 加上 `-Engine 'D:\Epic\UE_5.9'`。也可以执行 `./Pack-Sdk.ps1`，解压 `out/UnrealNet-SDK.zip`，在解压目录运行上面的命令。源码包不含 Orbit 游戏、蓝图资产或预生成的绑定。
 
 默认使用 UE 5.9。工具先查找已注册的引擎，再检查用户目录和 Program Files 下的 `Epic Games/UE_5.9`。新项目会[自动生成引擎组件绑定](#直接用-c-调用引擎组件)，无需编写 JSON。5.9 空项目在 `Config/DefaultGame.ini` 排除了 Landmass 笔刷材质的 `Internal` 和 `Sprite` 目录，以避免打包时引用编辑器资源。如果项目需要这些材质，请检查这两条 `DirectoriesToNeverCook`。工具不会给已有工程追加排除项。编辑器模块构建日志保存在项目的 `Intermediate/UnrealNet/EditorBuild.txt`。
 
