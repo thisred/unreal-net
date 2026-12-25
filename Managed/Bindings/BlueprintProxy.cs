@@ -44,6 +44,11 @@ public abstract unsafe class BlueprintProxy
         Dispatch(0, "", [], 0);
     }
 
+    private sealed class ComponentView(UActorComponent target, string path) : BlueprintProxy(target, path);
+
+    internal static MemberCall OpenComponent(UActorComponent target, string path, string name, ReadOnlySpan<byte> kinds) =>
+        new ComponentView(target, path).OpenMember(3, name, kinds);
+
     protected MemberCall OpenMember(int operation, string name, ReadOnlySpan<byte> kinds)
     {
         if (operation is < 1 or > 3 || kinds.Length is < 1 or > 17)
@@ -52,7 +57,7 @@ public abstract unsafe class BlueprintProxy
     }
 
     /// <summary>One synchronous call. Its arguments expire when the generated accessor returns.</summary>
-    protected readonly ref struct MemberCall
+    protected internal readonly ref struct MemberCall
     {
         private readonly BlueprintProxy _proxy;
         private readonly int _operation;

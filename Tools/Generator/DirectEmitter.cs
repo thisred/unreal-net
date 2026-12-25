@@ -119,18 +119,7 @@ internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> comp
             : "Return->GetPropertyValue_InContainer(Data)";
         return true;
 
-        static string? Field(string type) => type switch
-        {
-            "int32" or "const int32" => "FIntProperty",
-            "float" or "const float" => "FFloatProperty",
-            "double" or "const double" => "FDoubleProperty",
-            "bool" or "const bool" => "FBoolProperty",
-            "FName" or "FName const&" or "const FName" => "FNameProperty",
-            "FText" or "FText const&" or "const FText" => "FTextProperty",
-            "FVector" or "FVector const&" or "FVector2D" or "FVector4" or "FRotator" or "FTransform" or
-                "FTransform const&" or "FColor" or "FColor const&" or "const FColor" or "FLinearColor" => "FStructProperty",
-            _ => null
-        };
+        static string? Field(string type) => Interop.FrameCodec.DirectField(type);
     }
 
     internal static string Explain(Method method, EnumCatalog enums, IReadOnlySet<string> components)

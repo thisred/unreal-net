@@ -11,6 +11,7 @@
     <UbtDir>$(EngineDir)\Binaries\DotNET\UnrealBuildTool</UbtDir>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Generator/FrameCodec.cs" Link="FrameCodec.cs" />
     <Reference Include="EpicGames.UHT" HintPath="$(UbtDir)\EpicGames.UHT.dll" Private="false" />
     <Reference Include="EpicGames.Core" HintPath="$(UbtDir)\EpicGames.Core.dll" Private="false" />
     <Reference Include="EpicGames.Build" HintPath="$(UbtDir)\EpicGames.Build.dll" Private="false" />

@@ -353,31 +353,16 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
 
     private static string? Accessor(ITypeSymbol type)
     {
+        if (Interop.FrameCodec.FromManaged(type.ToDisplayString()) is { Kind: > 0 } codec)
+            return codec.Accessor;
         if (type.NullableAnnotation == NullableAnnotation.Annotated)
-        {
             return ReferenceAccessor(type);
-        }
-        if (type is IArrayTypeSymbol { IsSZArray: true, ElementType.SpecialType: SpecialType.System_Int32 })
-        {
-            return "IntArray";
-        }
         if (type is INamedTypeSymbol { EnumUnderlyingType.SpecialType: SpecialType.System_Byte } &&
             type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Contracts.UEnumAttribute"))
-        {
             return "EnumByte";
-        }
-        return type.SpecialType switch
-        {
-            SpecialType.System_Int32 => "Int32",
-            SpecialType.System_Single => "Single",
-            SpecialType.System_Boolean => "Boolean",
-            SpecialType.System_String => "String",
-            _ when type.ToDisplayString() == "System.Collections.Generic.Dictionary<int, int>" => "IntMap",
-            _ when type.ToDisplayString() == "System.Collections.Generic.HashSet<int>" => "IntSet",
-            _ when type.ToDisplayString() == "Orbit.Bindings.FVector" => "LiveVector",
-            _ when LiteralCodec(type) is { } codec => $"Literal<{TypeName(type)}, {codec}>",
-            _ => PointerAccessor(type) ?? StructAccessor(type) ?? ContainerAccessor(type)
-        };
+        if (LiteralCodec(type) is { } literal)
+            return $"Literal<{TypeName(type)}, {literal}>";
+        return PointerAccessor(type) ?? StructAccessor(type) ?? ContainerAccessor(type);
     }
 
     private static bool Flag(AttributeData attribute, string name)

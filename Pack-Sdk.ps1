@@ -80,7 +80,7 @@ $files = [ordered]@{
         'Orbit.Generator.csproj','Program.cs','Api.json','ActorEmitter.cs','ArrayEmitter.cs','ComponentCatalog.cs',
         'ComponentQueryEmitter.cs','CoverageReport.cs','CoverageReport.html','DirectEmitter.cs','EnumCatalog.cs',
         'ManagedEmitter.cs','MotionEmitter.cs','NativeEmitter.cs','WorldPlanner.cs','ComponentProperty.cs',
-        'InstanceEmitter.cs','InstanceQueries.cs'
+        'InstanceEmitter.cs','InstanceQueries.cs','FrameCodec.cs'
     )
     'Tools/ScriptExport' = @('Orbit.ScriptExport.csproj','Program.cs','FunctionEmitter.cs','EditorSchema.cs','EditorIndex.cs','PreviewExport.cs','CharacterDefaults.cs','ActorDefaults.cs','PropertyOptions.cs')
     'Managed' = @('Directory.Build.props')

@@ -1,4 +1,5 @@
 using System.Text;
+using Orbit.Interop;
 
 namespace Orbit.Generator;
 
@@ -73,6 +74,17 @@ internal static class ManagedEmitter
         }
         EmitComponents(code, model.Components);
         ActorEmitter.EmitManaged(code, world);
+        foreach (var group in (model.FrameCalls ?? []).GroupBy(m => m.Owner))
+        {
+            code.AppendLine($"\npublic partial class {Identifier(group.Key)}\n{{");
+            foreach (var (owner, module, member) in group)
+            {
+                var path = $"/Script/{module}.{owner[1..]}";
+                EmitNativeCall(code, member.Name, FrameDeclaration(member), NativeCodec(member.Type), member.Parameters!,
+                    $"{Bindings}BlueprintProxy.OpenComponent(this, \"{path}\", ");
+            }
+            code.AppendLine("}");
+        }
         if (model.NativeClasses is { Length: > 0 } classes)
         {
             code.AppendLine("}");
@@ -84,27 +96,8 @@ internal static class ManagedEmitter
     // Orbit.Bindings builds before the game's source generators. Emit direct calls to the same
     // validated reflection bridge used by hand-written [BlueprintProxy] declarations.
     private const string Bindings = "global::Orbit.Bindings.";
-    private sealed record Codec(string Type, string Accessor, int Kind);
-    private static Codec NativeCodec(string type) => type switch
-    {
-        "void" => new("void", "", 0),
-        "FString" => new("string", "String", 1),
-        "FVector" => new(Bindings + type, "LiveVector", 2),
-        "TArray<int32>" => new("int[]", "IntArray", 3),
-        "AActor*" => new(Bindings + "AActor?", "ActorReference", 4),
-        "int32" => new("int", "Int32", 6),
-        "float" => new("float", "Single", 7),
-        "bool" => new("bool", "Boolean", 8),
-        "UObject*" => new(Bindings + "UObject?", "ObjectReference", 9),
-        "TMap<int32,int32>" => new("global::System.Collections.Generic.Dictionary<int, int>", "IntMap", 12),
-        "TSet<int32>" => new("global::System.Collections.Generic.HashSet<int>", "IntSet", 13),
-        "FRotator" or "FTransform" or "FLinearColor" => new(Bindings + type,
-            $"Struct<{Bindings}{type}, {Bindings}ScriptMath.{type[1..]}>", type == "FRotator" ? 18 : type == "FTransform" ? 19 : 20),
-        "FName" or "FText" => new(Bindings + type,
-            $"Literal<{Bindings}{type}, {Bindings}ScriptText.{type[1..]}>", type == "FName" ? 21 : 22),
-        "FGameplayTag" => new(Bindings + type, $"Struct<{Bindings}{type}, {Bindings}ScriptText.GameplayTag>", 23),
-        _ => throw new InvalidDataException($"Unsupported native proxy type '{type}'. Run Export-Uht.ps1.")
-    };
+    private static FrameCodec NativeCodec(string type) => FrameCodec.FromNative(type)
+        ?? throw new InvalidDataException($"Unsupported native proxy type '{type}'. Run Export-Uht.ps1.");
 
     private static string Identifier(string name)
     {
@@ -161,15 +154,9 @@ internal static class ManagedEmitter
                     string signature = $"{member.Type} {member.Name}";
                     if (member.Parameters is { } args)
                     {
-                        if (member.Writable != null || args.Length > 16 || args.Any(a => a.Type == "void" ||
-                            a.Direction is not (null or "ref" or "out") || a.Name.StartsWith("__orbit", StringComparison.Ordinal)) ||
-                            args.Select(a => a.Name).Distinct(StringComparer.Ordinal).Count() != args.Length)
-                            throw new InvalidDataException($"Invalid native method {type.Path}.{field}.");
-                        string Parameter(NativeParameter arg, bool managed) =>
-                            (arg.Direction == null ? "" : arg.Direction + " ") +
-                            (managed ? $"{NativeCodec(arg.Type).Type} {Identifier(arg.Name)}" : $"{arg.Type} {arg.Name}");
-                        declaration += $"({string.Join(", ", args.Select(a => Parameter(a, true)))})";
-                        signature += $"({string.Join(", ", args.Select(a => Parameter(a, false)))})";
+                        declaration = FrameDeclaration(member);
+                        signature += $"({string.Join(", ", args.Select(a =>
+                            (a.Direction == null ? "" : a.Direction + " ") + a.Type + " " + a.Name))})";
                         EmitNativeCall(code, member.Name, declaration, codec, args);
                     }
                     else
@@ -192,13 +179,26 @@ internal static class ManagedEmitter
         }
     }
 
-    private static void EmitNativeCall(StringBuilder code, string name, string declaration, Codec result, NativeParameter[] args)
+    internal static string FrameDeclaration(NativeMember member)
+    {
+        if (member.Parameters is not { Length: <= 16 } args || member.Writable != null ||
+            args.Any(a => a.Type == "void" || a.Direction is not (null or "ref" or "out") ||
+                a.Name.StartsWith("__orbit", StringComparison.Ordinal)) ||
+            args.Select(a => a.Name).Distinct(StringComparer.Ordinal).Count() != args.Length)
+            throw new InvalidDataException($"Invalid reflected function {member.Name}.");
+        string Parameter(NativeParameter arg) => (arg.Direction == null ? "" : arg.Direction + " ") +
+            NativeCodec(arg.Type).Type + " " + Identifier(arg.Name);
+        return $"{NativeCodec(member.Type).Type} {Identifier(member.Name)}({string.Join(", ", args.Select(Parameter))})";
+    }
+
+    private static void EmitNativeCall(StringBuilder code, string name, string declaration, FrameCodec result,
+        NativeParameter[] args, string open = "base.OpenMember(3, ")
     {
         var codecs = args.Select(a => NativeCodec(a.Type)).ToArray();
         var kinds = args.Select((arg, i) => codecs[i].Kind |
             (arg.Direction == "ref" ? 0x40 : arg.Direction == "out" ? 0x80 : 0)).Append(result.Kind);
         code.AppendLine($"    public {declaration}\n    {{");
-        code.AppendLine($"        using var __orbitFrame = base.OpenMember(3, \"{name}\", [{string.Join(", ", kinds)}]);");
+        code.AppendLine($"        using var __orbitFrame = {open}\"{name}\", [{string.Join(", ", kinds)}]);");
         for (int i = 0; i < args.Length; i++)
             if (args[i].Direction != "out")
                 code.AppendLine($"        __orbitFrame[{i}].Write{codecs[i].Accessor}({Identifier(args[i].Name)});");

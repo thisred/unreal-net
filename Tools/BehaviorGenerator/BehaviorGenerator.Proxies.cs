@@ -22,38 +22,8 @@ public sealed partial class BehaviorGenerator
             path.StartsWith("/Game/", StringComparison.Ordinal) && path.EndsWith("_C", StringComparison.Ordinal);
     }
 
-    // Low six bits match ScriptValueKind. A native struct has one ABI slot (10) but
-    // the reflected signature must still distinguish its exact built-in type.
-    private static int ProxyKind(ITypeSymbol type)
-    {
-        if (type.NullableAnnotation == NullableAnnotation.Annotated)
-        {
-            if (type is not INamedTypeSymbol reference || !IsBindingRoot(reference)) return -1;
-            return reference.MetadataName switch { "AActor" => 4, "UObject" => 9, _ => -1 };
-        }
-        return type.SpecialType switch
-        {
-            SpecialType.System_Void => 0,
-            SpecialType.System_String => 1,
-            SpecialType.System_Int32 => 6,
-            SpecialType.System_Single => 7,
-            SpecialType.System_Boolean => 8,
-            _ => type.ToDisplayString() switch
-            {
-                "Orbit.Bindings.FVector" => 2,
-                "int[]" => 3,
-                "System.Collections.Generic.Dictionary<int, int>" => 12,
-                "System.Collections.Generic.HashSet<int>" => 13,
-                "Orbit.Bindings.FRotator" => 18,
-                "Orbit.Bindings.FTransform" => 19,
-                "Orbit.Bindings.FLinearColor" => 20,
-                "Orbit.Bindings.FName" => 21,
-                "Orbit.Bindings.FText" => 22,
-                "Orbit.Bindings.FGameplayTag" => 23,
-                _ => -1
-            }
-        };
-    }
+    private static int ProxyKind(ITypeSymbol type) =>
+        Interop.FrameCodec.FromManaged(type.ToDisplayString())?.Kind ?? -1;
 
     private static void EmitProxy(SourceProductionContext context, INamedTypeSymbol type)
     {

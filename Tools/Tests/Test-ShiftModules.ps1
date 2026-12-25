@@ -27,6 +27,12 @@ using Orbit.Bindings.Native.ShiftPlugin;
 
 namespace PowerShiftManaged;
 
+[BlueprintProxy("/Script/ShiftPlugin.ShiftRelay")]
+public sealed partial class ShiftRelayView : BlueprintProxy
+{
+    [BlueprintMember] public partial string Relay(string message, ref int step, out int[] values);
+}
+
 [UClass]
 public sealed partial class AShiftModulesProbe : AActor
 {
@@ -60,6 +66,11 @@ public sealed partial class AShiftModulesProbe : AActor
         var record = new UShiftRecordProxy(target);
         record.Score = 30;
         if (record.Charge(7) != 51 || record.Score != 51 || record.Calls != 1) return -6;
+        var relay = AddComponent<UShiftRelay>();
+        int step = 3;
+        if (relay.Relay("原生", ref step, out var a) != "原生!" || step != 4 || a is not [3, 4]) return -7;
+        if (new ShiftRelayView(relay).Relay("代理", ref step, out var b) != "代理!" ||
+            step != 5 || b is not [4, 5]) return -8;
         ModuleStage = 5;
         return project.Score + plugin.Score + record.Score;
     }
@@ -157,7 +168,22 @@ IMPLEMENT_MODULE(FDefaultModuleImpl, ShiftPlugin)
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Components/ActorComponent.h"
 #include "ShiftBeacon.generated.h"
+
+UCLASS(BlueprintType, meta=(BlueprintSpawnableComponent))
+class SHIFTPLUGIN_API UShiftRelay : public UActorComponent
+{
+    GENERATED_BODY()
+public:
+    UFUNCTION(BlueprintCallable, Category = "Probe")
+    FString Relay(const FString& Message, UPARAM(ref) int32& Step, TArray<int32>& Values)
+    {
+        Values = {Step, Step + 1};
+        ++Step;
+        return Message + TEXT("!");
+    }
+};
 
 UCLASS(BlueprintType)
 class SHIFTPLUGIN_API AShiftBeacon : public AActor

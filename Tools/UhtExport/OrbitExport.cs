@@ -15,7 +15,8 @@ public static class OrbitExport
 {
     private sealed record Method(string Owner, string Name, string Result, string[] Args,
         string[]? ParameterNames = null, bool? BlueprintCallable = null, bool? InternalOnly = null,
-        bool? Deprecated = null, bool? Networked = null, bool? Exposed = null, string? LibraryModule = null);
+        bool? Deprecated = null, bool? Networked = null, bool? Exposed = null, string? LibraryModule = null,
+        NativeMember? Frame = null);
     private sealed record Event(string Owner, string Name);
     private sealed record Widget(string Name, string Type);
     private sealed record EnumValue(string Name, int Value);
@@ -50,7 +51,7 @@ public static class OrbitExport
         var enums = new HashSet<UhtEnum>();
         foreach (string owner in WorldClasses)
         {
-            methods.AddRange(ReadFunctions(FindClass(session, "Engine", owner), enums));
+            methods.AddRange(ReadFunctions(FindClass(session, "Engine", owner), enums, frames: automatic));
         }
         var componentRoot = FindClass(session, "Engine", "UActorComponent");
         var (additional, properties) = automatic
@@ -60,7 +61,7 @@ public static class OrbitExport
         foreach (var owner in additional)
         {
             methods.AddRange(ReadFunctions(owner, enums, includeInlineParameters: true,
-                reflected: owner.HeaderFile.Module.ShortName != "Engine"));
+                reflected: owner.HeaderFile.Module.ShortName != "Engine", frames: automatic));
         }
 
         NativeClass[]? nativeClasses = null;
@@ -337,7 +338,7 @@ public static class OrbitExport
         if (field.DefineScope != UhtDefineScope.None || field.ArrayDimensions != null ||
             (field.PropertyFlags & (EPropertyFlags.EditorOnly | EPropertyFlags.Deprecated)) != 0)
             return null;
-        return field switch
+        string? name = field switch
         {
             UhtBoolProperty => "bool", UhtIntProperty => "int32", UhtFloatProperty => "float",
             UhtStrProperty => "FString", UhtNameProperty => "FName", UhtTextProperty => "FText",
@@ -353,6 +354,7 @@ public static class OrbitExport
                 Class: { SourceName: "UObject", Package.SourceName: "/Script/CoreUObject" } } => "UObject*",
             _ => null
         };
+        return name == null ? null : Interop.FrameCodec.FromNative(name)?.Native;
     }
 
     private static (UhtClass[] Additional, ComponentProperty[]? Properties) ReadComponentApi(UhtSession session, UhtClass root)
@@ -543,7 +545,7 @@ public static class OrbitExport
     }
 
     private static IEnumerable<Method> ReadFunctions(UhtClass owner, HashSet<UhtEnum>? enums = null,
-        bool includeInlineParameters = false, bool reflected = false, bool library = false)
+        bool includeInlineParameters = false, bool reflected = false, bool library = false, bool frames = false)
     {
         const EFunctionFlags required = EFunctionFlags.Public | EFunctionFlags.Native;
         const EFunctionFlags excluded = EFunctionFlags.EditorOnly | EFunctionFlags.Delegate;
@@ -591,7 +593,8 @@ public static class OrbitExport
                     method.MetaData.GetValueOrDefault("Category").Equals("Editor", StringComparison.OrdinalIgnoreCase),
                 IsMarked(method, "DeprecatedFunction") || HasDeprecatedDeclaration(method) ||
                     method.MetaData.GetValueOrDefault("DisplayName").Contains("(Deprecated)", StringComparison.OrdinalIgnoreCase),
-                flags.HasFlag(EFunctionFlags.Net), exposed, library ? owner.HeaderFile.Module.ShortName : null);
+                flags.HasFlag(EFunctionFlags.Net), exposed, library ? owner.HeaderFile.Module.ShortName : null,
+                frames && method.SourceName == method.EngineName ? NativeFunction(method) : null);
         }
     }
 

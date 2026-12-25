@@ -17,6 +17,7 @@ internal sealed record Method(string Owner, string Name, string Result, string[]
     public bool Networked { get; init; }
     public bool Exposed { get; init; }
     public string? LibraryModule { get; init; }
+    public NativeMember? Frame { get; init; }
 }
 internal sealed record Signal(string Owner, string Name);
 internal sealed record Widget(string Name, string Type);
@@ -25,7 +26,7 @@ internal sealed record NativeMember(string Name, string Type, bool? Writable, Na
 internal sealed record NativeClass(string Module, string Name, string Path, bool Actor, string? Parent, NativeMember[] Members);
 internal sealed record Surface(Method[] Methods, Signal[] Events, Widget[] Widgets, EnumDefinition[] Enums,
     ComponentDefinition[] Components, ComponentProperty[]? Properties = null, bool AutomaticComponents = false,
-    NativeClass[]? NativeClasses = null);
+    NativeClass[]? NativeClasses = null, FrameBinding[]? FrameCalls = null);
 
 internal static class Program
 {
@@ -109,6 +110,7 @@ internal static class Program
         {
             Methods = selected.Where(m => WorldPlanner.IsPanel(m.Owner)).ToArray(),
             NativeClasses = all.AutomaticComponents ? all.NativeClasses?.OrderBy(c => c.Path, StringComparer.Ordinal).ToArray() : null,
+            FrameCalls = plan.FrameCalls,
             Enums = enums.UsedBy(world),
             Components = componentTypes
         };
@@ -149,6 +151,7 @@ internal static class Program
             ActorEmitter.TrailingAdapters
         });
         if (model.NativeClasses is { Length: > 0 }) specification += "\n" + JsonSerializer.Serialize(model.NativeClasses);
+        if (plan.FrameCalls.Length != 0) specification += "\n" + JsonSerializer.Serialize(plan.FrameCalls);
         string protocol = standalone ? "orbit-v8/world/" : "orbit-v8/";
         byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(protocol + specification));
         string schema = Convert.ToHexString(digest.AsSpan(0, 8));

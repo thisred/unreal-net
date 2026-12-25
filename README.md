@@ -2154,6 +2154,8 @@ public sealed class CounterScript : ActorScript<int>
 
 ### 直接用 C# 调用引擎组件
 
+自动发现模式下，部分没有直接调用包装的组件方法会使用和蓝图代理相同的反射路径。例如外部插件的 `FString Relay(const FString& Message, UPARAM(ref) int32& Step, TArray<int32>& Values)` 可以写成 `string result = relay.Relay("测试", ref step, out var values);`。生成报告可搜索“共享反射调用”。详见[类型支持和 PowerShift 验收](Docs/PowerShift/Interop.md)。
+
 独立项目从 UE 5.9 Win64 Shipping 目标的 UHT 清单自动发现运行时组件、Actor 和 UObject 的可绑定成员，包括项目模块和已启用的插件。首次运行 `prepare` 后，编辑器和 IDE 就能看到已生成的类型、方法和属性。后续在方法体里换用其他已生成的成员可以直接热更，无需维护 API 清单。
 
 没有 `Managed/Api.json` 时，生成器还会按模块生成 `Orbit.Bindings.Native.<模块名>` 下的强类型代理。已有 Actor 引用 `actor` 可以用 `new Orbit.Bindings.Native.Engine.AActorProxy(actor).K2_GetActorLocation()` 读取位置。类路径必须对应已加载的原生类型。代理通过反射检查对象、签名和属性写入权限，适合接入已有项目和插件。高频调用优先用已有直接绑定。

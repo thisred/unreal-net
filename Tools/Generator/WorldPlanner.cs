@@ -7,7 +7,8 @@ internal sealed record CoverageRow(string Owner, string Name, string Signature, 
     public string Module { get; init; } = "Engine";
     public bool IsLibrary { get; init; }
 }
-internal sealed record BindingPlan(WorldBinding[] Bindings, CoverageRow[] Coverage);
+internal sealed record FrameBinding(string Owner, string Module, NativeMember Function);
+internal sealed record BindingPlan(WorldBinding[] Bindings, CoverageRow[] Coverage, FrameBinding[] FrameCalls);
 
 internal static class WorldPlanner
 {
@@ -58,6 +59,7 @@ internal static class WorldPlanner
         }
         var ambiguous = candidates.GroupBy(m => m.Key).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
         var bindings = new List<WorldBinding>();
+        var frames = new List<FrameBinding>();
         var coverage = new List<CoverageRow>();
         var pinned = required.ToArray();
         var keys = pinned.Select(m => m.Key).ToHashSet(StringComparer.Ordinal);
@@ -106,6 +108,19 @@ internal static class WorldPlanner
                 : ActorEmitter.TryConvert(method, slot, enums, components);
             if (reason == null && code == null)
             {
+                // Direct wrappers retain their validation and slot order. A reflected fallback
+                // must pass the same policy and have an exact UHT descriptor, including ref/out.
+                if (automaticComponents && !explicitBinding && method.Frame is { Parameters: not null } frame &&
+                    method.LibraryModule == null && frame.Name == method.Name && frame.Parameters.Length == method.Args.Length &&
+                    frame.Parameters.Length <= 16 && (components.Contains(proxy) || external.ContainsKey(proxy)) &&
+                    !Conflicts(proxy, frame.Name))
+                {
+                    names.Add(proxy + "." + frame.Name);
+                    frames.Add(new(proxy, external.GetValueOrDefault(proxy) ?? "Engine", frame));
+                    coverage.Add(new(proxy, frame.Name, Signature(method), "automatic", "共享反射调用",
+                        proxy, ManagedEmitter.FrameDeclaration(frame)));
+                    continue;
+                }
                 reason = reflected ? "跨模块反射调用尚未适配此签名" : DirectEmitter.Explain(method, enums, components);
             }
             if (reason == null)
@@ -169,7 +184,7 @@ internal static class WorldPlanner
             IsLibrary = libraries.ContainsKey(row.Owner)
         });
         return new(bindings.ToArray(), rows.OrderBy(r => r.Owner, StringComparer.Ordinal)
-            .ThenBy(r => r.Name, StringComparer.Ordinal).ThenBy(r => r.Signature, StringComparer.Ordinal).ToArray());
+            .ThenBy(r => r.Name, StringComparer.Ordinal).ThenBy(r => r.Signature, StringComparer.Ordinal).ToArray(), frames.ToArray());
     }
 
     private static string? Policy(Method method, HashSet<string> owners, HashSet<string> ambiguous, bool required)
