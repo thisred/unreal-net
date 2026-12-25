@@ -726,6 +726,7 @@ internal static class Program
         for (int i = surface.InheritedFunctionCount; i < surface.Functions.Count; i++)
         {
             var method = surface.Functions[i];
+            if (ScriptSurface.Hook(method) != null) continue;
             var kind = ScriptSurface.KindOf(method);
             if (kind == FunctionKind.Delegate)
             {
@@ -737,6 +738,7 @@ internal static class Program
             FunctionEmitter.EmitFunction(code, type.Name, method, i, kind,
                 replicated.Any(field => field.ReplicatedUsing == method.Name), surface.InterfaceMethods.GetValueOrDefault(method.Name));
         }
+        FunctionEmitter.EmitEngineOverrides(code, type.Name, surface);
         if (surface.OverridesDamage)
         {
             string amount = BindingArgument(surface, "Amount");

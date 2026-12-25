@@ -91,6 +91,20 @@ FString Verify(AStaticMeshActor& Panel, ACameraActor& Lens)
     if (!Apply(Panel, Parent, TEXT("PulsePanel"), 4, 32) || Level->GetPropertyValue_InContainer(&Panel) != 32)
         return TEXT("The parent UFunction did not dispatch to the derived C# mesh actor override.");
 
+    if (!FMath::IsNearlyEqual(Lens.GetLifeSpan(), 17.25f))
+        return TEXT("AActor::GetLifeSpan did not reach the managed virtual override.");
+    UFunction* Event = Lens.FindFunction(TEXT("ReceiveActorBeginOverlap"));
+    const auto* Other = Event ? FindFProperty<FObjectProperty>(Event, TEXT("OtherActor")) : nullptr;
+    const auto* Seen = FindFProperty<FIntProperty>(Lens.GetClass(), TEXT("SeenPanel"));
+    if (!Seen || !Other || Event->GetOuterUClass() != AActor::StaticClass())
+        return TEXT("Missing the inherited actor overlap event.");
+    FStructOnScope EventArgs(Event);
+    Other->SetObjectPropertyValue_InContainer(EventArgs.GetStructMemory(), &Panel);
+    int32 Before = Seen->GetPropertyValue_InContainer(&Lens);
+    Lens.ProcessEvent(Event, EventArgs.GetStructMemory());
+    if (Seen->GetPropertyValue_InContainer(&Lens) != Before + 1)
+        return TEXT("The native Blueprint event lost its Actor argument or fired more than once.");
+
     const auto* Angle = FindFProperty<FIntProperty>(Lens.GetClass(), TEXT("LensAngle"));
     const auto* Camera = Lens.GetCameraComponent();
     if (!Angle || Angle->GetPropertyValue_InContainer(&Lens) != 80 || !FMath::IsNearlyEqual(Camera->FieldOfView, 80.f) ||

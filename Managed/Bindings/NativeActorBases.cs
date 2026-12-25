@@ -1,5 +1,15 @@
 namespace Orbit.Bindings;
 
+[AttributeUsage(AttributeTargets.Method, Inherited = false)]
+internal sealed class NativeHookAttribute(string name, string kind, bool constant, int references, params byte[] signature) : Attribute
+{
+    public string Name { get; } = name;
+    public string Kind { get; } = kind;
+    public bool Constant { get; } = constant;
+    public int References { get; } = references;
+    public byte[] Signature { get; } = signature;
+}
+
 // Only SDK roots can select UE headers. Reserve native fields and default
 // subobject names even when a user declares them on a managed descendant.
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]

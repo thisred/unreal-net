@@ -13,7 +13,8 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         var declarations = context.SyntaxProvider.CreateSyntaxProvider(
-            static (node, _) => node is PropertyDeclarationSyntax or MethodDeclarationSyntax &&
+            static (node, _) => node is MethodDeclarationSyntax hook && hook.Modifiers.Any(SyntaxKind.OverrideKeyword) ||
+                node is PropertyDeclarationSyntax or MethodDeclarationSyntax &&
                 node is MemberDeclarationSyntax { AttributeLists.Count: > 0 } member &&
                 (node is MethodDeclarationSyntax || member.Modifiers.Any(SyntaxKind.PartialKeyword)),
             static (source, token) => source.SemanticModel.GetDeclaredSymbol(source.Node, token));
@@ -52,6 +53,17 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         }
         var attributes = member.GetAttributes().Where(a => IsFunctionAttribute(a) ||
             a.AttributeClass?.ToDisplayString() is "Orbit.Contracts.UPropertyAttribute" or "Orbit.Contracts.OrbitPropertyAttribute").ToArray();
+        if (member is IMethodSymbol { OverriddenMethod: { } parentMethod } &&
+            parentMethod.ContainingAssembly.Name == "Orbit.Bindings" &&
+            parentMethod.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Orbit.Bindings.NativeHookAttribute") is { } hook)
+        {
+            if (attributes.Length != 0)
+            {
+                Error(context, member, "An engine override already has a UE declaration. Remove the binding attribute.");
+                return;
+            }
+            attributes = [hook];
+        }
         if (attributes.Length == 0)
         {
             return;

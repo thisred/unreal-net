@@ -67,6 +67,60 @@ internal static class FunctionEmitter
         code.AppendLine("};");
     }
 
+    internal static void EmitEngineOverrides(StringBuilder code, string owner, ScriptSurface surface)
+    {
+        var events = new StringBuilder();
+        for (int i = surface.InheritedFunctionCount; i < surface.Functions.Count; i++)
+        {
+            var method = surface.Functions[i];
+            if (ScriptSurface.Hook(method) is not { } hook) continue;
+            if (hook.Kind == "Event")
+            {
+                events.AppendLine($"            if (OrbitEvent->GetFName() == TEXT(\"{hook.Name}\"))");
+                events.AppendLine("            {");
+                events.AppendLine($"                static constexpr uint8 OrbitPins[] = {{ {string.Join(", ", hook.Signature)} }};");
+                events.AppendLine("                if (FOrbitCallFrame::DispatchNativeEvent(OrbitEvent, OrbitData, OrbitPins,");
+                events.AppendLine($"                    [this](FOrbitCallFrame& Frame) {{ return CallScriptFrame({i}, Frame); }})) return;");
+                events.AppendLine("            }");
+                continue;
+            }
+            var parameters = method.GetParameters();
+            string function = hook.Kind == "NativeEvent" ? hook.Name + "_Implementation" : hook.Name;
+            string result = ScriptSurface.NativeType(method.ReturnType);
+            string args = string.Join(", ", parameters.Select((p, j) =>
+            {
+                string type = ScriptSurface.NativeType(p.ParameterType);
+                return ((hook.References & (1 << j)) != 0 ? $"const {type}&" : type) + $" OrbitArg{j}";
+            }));
+            string forwarded = string.Join(", ", parameters.Select((_, j) => $"OrbitArg{j}"));
+            string fallback = $"return Super::{function}({forwarded});";
+            string self = hook.Constant ? $"const_cast<{owner}*>(this)" : "this";
+            code.AppendLine($"    virtual {result} {function}({args}){(hook.Constant ? " const" : "")} override");
+            code.AppendLine("    {");
+            code.AppendLine($"        if (!IsInGameThread() || IsTemplate()) {fallback}");
+            code.AppendLine("        FOrbitCallFrame OrbitFrame;");
+            for (int j = 0; j < parameters.Length; j++)
+                code.AppendLine($"        if (!OrbitFrame.Put({j}, OrbitArg{j})) {fallback}");
+            code.AppendLine($"        if ({self}->CallScriptFrame({i}, OrbitFrame) != 0) {fallback}");
+            if (result != "void")
+            {
+                code.AppendLine($"        {result} OrbitResult{{}};");
+                code.AppendLine($"        if (!OrbitFrame.Get(16, OrbitResult)) {fallback}");
+                code.AppendLine("        return OrbitResult;");
+            }
+            code.AppendLine("    }");
+        }
+        if (events.Length == 0) return;
+        code.AppendLine("    virtual void ProcessEvent(UFunction* OrbitEvent, void* OrbitData) override");
+        code.AppendLine("    {");
+        code.AppendLine("        if (OrbitEvent && IsInGameThread() && !IsTemplate())");
+        code.AppendLine("        {");
+        code.Append(events);
+        code.AppendLine("        }");
+        code.AppendLine("        Super::ProcessEvent(OrbitEvent, OrbitData);");
+        code.AppendLine("    }");
+    }
+
     internal static void EmitFunction(StringBuilder code, string owner, MethodInfo method, int slot, FunctionKind kind,
         bool repNotify, MethodInfo? contract)
     {

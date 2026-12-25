@@ -493,3 +493,35 @@ int32 CDECL BlueprintMember(uint64 Key, int32 TargetKind, const TCHAR* ClassPath
     return Copy && Copy(*Field, Target, *Frame, 0, bWrite) ? 0 : -4;
 }
 } // namespace OrbitNative
+
+bool FOrbitCallFrame::DispatchNativeEvent(UFunction* Function, void* Params, TConstArrayView<uint8> Kinds,
+                                          TFunctionRef<int32(FOrbitCallFrame&)> Invoke)
+{
+    using namespace OrbitNative::BlueprintProxy;
+    if (!IsInGameThread() || !IsValid(Function) || Kinds.IsEmpty() || Kinds.Num() > ReturnSlot + 1 ||
+        !Function->HasAnyFunctionFlags(FUNC_BlueprintEvent) || Function->HasAnyFunctionFlags(FUNC_Static | FUNC_Native) ||
+        !Function->GetOuterUClass()->HasAnyClassFlags(CLASS_Native))
+        return false;
+    const int32 Count = Kinds.Num() - 1;
+    if (Function->NumParms != Count + (Kinds.Last() ? 1 : 0) || (!Params && Function->NumParms)) return false;
+    FOrbitCallFrame Frame;
+    FParameter Result;
+    int32 Index = 0;
+    for (TFieldIterator<FProperty> It(Function, EFieldIterationFlags::IncludeDeprecated); It; ++It)
+    {
+        const auto* Field = *It;
+        if (!Field->HasAnyPropertyFlags(CPF_Parm)) continue;
+        if (Field->HasAnyPropertyFlags(CPF_ReturnParm))
+        {
+            Result = {Field, FindCodec(Field, Kinds.Last(), {})};
+            if (!Result.Copy) return false;
+            continue;
+        }
+        if (Index == Count || (Field->HasAnyPropertyFlags(CPF_OutParm) && !Field->HasAnyPropertyFlags(CPF_ConstParm)))
+            return false;
+        const auto Copy = FindCodec(Field, Kinds[Index], {});
+        if (!Copy || !Copy(*Field, Params, Frame, Index++, false)) return false;
+    }
+    if (Index != Count || Invoke(Frame) != 0) return false;
+    return !Result.Copy || Result.Copy(*Result.Field, Params, Frame, ReturnSlot, true);
+}

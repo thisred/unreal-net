@@ -24,6 +24,13 @@ using UE = Orbit.Bindings.Native.Engine;
 namespace PowerShiftManaged;
 
 [UClass]
+public sealed partial class AShiftAutoJumper : Roots.ACharacter
+{
+    [UProperty(0, BlueprintReadWrite = true)] public partial int JumpChecks { get; set; }
+    public override bool Override_CanJumpInternal() { ++JumpChecks; return true; }
+}
+
+[UClass]
 public sealed partial class AShiftAutoTarget : Roots.ATargetPoint
 {
     [UProperty(4, BlueprintReadWrite = true)] public partial int MarkerLevel { get; set; }
@@ -74,6 +81,13 @@ public sealed partial class AShiftPoweredPanel : AShiftPanel
 [UClass, ActorDefaults(Tags = new[] { "Shift.Lens" }, TickGroup = ScriptTickGroup.PostPhysics)]
 public sealed partial class AShiftActorBasesProbe : ACameraActor
 {
+    [UProperty(0, BlueprintReadWrite = true)] public partial int SeenPanel { get; set; }
+    public override float Override_GetLifeSpan() => 17.25f;
+    public override void Override_ReceiveActorBeginOverlap(AActor? otherActor)
+    {
+        if (otherActor != null && otherActor.Id == World.FindActorByTag("Shift.Panel")?.Id) SeenPanel++;
+    }
+
     [UProperty(80, BlueprintReadWrite = true)] public partial int LensAngle { get; set; }
     [UProperty(0, BlueprintReadWrite = true)] public partial int LensReady { get; set; }
 
@@ -99,6 +113,12 @@ public sealed partial class AShiftActorBasesProbe : ACameraActor
         var marker = World.SpawnActor<AShiftAutoTarget>(new FVector(31, -22, 600));
         if (marker.GetScript<AShiftAutoTarget>()?.MarkerLevel != 7) return -3;
         marker.Destroy();
+        var jumper = World.SpawnActor<AShiftAutoJumper>(new FVector(75, 25, 600));
+        var behavior = jumper.GetScript<AShiftAutoJumper>();
+        if (behavior == null) return -5;
+        int before = behavior.JumpChecks;
+        if (!new UE.ACharacterProxy(jumper).CanJump() || behavior.JumpChecks != before + 1) return -6;
+        jumper.Destroy();
         LensAngle += amount;
         lens.SetFieldOfView(LensAngle);
         return LensAngle;
@@ -127,6 +147,7 @@ foreach ($expected in 'AShiftAutoTarget : public ATargetPoint', 'UShiftAutoCurve
 }
 $descriptor = Get-Content -LiteralPath "$game/Plugins/OrbitBridge/OrbitBridge.uplugin" -Raw | ConvertFrom-Json
 if ($descriptor.Plugins.Name -notcontains 'GameplayAbilities') { throw 'Missing automatic gameplay ability plugin dependency.' }
+if ($baseDeclarations -match 'UFUNCTION[^\n]*\r?\n\s*\w+\s+Override_') { throw 'An inherited UE function was redeclared.' }
 $mode = 'Native'
 $original = "$game/Content/PowerShift"
 $inputs = @($file, "$original/Calibration.umap", "$original/Blueprints/BP_Calibration.uasset",

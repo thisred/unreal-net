@@ -16,7 +16,9 @@ public sealed partial class BehaviorGenerator
 
     private static bool UsesFrame(IMethodSymbol method)
     {
-        return method.ReturnType.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Void) ||
+        return method.OverriddenMethod?.GetAttributes().Any(a =>
+                a.AttributeClass?.ToDisplayString() == "Orbit.Bindings.NativeHookAttribute") == true ||
+            method.ReturnType.SpecialType is not (SpecialType.System_Int32 or SpecialType.System_Void) ||
             method.Parameters.Length > 1 ||
             method.Parameters.Any(p => p.RefKind != RefKind.None || p.Type.SpecialType != SpecialType.System_Int32);
     }

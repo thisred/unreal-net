@@ -26,6 +26,7 @@ public static class OrbitExport
     private sealed record ComponentProperty(string Owner, string Name, string Type, bool Writable, double? Min, double? Max);
     private sealed record NativeParameter(string Name, string Type, string? Direction);
     private sealed record NativeEvent(string Module, string Owner, string Name, string Signature, bool Component);
+    private sealed record NativeHook(string Module, string Owner, NativeMember Function, string Kind, bool Const);
     private sealed record NativeBase(string Module, string Name, string Header, bool Actor, string[] Reserved, string? Plugin);
     private sealed record NativeLibrary(string Module, string Name, string Path, NativeMember[] Functions);
     private sealed record NativeMember(string Name, string Type, bool? Writable = null, NativeParameter[]? Parameters = null);
@@ -91,6 +92,8 @@ public static class OrbitExport
             components,
             properties,
             nativeClasses,
+            nativeHooks = references?.Hooks.OrderBy(h => h.Module, StringComparer.Ordinal).ThenBy(h => h.Owner, StringComparer.Ordinal)
+                .ThenBy(h => h.Function.Name, StringComparer.Ordinal),
             nativeBases = references?.Bases.OrderBy(t => t.Module, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal),
             libraries = references?.Libraries.OrderBy(l => l.Path, StringComparer.Ordinal),
             nativeEvents = references?.Events.OrderBy(e => e.Module, StringComparer.Ordinal)
@@ -216,6 +219,7 @@ public static class OrbitExport
         internal readonly List<NativeEvent> Events = [];
         internal readonly List<NativeLibrary> Libraries = [];
         internal readonly List<NativeBase> Bases = [];
+        internal readonly List<NativeHook> Hooks = [];
         internal readonly Dictionary<string, ValueTypeInfo> Values = new(StringComparer.Ordinal);
         private readonly HashSet<UhtType> _visiting = [];
         private readonly HashSet<UhtType> _unsupported = [];
@@ -307,7 +311,12 @@ public static class OrbitExport
                 bool actor = owner.IsChildOf(actorRoot);
                 if (owner.SourceName != (actor ? "A" : "U") + owner.EngineName) continue;
                 if (!component && !library && DescribeBase(owner, actor) is { } root)
+                {
                     references.Bases.Add(root);
+                    DiscoverHooks(owner, references, false);
+                }
+                else if (module.ShortName == "Engine" && owner.SourceName is "AActor" or "UActorComponent" or "USceneComponent")
+                    DiscoverHooks(owner, references, true);
                 var members = new List<NativeMember>();
                 foreach (var child in owner.Children)
                 {
@@ -364,6 +373,61 @@ public static class OrbitExport
                     return entry.Value with { Parent = ancestor.Path };
             return entry.Value;
         }).OrderBy(c => c.Path, StringComparer.Ordinal).ToArray();
+    }
+
+    // Only signatures whose reflected value and C++ parameter forms can both be reproduced.
+    private static void DiscoverHooks(UhtClass owner, ReferenceCatalog references, bool root)
+    {
+        const EFunctionFlags skip = EFunctionFlags.Final | EFunctionFlags.Static | EFunctionFlags.Private |
+            EFunctionFlags.NetFuncFlags | EFunctionFlags.Delegate | EFunctionFlags.MulticastDelegate |
+            EFunctionFlags.EditorOnly | EFunctionFlags.UbergraphFunction | EFunctionFlags.BlueprintAuthorityOnly;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var type = owner; type != null && type.SourceName != "UObject"; type = type.SuperClass)
+        {
+            if (type != owner && (root || type.SourceName == "AActor")) break;
+            foreach (var method in type.Children.OfType<UhtFunction>())
+            {
+                var flags = method.FunctionFlags;
+                if ((flags & skip) != 0 || method.DefineScope != UhtDefineScope.None || method.Deprecated ||
+                    method.MetaData.ContainsKey("Latent") || method.MetaData.ContainsKey("WorldContext") ||
+                    method.MetaData.ContainsKey("DeprecatedFunction") || method.MetaData.ContainsKey("BlueprintInternalUseOnly") ||
+                    method.FunctionExportFlags.HasFlag(UhtFunctionExportFlags.CustomThunk) ||
+                    method.SourceName != method.EngineName || !ProxyIdentifier(method.SourceName)) continue;
+                string? kind = flags.HasFlag(EFunctionFlags.BlueprintEvent)
+                    ? (!flags.HasFlag(EFunctionFlags.Native) ? "Event" :
+                        method.FunctionExportFlags.HasFlag(UhtFunctionExportFlags.ImplVirtual) &&
+                        method.CppImplName == method.EngineName + "_Implementation" ? "NativeEvent" : null)
+                    : flags.HasFlag(EFunctionFlags.Native | EFunctionFlags.BlueprintCallable) &&
+                      method.FunctionExportFlags.HasFlag(UhtFunctionExportFlags.Virtual) ? "Virtual" : null;
+                if (kind == null || !seen.Add(method.SourceName) || HasProxyAnnotation(method)) continue;
+                string? result = method.ReturnProperty is { } value ? Pin(value) : "void";
+                if (result == null || method.ReturnProperty is { } ret &&
+                    (ret.PropertyFlags & (EPropertyFlags.ReferenceParm | EPropertyFlags.ConstParm)) != 0) continue;
+                var args = new List<NativeParameter>();
+                foreach (UhtProperty arg in method.ParameterProperties.Span)
+                {
+                    bool readOnly = arg.PropertyFlags.HasFlag(EPropertyFlags.ConstParm);
+                    if (args.Count == 16 || Pin(arg) is not { } pin || !ProxyIdentifier(arg.SourceName) ||
+                        (!readOnly && (arg.PropertyFlags & (EPropertyFlags.ReferenceParm | EPropertyFlags.OutParm)) != 0) ||
+                        (readOnly && pin.EndsWith('*'))) break;
+                    args.Add(new(arg.SourceName, pin, readOnly ? "const" : null));
+                }
+                if (args.Count != method.ParameterProperties.Length) continue;
+                references.Hooks.Add(new(owner.HeaderFile.Module.ShortName, owner.SourceName,
+                    new(method.EngineName, result, Parameters: args.ToArray()), kind, flags.HasFlag(EFunctionFlags.Const)));
+            }
+        }
+
+        string? Pin(UhtProperty field)
+        {
+            if (field is UhtObjectPropertyBase and not UhtObjectProperty || field is UhtArrayProperty or UhtMapProperty or
+                UhtSetProperty or UhtEnumProperty or UhtByteProperty ||
+                field is UhtStructProperty info && info.ScriptStruct.SourceName is not ("FVector" or "FRotator" or "FTransform" or "FLinearColor"))
+                return null;
+            string? name = NativeType(field, references);
+            return name is "int32" or "float" or "FString" or "bool" or "FName" or "FText" or "FVector" or
+                "FRotator" or "FLinearColor" or "FTransform" or "AActor*" or "UObject*" ? name : null;
+        }
     }
 
     // Deriving in OrbitBridge requires an exported class and a stable public include.

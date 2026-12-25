@@ -109,8 +109,29 @@ public sealed partial class ACheckpoint : Roots.ATargetPoint
 
 `Tools/Tests/Test-ShiftActorBases.ps1` 复用原静态网格与摄像机测试。派生 `ATargetPoint` 后在游戏中创建实例，检查 BeginPlay 和属性，再销毁 Actor。派生 `UCurveFloat` 后用引擎代理读取曲线值。跨插件用 `UGameplayEffect` 检查自动模块与插件依赖、实例创建和属性读取。
 
+## P0-7 覆盖 UE 原生函数与事件
+
+在 C# 类中键入 `override` 后查找 `Override_` 前缀。生成器通过 SDK 基类上的标记识别原始 UE 名称和签名，无需在 C# 覆盖方法上重复添加 `[UFunction]`。第一次添加或删除覆盖需要 `prepare`。修改已有实现的逻辑可沿用托管编译流程。
+
+```csharp
+[UClass]
+public sealed partial class ACheckpoint : Orbit.Bindings.Native.Engine.Bases.ATargetPoint
+{
+    public bool Visited { get; private set; }
+    public override float Override_GetLifeSpan() => 17.25f;
+    public override void Override_ReceiveActorBeginOverlap(AActor? otherActor)
+    {
+        if (otherActor != null) Visited = true;
+    }
+}
+```
+
+普通反射虚函数覆盖原始 C++ 方法，`BlueprintNativeEvent` 覆盖其 `_Implementation`，`BlueprintImplementableEvent` 通过已有事件的 `ProcessEvent` 入口接收。脚本不可用时保留原生路径。只有 C# 实际覆盖的入口才会生成 C++ 代码。C# 基类中的占位方法返回默认值，调用它们不会调用 UE 的 Super。当前范围为游戏线程、已绑定实例和可精确转换的同步值参数，暂不包括任意非反射虚函数、RPC、可写引用和异步物理线程事件。
+
+ShiftActorBases 用真实虚函数调用核对 `GetLifeSpan`，用角色的 `CanJump` 验证 `CanJumpInternal` 的返回值和调用次数，通过 UE 反射派发 `ReceiveActorBeginOverlap` 并核对实例身份。重叠测试直接派发事件，未模拟物理碰撞。
+
 ## 后续验收顺序
 
-- P0-7 到 P0-8 依次覆盖原生事件及覆盖报告。
+- P0-8 完整过滤原因与覆盖报告。
 - P1-1 到 P1-3 验证蓝图资产生成、编辑器动态注册与 UI。
 - P1-4 到 P1-8 验证动画、AI、技能、特效与存档、异步调用。

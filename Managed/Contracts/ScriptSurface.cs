@@ -356,9 +356,9 @@ internal sealed partial class ScriptSurface
                 if (attr.HasMetadata) (metadata ??= []).Add((Properties.Count, attr));
                 Properties.Add(field);
             }
-            if (member is MethodInfo method && method.IsDefined(typeof(UFunctionAttribute)))
+            if (member is MethodInfo method && (method.IsDefined(typeof(UFunctionAttribute)) || Hook(method) != null))
             {
-                CheckName(names, method.Name);
+                if (Hook(method) == null) CheckName(names, method.Name);
                 var kind = KindOf(method);
                 if (IsRpc(kind)) ValidateRpc(method);
                 if (kind != FunctionKind.Callable)
@@ -573,7 +573,7 @@ internal sealed partial class ScriptSurface
         }
         foreach (var method in Functions)
         {
-            CheckName(names, method.Name);
+            if (Hook(method) == null) CheckName(names, method.Name);
             inherited.Add(method.Name, method);
             if (IsNativeEvent(KindOf(method)))
             {
@@ -674,6 +674,12 @@ internal sealed partial class ScriptSurface
 
     internal static FunctionKind KindOf(MethodInfo method)
     {
+        if (Hook(method) != null)
+        {
+            if (method.IsDefined(typeof(UFunctionAttribute), false))
+                throw new InvalidDataException($"Native override {method.Name} already has a UE declaration.");
+            return FunctionKind.Callable;
+        }
         var attributes = method.GetCustomAttributes<UFunctionAttribute>().ToArray();
         if (attributes.Length != 1)
         {

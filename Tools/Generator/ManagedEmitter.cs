@@ -85,6 +85,14 @@ internal static class ManagedEmitter
             }
             code.AppendLine("}");
         }
+        var hooks = (model.NativeHooks ?? []).ToLookup(h => (h.Module, h.Owner));
+        foreach (var root in new[] { "AActor", "UActorComponent", "USceneComponent" })
+        {
+            if (!hooks.Contains(("Engine", root))) continue;
+            code.AppendLine($"\npublic partial class {root}\n{{");
+            EmitOverrides(code, hooks[("Engine", root)]);
+            code.AppendLine("}");
+        }
         var events = (model.NativeEvents ?? []).ToLookup(e => (e.Module, e.Owner));
         foreach (var group in events.Where(g => g.First().Component))
         {
@@ -99,7 +107,7 @@ internal static class ManagedEmitter
                 EmitNativeValue(code, value);
             EmitNativeClasses(code, classes, proxies, events);
             foreach (var library in model.Libraries ?? []) EmitLibrary(code, library, proxies);
-            EmitNativeBases(code, model.NativeBases ?? []);
+            EmitNativeBases(code, model.NativeBases ?? [], hooks);
         }
         return code.ToString();
     }
@@ -161,7 +169,27 @@ internal static class ManagedEmitter
         return char.IsAsciiLetterUpper(name[0]) ? name : "@" + name;
     }
 
-    private static void EmitNativeBases(StringBuilder code, NativeBase[] roots)
+    private static void EmitOverrides(StringBuilder code, IEnumerable<NativeHook> hooks)
+    {
+        foreach (var hook in hooks)
+        {
+            var function = hook.Function;
+            var args = function.Parameters!;
+            var result = NativeCodec(function.Type);
+            if (hook.Kind is not ("Event" or "Virtual" or "NativeEvent") || args.Length > 16)
+                throw new InvalidDataException($"Invalid native hook {function.Name}.");
+            Identifier(function.Name);
+            int refs = args.Select((p, i) => p.Direction == "const" ? 1 << i : 0).Sum();
+            string parameters = string.Join(", ", args.Select(p => $"{NativeCodec(p.Type).Type} {Identifier(p.Name)}"));
+            string signature = string.Join(", ", args.Select(a => NativeCodec(a.Type).Kind).Append(result.Kind));
+            code.AppendLine($"    [{Bindings}NativeHook(\"{function.Name}\", \"{hook.Kind}\", {(hook.Const ? "true" : "false")}, {refs}, {signature})]");
+            code.AppendLine($"    public virtual {result.Type} Override_{function.Name}({parameters})" +
+                (result.Kind == 0 ? " { }" : result.Type == "string" ? " => string.Empty;" : " => default;"));
+        }
+    }
+
+    private static void EmitNativeBases(StringBuilder code, NativeBase[] roots,
+        ILookup<(string Module, string Owner), NativeHook> hooks)
     {
         foreach (var module in roots.GroupBy(r => r.Module))
         {
@@ -186,7 +214,9 @@ internal static class ManagedEmitter
                     code.Append($", Plugin = \"{root.Plugin}\"");
                 }
                 code.AppendLine(")]");
-                code.AppendLine($"public abstract class {name} : {Bindings}{(root.Actor ? "AActor" : "UObject")} {{ protected {name}() {{ }} }}");
+                code.AppendLine($"public abstract class {name} : {Bindings}{(root.Actor ? "AActor" : "UObject")}\n{{\n    protected {name}() {{ }}");
+                EmitOverrides(code, hooks[(root.Module, root.Name)]);
+                code.AppendLine("}");
             }
             code.AppendLine("}");
         }

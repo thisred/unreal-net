@@ -7,8 +7,18 @@ namespace Orbit.Contracts;
 
 internal sealed partial class ScriptSurface
 {
+    internal static (string Name, string Kind, bool Constant, int References, byte[] Signature)? Hook(MethodInfo method)
+    {
+        if (!method.IsVirtual || !method.Name.StartsWith("Override_", StringComparison.Ordinal)) return null;
+        var root = method.GetBaseDefinition();
+        if (root.DeclaringType?.Assembly != typeof(AActor).Assembly || root == method ||
+            root.GetCustomAttribute<NativeHookAttribute>(false) is not { } hook) return null;
+        return (hook.Name, hook.Kind, hook.Constant, hook.References, hook.Signature);
+    }
+
     internal static bool UsesFrame(MethodInfo method)
     {
+        if (Hook(method) != null) return true;
         var parameters = method.GetParameters();
         return method.ReturnType != typeof(int) && method.ReturnType != typeof(void) ||
             parameters.Length > 1 || parameters.Length == 1 && parameters[0].ParameterType != typeof(int);
@@ -91,6 +101,9 @@ internal sealed partial class ScriptSurface
                 throw new InvalidDataException($"Invalid Blueprint parameter direction on {method.Name}.{name}.");
             }
         }
+        if (Hook(method) is { } hook)
+            shape.Append("|ue:").Append(hook.Kind).Append(':').Append(hook.Name).Append(':')
+                .Append(hook.Constant).Append(':').Append(hook.References);
         shape.Append('|').Append(kind).Append(':');
         if (IsRpc(kind)) shape.Append(IsReliable(method) ? "reliable:" : "unreliable:");
         if (!UsesFrame(method))

@@ -167,6 +167,8 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     bool PutInterface(int32 Index, UClass* Contract, const FScriptInterface& Value);
     bool GetInterface(int32 Index, UClass* Contract, FScriptInterface& Value) const;
 
+    static bool DispatchNativeEvent(UFunction* Function, void* Params, TConstArrayView<uint8> Signature,
+                                    TFunctionRef<int32(FOrbitCallFrame&)> Invoke);
     bool TransferNativeValue(int32 Index, const FProperty& Field, void* Container, bool bWrite);
     int32 Transfer(int32 Index, int32 Kind, void* Data, int32 Count, bool bWrite);
 

@@ -36,6 +36,7 @@ internal sealed class EditorSchema
         }
         _classes.Add(type, surface);
         if (surface.NativeObjectHeader != null || surface.NativeActorHeader != null ||
+            surface.Functions.Any(m => ScriptSurface.Hook(m) != null) ||
             surface.OverridesDamage || surface.RequiresNativeNetworking || surface.InterfaceReferences.Count != 0 ||
             surface.Structures.Values.Any(row => row.IsTableRow) || !CanDescribe(type, surface))
             _nativeClasses.Add(type);
