@@ -18,6 +18,18 @@ $game = './Samples/PowerShiftManaged'
 
 编辑器中选择单人 PIE。首次启动前需要 `prepare` 生成插件、C++ 反射声明和本地 CLR。成功后可打开项目内 `out/OpenEditor.lnk` 重建，或直接打开已有编译产物所对应的 `.uproject`。
 
+## 体验巡逻与技能
+
+在现有 Win64 打包版后加 `-ShiftChallenge`，或者启动编辑器时传入该参数再进入单人 PIE。第一间房增加一个往返巡逻的扫描单位，玩家靠近时激活短时技能。通关面板显示次数和最佳用时。默认启动保留原解谜路线，不写挑战存档。
+
+从仓库根目录运行下面的命令，可在已有打包版上用专用的测试目录验证挑战通关、同进程版本切换、UE 存档和包含 UMG 的截图。
+
+```powershell
+./Samples/PowerShiftShared/Test-Play.ps1 -Project ./Samples/PowerShiftManaged -Edition Managed -Challenge -HotReload
+```
+
+查看[绑定和验收说明](../../Docs/PowerShift/Interop.md)，了解行为树、动画通知、GAS、主资源和异步调用的用法与边界。
+
 ## 哪些改动只写 C#
 
 | 要改的行为 | 修改位置 |
@@ -26,7 +38,10 @@ $game = './Samples/PowerShiftManaged'
 | 门、开关、灯带、压力板、箱子的形状、位置与标签 | [FacilityDevices.cs](Managed/FacilityDevices.cs) 的 `BuildDevices` |
 | 组件挂接、按钮碰撞、箱子质量与旋转锁定 | [APowerRules.Facility.cs](Managed/APowerRules.Facility.cs) 的 `BuildArchitecture` |
 | 通电动画、按钮下压、压力板反馈、提示闪烁 | [APowerRules.Visuals.cs](Managed/APowerRules.Visuals.cs) 的 `UpdateVisuals` |
-| 房间进度、准星、交互提示、重置进度和通关画面 | [APowerRules.Hud.cs](Managed/APowerRules.Hud.cs) 的 `PresentHud`，用 `HudCanvas` 绘制后调用 `SubmitHud` |
+| 房间进度、准星、交互提示、重置进度 | [APowerRules.Hud.cs](Managed/APowerRules.Hud.cs) 的 `PresentHud` |
+| 结算面板、进度条、重玩按钮 | [UPowerSummary.cs](Managed/UPowerSummary.cs) |
+| 巡逻、动画、扫描技能、Niagara 和异步等待 | [AShiftSentinel.cs](Managed/AShiftSentinel.cs) |
+| 挑战完成次数和最佳成绩 | [UShiftRecord.cs](Managed/UShiftRecord.cs) |
 | E/R 输入、相机射线、物理手柄、放置阻挡和吸附 | [APowerRules.Interaction.cs](Managed/APowerRules.Interaction.cs) 的 `UpdateLab` 和 `Carry` |
 | 感应区、房间分界、落板速度和高度、箱子越界 | [APowerRules.cs](Managed/APowerRules.cs) 的 `Contacts` |
 | 可用按钮、拾取与放下条件、提示触发范围 | 同文件的 `Interaction`，提示和按键共用同一份判定 |

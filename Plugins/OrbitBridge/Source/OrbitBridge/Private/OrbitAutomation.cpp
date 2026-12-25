@@ -52,7 +52,9 @@ int32 CDECL RequestGameScreenshot(uint32 Mount, const TCHAR* Name, int32 Length)
     if (bNeedName) return -2;
     const FString Path = FPaths::ProjectSavedDir() / (FString(Length, Name) + TEXT(".png"));
     if (!IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true)) return -2;
-    FScreenshotRequest::RequestScreenshot(Path, false, false);
+    // Standalone captures may include Slate (e.g. UMG end screens). Never capture the editor window.
+    const bool bShowUI = World->WorldType == EWorldType::Game && FParse::Param(FCommandLine::Get(), TEXT("UnrealNetCaptureUI"));
+    FScreenshotRequest::RequestScreenshot(Path, bShowUI, false);
     return 0;
 }
 

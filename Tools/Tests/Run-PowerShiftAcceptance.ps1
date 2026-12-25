@@ -102,6 +102,7 @@ if ($Phase -in 'All','Editor') {
 if ($Phase -in 'All','Shipping') {
     & "$repo/unreal-net.ps1" build $Project -Engine $Engine
     & "$repo/Samples/PowerShiftShared/Test-Play.ps1" -Project $Project -Edition Managed -Engine $Engine -HotReload
+    & "$repo/Samples/PowerShiftShared/Test-Play.ps1" -Project $Project -Edition Managed -Engine $Engine -HotReload -Challenge
     Assert-SampleInputs
 }
 if ($owned) {

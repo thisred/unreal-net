@@ -1,6 +1,24 @@
 # UE 5.9 绑定扩展与验收
 
-以 `3b65e90` 的 PowerShiftManaged 为基线。使用未设置项目级 `Managed/Api.json` 的独立副本，保留原地图和游戏代码。新增的 C++ 只用于模拟项目或插件已经提供的 UE 反射声明。用户调用这些接口只写 C#。
+以 `3b65e90` 的 PowerShiftManaged 为基线，在同一份独立副本中复用原地图，无需项目级 `Managed/Api.json`。绑定实现、引擎回调与 UE 验收包含原生代码。游戏逻辑在 [Managed](../../Samples/PowerShiftManaged/Managed/) 中，游戏模块只保留 [UE 启动入口](../../Samples/PowerShiftManaged/Source/PowerShiftManaged/PowerShiftManaged.cpp)。
+
+## 如何验证
+
+在 Windows 的源码仓库根目录运行。首次使用或升级插件需要 `prepare`，下方综合测试会自动执行。测试不修改正式工程，默认创建一次性副本，成功后清理。要保留截图，可用 `-Project` 指定一份位于 `out` 内、内容匹配当前提交的测试副本。
+
+```powershell
+$engine = Join-Path $HOME 'Epic Games/UE_5.9'
+./Tools/Tests/Run-PowerShiftAcceptance.ps1 -Engine $engine -Phase All
+./Tools/Tests/Test-SdkCompatibility.ps1
+```
+
+- 编辑器依次验证原关卡、冷重开、动画、异步加载、存档、技能、导航和方法增量更新。下文涉及额外测试类型、模块和蓝图的脚本在功能开发时单独运行。
+- Shipping 回放原版和挑战模式，箱子压住压力板时在同一进程切至 V2 并恢复 V1，再通关并重置。挑战模式单独检查 UE 存档。独立游戏加 `-UnrealNetCaptureUI` 可在截图中保留 UMG。测试创建独立的 `-UserDir`，回放不接触常用存档。
+- 在已有打包版上体验挑战模式，启动 PowerShiftManaged.exe 时加 `-ShiftChallenge`。保留原有关卡和通关规则，额外加载巡逻单位、GAS 扫描、Niagara 和成绩记录。
+
+## 如何读覆盖率
+
+最终 PowerShiftManaged 示例未注入临时模块。UE 5.9 的运行时清单统计到 209 个模块、52,975 条唯一声明，其中 36,942 条为类成员。可调用或访问的成员为 12,632 个，占 34.19%，包含自动生成的 12,590 个和指定的 42 个。此外还有 130 个仅支持重写，24,180 个跳过。全部跳过项均记录原因，主要包括未公开的字段和编辑器条件编译内容。这个比例描述本项目的生成范围，不能作为与其他插件的性能比较，也不意味着所有入口都已逐项运行。P0-8 的数据包含测试工程注入的额外声明。
 
 ## P0-1 共享反射类型表
 

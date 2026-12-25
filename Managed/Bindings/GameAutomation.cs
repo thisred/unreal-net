@@ -26,7 +26,8 @@ public sealed unsafe partial class ActorWorld
         return new string(buffer, 0, length);
     }
 
-    /// <summary>Capture the next rendered frame to Saved/path.png. Returns false when unavailable or already queued.</summary>
+    /// <summary>Capture the next rendered frame to Saved/path.png. Standalone games can opt into Slate and UMG
+    /// with -UnrealNetCaptureUI. Returns false when unavailable or already queued.</summary>
     public bool RequestScreenshot(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);

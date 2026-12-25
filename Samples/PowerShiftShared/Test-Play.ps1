@@ -4,6 +4,7 @@ param(
     [ValidateSet('Native','Managed','Both')][string]$Edition = 'Both',
     [string]$Project,
     [switch]$HotReload,
+    [switch]$Challenge,
     [switch]$NoScreenshots,
     [string]$Engine = (Join-Path $HOME 'Epic Games/UE_5.9')
 )
@@ -25,17 +26,20 @@ foreach ($suffix in @('Native','Managed')) {
     $dist = "$game/out/Package/Windows/$name"
     $exe = "$dist/Binaries/Win64/$name-Win64-Shipping.exe"
     $reload = $suffix -eq 'Managed' -and $HotReload
+    $patrol = $suffix -eq 'Managed' -and $Challenge
     $locations = @("$env:LOCALAPPDATA/$name/Saved/ShiftTest","$dist/Saved/ShiftTest")
     if (!(Test-Path -LiteralPath $exe)) { throw "Build $name before running this test." }
     if (Get-Process -Name "$name-Win64-Shipping" -ErrorAction SilentlyContinue) { throw "$name is already running." }
     $argsGame = '-windowed -ResX=1440 -ResY=810 -ForceRes -RenderOffscreen -nosound -unattended -NoSplash -NoVSync -ShiftTest'
-    if ($Project) {
+    if ($Project -or $patrol) {
         # Never overwrite the regular player's saves or earlier test reports.
         $user = [IO.Directory]::CreateDirectory("$game/out/Play-$([guid]::NewGuid().ToString('N'))").FullName
         $argsGame += ' -UserDir="' + $user + '"'
         $locations = @("$user/Saved/ShiftTest")
     }
+    if ($patrol) { $argsGame += ' -ShiftChallenge' }
     if ($NoScreenshots) { $argsGame += ' -NoShiftShots' }
+    elseif ($suffix -eq 'Managed') { $argsGame += ' -UnrealNetCaptureUI' }
     if ($reload) { $argsGame += ' -ShiftReloadTest' }
     $info = [Diagnostics.ProcessStartInfo]::new($exe, $argsGame)
     $info.UseShellExecute = $false
@@ -60,7 +64,10 @@ foreach ($suffix in @('Native','Managed')) {
                     & "$repo/unreal-net.ps1" hotfix $game -Engine $Engine -Restore
                     $sent = $true
                 } finally {
-                    Set-Content -LiteralPath "$dir/Resume.txt" -Encoding ascii -Value $process.Id
+                    # Publish a closed file. A game tick may try to read the signal as soon as it appears.
+                    $signal = [IO.Path]::Combine($dir, "Resume-$([guid]::NewGuid().ToString('N')).tmp")
+                    [IO.File]::WriteAllText($signal, [string]$process.Id, [Text.Encoding]::ASCII)
+                    [IO.File]::Move($signal, [IO.Path]::Combine($dir, 'Resume.txt'), $true)
                 }
                 break
             }
@@ -73,6 +80,17 @@ foreach ($suffix in @('Native','Managed')) {
         Write-Host $report
         if ($report -notlike 'PASS step=44*' -or $process.ExitCode -ne 0 -or ($reload -and !$sent)) {
             throw "$name failed its walkthrough."
+        }
+        if ($patrol) {
+            if (!$NoScreenshots -and ![IO.File]::Exists("$user/Saved/ShiftTest/04-Complete.png")) {
+                throw "No rendered challenge completion panel was captured in $user."
+            }
+            $slot = "$user/Saved/SaveGames/PowerShift_Challenge.sav"
+            if (![IO.File]::Exists($slot) -or (Get-Item -LiteralPath $slot).Length -lt 4 -or
+                [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($slot), 0, 4) -cne 'GVAS') {
+                throw "Missing or invalid PowerShift challenge save in $user."
+            }
+            Write-Host "Verified challenge completion and isolated UE save in $slot."
         }
     } finally {
         if (!$process.HasExited -and !$process.WaitForExit(5000)) {
