@@ -177,6 +177,14 @@ Actor、Pawn、Character 和 PlayerController 的 C# 继承链可以在编辑器
 
 `Test-ShiftWidgets.ps1` 使用同一个已准备的隔离副本。默认测试校验两个临时 Widget Blueprint、动画开始和停止、UListView 的对象增删和索引、通关面板构建、重复根节点拒绝、按钮响应、退订与移除。列表仅测试数据操作，动画为有时间范围的临时序列，未测试复杂轨道和虚拟化列表滚动。加 `-Capture` 会启用离屏渲染，将实际关卡规则设为通关，截图保存在报告目录的 `Native/Summary.png`。直接广播 UE 按钮点击事件后检查规则重置和输入恢复，未模拟鼠标命中测试。
 
+## P1-4 骨骼网格、动画实例和通知
+
+[AShiftSentinel.cs](../../Samples/PowerShiftManaged/Managed/AShiftSentinel.cs) 展示了三个 C# 类型。角色加载引擎 SkeletalCube，在已注册网格上调用 `UAnimInstance.Bind<UShiftScanAnimation>(mesh)`。UE 按照 Within 约束创建实例，重复绑定同一类会复用实例。C# 可重写 `Override_NativeInitializeAnimation`、`Override_NativeUpdateAnimation`、`Override_NativeUninitializeAnimation`。只在游戏线程派发，不支持并行动画求值中的任意托管回调。示例用相位驱动巡逻单位外壳的旋转和上下浮动。
+
+通过 `UAnimInstanceProxy` 调用 Montage 播放和状态查询。继承 `UAnimNotify` 后实现 `Override_Received_Notify(AActor? owner, UObject? animation)`。UE 在通知期间保存网格上下文，绑定传入该网格的拥有者和动画对象。不要把每个角色的状态放在共享的通知资源上。原生事件引用留在 UE 栈中。新增原生类与绑定入口后需要更新插件和 `prepare`。
+
+`Test-ShiftAnimation.ps1 -Prepared` 在 PIE 生成巡逻单位，验证实例归属、初始化计数、重复绑定、逐帧更新和返回值，创建一秒的临时动画序列和 Montage，并在 0.1 秒处插入 C# 通知。检查从播放到结束只收到一次通知。测试序列未添加骨骼关键帧，未验证复杂动画蓝图或根运动。通用 `World.NewObject` 拒绝直接创建动画实例。
+
 ## 后续验收顺序
 
-- P1-4 到 P1-8 验证动画、AI、技能、特效与存档、异步调用。
+- P1-5 到 P1-8 验证 AI、技能、特效与存档、异步调用。

@@ -26,6 +26,8 @@ internal sealed class ManagedObjectScope(Func<string, Type> resolve, Func<Type, 
             throw new InvalidOperationException("UE creates subsystems. Use World.GetSubsystem<T>() to access one.");
         if (type.IsAssignableTo(typeof(UUserWidget)))
             throw new InvalidOperationException("Use World.CreateWidget<T>() to create a Widget Blueprint.");
+        if (type.IsSubclassOf(typeof(UAnimInstance)))
+            throw new InvalidOperationException("Use UAnimInstance.Bind<T>(mesh) to create a mesh-owned animation instance.");
         if (!Writable) throw new InvalidOperationException("Cannot create a UObject during script recovery.");
         return CheckObjectType(type);
     }
@@ -124,7 +126,7 @@ public sealed unsafe partial class ActorWorld
         }
     }
 
-    private ManagedObjectScope ActiveObjects => ObjectScope ??
+    internal ManagedObjectScope ActiveObjects => ObjectScope ??
         throw new InvalidOperationException("No gameplay module is active in this world.");
 
     internal UObject BindObject(ulong key, string name) => ActiveObjects.Get(key, name);

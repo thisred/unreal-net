@@ -52,7 +52,7 @@ $files = [ordered]@{
         'Private/UnrealNetShiftWeakTest.cpp','Private/UnrealNetShiftInterfacesTest.cpp',
         'Private/UnrealNetShiftBasesTest.cpp','Private/UnrealNetShiftActorBasesTest.cpp',
         'Private/UnrealNetShiftSubsystemsTest.cpp','Private/UnrealNetShiftFrameworkTest.cpp',
-        'Private/UnrealNetShiftWidgetsTest.cpp','Private/UnrealNetShiftProxiesTest.cpp',
+        'Private/UnrealNetShiftAnimationTest.cpp','Private/UnrealNetShiftWidgetsTest.cpp','Private/UnrealNetShiftProxiesTest.cpp',
         'Private/UnrealNetShiftDataTest.cpp',
         'Private/UnrealNetShiftModulesTest.cpp',
         'Private/UnrealNetShiftWorldsTest.cpp',
@@ -91,7 +91,7 @@ $files = [ordered]@{
         'HudCanvas.cs','ScenePreview.cs','CharacterDefaults.cs','ActorDefaults.cs','RuntimeInput.cs','GameAutomation.cs',
         'ScriptContainers.cs','ScriptElements.cs','ScriptMath.cs','NativeText.cs','ScriptText.cs','ScriptClass.cs',
         'SoftReferences.cs','ScriptWeak.cs','ScriptInterface.cs','NativeObjectBases.cs','NativeActorBases.cs',
-        'Subsystems.cs','GameFramework.cs','Widgets.cs','WidgetRuntime.cs','BlueprintProxy.cs','DataRows.cs',
+        'Subsystems.cs','GameFramework.cs','Widgets.cs','WidgetRuntime.cs','Animation.cs','BlueprintProxy.cs','DataRows.cs',
         'ScriptAccess.cs','ScriptBuffer.cs','ScriptCollections.cs','ScriptFrame.cs','ScriptStruct.cs','ScriptValue.cs','StatefulActor.cs','UActorComponent.cs',
         'UObject.cs','ManagedObjects.cs','UPrimitiveComponent.cs','USceneComponent.cs','WidgetHandle.cs','WorldArrays.cs','WorldTime.cs',
         'WorldInput.cs','WorldQueries.cs','WorldOverlaps.cs','EnhancedInput.cs','PlayerActors.cs','PlayerControl.cs'
@@ -109,7 +109,7 @@ $files = [ordered]@{
     $runtime = @('OrbitBridge.Build.cs')
     "$runtime/Private" = @(
         'OrbitTravel.cpp','OrbitTravel.h','OrbitReflectedCall.h',
-        'OrbitActors.cpp','OrbitActors.h','OrbitWidgets.cpp','OrbitBlueprintProxy.cpp','OrbitCookedFactories.inl','OrbitBridge.cpp','OrbitClick.h','OrbitHost.cpp','OrbitHost.h',
+        'OrbitActors.cpp','OrbitActors.h','OrbitWidgets.cpp','OrbitAnimation.cpp','OrbitBlueprintProxy.cpp','OrbitCookedFactories.inl','OrbitBridge.cpp','OrbitClick.h','OrbitHost.cpp','OrbitHost.h',
         'OrbitDataTable.cpp',
         'OrbitHUD.cpp','OrbitScenePreview.cpp',
         'OrbitElementCodec.h','OrbitElements.cpp','OrbitInput.cpp','OrbitInput.h','OrbitMapping.cpp','OrbitMapping.h',

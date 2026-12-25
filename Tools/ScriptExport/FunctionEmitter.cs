@@ -74,12 +74,17 @@ internal static class FunctionEmitter
         {
             var method = surface.Functions[i];
             if (ScriptSurface.Hook(method) is not { } hook) continue;
-            if (hook.Kind == "Event")
+            if (hook.Kind is "Event" or "Notify")
             {
                 events.AppendLine($"            if (OrbitEvent->GetFName() == TEXT(\"{hook.Name}\"))");
                 events.AppendLine("            {");
-                events.AppendLine($"                static constexpr uint8 OrbitPins[] = {{ {string.Join(", ", hook.Signature)} }};");
-                events.AppendLine("                if (FOrbitCallFrame::DispatchNativeEvent(OrbitEvent, OrbitData, OrbitPins,");
+                if (hook.Kind == "Notify")
+                    events.AppendLine("                if (FOrbitCallFrame::DispatchAnimNotify(OrbitEvent, OrbitData,");
+                else
+                {
+                    events.AppendLine($"                static constexpr uint8 OrbitPins[] = {{ {string.Join(", ", hook.Signature)} }};");
+                    events.AppendLine("                if (FOrbitCallFrame::DispatchNativeEvent(OrbitEvent, OrbitData, OrbitPins,");
+                }
                 events.AppendLine($"                    [this](FOrbitCallFrame& Frame) {{ return CallScriptFrame({i}, Frame); }})) return;");
                 events.AppendLine("            }");
                 continue;
