@@ -85,12 +85,19 @@ internal static class ManagedEmitter
             }
             code.AppendLine("}");
         }
+        var events = (model.NativeEvents ?? []).ToLookup(e => (e.Module, e.Owner));
+        foreach (var group in events.Where(g => g.First().Component))
+        {
+            code.AppendLine($"\npublic partial class {Identifier(group.Key.Owner)}\n{{");
+            foreach (var signal in group) EmitNativeEvent(code, signal, proxies);
+            code.AppendLine("}");
+        }
         if (model.NativeClasses is { Length: > 0 } classes)
         {
             code.AppendLine("}");
             foreach (var value in model.ValueTypes ?? [])
                 EmitNativeValue(code, value);
-            EmitNativeClasses(code, classes, proxies);
+            EmitNativeClasses(code, classes, proxies, events);
         }
         return code.ToString();
     }
@@ -152,7 +159,22 @@ internal static class ManagedEmitter
         return char.IsAsciiLetterUpper(name[0]) ? name : "@" + name;
     }
 
-    private static void EmitNativeClasses(StringBuilder code, NativeClass[] classes, List<CoverageRow> rows)
+    private static void EmitNativeEvent(StringBuilder code, NativeEvent signal, List<CoverageRow> rows)
+    {
+        Identifier(signal.Name);
+        Identifier(signal.Module);
+        Identifier(signal.Owner);
+        string path = $"/Script/{signal.Module}.{signal.Owner[1..]}";
+        string declaration = $"global::System.IDisposable Subscribe{signal.Name}({Bindings}DynamicDelegate handler)";
+        string open = signal.Component ? $"{Bindings}BlueprintProxy.SubscribeComponentEvent(this, \"{path}\", " : "base.SubscribeEvent(";
+        code.AppendLine($"    public {declaration} => {open}\"{signal.Name}\", handler);");
+        rows.Add(new(signal.Owner, signal.Name, signal.Signature, "automatic", "BlueprintAssignable",
+            signal.Component ? signal.Owner : $"Orbit.Bindings.Native.{signal.Module}.{signal.Owner}Proxy", declaration)
+            { Module = signal.Module });
+    }
+
+    private static void EmitNativeClasses(StringBuilder code, NativeClass[] classes, List<CoverageRow> rows,
+        ILookup<(string Module, string Owner), NativeEvent> events)
     {
         var paths = new Dictionary<string, NativeClass>(StringComparer.Ordinal);
         foreach (var type in classes)
@@ -174,7 +196,7 @@ internal static class ManagedEmitter
                 var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
                 {
                     "GetType", "ReferenceEquals", "Equals", "ToString", "GetHashCode", "Finalize", "MemberwiseClone",
-                    "Dispatch", "OpenMember", "OpenComponent", "MemberCall", "Target", type.Name + "Proxy"
+                    "Dispatch", "OpenMember", "OpenComponent", "MemberCall", "Target", "SubscribeEvent", type.Name + "Proxy"
                 };
                 var visited = new HashSet<string>(StringComparer.Ordinal) { type.Path };
                 for (var parent = type.Parent; parent != null;)
@@ -182,6 +204,7 @@ internal static class ManagedEmitter
                     if (!visited.Add(parent) || !paths.TryGetValue(parent, out var ancestor) || ancestor.Actor != type.Actor)
                         throw new InvalidDataException($"Invalid parent '{parent}' of native proxy {type.Path}.");
                     foreach (var field in ancestor.Members) names.Add(field.Name);
+                    foreach (var signal in events[(ancestor.Module, ancestor.Name)]) names.Add("Subscribe" + signal.Name);
                     parent = ancestor.Parent;
                 }
                 string name = type.Name + "Proxy";
@@ -193,6 +216,8 @@ internal static class ManagedEmitter
                 code.AppendLine($"    static {name} {view}.Wrap({target} value) => new(value);");
                 code.AppendLine($"    public {name}({target} target) : this(target, \"{type.Path}\") {{ }}");
                 code.AppendLine($"    private protected {name}({target} target, string path) : base(target, path) {{ }}");
+                foreach (var signal in events[(type.Module, type.Name)])
+                    if (names.Add("Subscribe" + signal.Name)) EmitNativeEvent(code, signal, rows);
                 foreach (var member in type.Members)
                 {
                     string field = Identifier(member.Name);

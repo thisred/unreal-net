@@ -16,9 +16,9 @@
 // The game-thread scope restores the previous caller after nested dispatch.
 static thread_local FOrbitScriptDispatch* OrbitCallingScript = nullptr;
 
-int32 FOrbitScriptDispatch::CallProxy(TFunctionRef<int32()> Invoke, FOrbitCallFrame& Frame)
+int32 FOrbitScriptDispatch::CallProxy(TFunctionRef<int32()> Invoke, FOrbitCallFrame* Frame)
 {
-    return OrbitCallingScript ? OrbitCallingScript->CallBlueprint(Invoke, &Frame) : Invoke();
+    return OrbitCallingScript ? OrbitCallingScript->CallBlueprint(Invoke, Frame) : Invoke();
 }
 
 FOrbitComponentBinding* FOrbitComponentBinding::From(UActorComponent* Component)
@@ -1142,6 +1142,39 @@ int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count
         return Error;
     if (static_cast<uint32>(Index) >= UE_ARRAY_COUNT(Slots) || !ValidBuffer(Data, Count))
         return -2;
+    if (Kind == 36)
+    {
+        // A delegate holds a weak UE object and reflected name. Never persist a managed function pointer.
+        constexpr int32 Header = 1 + sizeof(uint64);
+        if (!bWrite || !IsInGameThread() || Count <= Header || Count >= Header + NAME_SIZE * int32(sizeof(TCHAR)) ||
+            (Count - Header) % sizeof(TCHAR) != 0) return -2;
+        const uint8* Bytes = static_cast<const uint8*>(Data);
+        uint64 Key;
+        FMemory::Memcpy(&Key, Bytes + 1, sizeof(Key));
+        UObject* Object = nullptr;
+        switch (Bytes[0])
+        {
+        case 1: Object = OrbitNative::ResolveActor(Key); break;
+        case 2: Object = OrbitNative::ResolveActorComponent(Key); break;
+        case 3: Object = OrbitNative::ResolveTrackedObject(Key); break;
+        default: return -4;
+        }
+        if (!IsValid(Object) || Object->IsTemplate()) return -1;
+        TCHAR Name[NAME_SIZE];
+        const int32 Length = (Count - Header) / sizeof(TCHAR);
+        FMemory::Memcpy(Name, Bytes + Header, Count - Header);
+        Name[Length] = 0;
+        if (FCString::Strlen(Name) != Length) return -4;
+        const FName Id(Length, Name, FNAME_Find);
+        const UFunction* Handler = Id.IsNone() ? nullptr : Object->FindFunction(Id);
+        if (!Handler || !Handler->HasAllFunctionFlags(FUNC_Public | FUNC_BlueprintCallable) ||
+            Handler->HasAnyFunctionFlags(FUNC_Static | FUNC_Net | FUNC_EditorOnly | FUNC_Delegate |
+                FUNC_MulticastDelegate | FUNC_UbergraphFunction | FUNC_BlueprintAuthorityOnly) ||
+            !Handler->GetName().Equals(Name, ESearchCase::CaseSensitive)) return -4;
+        FScriptDelegate Delegate;
+        Delegate.BindUFunction(Object, Id);
+        return Store(Index, Delegate) ? 0 : -2;
+    }
     if (Kind == FOrbitScriptBuffer::InterfaceKind)
     {
         if (!bWrite)

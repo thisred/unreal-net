@@ -85,7 +85,7 @@ $files = [ordered]@{
     'Tools/ScriptExport' = @('Orbit.ScriptExport.csproj','Program.cs','FunctionEmitter.cs','EditorSchema.cs','EditorIndex.cs','PreviewExport.cs','CharacterDefaults.cs','ActorDefaults.cs','PropertyOptions.cs')
     'Managed' = @('Directory.Build.props')
     'Managed/Bindings' = @(
-        'WorldTravel.cs','GameplayFeatures.cs','NativeValues.cs',
+        'WorldTravel.cs','GameplayFeatures.cs','NativeValues.cs','DynamicDelegate.cs',
         'Orbit.Bindings.csproj','AActor.cs','ActorBehavior.cs','ActorClass.cs','ActorWorld.cs','AssetLoading.cs',
         'ComponentLifetime.cs','ComponentQuery.cs','FRotator.cs','FTransform.cs','FVector.cs','MaterialValues.cs',
         'HudCanvas.cs','ScenePreview.cs','CharacterDefaults.cs','ActorDefaults.cs','RuntimeInput.cs','GameAutomation.cs',

@@ -36,7 +36,8 @@ internal enum ScriptValueKind
     NativeEnum = 32,
     Double = 33,
     Int64 = 34,
-    Byte = 35
+    Byte = 35,
+    DynamicDelegate = 36
 }
 
 internal sealed unsafe partial class ScriptAccess

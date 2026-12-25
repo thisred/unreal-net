@@ -239,7 +239,7 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     // Kinds 10 and 11 share the struct variant. 15 and 16 are property-only operations.
     using FValue = TVariant<FEmptyVariantState, FString, FVector, TArray<int32>, uint64, FEnumValue, int32, float, bool,
                             FObjectValue, FStructValue, TMap<int32, int32>, TSet<int32>, FContainerValue,
-                            FComponentValue, FName, FText, FClassValue, FSoftValue, FInterfaceValue>;
+                            FComponentValue, FName, FText, FClassValue, FSoftValue, FInterfaceValue, FScriptDelegate>;
     FValue Slots[17];
     int32 Error = 0;
 
@@ -266,7 +266,7 @@ struct FOrbitScriptDispatch
 {
     int32 CallManaged(uint64 OwnerKey, uint32 ScriptId, int32 Index, int32 Value, FOrbitCallFrame* Frame = nullptr);
     int32 CallBlueprint(TFunctionRef<int32()> Invoke, FOrbitCallFrame* Frame = nullptr);
-    static int32 CallProxy(TFunctionRef<int32()> Invoke, FOrbitCallFrame& Frame);
+    static int32 CallProxy(TFunctionRef<int32()> Invoke, FOrbitCallFrame* Frame = nullptr);
 
     FOrbitCallFrame* ActiveFrame = nullptr;
     int32 BlueprintDepth = 0;

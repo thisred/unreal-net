@@ -143,6 +143,44 @@ FString NativeShape(const FProperty* Field, bool bElement = false)
     return {};
 }
 
+bool HandlerFor(const FOrbitCallFrame& Frame, int32 Slot, const UFunction* Signature, FScriptDelegate& Handler)
+{
+    if (!Signature || !Frame.Get(Slot, Handler) || !Handler.IsBound()) return false;
+    const auto* Receiver = Handler.GetUObject();
+    const auto* Function = IsValid(Receiver) ? Receiver->FindFunction(Handler.GetFunctionName()) : nullptr;
+    return Function && Signature->IsSignatureCompatibleWith(Function);
+}
+
+bool CopyDelegate(const FProperty& Field, void* Container, FOrbitCallFrame& Frame, int32 Slot, bool bWrite)
+{
+    const auto& Property = static_cast<const FDelegateProperty&>(Field);
+    FScriptDelegate Handler;
+    if (!bWrite || !HandlerFor(Frame, Slot, Property.SignatureFunction, Handler)) return false;
+    Property.SetPropertyValue_InContainer(Container, Handler);
+    return true;
+}
+
+int32 Subscribe(UObject* Target, const FProperty* Field, const FOrbitCallFrame& Frame, bool bBind)
+{
+    const auto* Signal = CastField<FMulticastDelegateProperty>(Field);
+    if (!Signal || Signal->ArrayDim != 1 || Signal->HasSetterOrGetter() ||
+        !Signal->HasAllPropertyFlags(CPF_BlueprintAssignable) ||
+        Signal->HasAnyPropertyFlags(CPF_EditorOnly | CPF_Deprecated | CPF_BlueprintAuthorityOnly |
+            CPF_NativeAccessSpecifierPrivate | CPF_NativeAccessSpecifierProtected)) return -4;
+    FScriptDelegate Handler;
+    if (!HandlerFor(Frame, 0, Signal->SignatureFunction, Handler)) return -4;
+    void* Address = Signal->ContainerPtrToValuePtr<void>(Target);
+    if (bBind)
+    {
+        // Do not claim an existing binding. Disposing our token must never remove someone else's listener.
+        const auto* Existing = Signal->GetMulticastDelegate(Address);
+        if (Existing && Existing->Contains(Handler)) return -4;
+        Signal->AddDelegate(Handler, Target, Address);
+    }
+    else Signal->RemoveDelegate(Handler, Target, Address);
+    return 0;
+}
+
 bool CopyInterface(const FProperty& Field, void* Container, FOrbitCallFrame& Frame, int32 Slot, bool bWrite)
 {
     const auto& Property = static_cast<const FInterfaceProperty&>(Field);
@@ -163,6 +201,10 @@ FCopy FindCodec(const FProperty* Field, uint8 Kind, FStringView Constraint)
 {
     if (!Field || Field->ArrayDim != 1 || Field->HasAnyPropertyFlags(CPF_Deprecated | CPF_EditorOnly))
         return nullptr;
+    if (Kind == 36)
+        return Constraint.IsEmpty() && Field->IsA<FDelegateProperty>() && Field->HasAnyPropertyFlags(CPF_Parm) &&
+            !Field->HasAnyPropertyFlags(CPF_ReturnParm) &&
+            (!Field->HasAnyPropertyFlags(CPF_OutParm) || Field->HasAnyPropertyFlags(CPF_ConstParm)) ? CopyDelegate : nullptr;
     if (Kind == 28)
     {
         const auto* Pin = CastField<FInterfaceProperty>(Field);
@@ -332,7 +374,7 @@ int32 Call(UObject* Target, UClass* Base, const FString& Name, FName Id, const u
     {
         Target->ProcessEvent(Actual, Data);
         return 0;
-    }, Frame);
+    }, &Frame);
     if (Status != 0) return Status;
     for (int32 Index = 0; Index < NumArgs; ++Index)
     {
@@ -351,7 +393,7 @@ int32 CDECL BlueprintMember(uint64 Key, int32 TargetKind, const TCHAR* ClassPath
 {
     using namespace BlueprintProxy;
     int32 NullIndex;
-    if (!IsInGameThread() || TargetKind < 1 || TargetKind > 3 || Op < 0 || Op > 3 ||
+    if (!IsInGameThread() || TargetKind < 1 || TargetKind > 3 || Op < 0 || Op > 5 ||
         !ClassPath || PathLength <= 0 || PathLength >= 2 * NAME_SIZE ||
         FStringView(ClassPath, PathLength).FindChar(0, NullIndex))
         return -2;
@@ -399,6 +441,12 @@ int32 CDECL BlueprintMember(uint64 Key, int32 TargetKind, const TCHAR* ClassPath
         return Call(Target, Base, Exact, Id, Kinds, Types, Count - 1, *Frame);
 
     const auto* Field = FindFProperty<FProperty>(Base, Id);
+    if (Op == 4 || Op == 5)
+    {
+        if (Kinds[0] != 36 || ConstraintLength || !Field || !Field->GetName().Equals(Exact, ESearchCase::CaseSensitive) ||
+            Field != FindFProperty<FProperty>(Target->GetClass(), Id)) return -4;
+        return Subscribe(Target, Field, *Frame, Op == 4);
+    }
     const bool bWrite = Op == 2;
     if (!Field || !Field->GetName().Equals(Exact, ESearchCase::CaseSensitive) || !Accessible(*Field, bWrite) ||
         Field != FindFProperty<FProperty>(Target->GetClass(), Id))

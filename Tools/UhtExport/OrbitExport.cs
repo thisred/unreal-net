@@ -25,6 +25,7 @@ public static class OrbitExport
         string? Module = null, bool? RuntimeSpawnable = null);
     private sealed record ComponentProperty(string Owner, string Name, string Type, bool Writable, double? Min, double? Max);
     private sealed record NativeParameter(string Name, string Type, string? Direction);
+    private sealed record NativeEvent(string Module, string Owner, string Name, string Signature, bool Component);
     private sealed record NativeMember(string Name, string Type, bool? Writable = null, NativeParameter[]? Parameters = null);
     private sealed record NativeClass(string Module, string Name, string Path, bool Actor, string? Parent, NativeMember[] Members);
     private sealed record ValueTypeInfo(string Descriptor, NativeParameter[]? Fields, EnumValue[]? Values);
@@ -88,6 +89,8 @@ public static class OrbitExport
             components,
             properties,
             nativeClasses,
+            nativeEvents = references?.Events.OrderBy(e => e.Module, StringComparer.Ordinal)
+                .ThenBy(e => e.Owner, StringComparer.Ordinal).ThenBy(e => e.Name, StringComparer.Ordinal),
             valueTypes = references?.Values.Values.OrderBy(t => t.Descriptor, StringComparer.Ordinal),
             automaticComponents = automatic ? true : (bool?)null
         };
@@ -206,6 +209,7 @@ public static class OrbitExport
         private readonly UhtClass _actor = FindClass(session, "Engine", "AActor");
         private readonly HashSet<string> _components = components.Select(c => (c.Module ?? "Engine") + "." + c.Name).ToHashSet();
         internal readonly HashSet<UhtClass> Used = [];
+        internal readonly List<NativeEvent> Events = [];
         internal readonly Dictionary<string, ValueTypeInfo> Values = new(StringComparer.Ordinal);
         private readonly HashSet<UhtType> _visiting = [];
         private readonly HashSet<UhtType> _unsupported = [];
@@ -290,7 +294,9 @@ public static class OrbitExport
                 .SelectMany(h => h.Children).OfType<UhtClass>())
             {
                 if (owner.Package.SourceName != "/Script/" + module.ShortName || !ProxyIdentifier(owner.EngineName) ||
-                    owner.IsChildOf(componentRoot) || owner.IsChildOf(libraryRoot) || !references.RuntimeClass(owner)) continue;
+                    owner.IsChildOf(libraryRoot) || !references.RuntimeClass(owner)) continue;
+                bool component = owner.IsChildOf(componentRoot);
+                if (component && references.Reference(owner) == null) continue;
                 bool actor = owner.IsChildOf(actorRoot);
                 if (owner.SourceName != (actor ? "A" : "U") + owner.EngineName) continue;
                 var members = new List<NativeMember>();
@@ -306,6 +312,16 @@ public static class OrbitExport
                         child.MetaData.GetValueOrDefault("DisplayName").Contains("(Deprecated)", StringComparison.OrdinalIgnoreCase) ||
                         child.MetaData.GetValueOrDefault("Category").Split('|')[0].Equals("Editor", StringComparison.OrdinalIgnoreCase))
                         continue;
+                    if (child is UhtMulticastDelegateProperty signal &&
+                        signal.PropertyFlags.HasFlag(EPropertyFlags.BlueprintAssignable | EPropertyFlags.NativeAccessSpecifierPublic) &&
+                        !signal.PropertyFlags.HasFlag(EPropertyFlags.BlueprintAuthorityOnly) && signal.ArrayDimensions == null &&
+                        signal.PropertyExportFlags == UhtPropertyExportFlags.Public && !HasProxyAnnotation(signal))
+                    {
+                        references.Events.Add(new(module.ShortName, owner.SourceName, signal.EngineName,
+                            signal.Function.SourceName, component));
+                        if (!component) references.Used.Add(owner);
+                    }
+                    if (component) continue;
                     NativeMember? member = child switch
                     {
                         UhtFunction function => NativeFunction(function, references),
@@ -391,7 +407,9 @@ public static class OrbitExport
         var args = new List<NativeParameter>();
         foreach (UhtProperty arg in function.ParameterProperties.Span)
         {
-            if (args.Count >= 16 || NativeType(arg, references) is not { } kind || !ProxyIdentifier(arg.SourceName) ||
+            string? parameter = arg is UhtDelegateProperty && arg.ArrayDimensions == null &&
+                arg.DefineScope == UhtDefineScope.None && !arg.Deprecated ? "delegate" : NativeType(arg, references);
+            if (args.Count >= 16 || parameter is not { } kind || !ProxyIdentifier(arg.SourceName) ||
                 arg.SourceName.StartsWith("__orbit", StringComparison.Ordinal)) return null;
             string? direction = null;
             if (!arg.PropertyFlags.HasFlag(EPropertyFlags.ConstParm))
@@ -401,6 +419,7 @@ public static class OrbitExport
                 else if (arg.PropertyFlags.HasFlag(EPropertyFlags.ReferenceParm))
                     return null;
             }
+            if (kind == "delegate" && direction != null) return null;
             args.Add(new(arg.SourceName, kind, direction));
         }
         return new(function.EngineName, result, Parameters: args.ToArray());

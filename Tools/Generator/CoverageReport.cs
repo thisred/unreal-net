@@ -16,11 +16,12 @@ internal static class CoverageReport
                 name = g.Key,
                 classes = g.Select(row => row.Owner).Distinct(StringComparer.Ordinal).Count(),
                 methods = g.Count(row => row.Signature.Contains('(')),
-                properties = g.Count(row => !row.Signature.Contains('('))
+                properties = g.Count(row => row.Reason != "BlueprintAssignable" && !row.Signature.Contains('(')),
+                events = g.Count(row => row.Reason == "BlueprintAssignable")
             }).ToArray();
             report = new { schema, methods = rows.Concat(proxies), modules };
             Console.WriteLine($"Native proxies: {modules.Length} modules, {modules.Sum(m => m.classes)} classes, " +
-                $"{modules.Sum(m => m.methods)} methods, {modules.Sum(m => m.properties)} properties.");
+                $"{modules.Sum(m => m.methods)} methods, {modules.Sum(m => m.properties)} properties, {modules.Sum(m => m.events)} events.");
         }
         string json = JsonSerializer.Serialize(report, new JsonSerializerOptions
         {

@@ -54,9 +54,26 @@ ShiftModules 用同一份 Map 输入，核对 UE 返回的结构体数组、64 �
 
 `Tools/Tests/Test-ShiftInterfaces.ps1` 在 PowerShift PIE 里用两个充能器验证原生接口派发、属性选取、接口参数交换和空值。C# 代理调用 UE 函数，再回到托管实现，每次同时核对 `ref`、`out` 和返回对象身份。另用同一 Actor 的代理调用自身函数，验证同步回调。代理沿用蓝图调用的 16 层深度限制，退出后恢复外层调用状态。
 
+## P0-4 动态委托和事件
+
+公开 `BlueprintAssignable` 动态多播事件生成 `Subscribe事件名`，蓝图代理也可以调用 `SubscribeEvent("事件名", handler)`。原生函数的单播动态委托输入映射为 `DynamicDelegate`。接收者为同一游戏世界内的 Actor、组件或 UObject，回调需为和委托签名匹配的公开 UE 反射方法。业务脚本可直接用 `[UFunction]`，传入方法名时用 `nameof` 保留重命名检查。
+
+```csharp
+[UFunction] public void ReceivePulse(int amount) => _total += amount;
+[UFunction] public int DoubleInput(int amount) => amount * 2;
+
+// 在游戏线程订阅，离开作用域后只移除本次绑定。
+using var listener = relay.SubscribeOnPulse(new(this, nameof(ReceivePulse)));
+relay.SendPulse(6);
+int answer = beacon.Evaluate(new(this, nameof(DoubleInput)), 11);
+```
+
+UE 保存弱对象引用和方法名。长时间订阅请保留返回的 `IDisposable`，在接收者退出时解除。重复绑定会被拒绝。签名不兼容的委托在调用原生函数前被拒绝。暂不接收任意 C# 闭包、委托类型返回值及 `ref/out` 委托。
+
+ShiftModules 覆盖单播返回值、同 Actor 的同步多播回调、重复订阅、重复释放、解除后再广播以及签名不匹配时原生函数的执行次数。
+
 ## 后续验收顺序
 
-- P0-4 继续扩展委托与动态事件。
 - P0-5 到 P0-8 依次覆盖函数库与世界上下文、原生基类、原生事件及覆盖报告。
 - P1-1 到 P1-3 验证蓝图资产生成、编辑器动态注册与 UI。
 - P1-4 到 P1-8 验证动画、AI、技能、特效与存档、异步调用。

@@ -26,6 +26,7 @@ public sealed partial class BehaviorGenerator
     {
         var known = Interop.FrameCodec.FromManaged(type.ToDisplayString());
         if (known != null) return known;
+        if (type.ToDisplayString() == "Orbit.Bindings.DynamicDelegate") return Interop.FrameCodec.FromNative("delegate");
         if (InterfaceAccessor(type) is { } accessor && type is INamedTypeSymbol { TypeArguments: [var contract] } &&
             contract.Name.Length > 1 && contract.Name[0] == 'I')
             return new("TScriptInterface", TypeName(type), accessor, 28, Path: "/Script/OrbitBridge." + contract.Name[1..]);
@@ -120,7 +121,7 @@ public sealed partial class BehaviorGenerator
         string name)
     {
         int kind = ProxyKind(property.Type);
-        if (kind <= 0 || !property.IsPartialDefinition || property.IsIndexer || property.ReturnsByRef ||
+        if (kind is <= 0 or 36 || !property.IsPartialDefinition || property.IsIndexer || property.ReturnsByRef ||
             property.ReturnsByRefReadonly || property.GetMethod?.DeclaredAccessibility != Accessibility.Public ||
             property.SetMethod is not (null or { DeclaredAccessibility: Accessibility.Public, IsInitOnly: false }))
         {
@@ -153,11 +154,11 @@ public sealed partial class BehaviorGenerator
         string name)
     {
         int result = ProxyKind(method.ReturnType);
-        if (result < 0 || !method.IsPartialDefinition || method.MethodKind != MethodKind.Ordinary ||
+        if (result is < 0 or 36 || !method.IsPartialDefinition || method.MethodKind != MethodKind.Ordinary ||
             method.IsGenericMethod || method.ReturnsByRef || method.ReturnsByRefReadonly || method.Parameters.Length > 16 ||
             method.Parameters.Any(p => p.RefKind is not (RefKind.None or RefKind.Ref or RefKind.Out) ||
                 p.IsParams || p.HasExplicitDefaultValue || p.Name.StartsWith("__orbit", StringComparison.Ordinal) ||
-                ProxyKind(p.Type) <= 0))
+                ProxyKind(p.Type) <= 0 || ProxyKind(p.Type) == 36 && p.RefKind != RefKind.None))
         {
             Error(context, method, "Expected a supported public partial Blueprint function with up to 16 value/ref/out parameters.");
             return;

@@ -54,7 +54,7 @@ public readonly unsafe partial struct ScriptValue
 }
 
 /// <summary>A game-thread view of a live UE instance. Operations validate the native class and reflected signature.</summary>
-public abstract unsafe class BlueprintProxy
+public abstract unsafe partial class BlueprintProxy
 {
     private static readonly Dictionary<string, int> EmptySlots = new(StringComparer.Ordinal);
     private readonly ScriptAccess _access;

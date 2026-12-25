@@ -50,6 +50,10 @@ public sealed partial class AShiftModulesProbe : AActor
     [UProperty(0, BlueprintReadWrite = true)] public partial int ModuleStage { get; set; }
     public override void BeginPlay() => ModuleStage = 1;
 
+    private int _total;
+    [UFunction] public void ReceivePulse(int amount) => _total += amount;
+    [UFunction] public int DoubleInput(int amount) => amount * 2;
+
     // Borrow the two native actors so the bridge has world-scoped handles before the UE call below.
     [UFunction]
     public int BorrowTargets(int value) =>
@@ -119,6 +123,21 @@ public sealed partial class AShiftModulesProbe : AActor
         if (parts.Length != 2 || !ReferenceEquals(parts[0], relay) || parts[1] != null) return -20;
         var instances = plugin.RoundTripActors([plugin, null]);
         if (instances.Length != 2 || instances[0]?.Target != beacon || instances[1] != null) return -21;
+        using var listener = relay.SubscribeOnPulse(new(this, nameof(ReceivePulse)));
+        relay.SendPulse(6);
+        if (_total != 6) return -22;
+        try { relay.SubscribeOnPulse(new(this, nameof(ReceivePulse))); return -23; }
+        catch (System.InvalidOperationException) { }
+        try { relay.SubscribeOnPulse(new(this, nameof(BorrowTargets))); return -24; }
+        catch (System.InvalidOperationException) { }
+        listener.Dispose();
+        listener.Dispose();
+        relay.SendPulse(12);
+        if (_total != 6) return -25;
+        if (plugin.Evaluate(new(this, nameof(DoubleInput)), 11) != 22) return -26;
+        try { plugin.Evaluate(new(this, nameof(ReceivePulse)), 21); return -27; }
+        catch (System.InvalidOperationException) { }
+        if (plugin.Evaluations != 1 || _total != 6) return -28;
         ModuleStage = 5;
         return project.Score + plugin.Score + record.Score;
     }
@@ -225,6 +244,9 @@ IMPLEMENT_MODULE(FDefaultModuleImpl, ShiftPlugin)
 #include "Components/ActorComponent.h"
 #include "ShiftBeacon.generated.h"
 
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FShiftPulse, int32, Amount);
+DECLARE_DYNAMIC_DELEGATE_RetVal_OneParam(int32, FShiftEvaluate, int32, Input);
+
 UENUM(BlueprintType)
 enum class EShiftRank : uint8
 {
@@ -252,6 +274,12 @@ class SHIFTPLUGIN_API UShiftRelay : public UActorComponent
 {
     GENERATED_BODY()
 public:
+    UPROPERTY(BlueprintAssignable, Category = "Probe")
+    FShiftPulse OnPulse;
+
+    UFUNCTION(BlueprintCallable, Category = "Probe")
+    void SendPulse(int32 Amount) { OnPulse.Broadcast(Amount); }
+
     UFUNCTION(BlueprintCallable, Category = "Probe")
     UShiftRelay* Echo(UShiftRelay* Component) { return Component; }
 
@@ -298,6 +326,16 @@ class SHIFTPLUGIN_API AShiftBeacon : public AActor
 public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Probe")
     int32 EchoCount = 0;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Probe")
+    int32 Evaluations = 0;
+
+    UFUNCTION(BlueprintCallable, Category = "Probe")
+    int32 Evaluate(const FShiftEvaluate& Handler, int32 Input)
+    {
+        ++Evaluations;
+        return Handler.IsBound() ? Handler.Execute(Input) : -1;
+    }
 
     UFUNCTION(BlueprintCallable, Category = "Probe")
     AShiftBeacon* EchoBeacon(AShiftBeacon* Other) { ++EchoCount; return Other; }

@@ -95,7 +95,8 @@ internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> comp
     // Only the invocation itself depends on whether OrbitBridge links to the owner.
     private bool BuildReflectedCall(Method method, out string call)
     {
-        call = "Target->ProcessEvent(Function, Data)";
+        // The native function may synchronously broadcast to the script that called it.
+        call = "if (FOrbitScriptDispatch::CallProxy([&]() { Target->ProcessEvent(Function, Data); return 0; }) != 0) return -3";
         string returns = method.Result == "void" ? "false" : "true";
         string library = method.LibraryModule == null ? "" : ", true";
         _native.Add($"UFunction* Function = ReflectedCall::Resolve(Target, TEXT(\"{method.Name}\"), {method.Args.Length}, {returns}{library});");
