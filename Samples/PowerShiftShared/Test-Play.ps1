@@ -37,7 +37,7 @@ foreach ($suffix in @('Native','Managed')) {
         $argsGame += ' -UserDir="' + $user + '"'
         $locations = @("$user/Saved/ShiftTest")
     }
-    if ($patrol) { $argsGame += ' -ShiftChallenge' }
+    if ($patrol) { $argsGame += ' -ShiftChallenge -ShiftCombat' }
     if ($NoScreenshots) { $argsGame += ' -NoShiftShots' }
     elseif ($suffix -eq 'Managed') { $argsGame += ' -UnrealNetCaptureUI' }
     if ($reload) { $argsGame += ' -ShiftReloadTest' }
@@ -85,6 +85,9 @@ foreach ($suffix in @('Native','Managed')) {
             if (!$NoScreenshots -and ![IO.File]::Exists("$user/Saved/ShiftTest/04-Complete.png")) {
                 throw "No rendered challenge completion panel was captured in $user."
             }
+            $combat = Get-Content -LiteralPath "$user/Saved/ShiftTest/Combat.txt" -Raw
+            if ($combat -notmatch '^PASS deaths=1 blocks=[1-9][0-9]* hits=3 health=30$') { throw "Combat regression failed. $combat" }
+            Write-Host "Verified the combat encounter. $combat"
             $slot = "$user/Saved/SaveGames/PowerShift_Challenge.sav"
             if (![IO.File]::Exists($slot) -or (Get-Item -LiteralPath $slot).Length -lt 4 -or
                 [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($slot), 0, 4) -cne 'GVAS') {

@@ -48,7 +48,8 @@ public sealed partial class APowerLab : AActor<(bool Ready, bool RequestReset)>
         if (!State.Ready)
         {
             State.Ready = rules.BuildDevices(LightScale, GateClass) > 0;
-            if (State.Ready && World.HasLaunchFlag("ShiftChallenge") && HasAuthority())
+            if (State.Ready && World.HasLaunchFlag("ShiftCombat") && HasAuthority()) rules.BeginEncounter();
+            else if (State.Ready && World.HasLaunchFlag("ShiftChallenge") && HasAuthority())
                 World.SpawnActor<AShiftSentinel>(new FVector(300, 245, 65));
         }
         if (!State.Ready || !rules.TickLab(deltaSeconds, Reach, State.RequestReset))

@@ -148,7 +148,7 @@ public sealed partial class AShiftSentinel : ACharacter
         mesh.SetSkeletalMeshAsset(World.Load<UObject>("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
         mesh.SetRelativeScale3D(new FVector(.44, .44, .44));
         Scanner = UAnimInstance.Bind<UShiftScanAnimation>(mesh);
-        if (World.HasLaunchFlag("ShiftChallenge") && HasAuthority())
+        if ((World.HasLaunchFlag("ShiftChallenge") || World.HasLaunchFlag("ShiftCombat")) && HasAuthority())
         {
             StartPatrol();
             var system = AddComponent<UAbilitySystemComponent>();

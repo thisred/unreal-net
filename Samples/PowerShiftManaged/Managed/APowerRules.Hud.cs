@@ -55,6 +55,42 @@ public sealed partial class APowerRules
             }
         }
 
+        if (Encounter is Engaged or KnockedOut)
+        {
+            var threat = new FLinearColor(1f, .29f, .12f);
+            Fill(cx - 232, margin, 464, 84, ink);
+            Print("SUIT", cx - 210, margin + 25, 12, soft);
+            Print($"{Integrity} / {MaxIntegrity}", cx - 35, margin + 25, 14, white, true);
+            Print("SENTINEL", cx + 22, margin + 25, 12, soft);
+            Print($"{Cells} / {TargetCells}", cx + 182, margin + 25, 14, white, true);
+            Fill(cx - 210, margin + 48, 188, 9, track);
+            if (Integrity > 0) Fill(cx - 210, margin + 48, 188f * Integrity / MaxIntegrity, 9, live);
+            for (int i = 0; i < TargetCells; ++i)
+                Fill(cx + 22 + i * 64, margin + 48, 59, 9, i < Cells ? threat : track);
+            if (WarningLeft > 0) Fill(cx - 232, margin + 80, 464 * WarningLeft / WarningTime, 4, threat);
+            if (Encounter == KnockedOut)
+            {
+                Fill(cx - 207, cy - 58, 414, 116, ink);
+                Print("SIGNAL LOST", cx, cy - 21, 22, threat, true);
+                Print("Hold R to retry", cx, cy + 20, 14, white, true);
+                if (hold > 0) Fill(cx - 207, cy + 54, 414 * hold, 4, live);
+            }
+            else
+            {
+                var reticle = _guard ? live : _locked ? threat : white;
+                float gap = 5 + FireDelay * 24;
+                Fill(cx - gap - 9, cy - 1, 9, 2, reticle);
+                Fill(cx + gap, cy - 1, 9, 2, reticle);
+                Fill(cx - 1, cy - gap - 9, 2, 9, reticle);
+                Fill(cx - 1, cy + gap, 2, 9, reticle);
+                Fill(cx - 196, h - 105, 392, 70, ink);
+                Print(_guard ? "SHIELD UP" : WarningLeft > 0 ? "PULSE INCOMING" : _locked ? "TARGET LOCKED" : "DISABLE THE SENTINEL",
+                    cx, h - 83, 14, _guard ? live : WarningLeft > 0 ? threat : white, true);
+                Print("LMB   Fire     /     RMB   Shield     /     Hold R   Reset", cx, h - 54, 12, soft, true);
+            }
+            player.SubmitHud(_hud);
+            return;
+        }
         if (complete)
         {
             Fill(0, 0, w, h, new(.004f, .017f, .028f, .72f));
@@ -62,7 +98,7 @@ public sealed partial class APowerRules
             {
                 var panel = World.CreateWidget<UPowerSummary>();
                 string? record = null;
-                if (World.HasLaunchFlag("ShiftChallenge"))
+                if (World.HasLaunchFlag("ShiftChallenge") || World.HasLaunchFlag("ShiftCombat"))
                 {
                     int elapsed = (int)Math.Clamp(State.RunSeconds * 1000.0, 1, int.MaxValue);
                     record = RecordChallenge("Challenge", elapsed, out int runs, out int best)

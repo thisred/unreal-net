@@ -51,6 +51,13 @@ public sealed partial class APowerRules
         if ((previous & Finished) == 0) State.RunSeconds += deltaSeconds;
         else if (restart) State.RunSeconds = 0;
 
+        if (Fight(deltaSeconds, pawn, eye, aim, restart))
+        {
+            PresentHud(previous, 0, false, resetTime);
+            return true;
+        }
+        if (restart && (previous & Finished) != 0 && Encounter == Cleared) BeginEncounter();
+
         var position = crate.GetComponentLocation();
         UPrimitiveComponent? focus = null;
         if (!restart && (previous & Finished) == 0)

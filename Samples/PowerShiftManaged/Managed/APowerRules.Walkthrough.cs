@@ -10,6 +10,8 @@ public sealed partial class APowerRules
     private bool? _replay;
     private string? _testDirectory;
     private bool _noShots, _testReload;
+    private string? _combatInput;
+    private bool _combatVerified;
 
     private void Walkthrough(float dt, APawn player, UStaticMeshComponent cube, ref bool requestReset)
     {
@@ -77,6 +79,34 @@ public sealed partial class APowerRules
             File.WriteAllText(Path.Combine(_testDirectory, "Result.txt"), result);
             _replay = false;
             World.RequestGameExit(pass ? (byte)0 : (byte)2);
+        }
+
+        if (State.Step == 0 && Encounter != 0 && !_combatVerified)
+        {
+            if (State.Elapsed > 24)
+            {
+                File.WriteAllText(Path.Combine(_testDirectory, "Combat.txt"),
+                    $"FAIL stage={Encounter} health={Integrity} cells={Cells} scans={SeenScan} blocks={Parried} deaths={Defeats} hits={ShotsLanded} target={Defender?.GetActorLocation()}");
+                End(false);
+                return;
+            }
+            if (Defender is { } target) Aim(target.GetActorLocation());
+            // Lose to two unguarded scans, hold reset, block a scan, then aim and fire.
+            string? key = Encounter == Cleared ? null : Encounter == KnockedOut ? "R" :
+                Defeats == 0 ? null : Parried == 0 ? "RightMouseButton" : "LeftMouseButton";
+            if (_combatInput != key)
+            {
+                if (_combatInput != null) controller.SendInputKey(_combatInput, false);
+                _combatInput = key != null && controller.SendInputKey(key, true) ? key : null;
+            }
+            if (Encounter != Cleared) return;
+            _combatVerified = Integrity == MaxIntegrity && Defender == null && Defeats == 1 && Parried >= 1 &&
+                ShotsLanded == TargetCells && Cells == 0;
+            if (!_combatVerified) { End(false); return; }
+            File.WriteAllText(Path.Combine(_testDirectory, "Combat.txt"),
+                $"PASS deaths={Defeats} blocks={Parried} hits={ShotsLanded} health={Integrity}");
+            controller.SetControlRotation(default);
+            State.Elapsed = 0;
         }
 
         if (State.Using && State.Elapsed > .075f)
