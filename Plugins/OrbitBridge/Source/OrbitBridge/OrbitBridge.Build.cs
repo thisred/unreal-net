@@ -27,6 +27,10 @@ public class OrbitBridge : ModuleRules
             }
         }
 
+        PrivateDefinitions.Add("ORBIT_WITH_COMMONUI=" + (PublicDependencyModuleNames.Contains("CommonUI") ? "1" : "0"));
+        bool viewModels = PublicDependencyModuleNames.Contains("ModelViewViewModel");
+        if (viewModels) PublicDependencyModuleNames.Add("FieldNotification");
+        PrivateDefinitions.Add("ORBIT_WITH_MVVM=" + (viewModels ? "1" : "0"));
         PrivateDefinitions.Add("ORBIT_WITH_GAS=" + (PublicDependencyModuleNames.Contains("GameplayAbilities") ? "1" : "0"));
 
         if (target.Platform == UnrealTargetPlatform.IOS)

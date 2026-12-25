@@ -106,6 +106,7 @@ int32 CDECL AbilityCommand(uint64 Component, int32 Action, const TCHAR* Type, in
 int32 CDECL PrimaryAssetPath(uint32 Mount, const TCHAR* Type, int32 TypeLength, const TCHAR* Name, int32 NameLength, TCHAR* Out, int32 Capacity);
 int32 CDECL BeginPrimaryAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Length, uint64* Out);
 int32 CDECL LatentAction(uint32 Mount, int32 Operation, uint64* Key);
+int32 CDECL BindViewField(uint64 ModelKey, uint64 WidgetKey, const TCHAR* Field, int32 Length, int32 Bind);
 int32 CDECL ManagedWidget(uint64 Key, int32 Op, const TCHAR* Text, int32 Count, TCHAR* Buffer, int32 Capacity,
                           uint64* Out);
 int32 CDECL ReadManagedObjectType(uint64 Key, TCHAR* Out, int32 Capacity);

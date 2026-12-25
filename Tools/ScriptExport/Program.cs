@@ -795,7 +795,8 @@ internal static class Program
             string init = field.Default.Length == 0 ? "" : " = " + field.Default;
             code.AppendLine();
             string category = field.Metadata?.Category ?? $"Orbit|{type.Name}";
-            code.AppendLine($"    UPROPERTY({PropertyOptions.Generate(field)}, Category = \"{category}\")");
+            string notify = surface.IsViewModel ? "FieldNotify, " : "";
+            code.AppendLine($"    UPROPERTY({notify}{PropertyOptions.Generate(field)}, Category = \"{category}\")");
             code.AppendLine($"    {field.NativeType} {field.Name}{init};");
         }
         var replicated = surface.Properties.Skip(surface.InheritedPropertyCount).Where(p => p.Replicated).ToArray();
@@ -945,7 +946,13 @@ internal static class Program
                 string access = surface.IsObject ? $"this->{field.Name}" : field.Name;
                 string write = field.NativeType == "bool" ? $"{access} = {bits} != 0;" :
                     $"FMemory::Memcpy(&{access}, &{bits}, sizeof({bits}));";
-                code.AppendLine($"        case {index}: {write} return 0;");
+                if (surface.IsViewModel)
+                {
+                    string decode = field.NativeType == "bool" ? $"const bool OrbitNext = {bits} != 0;" :
+                        $"{field.NativeType} OrbitNext; FMemory::Memcpy(&OrbitNext, &{bits}, sizeof({bits}));";
+                    code.AppendLine($"        case {index}: {{ {decode} UE_MVVM_SET_PROPERTY_VALUE({field.Name}, OrbitNext); return 0; }}");
+                }
+                else code.AppendLine($"        case {index}: {write} return 0;");
             }
             EmitFallback(code, surface, $"WriteScriptValue({slot}, {bits})");
             code.AppendLine("        }");

@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)] [string] $Project,
     [string] $Engine,
     [Parameter(Mandatory, ParameterSetName = 'Seed')] [switch] $SeedOnly,
+    [Parameter(Mandatory, ParameterSetName = 'Clean')] [switch] $Clean,
     [Parameter(Mandatory, ParameterSetName = 'Test')] [switch] $Prepared,
     [Parameter(ParameterSetName = 'Test')] [switch] $Capture
 )
@@ -24,7 +25,15 @@ using NativeUI = Orbit.Bindings.Native.UMG;
 namespace PowerShiftManaged;
 
 [UClass]
-public sealed partial class UShiftDashboard : UUserWidget
+public sealed partial class UShiftMeterModel : UMVVMViewModelBase
+{
+    [UProperty(0, VisibleInstanceOnly = true)] public partial int Points { get; set; }
+    [UProperty(0f, VisibleInstanceOnly = true)] public partial float Charge { get; set; }
+    [UProperty(false, VisibleInstanceOnly = true)] public partial bool CanSubmit { get; set; }
+}
+
+[UClass]
+public sealed partial class UShiftDashboard : UCommonActivatableWidget
 {
     [BindWidget] public partial UMG.UTextBlock Title { get; }
     [BindWidget] public partial UMG.UButton ActionButton { get; }
@@ -50,9 +59,25 @@ public sealed partial class UShiftDashboard : UUserWidget
         if (list.GetNumItems() != 1 || list.GetIndexForItem(Meter) != 0) return -15;
         list.ClearListItems();
         if (list.GetNumItems() != 0) return -16;
+        ActivateWidget();
+        if (!IsActivated()) return -17;
+        var model = World.NewObject<UShiftMeterModel>();
+        model.Charge = .25f;
+        model.Bind(nameof(model.Points), Title);
+        model.Bind(nameof(model.Charge), Meter);
+        model.Bind(nameof(model.CanSubmit), ActionButton);
+        if (Meter.GetPercent() != .25f || ActionButton.GetIsEnabled()) return -18;
+        model.Points = 42;
+        model.Charge = .375f;
+        model.CanSubmit = true;
+        if (Title.GetText() != "42" || !ActionButton.GetIsEnabled() || Meter.GetPercent() != .375f) return -19;
+        model.CanSubmit = false;
+        model.Unbind(nameof(model.Charge), Meter);
+        model.Unbind(nameof(model.Points), Title);
+        model.Unbind(nameof(model.CanSubmit), ActionButton);
+        model.Charge = .75f;
+        model.CanSubmit = true;
         Title.SetText("Power level");
-        ActionButton.SetIsEnabled(false);
-        Meter.SetPercent(.375f);
         return Title.GetText() == "Power level" && !ActionButton.GetIsEnabled() && Meter.GetPercent() == .375f
             ? 10 + variant : -3;
     }
@@ -108,6 +133,8 @@ public sealed partial class AShiftWidgetsProbe : AActor
     public int HideDashboard(int value)
     {
         if (Dashboard is not { } instance) return -5;
+        instance.DeactivateWidget();
+        if (instance.IsActivated()) return -20;
         instance.RemoveFromParent();
         Dashboard = null;
         return Dashboard == null && !instance.IsInViewport() ? value : -6;
@@ -116,6 +143,13 @@ public sealed partial class AShiftWidgetsProbe : AActor
 '@
 if ([IO.File]::Exists($file)) {
     if ([IO.File]::ReadAllText($file) -cne $source) { throw "Refusing to replace $file." }
+    if ($Clean) {
+        if ((Get-Item -LiteralPath $file).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked fixture: $file" }
+        Remove-Item -LiteralPath $file
+        return
+    }
+} elseif ($Clean) {
+    return
 } elseif ($Prepared) {
     throw 'Run Test-ShiftWidgets.ps1 -SeedOnly before prepare.'
 } else {

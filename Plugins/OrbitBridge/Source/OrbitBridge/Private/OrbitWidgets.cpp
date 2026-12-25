@@ -1,5 +1,13 @@
 #include "OrbitActors.h"
 
+#if ORBIT_WITH_COMMONUI
+#include "CommonActivatableWidget.h"
+#endif
+#if ORBIT_WITH_MVVM
+#include "MVVMViewModelBase.h"
+#include "IFieldNotificationClassDescriptor.h"
+#endif
+
 #include "Animation/WidgetAnimation.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
@@ -136,10 +144,63 @@ int32 ReadBoundWidget(UUserWidget* Widget, UClass* Expected, const TCHAR* Name, 
 }
 } // namespace
 
+int32 CDECL BindViewField(uint64 ModelKey, uint64 WidgetKey, const TCHAR* Field, int32 Length, int32 Bind)
+{
+#if ORBIT_WITH_MVVM
+    if (!IsInGameThread() || !ValidWidgetName(Field, Length) || (Bind != 0 && Bind != 1)) return -2;
+    auto* Model = Cast<UMVVMViewModelBase>(ResolveTrackedObject(ModelKey));
+    auto* Widget = Cast<UWidget>(ResolveTrackedObject(WidgetKey));
+    if (!Model || !Widget || Model->GetWorld() != Widget->GetWorld()) return -1;
+    const FString Requested(Length, Field);
+    FName Name(*Requested, FNAME_Find);
+    // Exported bool properties carry UE's b prefix, while nameof uses the CLR name.
+    if (Name.IsNone() || !Model->GetClass()->FindPropertyByName(Name))
+    {
+        const FName Boolean(*(TEXT("b") + Requested), FNAME_Find);
+        if (!FindFProperty<FBoolProperty>(Model->GetClass(), Boolean)) return -4;
+        Name = Boolean;
+    }
+    const auto Id = Model->GetFieldNotificationDescriptor().GetField(Model->GetClass(), Name);
+    if (!Id.IsValid()) return -4;
+    const auto* Property = Model->GetClass()->FindPropertyByName(Name);
+    if (!Property || !(Property->IsA<FBoolProperty>() ||
+        (Property->IsA<FFloatProperty>() && Widget->IsA<UProgressBar>()) ||
+        (Property->IsA<FIntProperty>() && Widget->IsA<UTextBlock>()))) return -4;
+    // At most one connection per model, field and control. Weak delegates do
+    // not keep removed screens alive, and repeated initialization is idempotent.
+    Model->RemoveAllFieldValueChangedDelegates(Id, Widget);
+    if (!Bind) return 0;
+    auto Refresh = [Weak = TWeakObjectPtr<UWidget>(Widget), Name](UObject* Source, UE::FieldNotification::FFieldId)
+    {
+        UWidget* Target = Weak.Get();
+        if (!Target || !IsValid(Source)) return;
+        FProperty* Value = Source->GetClass()->FindPropertyByName(Name);
+        if (const auto* Boolean = CastField<FBoolProperty>(Value))
+            Target->SetIsEnabled(Boolean->GetPropertyValue_InContainer(Source));
+        else if (const auto* Percent = CastField<FFloatProperty>(Value))
+        {
+            if (auto* Progress = Cast<UProgressBar>(Target))
+                Progress->SetPercent(FMath::Clamp(Percent->GetPropertyValue_InContainer(Source), 0.f, 1.f));
+        }
+        else if (const auto* Number = CastField<FIntProperty>(Value))
+        {
+            if (auto* Label = Cast<UTextBlock>(Target))
+                Label->SetText(FText::AsNumber(Number->GetPropertyValue_InContainer(Source)));
+        }
+    };
+    const auto Handler = INotifyFieldValueChanged::FFieldValueChangedDelegate::CreateWeakLambda(Widget, Refresh);
+    if (!Model->AddFieldValueChangedDelegate(Id, Handler).IsValid()) return -4;
+    Refresh(Model, Id);
+    return 0;
+#else
+    return -4;
+#endif
+}
+
 int32 CDECL ManagedWidget(uint64 Key, int32 Op, const TCHAR* Text, int32 Count, TCHAR* Buffer, int32 Capacity,
                           uint64* Out)
 {
-    if (!IsInGameThread() || !Out || Op < 0 || Op > 20)
+    if (!IsInGameThread() || !Out || Op < 0 || Op > 23)
         return -2;
     *Out = 0;
     if (Op == 0 || Op == 15)
@@ -161,6 +222,20 @@ int32 CDECL ManagedWidget(uint64 Key, int32 Op, const TCHAR* Text, int32 Count, 
         UUserWidget* Widget = Cast<UUserWidget>(Control);
         if (!Widget || !Cast<IOrbitObjectBinding>(Widget))
             return -4;
+        if (Op >= 21)
+        {
+#if ORBIT_WITH_COMMONUI
+            auto* Screen = Cast<UCommonActivatableWidget>(Widget);
+            if (!Screen) return -4;
+            if (Op == 21) Screen->ActivateWidget();
+            if (Op == 22) Screen->DeactivateWidget();
+            if (ResolveTrackedObject(Key) != Screen) return -1;
+            *Out = Screen->IsActivated() ? 1 : 0;
+            return 0;
+#else
+            return -4;
+#endif
+        }
         if (Op >= 16) return WidgetTreeOperation(Widget, Op, Text, Count, Buffer, Capacity, Out);
         switch (Op)
         {

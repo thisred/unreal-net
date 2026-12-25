@@ -10,7 +10,7 @@ public sealed partial class BehaviorGenerator
     {
         if (ManagedRoot(type) != "UObject") return false;
         for (var current = type.BaseType; current != null; current = current.BaseType)
-            if (IsBindingRoot(current)) return current.Name == "UUserWidget" && NativeObjectRoot(current);
+            if (IsBindingRoot(current)) return current.Name is "UUserWidget" or "UCommonActivatableWidget" && NativeObjectRoot(current);
         return false;
     }
 

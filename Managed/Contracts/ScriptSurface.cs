@@ -74,6 +74,7 @@ internal sealed partial class ScriptSurface
     internal int InheritedComponentCount { get; }
     internal bool DefaultPawn { get; }
     internal bool DefaultPlayerController { get; }
+    internal bool IsViewModel { get; }
     internal bool IsGameMode => NativeActorRoot?.IsAssignableTo(typeof(AGameModeBase)) == true;
     internal Type? GameState { get; }
     internal Type? PlayerState { get; }
@@ -145,6 +146,7 @@ internal sealed partial class ScriptSurface
                 names.UnionWith(["bReplicates", "SetIsReplicatedByDefault", "SetIsReplicated", "OnRep_IsReplicated"]);
             }
             IsWidget = type.IsSubclassOf(typeof(UUserWidget));
+            IsViewModel = type.IsSubclassOf(typeof(UMVVMViewModelBase));
             if (IsWidget) ReserveWidgetMembers(names);
             if (type.IsAssignableTo(typeof(USubsystem)))
             {
@@ -335,6 +337,9 @@ internal sealed partial class ScriptSurface
                 }
                 if (attr.IsReplicated || attr.Condition != LifetimeCondition.None) ValidateReplication(p, attr);
                 if (IsObject) ValidateObjectProperty(p, attr);
+                if (IsViewModel && (!attr.VisibleInstanceOnly || attr.IsReplicated ||
+                    (p.PropertyType != typeof(int) && p.PropertyType != typeof(float) && p.PropertyType != typeof(bool))))
+                    throw new InvalidDataException($"Use a VisibleInstanceOnly int, float or bool for MVVM FieldNotify on {type.Name}.{p.Name}.");
                 var field = Describe(p, attr);
                 if (attr.BlueprintReadWrite && attr.VisibleInstanceOnly)
                     throw new InvalidDataException($"VisibleInstanceOnly and BlueprintReadWrite conflict on {type.Name}.{p.Name}.");

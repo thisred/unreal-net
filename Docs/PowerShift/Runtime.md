@@ -120,3 +120,9 @@ PowerShift 在 ShiftChallenge 模式下实测服务端属性 12 → 19 → 12、
 C# 的 `UAnimNotifyState` 可重写 Received_NotifyBegin、Received_NotifyTick、Received_NotifyEnd 对应的 Override 方法。参数为当前网格的拥有者、动画，开始及更新分别附带总时长或帧间隔。只在游戏线程回调期间提供当前网格的 World，返回后恢复。通知对象可能跨角色共享，状态应放在角色或动画实例上。`UAnimInstance` 新增 Override_NativePostEvaluateAnimation 和 Override_MontageEnded，后者可区分自然结束和中断。重复 Bind 使用唯一委托。
 
 PowerShift `Test-ShiftAnimation.ps1 -Prepared` 用同一个网格和运行时蒙太奇，核对逐帧姿势评估、单次通知、持续窗口开始/更新/结束、播完一次和主动中断一次。未验证工作线程动画图回调或多人网络蒙太奇同步。
+
+## P1-4 UMG、CommonUI 与 MVVM
+
+C# 仪表盘可继承 `UCommonActivatableWidget`，沿用 BindWidget、动画、列表与视口接口，调用 ActivateWidget、DeactivateWidget、IsActivated 控制激活。继承 `UMVVMViewModelBase` 后，使用 VisibleInstanceOnly 的 int、float、bool 属性会导出 UE FieldNotify，托管 setter 通过 UE_MVVM_SET_PROPERTY_VALUE 按值变化通知。用 `model.Bind(nameof(model.Charge), Meter)` 推送初始值与变更，Unbind 停止更新。每个字段和目标控件只保留一条弱引用订阅。依赖由生成的原生基类清单引入，未使用的项目不需要这些可选模块。
+
+`Test-ShiftWidgets.ps1` 在两种真实 Widget Blueprint 中验证整数文本、进度条、按钮可用状态、解绑后保持旧值和 CommonUI 激活/停用，也复测原有控件、动画和动态报告。当前提供上述单向绑定，未覆盖任意转换表达式、双向绑定或 CommonUI 多层输入路由。
