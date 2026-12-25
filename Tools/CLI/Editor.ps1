@@ -15,7 +15,7 @@ function Get-UnrealNetEditorInputs {
     $hash = [Security.Cryptography.IncrementalHash]::CreateHash([Security.Cryptography.HashAlgorithmName]::SHA256)
     try {
         $dirs = @('Managed/Bindings','Managed/Contracts','Managed/Host','Tools/BehaviorGenerator',
-            'Tools/CLI','Tools/Editor','Tools/Generator','Tools/ScriptExport','Plugins/OrbitBridge/Source') |
+            'Tools/CLI','Tools/Editor','Tools/Generator','Tools/UhtExport','Tools/ScriptExport','Plugins/OrbitBridge/Source') |
             ForEach-Object { "$sdkRoot/$_" }
         if ([IO.Directory]::Exists("$root/Source")) { $dirs += "$root/Source" }
         $inputs = @(Get-ChildItem -LiteralPath $dirs -Recurse -File | Where-Object {

@@ -126,3 +126,9 @@ PowerShift `Test-ShiftAnimation.ps1 -Prepared` 用同一个网格和运行时蒙
 C# 仪表盘可继承 `UCommonActivatableWidget`，沿用 BindWidget、动画、列表与视口接口，调用 ActivateWidget、DeactivateWidget、IsActivated 控制激活。继承 `UMVVMViewModelBase` 后，使用 VisibleInstanceOnly 的 int、float、bool 属性会导出 UE FieldNotify，托管 setter 通过 UE_MVVM_SET_PROPERTY_VALUE 按值变化通知。用 `model.Bind(nameof(model.Charge), Meter)` 推送初始值与变更，Unbind 停止更新。每个字段和目标控件只保留一条弱引用订阅。依赖由生成的原生基类清单引入，未使用的项目不需要这些可选模块。
 
 `Test-ShiftWidgets.ps1` 在两种真实 Widget Blueprint 中验证整数文本、进度条、按钮可用状态、解绑后保持旧值和 CommonUI 激活/停用，也复测原有控件、动画和动态报告。当前提供上述单向绑定，未覆盖任意转换表达式、双向绑定或 CommonUI 多层输入路由。
+
+## P1-5 异步蓝图节点
+
+UHT 扫描 UBlueprintAsyncActionBase 派生类上公开、静态、原生、BlueprintCallable 且返回自身的工厂函数，为受支持的输入类型生成静态入口、强类型返回代理与 ActivateNode。先订阅代理的 BlueprintAssignable 事件再激活，部分节点会立即广播。用 IDisposable 解除监听，可取消节点另有 Cancel。异步节点可能不自行注册到 GameInstance，跨帧使用时把 Target 保留在 UE 属性上，结束后释放。
+
+UE 5.9 PowerShift 当前生成 15 类 18 个入口，覆盖 Engine、GameplayAbilities、MovieSceneTracks、OnlineSubsystemUtils 和 UMG。Test-ShiftAbility.ps1 用 WaitGameplayTagRemoveFromActor 在冷却结束时核对一次回调，再次施放。Test-ShiftAsync.ps1 另测预加载和 latent 取消。未逐一运行其余工厂，不展开自定义 K2 编译器节点及不支持的回调签名。

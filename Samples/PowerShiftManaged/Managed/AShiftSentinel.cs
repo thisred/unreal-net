@@ -128,7 +128,19 @@ public sealed partial class AShiftSentinel : ACharacter
     private UAbilitySystemComponent? Abilities => _abilities ??= PatrolMode == 0
         ? null : GetComponentsByTag<UAbilitySystemComponent>("ShiftAbilities").FirstOrDefault();
     [UProperty(0, VisibleInstanceOnly = true)] public partial int ScanCount { get; set; }
+    [UProperty(0, VisibleInstanceOnly = true)] public partial int RecoveredScans { get; set; }
+    [UProperty(VisibleInstanceOnly = true)] public partial UObject? RecoveryNode { get; set; }
+    private IDisposable? _recovery;
     private float _interval;
+
+    [UFunction]
+    public void OnScanReady()
+    {
+        _recovery?.Dispose();
+        _recovery = null;
+        RecoveryNode = null;
+        RecoveredScans++;
+    }
 
     public override void BeginPlay()
     {
@@ -155,6 +167,14 @@ public sealed partial class AShiftSentinel : ACharacter
         if (Abilities is not { } system || system.GetGameplayTagCount(Active) > 0) return false;
         int before = ScanCount;
         if (!AbilitySystem.TryActivate<UShiftScanAbility>(system) || ScanCount != before + 1) return false;
+        var recovery = GAS.UAbilityAsync_WaitGameplayTagRemoved.WaitGameplayTagRemoveFromActor(World, this, Active, true);
+        if (recovery != null)
+        {
+            _recovery?.Dispose();
+            RecoveryNode = (UObject)recovery.Target;
+            _recovery = recovery.SubscribeRemoved(new(this, nameof(OnScanReady)));
+            recovery.ActivateNode();
+        }
         // GAS defers a nested GiveAbility until the outer activation releases its ability list lock.
         if (AbilitySystem.AddCue(system, ScanCue) && !AbilitySystem.TryActivate<UShiftEchoAbility>(system))
             AbilitySystem.RemoveCue(system, ScanCue);

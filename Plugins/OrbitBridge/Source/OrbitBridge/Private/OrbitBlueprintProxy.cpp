@@ -369,9 +369,15 @@ bool Callable(const UFunction* Function, bool bLibrary)
                                       FUNC_NetRequest | FUNC_NetResponse | FUNC_Delegate | FUNC_MulticastDelegate |
                                       FUNC_UbergraphFunction | FUNC_EditorOnly | FUNC_BlueprintAuthorityOnly))
         return false;
+    const bool bFactory = bLibrary && Function->GetOwnerClass()->IsChildOf<UBlueprintAsyncActionBase>();
+    if (bFactory)
+    {
+        const auto* Return = CastField<FObjectProperty>(Function->GetReturnProperty());
+        if (!Return || Return->PropertyClass != Function->GetOwnerClass()) return false;
+    }
 #if WITH_METADATA
     if ((!bLibrary && (Function->HasMetaData(TEXT("Latent")) || Function->HasMetaData(TEXT("LatentInfo")))) ||
-        Function->HasMetaData(TEXT("BlueprintProtected")) || Function->HasMetaData(TEXT("BlueprintInternalUseOnly")))
+        Function->HasMetaData(TEXT("BlueprintProtected")) || (!bFactory && Function->HasMetaData(TEXT("BlueprintInternalUseOnly"))))
         return false;
 #endif
     return true;
@@ -524,7 +530,7 @@ int32 CDECL BlueprintMember(uint64 Key, int32 TargetKind, const TCHAR* ClassPath
 {
     using namespace BlueprintProxy;
     int32 NullIndex;
-    if (!IsInGameThread() || TargetKind < 1 || TargetKind > 4 || Op < 0 || Op > 6 ||
+    if (!IsInGameThread() || TargetKind < 1 || TargetKind > 4 || Op < 0 || Op > 7 ||
         !ClassPath || PathLength <= 0 || PathLength >= 2 * NAME_SIZE ||
         FStringView(ClassPath, PathLength).FindChar(0, NullIndex))
         return -2;
@@ -538,7 +544,8 @@ int32 CDECL BlueprintMember(uint64 Key, int32 TargetKind, const TCHAR* ClassPath
     if (!Base || !IsClassValue(UObject::StaticClass(), Base)) return -4;
     if (TargetKind == 4)
     {
-        if (Op != 3 || !Base->HasAnyClassFlags(CLASS_Native) || !Base->IsChildOf<UBlueprintFunctionLibrary>())
+        if (Op != 3 || !Base->HasAnyClassFlags(CLASS_Native) ||
+            (!Base->IsChildOf<UBlueprintFunctionLibrary>() && !Base->IsChildOf<UBlueprintAsyncActionBase>()))
             return -4;
         if (Key > MAX_uint32 || !(World = ResolveWorld(static_cast<uint32>(Key)))) return -1;
         Target = Base->GetDefaultObject();
@@ -556,6 +563,14 @@ int32 CDECL BlueprintMember(uint64 Key, int32 TargetKind, const TCHAR* ClassPath
     }
     if (Op == 0)
         return 0;
+    if (Op == 7)
+    {
+        auto* Action = Cast<UBlueprintAsyncActionBase>(Target);
+        if (!Action || !Base->IsChildOf<UBlueprintAsyncActionBase>() || Frame || Count || NameLength || ConstraintLength)
+            return -4;
+        Action->Activate();
+        return 0;
+    }
     if (!Frame || !Kinds || !Name || NameLength <= 0 || NameLength >= NAME_SIZE ||
         FStringView(Name, NameLength).FindChar(0, NullIndex) || Count < 1 || Count > ReturnSlot + 1 ||
         (Op != 3 && Op != 6 && Count != 1))

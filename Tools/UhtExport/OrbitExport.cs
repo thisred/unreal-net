@@ -28,7 +28,7 @@ public static partial class OrbitExport
     private sealed record NativeEvent(string Module, string Owner, string Name, string Signature, bool Component);
     private sealed record NativeHook(string Module, string Owner, NativeMember Function, string Kind, bool Const);
     private sealed record NativeBase(string Module, string Name, string Header, bool Actor, string[] Reserved, string? Plugin);
-    private sealed record NativeLibrary(string Module, string Name, string Path, NativeMember[] Functions);
+    private sealed record NativeLibrary(string Module, string Name, string Path, NativeMember[] Functions, bool AsyncFactory = false);
     private sealed record NativeMember(string Name, string Type, bool? Writable = null, NativeParameter[]? Parameters = null);
     private sealed record NativeClass(string Module, string Name, string Path, bool Actor, string? Parent, NativeMember[] Members);
     private sealed record ValueTypeInfo(string Descriptor, NativeParameter[]? Fields, EnumValue[]? Values,
@@ -308,6 +308,7 @@ public static partial class OrbitExport
         ReferenceCatalog references)
     {
         var actorRoot = FindClass(session, "Engine", "AActor");
+        var asyncRoot = FindClass(session, "Engine", "UBlueprintAsyncActionBase");
         var classes = new Dictionary<UhtClass, NativeClass>();
         const EPackageFlags excluded = EPackageFlags.EditorOnly | EPackageFlags.Developer | EPackageFlags.UncookedOnly;
         foreach (var module in session.Modules.Where(IsRuntimeModule))
@@ -332,18 +333,30 @@ public static partial class OrbitExport
                 else if (module.ShortName == "Engine" && owner.SourceName is "AActor" or "UActorComponent" or "USceneComponent")
                     DiscoverHooks(owner, references, true);
                 var members = new List<NativeMember>();
+                var factories = owner.IsChildOf(asyncRoot) ? new List<NativeMember>() : null;
                 foreach (var child in owner.Children)
                 {
+                    bool factory = factories != null && child is UhtFunction { ReturnProperty: UhtObjectProperty result } methodFactory &&
+                        result.Class == owner && methodFactory.FunctionFlags.HasFlag(EFunctionFlags.Static);
                     if (child is not (UhtFunction or UhtProperty) || child.DefineScope != UhtDefineScope.None ||
                         child.Deprecated || !ProxyIdentifier(child.EngineName) || child.SourceName != child.EngineName ||
                         child.SourceName.EndsWith("_DEPRECATED", StringComparison.OrdinalIgnoreCase) ||
                         child.MetaData.ContainsKey("DeprecatedProperty") || child.MetaData.ContainsKey("DeprecatedFunction") ||
                         child.MetaData.ContainsKey("DeprecationMessage") || child.MetaData.ContainsKey("BlueprintPrivate") ||
-                        child.MetaData.ContainsKey("BlueprintProtected") || child.MetaData.ContainsKey("BlueprintInternalUseOnly") ||
+                        child.MetaData.ContainsKey("BlueprintProtected") || (!factory && child.MetaData.ContainsKey("BlueprintInternalUseOnly")) ||
                         child.MetaData.ContainsKey("DevelopmentOnly") || child.MetaData.ContainsKey("CallInEditor") ||
                         child.MetaData.GetValueOrDefault("DisplayName").Contains("(Deprecated)", StringComparison.OrdinalIgnoreCase) ||
                         child.MetaData.GetValueOrDefault("Category").Split('|')[0].Equals("Editor", StringComparison.OrdinalIgnoreCase))
                         continue;
+                    if (factory)
+                    {
+                        var method = (UhtFunction)child;
+                        if (!HasProxyAnnotation(method) && method.SourceName != owner.SourceName &&
+                            NativeFunction(method, references, library: true) is { } call &&
+                            call.Parameters!.All(p => p.Direction == null && p.Type != "delegate"))
+                            factories!.Add(call);
+                        continue;
+                    }
                     if (library)
                     {
                         if (child is UhtFunction method && NativeFunction(method, references, library: true) is { } call &&
@@ -369,6 +382,9 @@ public static partial class OrbitExport
                     };
                     if (member != null && !HasProxyAnnotation(child)) members.Add(member);
                 }
+                if (factories is { Count: > 0 })
+                    references.Libraries.Add(new(module.ShortName, owner.SourceName, $"{owner.Package.SourceName}.{owner.EngineName}",
+                        factories.OrderBy(m => m.Name, StringComparer.Ordinal).ToArray(), true));
                 if (members.Count > 0 && library)
                     references.Libraries.Add(new(module.ShortName, owner.SourceName, $"{owner.Package.SourceName}.{owner.EngineName}",
                         members.OrderBy(m => m.Name, StringComparer.Ordinal).ToArray()));

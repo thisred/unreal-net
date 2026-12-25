@@ -25,7 +25,7 @@ internal sealed record NativeParameter(string Name, string Type, string? Directi
 internal sealed record NativeEvent(string Module, string Owner, string Name, string Signature, bool Component);
 internal sealed record NativeHook(string Module, string Owner, NativeMember Function, string Kind, bool Const);
 internal sealed record NativeBase(string Module, string Name, string Header, bool Actor, string[] Reserved, string? Plugin);
-internal sealed record NativeLibrary(string Module, string Name, string Path, NativeMember[] Functions);
+internal sealed record NativeLibrary(string Module, string Name, string Path, NativeMember[] Functions, bool AsyncFactory = false);
 internal sealed record NativeMember(string Name, string Type, bool? Writable, NativeParameter[]? Parameters);
 internal sealed record NativeClass(string Module, string Name, string Path, bool Actor, string? Parent, NativeMember[] Members);
 internal sealed record ValueTypeInfo(string Descriptor, NativeParameter[]? Fields, EnumValue[]? Values,

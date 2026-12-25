@@ -106,6 +106,9 @@ class FCheck final : public IAutomationLatentCommand
                 bEchoed = Now - First >= .10f;
             return false;
         }
+        auto* Recovered = FindFProperty<FIntProperty>(Type, TEXT("RecoveredScans"));
+        if (!Recovered || Recovered->GetPropertyValue_InContainer(Pawn) != 1)
+            return Fail(TEXT("Expected exactly one async tag removal from the generated GAS node."));
         if (!bEchoed || ScanPower() != 12 || TagCount(Cue) != 0)
             return Fail(TEXT("Delayed GAS task, cue removal or attribute restoration failed."));
         if (Now - First < .95f || Now - First > 1.65f || !TryScan() ||

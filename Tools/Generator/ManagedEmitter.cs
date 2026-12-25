@@ -108,7 +108,8 @@ internal static class ManagedEmitter
             code.AppendLine("}");
             foreach (var value in model.ValueTypes ?? [])
                 EmitNativeValue(code, value);
-            EmitNativeClasses(code, classes, proxies, events);
+            EmitNativeClasses(code, classes, proxies, events,
+                (model.Libraries ?? []).Where(l => l.AsyncFactory).Select(l => l.Path).ToHashSet(StringComparer.Ordinal));
             foreach (var library in model.Libraries ?? []) EmitLibrary(code, library, proxies);
             EmitNativeBases(code, model.NativeBases ?? [], hooks, classes);
         }
@@ -252,7 +253,7 @@ internal static class ManagedEmitter
             EmitNativeCall(code, call.Name, declaration, NativeCodec(call.Type), args,
                 $"{Bindings}BlueprintProxy.OpenLibrary(__orbitWorld, \"{library.Path}\", ");
             string signature = $"{call.Type} {call.Name}({string.Join(", ", args.Select(a => a.Type + " " + a.Name))})";
-            rows.Add(new(library.Name, call.Name, signature, "automatic", "UE static function", $"{ns}.{name}", declaration)
+            rows.Add(new(library.Name, call.Name, signature, "automatic", library.AsyncFactory ? "UE async factory" : "UE static function", $"{ns}.{name}", declaration)
                 { Module = library.Module, IsLibrary = true });
         }
         code.AppendLine("}\n}");
@@ -273,7 +274,7 @@ internal static class ManagedEmitter
     }
 
     private static void EmitNativeClasses(StringBuilder code, NativeClass[] classes, List<CoverageRow> rows,
-        ILookup<(string Module, string Owner), NativeEvent> events)
+        ILookup<(string Module, string Owner), NativeEvent> events, HashSet<string> asyncNodes)
     {
         var paths = new Dictionary<string, NativeClass>(StringComparer.Ordinal);
         foreach (var type in classes)
@@ -319,6 +320,11 @@ internal static class ManagedEmitter
                 code.AppendLine($"    public static implicit operator {name}?({target}? value) => value is null ? null : new(value);");
                 code.AppendLine($"    public {name}({target} target) : this(target, \"{type.Path}\") {{ }}");
                 code.AppendLine($"    private protected {name}({target} target, string path) : base(target, path) {{ }}");
+                if (asyncNodes.Contains(type.Path) && !visited.Any(p => p != type.Path && asyncNodes.Contains(p)))
+                {
+                    names.Add("ActivateNode");
+                    code.AppendLine("    public void ActivateNode() => base.Dispatch(7, string.Empty, [], 0);");
+                }
                 foreach (var signal in events[(type.Module, type.Name)])
                     if (names.Add("Subscribe" + signal.Name)) EmitNativeEvent(code, signal, rows);
                 foreach (var member in type.Members)
