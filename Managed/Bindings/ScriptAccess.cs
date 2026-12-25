@@ -7,6 +7,7 @@ internal sealed unsafe partial class ScriptAccess(ActorWorld world, ulong owner,
     // Recheck the current version and its write permission even after recovery or rollback.
     // Keep just the token. Holding the registry here could pin a previous gameplay DLL.
     internal object? BindingVersion { get; set; } = world.ObjectScope?.Token;
+    internal ActorWorld World => world;
     internal bool IsCurrent => ReferenceEquals(world.ObjectScope?.Token, BindingVersion);
     internal bool Enabled
     {

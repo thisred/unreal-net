@@ -22,8 +22,17 @@ public sealed partial class BehaviorGenerator
             path.StartsWith("/Game/", StringComparison.Ordinal) && path.EndsWith("_C", StringComparison.Ordinal);
     }
 
-    private static int ProxyKind(ITypeSymbol type) =>
-        Interop.FrameCodec.FromManaged(type.ToDisplayString())?.Kind ?? -1;
+    private static Interop.FrameCodec? ProxyCodec(ITypeSymbol type)
+    {
+        var known = Interop.FrameCodec.FromManaged(type.ToDisplayString());
+        if (known != null || type.NullableAnnotation != NullableAnnotation.Annotated) return known;
+        var attribute = type.GetAttributes().FirstOrDefault(a =>
+            a.AttributeClass?.ToDisplayString() == "Orbit.Bindings.NativeReferenceAttribute");
+        return attribute?.ConstructorArguments is [{ Value: string descriptor }]
+            ? Interop.FrameCodec.FromNative(descriptor) : null;
+    }
+
+    private static int ProxyKind(ITypeSymbol type) => ProxyCodec(type)?.Kind ?? -1;
 
     private static void EmitProxy(SourceProductionContext context, INamedTypeSymbol type)
     {
@@ -96,21 +105,22 @@ public sealed partial class BehaviorGenerator
             Error(context, property, "Expected a supported public partial Blueprint property with a getter and optional setter.");
             return;
         }
+        string constraints = Interop.FrameCodec.Constraints([ProxyCodec(property.Type)!]);
         code.AppendLine($"    public partial {TypeName(property.Type)} {Escape(property.Name)}");
         code.AppendLine("    {");
         code.AppendLine("        get");
         code.AppendLine("        {");
-        code.AppendLine($"            using var __orbitFrame = base.OpenMember(1, {name}, [{kind}]);");
+        code.AppendLine($"            using var __orbitFrame = base.OpenMember(1, {name}, [{kind}]{constraints});");
         code.AppendLine("            __orbitFrame.Invoke();");
-        code.AppendLine($"            return {Read(property.Type, 0)};");
+        code.AppendLine($"            return {Read(property.Type, 0, true)};");
         code.AppendLine("        }");
         if (property.SetMethod != null)
         {
             code.AppendLine("        set");
             code.AppendLine("        {");
-            code.AppendLine($"            using var __orbitFrame = base.OpenMember(2, {name}, [{kind}]);");
+            code.AppendLine($"            using var __orbitFrame = base.OpenMember(2, {name}, [{kind}]{constraints});");
             code.Append("    ");
-            Write(code, property.Type, 0, "value");
+            Write(code, property.Type, 0, "value", true);
             code.AppendLine("            __orbitFrame.Invoke();");
             code.AppendLine("        }");
         }
@@ -132,7 +142,9 @@ public sealed partial class BehaviorGenerator
         }
         var kinds = method.Parameters.Select(p => ProxyKind(p.Type) |
             (p.RefKind == RefKind.Ref ? 0x40 : p.RefKind == RefKind.Out ? 0x80 : 0)).Append(result);
+        string constraints = Interop.FrameCodec.Constraints(method.Parameters.Select(p => ProxyCodec(p.Type)!)
+            .Append(ProxyCodec(method.ReturnType)!));
         code.Append("    ");
-        EmitEvent(code, method, Escape(method.Name), $"base.OpenMember(3, {name}, [{string.Join(", ", kinds)}])");
+        EmitEvent(code, method, Escape(method.Name), $"base.OpenMember(3, {name}, [{string.Join(", ", kinds)}]{constraints})");
     }
 }

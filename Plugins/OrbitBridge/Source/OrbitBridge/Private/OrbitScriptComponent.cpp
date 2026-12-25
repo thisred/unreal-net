@@ -900,6 +900,22 @@ bool FOrbitCallFrame::Put(int32 Index, UActorComponent* Value)
     return Store(Index, FComponentValue{Key});
 }
 
+// The managed script channel requires an attached script. Native reference pins
+// accept any live component tracked by this world, including engine defaults.
+bool FOrbitCallFrame::PutNativeComponent(int32 Index, UActorComponent* Value)
+{
+    uint64 Key = 0;
+    return (!Value || OrbitNative::TrackActorComponent(Value, &Key) == 0) && Store(Index, FComponentValue{Key});
+}
+
+bool FOrbitCallFrame::GetNativeComponent(int32 Index, UActorComponent*& Out) const
+{
+    const auto* Value = Find<FComponentValue>(Index);
+    if (!Value) return false;
+    Out = Value->Key ? OrbitNative::ResolveActorComponent(Value->Key) : nullptr;
+    return !Value->Key || Out != nullptr;
+}
+
 bool FOrbitCallFrame::Get(int32 Index, UActorComponent*& Out) const
 {
     const auto* Value = Find<FComponentValue>(Index);
@@ -1089,7 +1105,7 @@ int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count
         return Error;
     if (static_cast<uint32>(Index) >= UE_ARRAY_COUNT(Slots) || !ValidBuffer(Data, Count))
         return -2;
-    if (Kind == FOrbitScriptBuffer::ComponentKind)
+    if (Kind == FOrbitScriptBuffer::ComponentKind || Kind == 31)
     {
         if (!bWrite)
         {
@@ -1100,7 +1116,7 @@ int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count
             return -2;
         uint64 Key;
         FMemory::Memcpy(&Key, Data, sizeof(Key));
-        if (Key && !ResolveScriptComponent(Key))
+        if (Key && !(Kind == 31 ? OrbitNative::ResolveActorComponent(Key) : ResolveScriptComponent(Key)))
             return -1;
         return Store(Index, FComponentValue{Key}) ? 0 : -2;
     }

@@ -129,7 +129,7 @@ internal static class ManagedEmitter
                 var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
                 {
                     "GetType", "ReferenceEquals", "Equals", "ToString", "GetHashCode", "Finalize", "MemberwiseClone",
-                    "Dispatch", "OpenMember", "MemberCall", type.Name + "Proxy"
+                    "Dispatch", "OpenMember", "OpenComponent", "MemberCall", "Target", type.Name + "Proxy"
                 };
                 var visited = new HashSet<string>(StringComparer.Ordinal) { type.Path };
                 for (var parent = type.Parent; parent != null;)
@@ -142,7 +142,10 @@ internal static class ManagedEmitter
                 string name = type.Name + "Proxy";
                 string target = Bindings + (type.Actor ? "AActor" : "UObject");
                 string parentType = type.Parent == null ? Bindings + "BlueprintProxy" : "global::" + Proxy(paths[type.Parent]);
-                code.AppendLine($"public class {name} : {parentType}\n{{");
+                string view = $"{Bindings}INativeView<{name}, {target}>";
+                code.AppendLine($"[{Bindings}NativeReference(\"{(type.Actor ? "actor" : "object")}:{type.Path}\")]");
+                code.AppendLine($"public class {name} : {parentType}, {view}\n{{");
+                code.AppendLine($"    static {name} {view}.Wrap({target} value) => new(value);");
                 code.AppendLine($"    public {name}({target} target) : this(target, \"{type.Path}\") {{ }}");
                 code.AppendLine($"    private protected {name}({target} target, string path) : base(target, path) {{ }}");
                 foreach (var member in type.Members)
@@ -164,9 +167,10 @@ internal static class ManagedEmitter
                         if (member.Writable == null || codec.Kind == 0)
                             throw new InvalidDataException($"Invalid native property {type.Path}.{field}.");
                         code.AppendLine($"    public {declaration}\n    {{");
-                        code.AppendLine($"        get {{ using var __orbitFrame = base.OpenMember(1, \"{member.Name}\", [{codec.Kind}]); __orbitFrame.Invoke(); return __orbitFrame[0].Read{codec.Accessor}(); }}");
+                        string constraints = FrameCodec.Constraints([codec]);
+                        code.AppendLine($"        get {{ using var __orbitFrame = base.OpenMember(1, \"{member.Name}\", [{codec.Kind}]{constraints}); __orbitFrame.Invoke(); return __orbitFrame[0].Read{codec.Accessor}(); }}");
                         if (member.Writable.Value)
-                            code.AppendLine($"        set {{ using var __orbitFrame = base.OpenMember(2, \"{member.Name}\", [{codec.Kind}]); __orbitFrame[0].Write{codec.Accessor}(value); __orbitFrame.Invoke(); }}");
+                            code.AppendLine($"        set {{ using var __orbitFrame = base.OpenMember(2, \"{member.Name}\", [{codec.Kind}]{constraints}); __orbitFrame[0].Write{codec.Accessor}(value); __orbitFrame.Invoke(); }}");
                         code.AppendLine("    }");
                         declaration += member.Writable.Value ? " { get; set; }" : " { get; }";
                     }
@@ -198,7 +202,7 @@ internal static class ManagedEmitter
         var kinds = args.Select((arg, i) => codecs[i].Kind |
             (arg.Direction == "ref" ? 0x40 : arg.Direction == "out" ? 0x80 : 0)).Append(result.Kind);
         code.AppendLine($"    public {declaration}\n    {{");
-        code.AppendLine($"        using var __orbitFrame = {open}\"{name}\", [{string.Join(", ", kinds)}]);");
+        code.AppendLine($"        using var __orbitFrame = {open}\"{name}\", [{string.Join(", ", kinds)}]{FrameCodec.Constraints(codecs.Append(result))});");
         for (int i = 0; i < args.Length; i++)
             if (args[i].Direction != "out")
                 code.AppendLine($"        __orbitFrame[{i}].Write{codecs[i].Accessor}({Identifier(args[i].Name)});");
@@ -217,13 +221,18 @@ internal static class ManagedEmitter
 
     private static void EmitComponents(StringBuilder code, ComponentDefinition[] components)
     {
+        var legacy = new HashSet<string>(StringComparer.Ordinal) { "UOrbitScriptComponent" };
         foreach (var type in components)
         {
+            if (legacy.Contains(type.Parent)) legacy.Add(type.Name);
+            if (!legacy.Contains(type.Name))
+                code.AppendLine($"\n[NativeReference(\"component:/Script/{type.Module ?? "Engine"}.{type.Name[1..]}\")]");
             if (type.Name is "UActorComponent" or "USceneComponent" or "UPrimitiveComponent")
             {
+                code.AppendLine($"public partial class {type.Name} {{ }}");
                 continue;
             }
-            code.AppendLine($"\npublic partial class {type.Name} : {type.Parent}\n{{");
+            code.AppendLine($"public partial class {type.Name} : {type.Parent}\n{{");
             code.AppendLine($"    internal {type.Name}(ActorWorld world, ulong key) : base(world, key) {{ }}");
             code.AppendLine("}");
         }

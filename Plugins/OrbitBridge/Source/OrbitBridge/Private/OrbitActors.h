@@ -65,7 +65,7 @@ int32 CDECL TransferScriptArgument(FOrbitCallFrame* Frame, int32 Index, int32 Ki
 int32 CDECL InvokeScriptFrame(uint64 OwnerKey, uint32 ScriptId, int32 Slot, FOrbitCallFrame* Frame);
 int32 CDECL BlueprintMember(uint64 Key, int32 TargetKind, const TCHAR* ClassPath, int32 PathLength,
                             int32 Op, const TCHAR* Name, int32 NameLength, const uint8* Kinds, int32 Count,
-                            FOrbitCallFrame* Frame);
+                            FOrbitCallFrame* Frame, const TCHAR* Constraints, int32 ConstraintLength);
 int32 DispatchScript(uint64 OwnerKey, uint32 ScriptId, EScriptOperation Operation, const FString* Text, float Delta,
                      int32 Value, FOrbitCallFrame* Frame = nullptr);
 

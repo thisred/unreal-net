@@ -155,8 +155,8 @@ public readonly ref struct ScriptCall
         _frame.Invoke(_generation);
     }
 
-    internal void InvokeMember(BlueprintProxy proxy, int operation, string name, ReadOnlySpan<byte> kinds)
-        => _frame.Invoke(_generation, proxy, operation, name, kinds);
+    internal void InvokeMember(BlueprintProxy proxy, int operation, string name, ReadOnlySpan<byte> kinds, string constraints)
+        => _frame.Invoke(_generation, proxy, operation, name, kinds, constraints);
 
     public void Dispose()
     {
@@ -230,7 +230,7 @@ public sealed unsafe class ScriptFrame : IDisposable
     }
 
     internal void Invoke(uint generation, BlueprintProxy? proxy = null, int operation = 0, string? name = null,
-        ReadOnlySpan<byte> kinds = default)
+        ReadOnlySpan<byte> kinds = default, string constraints = "")
     {
         Validate(generation);
         int slot = _event;
@@ -244,7 +244,7 @@ public sealed unsafe class ScriptFrame : IDisposable
             if (proxy == null)
                 _access.InvokeFrame(slot, _handle);
             else
-                proxy.Dispatch(operation, name!, kinds, _handle);
+                proxy.Dispatch(operation, name!, kinds, _handle, constraints);
         }
         finally
         {

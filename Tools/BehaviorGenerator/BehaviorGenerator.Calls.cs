@@ -105,16 +105,16 @@ public sealed partial class BehaviorGenerator
         };
     }
 
-    private static string Read(ITypeSymbol type, int slot)
+    private static string Read(ITypeSymbol type, int slot, bool proxy = false)
     {
-        string accessor = Accessor(type)!;
+        string accessor = proxy ? ProxyCodec(type)!.Accessor : Accessor(type)!;
         string cast = ReadCast(type, accessor);
         return $"{cast}__orbitFrame[{slot}].Read{accessor}()";
     }
 
-    private static void Write(StringBuilder code, ITypeSymbol type, int slot, string expression)
+    private static void Write(StringBuilder code, ITypeSymbol type, int slot, string expression, bool proxy = false)
     {
-        string accessor = Accessor(type)!;
+        string accessor = proxy ? ProxyCodec(type)!.Accessor : Accessor(type)!;
         string cast = accessor == "EnumByte" ? "(byte)" : "";
         code.AppendLine($"        __orbitFrame[{slot}].Write{accessor}({cast}{expression});");
     }
@@ -129,17 +129,17 @@ public sealed partial class BehaviorGenerator
             : $"        using var __orbitFrame = {proxy};");
         foreach (var p in method.Parameters.Where(p => p.RefKind != RefKind.Out))
         {
-            Write(code, p.Type, p.Ordinal, Escape(p.Name));
+            Write(code, p.Type, p.Ordinal, Escape(p.Name), proxy != null);
         }
         code.AppendLine("        __orbitFrame.Invoke();");
         if (!method.ReturnsVoid)
         {
-            code.AppendLine($"        var __orbitResult = {Read(method.ReturnType, 16)};");
+            code.AppendLine($"        var __orbitResult = {Read(method.ReturnType, 16, proxy != null)};");
         }
         // Complete all conversions before writing any caller-owned ref or out parameter.
         foreach (var p in method.Parameters.Where(p => p.RefKind != RefKind.None))
         {
-            code.AppendLine($"        var __orbitOut{p.Ordinal} = {Read(p.Type, p.Ordinal)};");
+            code.AppendLine($"        var __orbitOut{p.Ordinal} = {Read(p.Type, p.Ordinal, proxy != null)};");
         }
         foreach (var p in method.Parameters.Where(p => p.RefKind != RefKind.None))
         {

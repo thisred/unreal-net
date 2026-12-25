@@ -55,25 +55,46 @@ bool CopyObject(const FProperty& Field, void* Container, FOrbitCallFrame& Frame,
     if (bWrite)
     {
         T* Value = nullptr;
-        if (!Frame.Get(Slot, Value) || (!Value && Field.HasAnyPropertyFlags(CPF_NonNullable)))
+        if constexpr (std::is_same_v<T, UActorComponent>)
+        {
+            if (!Frame.GetNativeComponent(Slot, Value)) return false;
+        }
+        else if (!Frame.Get(Slot, Value)) return false;
+        if ((Value && !Value->IsA(Property.PropertyClass)) || (!Value && Field.HasAnyPropertyFlags(CPF_NonNullable)))
             return false;
         Property.SetObjectPropertyValue_InContainer(Container, Value);
         return true;
     }
     UObject* Value = Property.GetObjectPropertyValue_InContainer(Container);
-    if (Value && (!IsValid(Value) || !Value->IsA(T::StaticClass())))
+    if (Value && (!IsValid(Value) || !Value->IsA(Property.PropertyClass)))
         return false;
-    if constexpr (std::is_same_v<T, AActor>)
-        if (Value && !BorrowActor(static_cast<AActor*>(Value)))
-            return false;
-    return Frame.Put(Slot, static_cast<T*>(Value));
+    if constexpr (std::is_same_v<T, UActorComponent>)
+        return Frame.PutNativeComponent(Slot, static_cast<UActorComponent*>(Value));
+    else
+    {
+        if constexpr (std::is_same_v<T, AActor>)
+            if (Value && !BorrowActor(static_cast<AActor*>(Value)))
+                return false;
+        return Frame.Put(Slot, static_cast<T*>(Value));
+    }
 }
 
 // Signature codes use ScriptValueKind. Fixed struct codes disambiguate the shared struct frame slot.
-FCopy FindCodec(const FProperty* Field, uint8 Kind)
+FCopy FindCodec(const FProperty* Field, uint8 Kind, FStringView Constraint)
 {
     if (!Field || Field->ArrayDim != 1 || Field->HasAnyPropertyFlags(CPF_Deprecated | CPF_EditorOnly))
         return nullptr;
+    if (Kind >= 29 && Kind <= 31)
+    {
+        const auto* Object = CastField<FObjectProperty>(Field);
+        if (!Object || Object->IsA<FClassProperty>() || Object->HasSetterOrGetter() || !Object->PropertyClass ||
+            Constraint.IsEmpty() || !Constraint.Equals(Object->PropertyClass->GetPathName(), ESearchCase::CaseSensitive))
+            return nullptr;
+        if (Object->PropertyClass->IsChildOf<AActor>()) return Kind == 29 ? CopyObject<AActor> : nullptr;
+        if (Object->PropertyClass->IsChildOf<UActorComponent>()) return Kind == 31 ? CopyObject<UActorComponent> : nullptr;
+        return Kind == 30 ? CopyObject<UObject> : nullptr;
+    }
+    if (!Constraint.IsEmpty()) return nullptr;
     const auto* Struct = CastField<FStructProperty>(Field);
     switch (Kind)
     {
@@ -144,7 +165,8 @@ struct FParameter
     FCopy Copy = nullptr;
 };
 
-bool Signature(const UFunction* Function, const FString& Name, const uint8* Kinds, int32 NumArgs, FParameter* Params)
+bool Signature(const UFunction* Function, const FString& Name, const uint8* Kinds, const FStringView* Types,
+               int32 NumArgs, FParameter* Params)
 {
     const bool bReturns = Kinds[NumArgs] != 0;
     if (!IsValid(Function) || !Function->GetName().Equals(Name, ESearchCase::CaseSensitive) ||
@@ -192,7 +214,7 @@ bool Signature(const UFunction* Function, const FString& Name, const uint8* Kind
         else if (Direction || (Flags && !(Flags & CPF_ConstParm)))
             return false;
         // Latent calls always carry FLatentActionInfo. It has no codec, even when metadata is stripped.
-        const FCopy Copy = FindCodec(Field, Kind & 0x3f);
+        const FCopy Copy = FindCodec(Field, Kind & 0x3f, Types[bReturn ? NumArgs : Index]);
         if (!Copy)
             return false;
         Params[bReturn ? ReturnSlot : Index++] = {Field, Copy};
@@ -200,15 +222,15 @@ bool Signature(const UFunction* Function, const FString& Name, const uint8* Kind
     return Index == NumArgs && bFoundReturn == bReturns;
 }
 
-int32 Call(UObject* Target, UClass* Base, const FString& Name, FName Id, const uint8* Kinds, int32 NumArgs,
+int32 Call(UObject* Target, UClass* Base, const FString& Name, FName Id, const uint8* Kinds, const FStringView* Types, int32 NumArgs,
            FOrbitCallFrame& Frame)
 {
     UFunction* Declared = Base->FindFunctionByName(Id);
     UFunction* Actual = Target->FindFunction(Id);
     FParameter Params[ReturnSlot + 1];
-    if (!Signature(Declared, Name, Kinds, NumArgs, Params) ||
+    if (!Signature(Declared, Name, Kinds, Types, NumArgs, Params) ||
         (Declared != Actual && (!IsValid(Actual) || !Actual->IsChildOf(Declared) ||
-                                !Signature(Actual, Name, Kinds, NumArgs, Params))))
+                                !Signature(Actual, Name, Kinds, Types, NumArgs, Params))))
         return -4;
 
     FStructOnScope Arguments(Actual);
@@ -233,7 +255,7 @@ int32 Call(UObject* Target, UClass* Base, const FString& Name, FName Id, const u
 
 int32 CDECL BlueprintMember(uint64 Key, int32 TargetKind, const TCHAR* ClassPath, int32 PathLength,
                             int32 Op, const TCHAR* Name, int32 NameLength, const uint8* Kinds, int32 Count,
-                            FOrbitCallFrame* Frame)
+                            FOrbitCallFrame* Frame, const TCHAR* Constraints, int32 ConstraintLength)
 {
     using namespace BlueprintProxy;
     int32 NullIndex;
@@ -264,15 +286,32 @@ int32 CDECL BlueprintMember(uint64 Key, int32 TargetKind, const TCHAR* ClassPath
     if (Id.IsNone())
         return -4;
     const FString Exact(NameLength, Name);
+    // Empty fields correspond to unconstrained pins. The last field describes the return.
+    FStringView Types[ReturnSlot + 1];
+    if (ConstraintLength < 0 || ConstraintLength > Count * 2 * NAME_SIZE) return -2;
+    if (ConstraintLength)
+    {
+        if (!Constraints) return -2;
+        int32 Index = 0;
+        int32 Start = 0;
+        for (int32 I = 0; I <= ConstraintLength; ++I)
+        {
+            if (I < ConstraintLength && Constraints[I] != TEXT('|')) continue;
+            if (Index >= Count) return -2;
+            Types[Index++] = FStringView(Constraints + Start, I - Start);
+            Start = I + 1;
+        }
+        if (Index != Count) return -2;
+    }
     if (Op == 3)
-        return Call(Target, Base, Exact, Id, Kinds, Count - 1, *Frame);
+        return Call(Target, Base, Exact, Id, Kinds, Types, Count - 1, *Frame);
 
     const auto* Field = FindFProperty<FProperty>(Base, Id);
     const bool bWrite = Op == 2;
     if (!Field || !Field->GetName().Equals(Exact, ESearchCase::CaseSensitive) || !Accessible(*Field, bWrite) ||
         Field != FindFProperty<FProperty>(Target->GetClass(), Id))
         return -4;
-    const FCopy Copy = FindCodec(Field, Kinds[0]);
+    const FCopy Copy = FindCodec(Field, Kinds[0], Types[0]);
     return Copy && Copy(*Field, Target, *Frame, 0, bWrite) ? 0 : -4;
 }
 } // namespace OrbitNative

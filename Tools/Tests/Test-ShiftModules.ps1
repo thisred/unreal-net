@@ -31,6 +31,13 @@ namespace PowerShiftManaged;
 public sealed partial class ShiftRelayView : BlueprintProxy
 {
     [BlueprintMember] public partial string Relay(string message, ref int step, out int[] values);
+    [BlueprintMember] public partial UShiftRelay? Echo(UShiftRelay? component);
+}
+
+[BlueprintProxy("/Script/ShiftPlugin.ShiftBeacon")]
+public sealed partial class WrongBeaconView : BlueprintProxy
+{
+    [BlueprintMember("EchoBeacon")] public partial AShiftBeaconProxy? Wrong(AShiftReceiverProxy? other);
 }
 
 [UClass]
@@ -71,6 +78,21 @@ public sealed partial class AShiftModulesProbe : AActor
         if (relay.Relay("原生", ref step, out var a) != "原生!" || step != 4 || a is not [3, 4]) return -7;
         if (new ShiftRelayView(relay).Relay("代理", ref step, out var b) != "代理!" ||
             step != 5 || b is not [4, 5]) return -8;
+        if (project.GetTypedRecord()?.Target != target || project.GetTypedRecord()?.Score != 51) return -9;
+        project.Selected = record;
+        if (project.Selected?.Target != target) return -10;
+        project.Selected = null;
+        if (project.Selected != null || !ReferenceEquals(relay.Echo(relay), relay) ||
+            new ShiftRelayView(relay).Echo(null) != null) return -11;
+        if (plugin.EchoBeacon(plugin)?.Target != beacon || plugin.EchoBeacon(null) != null) return -12;
+        try
+        {
+            // A null value must not hide a mismatched class pin.
+            new WrongBeaconView(beacon).Wrong(null);
+            return -13;
+        }
+        catch (System.InvalidOperationException) { }
+        if (plugin.EchoCount != 2) return -14;
         ModuleStage = 5;
         return project.Score + plugin.Score + record.Score;
     }
@@ -128,6 +150,12 @@ public:
         return Record.Get();
     }
 
+    UFUNCTION(BlueprintCallable, Category = "Probe")
+    UShiftRecord* GetTypedRecord() const { return Record.Get(); }
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Probe")
+    TObjectPtr<UShiftRecord> Selected;
+
 private:
     UPROPERTY(Transient)
     TObjectPtr<UShiftRecord> Record;
@@ -177,6 +205,9 @@ class SHIFTPLUGIN_API UShiftRelay : public UActorComponent
     GENERATED_BODY()
 public:
     UFUNCTION(BlueprintCallable, Category = "Probe")
+    UShiftRelay* Echo(UShiftRelay* Component) { return Component; }
+
+    UFUNCTION(BlueprintCallable, Category = "Probe")
     FString Relay(const FString& Message, UPARAM(ref) int32& Step, TArray<int32>& Values)
     {
         Values = {Step, Step + 1};
@@ -190,6 +221,12 @@ class SHIFTPLUGIN_API AShiftBeacon : public AActor
 {
     GENERATED_BODY()
 public:
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Probe")
+    int32 EchoCount = 0;
+
+    UFUNCTION(BlueprintCallable, Category = "Probe")
+    AShiftBeacon* EchoBeacon(AShiftBeacon* Other) { ++EchoCount; return Other; }
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Probe")
     int32 Score = 0;
 

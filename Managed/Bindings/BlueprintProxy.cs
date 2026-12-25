@@ -14,6 +14,45 @@ public sealed class BlueprintMemberAttribute(string? name = null) : Attribute
     public string? Name { get; } = name;
 }
 
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+internal sealed class NativeReferenceAttribute(string descriptor) : Attribute
+{
+    public string Descriptor { get; } = descriptor;
+}
+
+public interface INativeView<T, in TSource> where T : BlueprintProxy
+{
+    static abstract T Wrap(TSource source);
+}
+
+public readonly unsafe partial struct ScriptValue
+{
+    public T? ReadNativeActor<T>() where T : BlueprintProxy, INativeView<T, AActor> =>
+        ReadActorReference() is { } value ? T.Wrap(value) : null;
+
+    public void WriteNativeActor<T>(T? value) where T : BlueprintProxy, INativeView<T, AActor> =>
+        WriteActorReference((AActor?)value?.Target);
+
+    public T? ReadNativeObject<T>() where T : BlueprintProxy, INativeView<T, UObject> =>
+        ReadObjectReference() is { } value ? T.Wrap(value) : null;
+
+    public void WriteNativeObject<T>(T? value) where T : BlueprintProxy, INativeView<T, UObject> =>
+        WriteObjectReference((UObject?)value?.Target);
+
+    public T? ReadNativeComponent<T>() where T : UActorComponent
+    {
+        ulong key;
+        ReadExact(ScriptValueKind.NativeComponent, &key, 1);
+        return key == 0 ? null : _access.World.GetComponentProxy<T>(key);
+    }
+
+    public void WriteNativeComponent<T>(T? value) where T : UActorComponent
+    {
+        ulong key = value?.GetNativeKey(_access.World) ?? 0;
+        WriteBuffer(ScriptValueKind.NativeComponent, &key, 1);
+    }
+}
+
 /// <summary>A game-thread view of a live UE instance. Operations validate the native class and reflected signature.</summary>
 public abstract unsafe class BlueprintProxy
 {
@@ -22,21 +61,23 @@ public abstract unsafe class BlueprintProxy
     private readonly string _path;
     private readonly ulong _key;
     private readonly int _kind;
+    public object Target { get; }
 
     protected BlueprintProxy(AActor target, string path)
-        : this(target?.World ?? throw new ArgumentNullException(nameof(target)), target.Id.Key, 1, path, target.Access) { }
+        : this(target?.World ?? throw new ArgumentNullException(nameof(target)), target.Id.Key, 1, path, target.Access, target) { }
 
     protected BlueprintProxy(UActorComponent target, string path)
-        : this(target?.World ?? throw new ArgumentNullException(nameof(target)), target.NativeKey, 2, path, target.Access) { }
+        : this(target?.World ?? throw new ArgumentNullException(nameof(target)), target.NativeKey, 2, path, target.Access, target) { }
 
     protected BlueprintProxy(UObject target, string path)
         : this(target?.WeakWorld ?? throw new ArgumentNullException(nameof(target)), target.GetNativeKey(target.WeakWorld),
-            3, path, target.Access) { }
+            3, path, target.Access, target) { }
 
-    private BlueprintProxy(ActorWorld world, ulong key, int kind, string path, ScriptAccess? owner)
+    private BlueprintProxy(ActorWorld world, ulong key, int kind, string path, ScriptAccess? owner, object target)
     {
         ObjectDisposedException.ThrowIf(owner is { IsCurrent: false } || key == 0, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        Target = target;
         _path = path;
         _kind = kind;
         _key = key;
@@ -46,14 +87,14 @@ public abstract unsafe class BlueprintProxy
 
     private sealed class ComponentView(UActorComponent target, string path) : BlueprintProxy(target, path);
 
-    internal static MemberCall OpenComponent(UActorComponent target, string path, string name, ReadOnlySpan<byte> kinds) =>
-        new ComponentView(target, path).OpenMember(3, name, kinds);
+    internal static MemberCall OpenComponent(UActorComponent target, string path, string name, ReadOnlySpan<byte> kinds, string constraints = "") =>
+        new ComponentView(target, path).OpenMember(3, name, kinds, constraints);
 
-    protected MemberCall OpenMember(int operation, string name, ReadOnlySpan<byte> kinds)
+    protected MemberCall OpenMember(int operation, string name, ReadOnlySpan<byte> kinds, string constraints = "")
     {
         if (operation is < 1 or > 3 || kinds.Length is < 1 or > 17)
             throw new ArgumentException("Invalid Blueprint member descriptor.");
-        return new(this, operation, name, kinds);
+        return new(this, operation, name, kinds, constraints);
     }
 
     /// <summary>One synchronous call. Its arguments expire when the generated accessor returns.</summary>
@@ -63,33 +104,36 @@ public abstract unsafe class BlueprintProxy
         private readonly int _operation;
         private readonly string _name;
         private readonly ReadOnlySpan<byte> _kinds;
+        private readonly string _constraints;
         private readonly ScriptCall _frame;
 
-        internal MemberCall(BlueprintProxy proxy, int operation, string name, ReadOnlySpan<byte> kinds)
+        internal MemberCall(BlueprintProxy proxy, int operation, string name, ReadOnlySpan<byte> kinds, string constraints)
         {
             _proxy = proxy;
             _operation = operation;
             _name = name;
             _kinds = kinds;
+            _constraints = constraints;
             _frame = proxy._access.RentMember(name, operation);
         }
 
         public ScriptValue this[int slot] => _frame[slot];
-        public void Invoke() => _frame.InvokeMember(_proxy, _operation, _name, _kinds);
+        public void Invoke() => _frame.InvokeMember(_proxy, _operation, _name, _kinds, _constraints);
         public void Dispose() => _frame.Dispose();
     }
 
-    internal void Dispatch(int operation, string name, ReadOnlySpan<byte> kinds, nint frame)
+    internal void Dispatch(int operation, string name, ReadOnlySpan<byte> kinds, nint frame, string constraints = "")
     {
         ObjectDisposedException.ThrowIf(!_access.IsCurrent, this);
         if (operation > 1 && !_access.Enabled)
             throw new InvalidOperationException("A candidate script cannot change the live world during recovery.");
-        var invoke = (delegate* unmanaged[Cdecl]<ulong, int, char*, int, int, char*, int, byte*, int, nint, int>)
+        var invoke = (delegate* unmanaged[Cdecl]<ulong, int, char*, int, int, char*, int, byte*, int, nint, char*, int, int>)
             _access.Function(ActorWorld.BlueprintMemberSlot);
         int result;
-        fixed (char* path = _path, member = name)
+        fixed (char* path = _path, member = name, types = constraints)
         fixed (byte* signature = kinds)
-            result = invoke(_key, _kind, path, _path.Length, operation, member, name.Length, signature, kinds.Length, frame);
+            result = invoke(_key, _kind, path, _path.Length, operation, member, name.Length, signature, kinds.Length, frame,
+                types, constraints.Length);
         if (result == 0) return;
         ObjectDisposedException.ThrowIf(result == -1, this);
         if (operation == 0 && result == -4)

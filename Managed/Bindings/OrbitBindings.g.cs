@@ -4,7 +4,7 @@ namespace Orbit.Bindings;
 
 public sealed class OrbitPanel
 {
-    public const ulong Schema = 0xB553CC0D1A4F53AFUL;
+    public const ulong Schema = 0xA35599422AB311B9UL;
     internal const int FunctionCount = 13;
     public ActorWorld? World { get; }
     public UButton Scan { get; }
@@ -294,46 +294,60 @@ public enum ETickingGroup
     TG_PostUpdateWork = 5,
 }
 
+[NativeReference("component:/Script/Engine.ActorComponent")]
+public partial class UActorComponent { }
 public partial class UOrbitScriptComponent : UActorComponent
 {
     internal UOrbitScriptComponent(ActorWorld world, ulong key) : base(world, key) { }
 }
 
+[NativeReference("component:/Script/Engine.PhysicsHandleComponent")]
 public partial class UPhysicsHandleComponent : UActorComponent
 {
     internal UPhysicsHandleComponent(ActorWorld world, ulong key) : base(world, key) { }
 }
 
+[NativeReference("component:/Script/Engine.SceneComponent")]
+public partial class USceneComponent { }
+
+[NativeReference("component:/Script/Engine.CameraComponent")]
 public partial class UCameraComponent : USceneComponent
 {
     internal UCameraComponent(ActorWorld world, ulong key) : base(world, key) { }
 }
 
+[NativeReference("component:/Script/Engine.ChildActorComponent")]
 public partial class UChildActorComponent : USceneComponent
 {
     internal UChildActorComponent(ActorWorld world, ulong key) : base(world, key) { }
 }
-
 public partial class UOrbitScanTargetScriptComponent : UOrbitScriptComponent
 {
     internal UOrbitScanTargetScriptComponent(ActorWorld world, ulong key) : base(world, key) { }
 }
 
+[NativeReference("component:/Script/Engine.PrimitiveComponent")]
+public partial class UPrimitiveComponent { }
+
+[NativeReference("component:/Script/Engine.MeshComponent")]
 public partial class UMeshComponent : UPrimitiveComponent
 {
     internal UMeshComponent(ActorWorld world, ulong key) : base(world, key) { }
 }
 
+[NativeReference("component:/Script/Engine.ShapeComponent")]
 public partial class UShapeComponent : UPrimitiveComponent
 {
     internal UShapeComponent(ActorWorld world, ulong key) : base(world, key) { }
 }
 
+[NativeReference("component:/Script/Engine.BoxComponent")]
 public partial class UBoxComponent : UShapeComponent
 {
     internal UBoxComponent(ActorWorld world, ulong key) : base(world, key) { }
 }
 
+[NativeReference("component:/Script/Engine.StaticMeshComponent")]
 public partial class UStaticMeshComponent : UMeshComponent
 {
     internal UStaticMeshComponent(ActorWorld world, ulong key) : base(world, key) { }

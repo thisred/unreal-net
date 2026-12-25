@@ -25,6 +25,8 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     bool Put(int32 Index, const TSet<int32>& Value);
     bool Put(int32 Index, AActor* Value);
     bool Put(int32 Index, UActorComponent* Value);
+    bool PutNativeComponent(int32 Index, UActorComponent* Value);
+    bool GetNativeComponent(int32 Index, UActorComponent*& Value) const;
     bool Put(int32 Index, UObject* Value);
     bool PutMappedEnum(int32 Index, uint8 Byte);
     bool GetMappedEnum(int32 Index, uint8& Byte) const;

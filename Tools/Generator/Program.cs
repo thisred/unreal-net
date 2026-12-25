@@ -152,7 +152,7 @@ internal static class Program
         });
         if (model.NativeClasses is { Length: > 0 }) specification += "\n" + JsonSerializer.Serialize(model.NativeClasses);
         if (plan.FrameCalls.Length != 0) specification += "\n" + JsonSerializer.Serialize(plan.FrameCalls);
-        string protocol = standalone ? "orbit-v8/world/" : "orbit-v8/";
+        string protocol = standalone ? "orbit-v9/world/" : "orbit-v9/";
         byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(protocol + specification));
         string schema = Convert.ToHexString(digest.AsSpan(0, 8));
         string native = NativeEmitter.Generate(model, world, schema);
