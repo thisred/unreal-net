@@ -19,3 +19,18 @@
 在 `inventory.json` 中，`publicRuntime` 与 `publicKinds` 给出汇总，`modules[].publicRuntime` 可以按模块比较。`runtimeExclusions` 列出分母外原因，`runtimeGaps` 仅汇总分母内被跳过的成员。初始基线中最大三项为未对蓝图公开的字段 6,774 个、缺少参数转换 1,570 个、类型或父类不满足当前运行时筛选 914 个。全量的 12,632 项包含 3 个开发专用入口和 2 个废弃字段，故分子也有差异。
 
 [跨模块测试](../../Tools/Tests/Test-ShiftModules.ps1) 额外加入公开非蓝图函数、正常可调函数、私有字段、编辑器字段和废弃函数，独立复算计数、百分比及原因总和，并运行 PIE。报告分类不参与 ABI 指纹计算。
+
+## P0-2 在脚本和原生 API 之间传递对象
+
+生成的原生基类有同类代理时，使用 `NativeView` 访问该 UE 实例，视图按脚本实例复用。例如技能在 `Override_K2_ActivateAbility` 中直接调用 `NativeView.GetAvatarActorFromActorInfo()`。Actor、UObject 或脚本子类传给需要对应原生代理的参数时，自动构造受检查的视图，空引用仍为空。原生视图的 `Target` 返回 AActor 或 UObject。
+
+```csharp
+if (GetController() == null) SpawnDefaultController();
+if (GetController<AI.AAIControllerProxy>() is not { } controller) return;
+if (controller.UseBlackboard(route.Blackboard, out var board) && board != null)
+    controller.RunBehaviorTree(route.Tree);
+```
+
+显式选择视图用 `source.As<TView>()`。同一写法支持原生代理和标记了 `[BlueprintProxy]` 的生成类。组件可通过该方法访问蓝图代理，原生组件使用已有强类型。视图按创建时的世界和实例校验，类型错误抛出 `InvalidCastException`。隐式转换不保证任意 UE 对象能匹配所需类型。重复使用时保留局部变量即可，视图不会阻止 UE 回收对象。
+
+[巡逻与技能](../../Samples/PowerShiftManaged/Managed/AShiftSentinel.cs)、[存档](../../Samples/PowerShiftManaged/Managed/UShiftRecord.cs) 和 [UMG](../../Samples/PowerShiftManaged/Managed/UPowerSummary.cs) 使用上述 API。跨模块测试同时验证同一对象、空值、错误类型和组件蓝图代理。

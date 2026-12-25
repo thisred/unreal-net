@@ -25,6 +25,19 @@ public interface INativeView<T, in TSource> where T : BlueprintProxy
     static abstract T Wrap(TSource source);
 }
 
+/// <summary>Create a checked view without losing the underlying UE object or keeping it alive.</summary>
+public static class NativeViews
+{
+    public static T As<T>(this AActor source) where T : BlueprintProxy, INativeView<T, AActor> =>
+        T.Wrap(source ?? throw new ArgumentNullException(nameof(source)));
+
+    public static T As<T>(this UObject source) where T : BlueprintProxy, INativeView<T, UObject> =>
+        T.Wrap(source ?? throw new ArgumentNullException(nameof(source)));
+
+    public static T As<T>(this UActorComponent source) where T : BlueprintProxy, INativeView<T, UActorComponent> =>
+        T.Wrap(source ?? throw new ArgumentNullException(nameof(source)));
+}
+
 public readonly unsafe partial struct ScriptValue
 {
     public T? ReadNativeActor<T>() where T : BlueprintProxy, INativeView<T, AActor> =>

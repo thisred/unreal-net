@@ -67,7 +67,7 @@ public sealed partial class UPowerSummary : UUserWidget
         var caption = CreateControl<UTextBlockProxy>("ReplayCaption");
         caption.SetText(new FText("Play again"));
         caption.SetFontSize(17);
-        var buttonSlot = new UButtonSlotProxy((UObject)replay.AddChild(caption)!.Target);
+        var buttonSlot = replay.AddChild(caption)!.Target.As<UButtonSlotProxy>();
         buttonSlot.SetPadding(new FMargin { Top = 8, Bottom = 8 });
         column.AddChildToVerticalBox(replay)!.SetPadding(new FMargin { Bottom = 14 });
         Label("Hints", "Hold R to replay       /       Esc to exit", 12, 0);

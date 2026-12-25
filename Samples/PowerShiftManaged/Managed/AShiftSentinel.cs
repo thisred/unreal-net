@@ -1,6 +1,5 @@
 using Orbit.Bindings;
 using Orbit.Contracts;
-using FX = Orbit.Bindings.Native.Niagara;
 using GAS = Orbit.Bindings.Native.GameplayAbilities;
 using Tags = Orbit.Bindings.Native.GameplayTags.UBlueprintGameplayTagLibrary;
 using AI = Orbit.Bindings.Native.AIModule;
@@ -41,7 +40,7 @@ public sealed partial class UShiftScanAbility : GAS.Bases.UGameplayAbility
 {
     public override void Override_K2_ActivateAbility()
     {
-        var avatar = new GAS.UGameplayAbilityProxy(this).GetAvatarActorFromActorInfo();
+        var avatar = NativeView.GetAvatarActorFromActorInfo();
         avatar?.GetScript<AShiftSentinel>()?.EmitScan();
     }
 }
@@ -65,7 +64,7 @@ public sealed partial class AShiftSentinel : ACharacter
     public override void BeginPlay()
     {
         var mesh = GetMesh();
-        mesh.SetSkeletalMeshAsset(new Engine.USkeletalMeshProxy(World.Load<UObject>("/Engine/EngineMeshes/SkeletalCube.SkeletalCube")));
+        mesh.SetSkeletalMeshAsset(World.Load<UObject>("/Engine/EngineMeshes/SkeletalCube.SkeletalCube"));
         mesh.SetRelativeScale3D(new FVector(.44, .44, .44));
         Scanner = UAnimInstance.Bind<UShiftScanAnimation>(mesh);
         if (World.HasLaunchFlag("ShiftChallenge") && HasAuthority())
@@ -127,7 +126,7 @@ public sealed partial class AShiftSentinel : ACharacter
             effect = AddComponent<UNiagaraComponent>();
             effect.AddComponentTag("ShiftPulse");
             effect.SetAutoDestroy(false);
-            effect.SetAsset(new FX.UNiagaraSystemProxy(template), true);
+            effect.SetAsset(template, true);
         }
         effect.SetVariableFloat("User.Radius", 600f);
         effect.Activate(true);
@@ -139,9 +138,8 @@ public sealed partial class AShiftSentinel : ACharacter
 
     private void StartPatrol()
     {
-        if (GetController() == null) new Engine.APawnProxy(this).SpawnDefaultController();
-        if (GetController() is not { } actor) return;
-        var controller = new AI.AAIControllerProxy(actor);
+        if (GetController() == null) SpawnDefaultController();
+        if (GetController<AI.AAIControllerProxy>() is not { } controller) return;
         var home = GetActorLocation();
         var turn = home + new FVector(520, 0, 0);
         var extent = new FVector(60, 60, 140);
@@ -149,11 +147,11 @@ public sealed partial class AShiftSentinel : ACharacter
         var to = World.TryProjectToNavigation(turn, extent, out var end);
         bool navigate = from && to;
         var route = World.CreateMoveSequence(2, .35f, navigate);
-        if (!controller.UseBlackboard(new AI.UBlackboardDataProxy(route.Blackboard), out var board) || board == null) return;
+        if (!controller.UseBlackboard(route.Blackboard, out var board) || board == null) return;
         board.SetValueAsVector(route.Key(0), navigate ? end : turn);
         board.SetValueAsVector(route.Key(1), navigate ? start : home);
         if (board.GetValueAsVector(route.Key(0)) == (navigate ? end : turn) &&
-            controller.RunBehaviorTree(new AI.UBehaviorTreeProxy(route.Tree)))
+            controller.RunBehaviorTree(route.Tree))
             PatrolMode = navigate ? 2 : 1;
     }
 
@@ -188,8 +186,8 @@ public sealed partial class AShiftSentinel : ACharacter
         // Binding the current class again must keep the UE instance and its running pose.
         var active = UAnimInstance.Bind<UShiftScanAnimation>(GetMesh());
         if (active != Scanner) return false;
-        var anim = new Engine.UAnimInstanceProxy(active);
-        var montage = new Engine.UAnimMontageProxy(sequence);
+        var anim = active.As<Engine.UAnimInstanceProxy>();
+        var montage = sequence.As<Engine.UAnimMontageProxy>();
         return anim.Montage_Play(montage, 1f, Engine.EMontagePlayReturnType.Duration, 0f, true) > 0 &&
             anim.Montage_IsPlaying(montage);
     }

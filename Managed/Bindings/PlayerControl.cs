@@ -38,6 +38,10 @@ public unsafe partial class APawn
 {
     /// <summary>The current controller, including AI controllers. An unpossessed pawn returns null.</summary>
     public AActor? GetController() => World.PossessionPeer(Id);
+
+    /// <summary>Null when unpossessed. Like As, a mismatched UE class is an error.</summary>
+    public T? GetController<T>() where T : BlueprintProxy, INativeView<T, AActor> => GetController()?.As<T>();
+
     public bool IsLocallyControlled() => (World.ReadValue<byte>(ActorWorld.ReadPawnControlSlot, Id.Key) & 1) != 0;
     public bool IsPlayerControlled() => (World.ReadValue<byte>(ActorWorld.ReadPawnControlSlot, Id.Key) & 2) != 0;
     public FRotator GetControlRotation() => World.ReadValue<FRotator>(ActorWorld.ReadControlRotationSlot, Id.Key);

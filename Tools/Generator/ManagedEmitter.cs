@@ -102,12 +102,15 @@ internal static class ManagedEmitter
         }
         if (model.NativeClasses is { Length: > 0 } classes)
         {
+            if (classes.Any(c => c.Path == "/Script/Engine.Pawn" &&
+                c.Members.Any(m => m.Name == "SpawnDefaultController" && m.Parameters is { Length: 0 } && m.Type == "void")))
+                code.AppendLine("public partial class APawn { public void SpawnDefaultController() => this.As<global::Orbit.Bindings.Native.Engine.APawnProxy>().SpawnDefaultController(); }");
             code.AppendLine("}");
             foreach (var value in model.ValueTypes ?? [])
                 EmitNativeValue(code, value);
             EmitNativeClasses(code, classes, proxies, events);
             foreach (var library in model.Libraries ?? []) EmitLibrary(code, library, proxies);
-            EmitNativeBases(code, model.NativeBases ?? [], hooks);
+            EmitNativeBases(code, model.NativeBases ?? [], hooks, classes);
         }
         return code.ToString();
     }
@@ -189,8 +192,9 @@ internal static class ManagedEmitter
     }
 
     private static void EmitNativeBases(StringBuilder code, NativeBase[] roots,
-        ILookup<(string Module, string Owner), NativeHook> hooks)
+        ILookup<(string Module, string Owner), NativeHook> hooks, NativeClass[] classes)
     {
+        var views = classes.Select(c => (c.Module, c.Name, c.Actor)).ToHashSet();
         foreach (var module in roots.GroupBy(r => r.Module))
         {
             code.AppendLine($"\nnamespace Orbit.Bindings.Native.{Identifier(module.Key)}.Bases\n{{");
@@ -215,6 +219,12 @@ internal static class ManagedEmitter
                 }
                 code.AppendLine(")]");
                 code.AppendLine($"public abstract class {name} : {Bindings}{(root.Actor ? "AActor" : "UObject")}\n{{\n    protected {name}() {{ }}");
+                if (views.Contains((root.Module, root.Name, root.Actor)))
+                {
+                    string proxy = $"global::Orbit.Bindings.Native.{Identifier(root.Module)}.{name}Proxy";
+                    code.AppendLine($"    private {proxy}? __orbitView;");
+                    code.AppendLine($"    public {proxy} NativeView => __orbitView ??= new(this);");
+                }
                 EmitOverrides(code, hooks[(root.Module, root.Name)]);
                 code.AppendLine("}");
             }
@@ -296,7 +306,11 @@ internal static class ManagedEmitter
                 string view = $"{Bindings}INativeView<{name}, {target}>";
                 code.AppendLine($"[{Bindings}NativeReference(\"{(type.Actor ? "actor" : "object")}:{type.Path}\")]");
                 code.AppendLine($"public class {name} : {parentType}, {view}\n{{");
+                if (type.Parent == null)
+                    code.AppendLine($"    public new {target} Target => ({target})base.Target;");
                 code.AppendLine($"    static {name} {view}.Wrap({target} value) => new(value);");
+                code.AppendLine("    [return: global::System.Diagnostics.CodeAnalysis.NotNullIfNotNull(\"value\")]");
+                code.AppendLine($"    public static implicit operator {name}?({target}? value) => value is null ? null : new(value);");
                 code.AppendLine($"    public {name}({target} target) : this(target, \"{type.Path}\") {{ }}");
                 code.AppendLine($"    private protected {name}({target} target, string path) : base(target, path) {{ }}");
                 foreach (var signal in events[(type.Module, type.Name)])

@@ -1,6 +1,5 @@
 using Orbit.Bindings;
 using Orbit.Contracts;
-using Engine = Orbit.Bindings.Native.Engine;
 using Saves = Orbit.Bindings.Native.Engine.UGameplayStatics;
 
 namespace PowerShiftManaged;
@@ -26,7 +25,7 @@ public sealed partial class APowerRules
         if (record == null || record.Runs is < 0 or int.MaxValue || record.BestMs < 0) return false;
         record.Runs++;
         record.BestMs = record.BestMs == 0 ? milliseconds : Math.Min(record.BestMs, milliseconds);
-        if (!Saves.SaveGameToSlot(World, new Engine.USaveGameProxy(record), slot, 0)) return false;
+        if (!Saves.SaveGameToSlot(World, record, slot, 0)) return false;
         runs = record.Runs;
         best = record.BestMs;
         return true;

@@ -69,8 +69,17 @@ public sealed partial class AShiftModulesProbe : AActor
         var engine = new Orbit.Bindings.Native.Engine.AActorProxy(receiver);
         if (engine.K2_GetActorLocation() != new FVector(19, -4, 65)) return -2;
         ModuleStage = 3;
-        var project = new AShiftReceiverProxy(receiver);
-        var plugin = new AShiftBeaconProxy(beacon);
+        var project = receiver.As<AShiftReceiverProxy>();
+        AShiftBeaconProxy plugin = beacon;
+        AActor? missing = null;
+        AShiftBeaconProxy? absent = missing;
+        if (absent != null || plugin.Target != beacon || project.Target != receiver) return -31;
+        try
+        {
+            AShiftBeaconProxy wrong = receiver;
+            return -32;
+        }
+        catch (System.InvalidCastException) { }
         if (project.Score != 0 || plugin.Score != 0) return -3;
         project.Score = 10;
         plugin.Score = 20;
@@ -85,10 +94,10 @@ public sealed partial class AShiftModulesProbe : AActor
         var relay = AddComponent<UShiftRelay>();
         int step = 3;
         if (relay.Relay("原生", ref step, out var a) != "原生!" || step != 4 || a is not [3, 4]) return -7;
-        if (new ShiftRelayView(relay).Relay("代理", ref step, out var b) != "代理!" ||
+        if (relay.As<ShiftRelayView>().Relay("代理", ref step, out var b) != "代理!" ||
             step != 5 || b is not [4, 5]) return -8;
         if (project.GetTypedRecord()?.Target != target || project.GetTypedRecord()?.Score != 51) return -9;
-        project.Selected = record;
+        project.Selected = target;
         if (project.Selected?.Target != target) return -10;
         project.Selected = null;
         if (project.Selected != null || !ReferenceEquals(relay.Echo(relay), relay) ||
