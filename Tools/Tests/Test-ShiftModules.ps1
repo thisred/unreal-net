@@ -79,7 +79,7 @@ public sealed partial class AShiftModulesProbe : AActor
         ModuleStage = 4;
         var target = project.GetRecord();
         if (target == null) return -5;
-        var record = new UShiftRecordProxy(target);
+        var record = new UShiftProbeRecordProxy(target);
         record.Score = 30;
         if (record.Charge(7) != 51 || record.Score != 51 || record.Calls != 1) return -6;
         var relay = AddComponent<UShiftRelay>();
@@ -162,7 +162,7 @@ $files = [ordered]@{
 #include "ShiftReceiver.generated.h"
 
 UCLASS(BlueprintType)
-class POWERSHIFTMANAGED_API UShiftRecord : public UObject
+class POWERSHIFTMANAGED_API UShiftProbeRecord : public UObject
 {
     GENERATED_BODY()
 public:
@@ -182,6 +182,12 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Probe")
     int32 EditorCount = 0;
 #endif
+
+    UFUNCTION()
+    int32 NativeOnly() const { return Score; }
+private:
+    UPROPERTY()
+    int32 InternalCount = 0;
 };
 
 UCLASS(BlueprintType)
@@ -199,19 +205,19 @@ public:
     UObject* GetRecord()
     {
         if (!Record)
-            Record = NewObject<UShiftRecord>(this);
+            Record = NewObject<UShiftProbeRecord>(this);
         return Record.Get();
     }
 
     UFUNCTION(BlueprintCallable, Category = "Probe")
-    UShiftRecord* GetTypedRecord() const { return Record.Get(); }
+    UShiftProbeRecord* GetTypedRecord() const { return Record.Get(); }
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Probe")
-    TObjectPtr<UShiftRecord> Selected;
+    TObjectPtr<UShiftProbeRecord> Selected;
 
 private:
     UPROPERTY(Transient)
-    TObjectPtr<UShiftRecord> Record;
+    TObjectPtr<UShiftProbeRecord> Record;
 };
 '@
     'Plugins/ShiftPlugin/ShiftPlugin.uplugin' = @'
@@ -445,7 +451,7 @@ $rank = [regex]::Match($bindings, '(?s)\benum EShiftRank : long\s*\{([^}]+)\}').
 if ($rank -notmatch '\bLow = 0,' -or $rank -notmatch '\bHigh = 7,' -or $rank -match '\bUnused\b') {
     throw 'The native enum must keep declared values and exclude hidden entries.'
 }
-$recordProxy = [regex]::Match($bindings, '(?s)\bclass UShiftRecordProxy\b.*?(?=\bclass \w+Proxy\b|\bnamespace |\z)').Value
+$recordProxy = [regex]::Match($bindings, '(?s)\bclass UShiftProbeRecordProxy\b.*?(?=\bclass \w+Proxy\b|\bnamespace |\z)').Value
 if (!$recordProxy -or $recordProxy -match '\b(?:EditorCount|OldCharge)\b') {
     throw 'The project record proxy is missing or includes editor-only or deprecated members.'
 }
@@ -461,14 +467,18 @@ function Assert-ShiftInventory {
         throw 'Missing or stale UHT inventory links.'
     }
     $expected = @{
-        'PowerShiftManaged.UShiftRecord.OldCharge.method' = '^skipped 已废弃'
-        'PowerShiftManaged.UShiftRecord.EditorCount.property' = '^skipped 条件编译'
+        'PowerShiftManaged.UShiftProbeRecord.OldCharge.method' = '^skipped 已废弃'
+        'PowerShiftManaged.UShiftProbeRecord.EditorCount.property' = '^skipped 条件编译'
+        'PowerShiftManaged.UShiftProbeRecord.InternalCount.property' = '^skipped 非公开字段'
+        'PowerShiftManaged.UShiftProbeRecord.NativeOnly.method' = '^skipped 方法未对蓝图公开'
+        'PowerShiftManaged.UShiftProbeRecord.Charge.method' = '^automatic '
         'ShiftPlugin.UShiftRelay.OnPulse.event' = '^automatic BlueprintAssignable'
         'Engine.UGameplayStatics.GetTimeSeconds.method' = '^automatic '
         'Engine.AActor.ReceiveActorBeginOverlap.method' = '^override Event'
     }
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $counts = @{ automatic = 0; required = 0; override = 0; skipped = 0 }
+    $runtime = $counts.Clone()
     foreach ($row in $inventory.methods) {
         $key = "$($row.module).$($row.owner).$($row.name).$($row.kind)"
         if (!$seen.Add($key) -or !$counts.ContainsKey($row.status) -or
@@ -477,9 +487,17 @@ function Assert-ShiftInventory {
         }
         if ($expected.ContainsKey($key)) {
             if ("$($row.status) $($row.reason)" -notmatch $expected[$key]) { throw "Unexpected filter for $key" }
+            if ($key -like 'PowerShiftManaged.UShiftProbeRecord.*' -and
+                $row.publicRuntime -ne ($row.name -in 'Charge','NativeOnly')) { throw "Incorrect public scope for $key" }
             $expected.Remove($key)
         }
-        if ($row.kind -in 'event','method','property') { $counts[$row.status]++ }
+        if ($row.kind -in 'event','method','property') {
+            $counts[$row.status]++
+            if ($row.publicRuntime -isnot [bool] -or $row.publicRuntime -eq [bool]$row['runtimeExclusion']) {
+                throw "Missing or contradictory scope information for $key"
+            }
+            if ($row.publicRuntime) { $runtime[$row.status]++ }
+        } elseif ($row.ContainsKey('publicRuntime')) { throw "A type entered the member scope $key" }
     }
     $members = $inventory.members
     if ($expected.Count -or $members.exposed -ne ($counts.required + $counts.automatic) -or
@@ -488,7 +506,19 @@ function Assert-ShiftInventory {
         $members.total -ne ($inventory.modules.counts.total | Measure-Object -Sum).Sum) {
         throw "Invalid inventory counts or missing declarations $($expected.Keys)"
     }
-    Write-Host "Verified $($seen.Count) UHT declarations including $($members.total) members."
+    $visible = $inventory.publicRuntime
+    if ($visible.total -le 0 -or $visible.total -ge $members.total -or
+        $visible.exposed -ne ($runtime.required + $runtime.automatic) -or
+        $visible.overridesOnly -ne $runtime.override -or $visible.skipped -ne $runtime.skipped -or
+        $visible.total -ne ($visible.exposed + $runtime.override + $runtime.skipped) -or
+        $visible.percent -ne [Math]::Round(100 * $visible.exposed / $visible.total, 2) -or
+        $visible.total -ne ($inventory.modules.publicRuntime.total | Measure-Object -Sum).Sum -or
+        $visible.total -ne ($inventory.publicKinds.counts.total | Measure-Object -Sum).Sum -or
+        $visible.skipped -ne (($inventory.runtimeGaps | ForEach-Object { $_['count'] }) | Measure-Object -Sum).Sum -or
+        ($members.total - $visible.total) -ne (($inventory.runtimeExclusions | ForEach-Object { $_['count'] }) | Measure-Object -Sum).Sum) {
+        throw 'Incorrect public runtime coverage or unexplained gaps.'
+    }
+    Write-Host "Verified $($seen.Count) declarations including $($visible.total) public runtime members ($($visible.percent)% exposed)."
 }
 Assert-ShiftInventory
 $before = (Get-FileHash -LiteralPath $inputs).Hash

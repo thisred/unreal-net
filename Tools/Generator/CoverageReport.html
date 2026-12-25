@@ -102,7 +102,14 @@ small { color: var(--muted); display: block; font-size: 12px }
     <button data-status="override" class="override" aria-pressed="false">仅覆盖<strong></strong></button>
     <button data-status="skipped" class="skipped" aria-pressed="false">跳过<strong></strong></button>
   </nav>
-  <p id="summary" hidden></p>
+  <div id="scope" hidden>
+    <p id="summary" aria-live="polite"></p>
+    <label>统计范围 <select id="range">
+      <option value="all">全部 UHT 声明</option>
+      <option value="public">公开运行时成员</option>
+      <option value="excluded">其余类成员</option>
+    </select></label>
+  </div>
   <div class="filters">
     <label>全文检索<input id="search" type="search" placeholder="搜索模块、成员、签名、原因或槽位"></label>
     <label>UE 模块<select id="module"><option value="">全部模块</option></select></label>
@@ -126,17 +133,12 @@ small { color: var(--muted); display: block; font-size: 12px }
 <script>
 "use strict";
 const byId = id => document.getElementById(id);
-const { schema, methods, members, kinds } = JSON.parse(byId("coverage").textContent);
+const { schema, methods, members, publicRuntime } = JSON.parse(byId("coverage").textContent);
 const search = byId("search"), owner = byId("owner"), reason = byId("reason");
 const moduleFilter = byId("module");
-const kind = byId("kind");
+const kind = byId("kind"), range = byId("range");
 if (!members) document.querySelector(".override").remove();
-else {
-  byId("category").hidden = byId("summary").hidden = false;
-  byId("summary").textContent = "类成员 " + members.total + " 个，含私有及受限声明。可调用、读写或订阅 "
-    + members.exposed + " 个（" + members.percent + "%），另有 " + members.overridesOnly + " 个仅可重写。类型声明单独统计。";
-  for (const item of kinds) kind.add(new Option(item.kind + " (" + item.counts.total + ")", item.kind));
-}
+else byId("category").hidden = byId("scope").hidden = false;
 const buttons = document.querySelectorAll("nav button");
 const labels = { required: "必选", automatic: "自动", override: "仅覆盖", skipped: "跳过" };
 const reasonGroup = method => method.status === "skipped" ? method.reason.split(" · ")[0] : "";
@@ -166,6 +168,7 @@ function createRow(method) {
   const native = append(row, "td");
   append(native, "small", method.module + " · " + method.owner + (method.kind ? " · " + method.kind : ""));
   append(native, "code", method.signature);
+  if (method.runtimeExclusion) append(native, "small", "不计入公开运行时统计 · " + method.runtimeExclusion);
   const managed = append(row, "td");
   if (method.status === "skipped") {
     append(managed, "span", method.reason, "reason");
@@ -181,16 +184,31 @@ function createRow(method) {
 }
 
 byId("schema").textContent = schema;
-populate(moduleFilter, methods.map(m => m.module));
+let scoped = methods;
+function setRange() {
+  scoped = range.value === "all" ? methods : methods.filter(m => m.publicRuntime === (range.value === "public"));
+  if (members) byId("summary").textContent =
+    "公开运行时成员可用 " + publicRuntime.exposed + " / " + publicRuntime.total + "（" + publicRuntime.percent
+    + "%），另有 " + publicRuntime.overridesOnly + " 个仅可重写。含私有和受限声明的全部类成员可用 "
+    + members.exposed + " / " + members.total + "（" + members.percent + "%）。";
+  moduleFilter.options.length = kind.options.length = reason.options.length = 1;
+  populate(moduleFilter, scoped.map(m => m.module));
+  populate(kind, scoped.map(m => m.kind));
+  populate(reason, scoped.map(reasonGroup));
+  updateOwners();
+  for (const button of buttons) {
+    const status = button.dataset.status;
+    button.querySelector("strong").textContent = scoped.filter(m => !status || m.status === status).length;
+  }
+}
 function updateOwners() {
   owner.options.length = 1;
   owner.value = "";
   owner.disabled = Boolean(members && !moduleFilter.value);
   owner.options[0].textContent = owner.disabled ? "先选模块或直接搜索" : "全部类";
-  if (!owner.disabled) populate(owner, methods.filter(m => !moduleFilter.value || m.module === moduleFilter.value).map(m => m.owner));
+  if (!owner.disabled) populate(owner, scoped.filter(m => !moduleFilter.value || m.module === moduleFilter.value).map(m => m.owner));
 }
-updateOwners();
-populate(reason, methods.map(reasonGroup));
+setRange();
 const entries = methods.map(method => ({ method, text: [...Object.values(method),
   labels[method.status], method.isLibrary ? "static 函数库" : ""].join(" ").toLowerCase() }));
 const size = 80;
@@ -200,7 +218,7 @@ function render() {
   const first = page * size, last = Math.min(first + size, matches.length);
   for (let i = first; i < last; i++) createRow(matches[i].method);
   byId("matches").textContent = (last ? (first + 1) + "–" + last + " / " : "") +
-    matches.length + " 条匹配，共 " + methods.length + " 条";
+    matches.length + " 条匹配，共 " + scoped.length + " 条";
   byId("prev").disabled = first === 0;
   byId("next").disabled = last >= matches.length;
   byId("empty").hidden = matches.length > 0;
@@ -211,6 +229,7 @@ function filter() {
   const words = search.value.trim().toLowerCase().split(/\s+/);
   const moduleName = moduleFilter.value, type = kind.value, className = owner.value, group = reason.value;
   matches = entries.filter(({method, text}) => (!selected || method.status === selected)
+    && (range.value === "all" || method.publicRuntime === (range.value === "public"))
     && (!moduleName || method.module === moduleName) && (!type || method.kind === type)
     && (!className || method.owner === className) && (!group || reasonGroup(method) === group)
     && words.every(word => text.includes(word)));
@@ -221,13 +240,13 @@ function filter() {
 
 for (const button of buttons) {
   const status = button.dataset.status;
-  button.querySelector("strong").textContent = methods.filter(m => !status || m.status === status).length;
   button.onclick = () => {
     selected = status;
     if (selected !== "skipped") reason.value = "";
     filter();
   };
 }
+range.onchange = () => { setRange(); filter(); };
 search.oninput = kind.onchange = owner.onchange = filter;
 moduleFilter.onchange = () => {
   updateOwners();
@@ -239,7 +258,8 @@ reason.onchange = () => {
 };
 byId("clear").onclick = () => {
   selected = kind.value = search.value = moduleFilter.value = reason.value = "";
-  updateOwners();
+  range.value = "all";
+  setRange();
   filter();
   search.focus();
 };

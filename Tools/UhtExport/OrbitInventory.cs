@@ -6,7 +6,8 @@ namespace Orbit.Tools;
 
 public static partial class OrbitExport
 {
-    private sealed record Declaration(string Module, string Owner, string Name, string Kind, string Signature, string Reason);
+    private sealed record Declaration(string Module, string Owner, string Name, string Kind, string Signature, string Reason,
+        string? RuntimeExclusion = null);
 
     // Diagnostics must not expand the emitted type graph or change the ABI digest.
     private static object Inventory(UhtSession session, UhtClass component, Component[] components)
@@ -31,6 +32,8 @@ public static partial class OrbitExport
                     {
                         if (owner.ClassType != UhtClassType.Class) blocked ??= "接口声明";
                         if (blocked == null && !catalog.RuntimeClass(owner)) blocked = "类型或父类不可用于运行时";
+                        // Do not use catalog, proxy eligibility or mapping success to select the denominator.
+                        string? ownerExclusion = header ?? RuntimeRestriction(owner);
                         bool isComponent = owner.IsChildOf(component);
                         if (isComponent && blocked == null && catalog.Reference(owner) == null)
                             blocked = "组件或其父类未进入自动映射";
@@ -49,7 +52,8 @@ public static partial class OrbitExport
                             string reason = blocked ?? Exclusion(child) ?? (child is UhtFunction call
                                 ? FunctionIssue(call, owner.IsChildOf(library), isComponent, catalog)
                                 : FieldIssue((UhtProperty)child, isComponent, catalog));
-                            entries.Add(new(module.ShortName, owner.SourceName, child.SourceName, category, signature, reason));
+                            entries.Add(new(module.ShortName, owner.SourceName, child.SourceName, category, signature, reason,
+                                ownerExclusion ?? RuntimeRestriction(child)));
                         }
                         blocked ??= owner.IsChildOf(component) ? "组件不符合运行时创建或代理条件" : "无可导出成员或基类";
                     }
@@ -70,7 +74,33 @@ public static partial class OrbitExport
         };
     }
 
-    private static string? Exclusion(UhtType type)
+    private static string? RuntimeRestriction(UhtType type)
+    {
+        if (type is UhtClass owner)
+        {
+            if (owner.ClassType != UhtClassType.Class) return "接口声明";
+            if (owner.ClassFlags.HasFlag(EClassFlags.Deprecated) || owner.MetaData.ContainsKey("DeprecatedNode"))
+                return "已废弃";
+        }
+        if (type is UhtFunction function)
+        {
+            var flags = function.FunctionFlags;
+            if (flags.HasFlag(EFunctionFlags.Delegate)) return "委托签名";
+            if (flags.HasFlag(EFunctionFlags.EditorOnly)) return "编辑器函数";
+            if (!flags.HasFlag(EFunctionFlags.Public)) return "非公开方法";
+        }
+        if (type is UhtProperty field)
+        {
+            if (field.PropertyCategory != UhtPropertyCategory.Member) return "非成员字段";
+            if (field.PropertyFlags.HasFlag(EPropertyFlags.EditorOnly)) return "编辑器字段";
+            if (!field.PropertyFlags.HasFlag(EPropertyFlags.NativeAccessSpecifierPublic) ||
+                !field.PropertyExportFlags.HasFlag(UhtPropertyExportFlags.Public)) return "非公开字段";
+        }
+        if (type.MetaData.ContainsKey("DevelopmentOnly")) return "仅开发构建";
+        return LifetimeRestriction(type) ?? (HasProxyAnnotation(type, deprecatedOnly: true) ? "已废弃" : null);
+    }
+
+    private static string? LifetimeRestriction(UhtType type)
     {
         if (type.DefineScope != UhtDefineScope.None) return "条件编译 · " + type.DefineScope;
         if (type.Deprecated || type.SourceName.EndsWith("_DEPRECATED", StringComparison.OrdinalIgnoreCase) ||
@@ -78,6 +108,12 @@ public static partial class OrbitExport
             type.MetaData.ContainsKey("DeprecationMessage") ||
             type.MetaData.GetValueOrDefault("DisplayName").Contains("(Deprecated)", StringComparison.OrdinalIgnoreCase))
             return "已废弃";
+        return null;
+    }
+
+    private static string? Exclusion(UhtType type)
+    {
+        if (LifetimeRestriction(type) is { } why) return why;
         if (!ProxyIdentifier(type.SourceName) || !ProxyIdentifier(type.EngineName)) return "标识符不能导出";
         if (type is UhtFunction or UhtProperty && type.SourceName != type.EngineName) return "反射名称不同";
         if (type is UhtClass { ClassType: not UhtClassType.Class }) return "接口声明";
@@ -109,8 +145,10 @@ public static partial class OrbitExport
 
     private static string FieldIssue(UhtProperty field, bool component, ReferenceCatalog catalog)
     {
-        if (field.PropertyExportFlags != UhtPropertyExportFlags.Public ||
+        if (!field.PropertyExportFlags.HasFlag(UhtPropertyExportFlags.Public) ||
             !field.PropertyFlags.HasFlag(EPropertyFlags.NativeAccessSpecifierPublic)) return "非公开字段";
+        if (field.PropertyExportFlags != UhtPropertyExportFlags.Public)
+            return "字段附加导出标志 · " + (field.PropertyExportFlags & ~UhtPropertyExportFlags.Public);
         if (HasProxyAnnotation(field)) return "已废弃或实验性字段";
         if (field.PropertyCategory != UhtPropertyCategory.Member) return "非成员字段";
         if (field.ArrayDimensions != null) return "固定长度数组";

@@ -2,7 +2,8 @@ using System.Text.Json;
 
 namespace Orbit.Generator;
 
-internal sealed record Declaration(string Module, string Owner, string Name, string Kind, string Signature, string Reason);
+internal sealed record Declaration(string Module, string Owner, string Name, string Kind, string Signature, string Reason,
+    string? RuntimeExclusion = null);
 internal sealed record ExcludedModule(string Name, string Reason);
 internal sealed record ApiInventory(Declaration[] Entries, ExcludedModule[] ExcludedModules);
 
@@ -48,7 +49,7 @@ internal static class CoverageReport
     }
 
     private sealed record Entry(string Module, string Owner, string Name, string Kind, string Signature,
-        string Status, string Reason, string? Proxy, string? Declaration, int? Slot, string? Hook);
+        string Status, string Reason, string? Proxy, string? Declaration, int? Slot, string? Hook, bool? PublicRuntime, string? RuntimeExclusion);
 
     private static void WriteInventory(string directory, string schema, string template, IEnumerable<CoverageRow> calls,
         Surface model, ApiInventory inventory)
@@ -100,7 +101,7 @@ internal static class CoverageReport
             if (status == "skipped" && string.IsNullOrWhiteSpace(reason))
                 throw new InvalidDataException($"Missing filter reason for {key}.");
             return new(d.Module, d.Owner, d.Name, d.Kind, d.Signature, status, reason, binding?.Proxy,
-                type ?? binding?.Declaration ?? callback, binding?.Slot, callback);
+                type ?? binding?.Declaration ?? callback, binding?.Slot, callback, member ? d.RuntimeExclusion == null : null, d.RuntimeExclusion);
         }
         var entries = inventory.Entries.Select(Resolve).ToArray();
         static object Count(IEnumerable<Entry> source)
@@ -117,11 +118,21 @@ internal static class CoverageReport
                 percent = total == 0 ? 0 : Math.Round(100.0 * exposed / total, 2) };
         }
         var members = entries.Where(e => e.Kind is "method" or "property" or "event").ToArray();
+        var runtime = members.Where(e => e.PublicRuntime == true).ToArray();
         var report = new
         {
             schema, scope = "UHT runtime modules, declared classes, structs, enums and class members",
             members = Count(members), kinds = entries.GroupBy(e => e.Kind).Select(g => new { kind = g.Key, counts = Count(g) }),
-            modules = members.GroupBy(e => e.Module).Select(g => new { name = g.Key, counts = Count(g) }),
+            publicRuntime = Count(runtime),
+            publicKinds = runtime.GroupBy(e => e.Kind).Select(g => new { kind = g.Key, counts = Count(g) }),
+            runtimeExclusions = members.Where(e => e.RuntimeExclusion != null).GroupBy(e => e.RuntimeExclusion)
+                .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => new { reason = g.Key, count = g.Count() }),
+            runtimeGaps = runtime.Where(e => e.Status == "skipped").GroupBy(e => e.Reason.Split(" · ")[0])
+                .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => new { reason = g.Key, count = g.Count() }),
+            modules = members.GroupBy(e => e.Module).Select(g => new { name = g.Key, counts = Count(g),
+                publicRuntime = Count(g.Where(e => e.PublicRuntime == true)) }),
             inventory.ExcludedModules, methods = entries
         };
         var json = JsonSerializer.Serialize(report, new JsonSerializerOptions
@@ -135,6 +146,6 @@ internal static class CoverageReport
             .Replace("<!--INVENTORY-->", "<a href=\"index.html\">查看调用接口 ↗</a>", StringComparison.Ordinal)
             .Replace("<!--ORBIT_COVERAGE-->", json, StringComparison.Ordinal);
         File.WriteAllText(Path.Combine(directory, "inventory.html"), html);
-        Console.WriteLine($"UHT inventory: {entries.Length} declarations, {members.Length} class members.");
+        Console.WriteLine($"UHT inventory: {entries.Length} declarations, {members.Length} class members, {runtime.Length} public runtime members.");
     }
 }

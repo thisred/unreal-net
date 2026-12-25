@@ -38,7 +38,7 @@ FString Verify(AActor& Holder)
     UPackage* Plugin = FindObjectFast<UPackage>(nullptr, FName(TEXT("/Script/ShiftPlugin")));
     UClass* ReceiverType = Game ? FindObjectFast<UClass>(Game, TEXT("ShiftReceiver")) : nullptr;
     UClass* BeaconType = Plugin ? FindObjectFast<UClass>(Plugin, TEXT("ShiftBeacon")) : nullptr;
-    UClass* RecordType = Game ? FindObjectFast<UClass>(Game, TEXT("ShiftRecord")) : nullptr;
+    UClass* RecordType = Game ? FindObjectFast<UClass>(Game, TEXT("ShiftProbeRecord")) : nullptr;
     if (!ReceiverType || !ReceiverType->HasAnyClassFlags(CLASS_Native) || ReceiverType->GetSuperClass() != AActor::StaticClass() ||
         !BeaconType || !BeaconType->HasAnyClassFlags(CLASS_Native) || BeaconType->GetSuperClass() != AActor::StaticClass() ||
         !RecordType || !RecordType->HasAnyClassFlags(CLASS_Native) || RecordType->GetSuperClass() != UObject::StaticClass())

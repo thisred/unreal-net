@@ -471,11 +471,11 @@ public static partial class OrbitExport
 
     // UHT flags do not capture e.g. "class UE_DEPRECATED(...) MOD_API UExample".
     // Check before and after the reflection macro, stopping before the class or method body.
-    private static bool HasProxyAnnotation(UhtType type)
+    private static bool HasProxyAnnotation(UhtType type, bool deprecatedOnly = false)
     {
         var source = type.HeaderFile.Data.Span;
         if (!source.Contains("UE_DEPRECATED", StringComparison.Ordinal) &&
-            !source.Contains("UE_EXPERIMENTAL", StringComparison.Ordinal)) return false;
+            (deprecatedOnly || !source.Contains("UE_EXPERIMENTAL", StringComparison.Ordinal))) return false;
         int line = 0;
         bool prefix = false;
         foreach (var text in source.EnumerateLines())
@@ -485,13 +485,13 @@ public static partial class OrbitExport
             {
                 var declaration = text.TrimStart();
                 if (!declaration.IsEmpty)
-                    prefix = declaration.StartsWith("UE_DEPRECATED") || declaration.StartsWith("UE_EXPERIMENTAL");
+                    prefix = declaration.StartsWith("UE_DEPRECATED") || !deprecatedOnly && declaration.StartsWith("UE_EXPERIMENTAL");
                 continue;
             }
             int end = text.IndexOfAny('{', ';');
             var signature = end < 0 ? text : text[..end];
             if (prefix || signature.Contains("UE_DEPRECATED", StringComparison.Ordinal) ||
-                signature.Contains("UE_EXPERIMENTAL", StringComparison.Ordinal)) return true;
+                !deprecatedOnly && signature.Contains("UE_EXPERIMENTAL", StringComparison.Ordinal)) return true;
             if (end >= 0) break;
         }
         return false;
