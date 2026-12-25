@@ -27,7 +27,12 @@ namespace PowerShiftManaged;
 public sealed partial class AShiftAutoJumper : Roots.ACharacter
 {
     [UProperty(0, BlueprintReadWrite = true)] public partial int JumpChecks { get; set; }
-    public override bool Override_CanJumpInternal() { ++JumpChecks; return true; }
+    public override bool Override_CanJumpInternal()
+    {
+        _ = base.Override_CanJumpInternal();
+        ++JumpChecks;
+        return true;
+    }
 }
 
 [UClass]
@@ -82,7 +87,17 @@ public sealed partial class AShiftPoweredPanel : AShiftPanel
 public sealed partial class AShiftActorBasesProbe : ACameraActor
 {
     [UProperty(0, BlueprintReadWrite = true)] public partial int SeenPanel { get; set; }
-    public override float Override_GetLifeSpan() => 17.25f;
+    public override float Override_GetLifeSpan() => base.Override_GetLifeSpan() + 17.25f;
+    [UProperty(0, BlueprintReadWrite = true)] public partial int ParentChecks { get; set; }
+    public override void Override_SetLifeSpan(float seconds)
+    {
+        if (seconds != 40) { base.Override_SetLifeSpan(seconds); return; }
+        try { _ = base.Override_GetLifeSpan(); }
+        catch (System.InvalidOperationException) { ParentChecks++; }
+        base.Override_SetLifeSpan(seconds + 5);
+        try { base.Override_SetLifeSpan(120); }
+        catch (System.InvalidOperationException) { ParentChecks++; }
+    }
     public override void Override_ReceiveActorBeginOverlap(AActor? otherActor)
     {
         if (otherActor != null && otherActor.Id == World.FindActorByTag("Shift.Panel")?.Id) SeenPanel++;

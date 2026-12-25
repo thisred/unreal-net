@@ -265,6 +265,27 @@ struct ORBITBRIDGE_API FOrbitCallFrame
 
 };
 
+/** A managed base call may enter only the qualified native parent of the active override. */
+class ORBITBRIDGE_API FOrbitNativeParent final
+{
+  public:
+    FOrbitNativeParent(const UObject* Target, FStringView Method, TConstArrayView<uint8> Pins,
+                       TFunctionRef<bool(FOrbitCallFrame&)> Callback);
+    ~FOrbitNativeParent();
+    FOrbitNativeParent(const FOrbitNativeParent&) = delete;
+    FOrbitNativeParent& operator=(const FOrbitNativeParent&) = delete;
+
+    static bool Call(const UObject* Target, FStringView Method, TConstArrayView<uint8> Pins, FOrbitCallFrame& Frame);
+
+  private:
+    const UObject* Owner;
+    FStringView Name;
+    TConstArrayView<uint8> Signature;
+    TFunctionRef<bool(FOrbitCallFrame&)> Invoke;
+    FOrbitNativeParent* Previous;
+    bool bConsumed = false;
+};
+
 /** Per-instance state shared by script components and generated UObjects during synchronous calls. */
 struct FOrbitScriptDispatch
 {

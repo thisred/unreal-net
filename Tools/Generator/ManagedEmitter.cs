@@ -187,8 +187,13 @@ internal static class ManagedEmitter
             string parameters = string.Join(", ", args.Select(p => $"{NativeCodec(p.Type).Type} {Identifier(p.Name)}"));
             string signature = string.Join(", ", args.Select(a => NativeCodec(a.Type).Kind).Append(result.Kind));
             code.AppendLine($"    [{Bindings}NativeHook(\"{function.Name}\", \"{hook.Kind}\", {(hook.Const ? "true" : "false")}, {refs}, {signature})]");
-            code.AppendLine($"    public virtual {result.Type} Override_{function.Name}({parameters})" +
-                (result.Kind == 0 ? " { }" : result.Type == "string" ? " => string.Empty;" : " => default;"));
+            string declaration = $"virtual {result.Type} Override_{function.Name}({parameters})";
+            if (hook.Kind == "Event")
+                code.AppendLine($"    public {declaration}" +
+                    (result.Kind == 0 ? " { }" : result.Type == "string" ? " => string.Empty;" : " => default;"));
+            else
+                EmitNativeCall(code, function.Name, declaration, result, args.Select(p => p with { Direction = null }).ToArray(),
+                    $"{Bindings}BlueprintProxy.OpenSuper(this, ");
         }
     }
 

@@ -434,13 +434,14 @@ public static partial class OrbitExport
 
         string? Pin(UhtProperty field)
         {
-            if (field is UhtObjectPropertyBase and not UhtObjectProperty || field is UhtArrayProperty or UhtMapProperty or
+            if (field is UhtObjectPropertyBase and not UhtObjectProperty || field is UhtMapProperty or
                 UhtSetProperty or UhtEnumProperty or UhtByteProperty ||
-                field is UhtStructProperty info && info.ScriptStruct.SourceName is not ("FVector" or "FRotator" or "FTransform" or "FLinearColor"))
+                field is UhtStructProperty info && info.ScriptStruct.SourceName is not ("FVector" or "FRotator" or "FTransform" or "FLinearColor" or "FGameplayTag"))
                 return null;
             string? name = NativeType(field, references);
             return name is "int32" or "float" or "FString" or "bool" or "FName" or "FText" or "FVector" or
-                "FRotator" or "FLinearColor" or "FTransform" or "AActor*" or "UObject*" ? name : null;
+                "FRotator" or "FLinearColor" or "FTransform" or "AActor*" or "UObject*" or "FGameplayTag" or
+                "TArray<int32>" ? name : null;
         }
     }
 

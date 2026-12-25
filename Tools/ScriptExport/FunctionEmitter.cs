@@ -106,12 +106,39 @@ internal static class FunctionEmitter
             code.AppendLine("        FOrbitCallFrame OrbitFrame;");
             for (int j = 0; j < parameters.Length; j++)
                 code.AppendLine($"        if (!OrbitFrame.Put({j}, OrbitArg{j})) {fallback}");
-            code.AppendLine($"        if ({self}->CallScriptFrame({i}, OrbitFrame) != 0) {fallback}");
-            if (result != "void")
+            // A script can throw after invoking Super. Remember its result and never replay native side effects.
+            string parentArgs = string.Join(", ", parameters.Select((_, j) => $"OrbitParentArg{j}"));
+            code.AppendLine($"        static constexpr uint8 OrbitParentPins[] = {{ {string.Join(", ", hook.Signature)} }};");
+            code.AppendLine(result == "void" ? "        bool bOrbitParentDone = false;" : $"        TOptional<{result}> OrbitParentResult;");
+            string capture = result == "void" ? "bOrbitParentDone" : "OrbitParentResult";
+            code.AppendLine($"        auto OrbitParentInvoke = [this, &{capture}](FOrbitCallFrame& OrbitArgs) -> bool");
+            code.AppendLine("        {");
+            for (int j = 0; j < parameters.Length; j++)
+            {
+                code.AppendLine($"            {ScriptSurface.NativeType(parameters[j].ParameterType)} OrbitParentArg{j}{{}};");
+                code.AppendLine($"            if (!OrbitArgs.Get({j}, OrbitParentArg{j})) return false;");
+            }
+            if (result == "void")
+            {
+                code.AppendLine($"            Super::{function}({parentArgs});");
+                code.AppendLine("            bOrbitParentDone = true;");
+                code.AppendLine("            return true;");
+            }
+            else
+            {
+                code.AppendLine($"            OrbitParentResult.Emplace(Super::{function}({parentArgs}));");
+                code.AppendLine("            return OrbitArgs.Put(16, OrbitParentResult.GetValue());");
+            }
+            code.AppendLine("        };");
+            code.AppendLine($"        FOrbitNativeParent OrbitParentScope(this, TEXT(\"{hook.Name}\"), OrbitParentPins, OrbitParentInvoke);");
+            if (result == "void")
+                code.AppendLine($"        if ({self}->CallScriptFrame({i}, OrbitFrame) != 0 && !bOrbitParentDone) {fallback}");
+            else
             {
                 code.AppendLine($"        {result} OrbitResult{{}};");
-                code.AppendLine($"        if (!OrbitFrame.Get(16, OrbitResult)) {fallback}");
-                code.AppendLine("        return OrbitResult;");
+                code.AppendLine($"        if ({self}->CallScriptFrame({i}, OrbitFrame) == 0 && OrbitFrame.Get(16, OrbitResult)) return OrbitResult;");
+                code.AppendLine("        if (OrbitParentResult.IsSet()) return OrbitParentResult.GetValue();");
+                code.AppendLine($"        {fallback}");
             }
             code.AppendLine("    }");
         }

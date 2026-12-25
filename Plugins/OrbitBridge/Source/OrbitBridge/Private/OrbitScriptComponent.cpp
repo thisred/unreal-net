@@ -12,6 +12,31 @@
 #include "UObject/ScriptInterface.h"
 #include "UObject/UnrealType.h"
 
+static thread_local FOrbitNativeParent* GOrbitParent = nullptr;
+
+FOrbitNativeParent::FOrbitNativeParent(const UObject* Target, FStringView Method, TConstArrayView<uint8> Pins,
+                                       TFunctionRef<bool(FOrbitCallFrame&)> Callback)
+    : Owner(Target), Name(Method), Signature(Pins), Invoke(Callback), Previous(GOrbitParent)
+{
+    GOrbitParent = this;
+}
+
+FOrbitNativeParent::~FOrbitNativeParent()
+{
+    check(GOrbitParent == this);
+    GOrbitParent = Previous;
+}
+
+bool FOrbitNativeParent::Call(const UObject* Target, FStringView Method, TConstArrayView<uint8> Pins, FOrbitCallFrame& Frame)
+{
+    auto* Scope = GOrbitParent;
+    if (!Scope || Scope->bConsumed || Scope->Owner != Target || !Scope->Name.Equals(Method, ESearchCase::CaseSensitive) ||
+        Scope->Signature.Num() != Pins.Num() || FMemory::Memcmp(Scope->Signature.GetData(), Pins.GetData(), Pins.Num()) != 0)
+        return false;
+    Scope->bConsumed = true;
+    return Scope->Invoke(Frame);
+}
+
 // During a synchronous proxy call only the immediate script caller may be re-entered.
 // The game-thread scope restores the previous caller after nested dispatch.
 static thread_local FOrbitScriptDispatch* OrbitCallingScript = nullptr;

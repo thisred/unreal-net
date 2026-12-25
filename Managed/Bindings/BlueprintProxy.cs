@@ -108,6 +108,21 @@ public abstract unsafe partial class BlueprintProxy
         return new LibraryView(world, path).OpenMember(3, name, kinds, constraints);
     }
 
+    private sealed class ParentActor(AActor target) : BlueprintProxy(target, "/Script/Engine.Actor");
+    private sealed class ParentObject(UObject target) : BlueprintProxy(target, "/Script/CoreUObject.Object");
+
+    internal static MemberCall OpenSuper(object target, string name, ReadOnlySpan<byte> kinds)
+    {
+        BlueprintProxy view = target switch
+        {
+            AActor actor => new ParentActor(actor),
+            UObject instance => new ParentObject(instance),
+            UActorComponent part => new ComponentView(part, "/Script/Engine.ActorComponent"),
+            _ => throw new InvalidOperationException("A native parent call requires the active UE receiver.")
+        };
+        return new MemberCall(view, 6, name, kinds, "");
+    }
+
     private sealed class ComponentView(UActorComponent target, string path) : BlueprintProxy(target, path);
 
     internal static MemberCall OpenComponent(UActorComponent target, string path, string name, ReadOnlySpan<byte> kinds, string constraints = "") =>
@@ -159,6 +174,8 @@ public abstract unsafe partial class BlueprintProxy
                 types, constraints.Length);
         if (result == 0) return;
         ObjectDisposedException.ThrowIf(result == -1, this);
+        if (operation == 6 && result == -4)
+            throw new InvalidOperationException($"Call the native base of {name} once, inside its active override on the same object.");
         if (operation == 0 && result == -4)
             throw new InvalidCastException($"UE target is not an instance of {_path} or a subclass.");
         if (result == -4)

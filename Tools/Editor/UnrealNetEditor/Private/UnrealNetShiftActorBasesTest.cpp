@@ -93,6 +93,11 @@ FString Verify(AStaticMeshActor& Panel, ACameraActor& Lens)
 
     if (!FMath::IsNearlyEqual(Lens.GetLifeSpan(), 17.25f))
         return TEXT("AActor::GetLifeSpan did not reach the managed virtual override.");
+    Lens.SetLifeSpan(40.f);
+    const auto* Checks = FindFProperty<FIntProperty>(Lens.GetClass(), TEXT("ParentChecks"));
+    if (!Checks || Checks->GetPropertyValue_InContainer(&Lens) != 2 || !FMath::IsNearlyEqual(Lens.GetLifeSpan(), 62.25f, .01f))
+        return TEXT("Native parent call lost the adjusted argument, return value or single-call guard.");
+    Lens.SetLifeSpan(0.f);
     UFunction* Event = Lens.FindFunction(TEXT("ReceiveActorBeginOverlap"));
     const auto* Other = Event ? FindFProperty<FObjectProperty>(Event, TEXT("OtherActor")) : nullptr;
     const auto* Seen = FindFProperty<FIntProperty>(Lens.GetClass(), TEXT("SeenPanel"));

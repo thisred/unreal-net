@@ -524,7 +524,7 @@ int32 CDECL BlueprintMember(uint64 Key, int32 TargetKind, const TCHAR* ClassPath
 {
     using namespace BlueprintProxy;
     int32 NullIndex;
-    if (!IsInGameThread() || TargetKind < 1 || TargetKind > 4 || Op < 0 || Op > 5 ||
+    if (!IsInGameThread() || TargetKind < 1 || TargetKind > 4 || Op < 0 || Op > 6 ||
         !ClassPath || PathLength <= 0 || PathLength >= 2 * NAME_SIZE ||
         FStringView(ClassPath, PathLength).FindChar(0, NullIndex))
         return -2;
@@ -558,8 +558,11 @@ int32 CDECL BlueprintMember(uint64 Key, int32 TargetKind, const TCHAR* ClassPath
         return 0;
     if (!Frame || !Kinds || !Name || NameLength <= 0 || NameLength >= NAME_SIZE ||
         FStringView(Name, NameLength).FindChar(0, NullIndex) || Count < 1 || Count > ReturnSlot + 1 ||
-        (Op != 3 && Count != 1))
+        (Op != 3 && Op != 6 && Count != 1))
         return -2;
+    if (Op == 6)
+        return !ConstraintLength && FOrbitNativeParent::Call(Target, FStringView(Name, NameLength),
+            MakeArrayView(Kinds, Count), *Frame) ? 0 : -4;
     const FName Id(NameLength, Name, FNAME_Find);
     if (Id.IsNone())
         return -4;

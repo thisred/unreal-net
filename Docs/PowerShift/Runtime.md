@@ -59,3 +59,16 @@ if (value.TryGet<FVector>(out var point)) { /* 使用坐标 */ }
 PowerShift 的跨模块测试通过自动生成的普通函数返回委托，交回 UE 执行并验证结果。UE 5.9 的默认 C++ thunk 给动态委托引用构造临时值，无法编译常见的可写引用形式。测试插件为此使用保留原始参数引用的 CustomThunk，经显式 `[BlueprintMember]` 代理验证 ref 清空、out 和返回值再次调用。CustomThunk 仍不自动导出。另验证了三种数学类型在同一个函数内的往返，以及 NaN 被拒绝。
 
 每次新增源码可先执行 `./Tools/Tests/Test-SdkCompatibility.ps1 -ArchiveOnly`，检查两次打包一致、SDK 文件清单、源码哈希和脚本语法。去掉参数才能执行完整的托管兼容性测试。
+
+## P0-5 原生虚函数和 BlueprintNativeEvent 的父类调用
+
+对于自动生成的 `Virtual` 和 `NativeEvent`，C# 子类可以在当前覆盖中调用 `base.Override_方法名(...)`。C# 继承链按常规顺序执行，生成的最底层实现直接调用 UE 父类的同名函数或 `_Implementation`。新增声明或升级本版 SDK 需要重新执行一次 `prepare`。
+
+```csharp
+public override float Override_GetLifeSpan() => base.Override_GetLifeSpan() + 17.25f;
+public override void Override_SetLifeSpan(float seconds) => base.Override_SetLifeSpan(seconds + 5);
+```
+
+同一覆盖最多调用原生父实现一次，必须在当前对象的游戏线程同步回调内调用。原生端校验对象、方法、参数和返回类型，并为嵌套入口保存上一层上下文。父实现已执行后若托管调用失败，原生回退复用父结果，避免再次执行。普通 BlueprintImplementableEvent 没有原生父实现。此约定只覆盖自动生成的重写，手写专用动画回调仍按其原有约定处理。可扫描的重写签名新增 FGameplayTag 和 int 数组，仍要求 UHT 能精确重建 C++ 签名。
+
+[Test-ShiftActorBases](../../Tools/Tests/Test-ShiftActorBases.ps1) 在真实 PIE 中验证 ACharacter 的 CanJumpInternal 调用父实现，摄像机 Actor 的寿命从 40 秒经父调用变成 45 秒，读回再加 17.25 秒。测试还验证同一回调内错调父方法及重复调用被拒绝。
