@@ -600,6 +600,40 @@ bool ReadFunctions(const FJsonObject& Actor, FUnrealNetClassSpec& Spec, TSet<FNa
     return true;
 }
 
+bool ReadInterfaces(const FJsonObject& Item, FUnrealNetClassSpec& Spec)
+{
+    if (!Item.HasField(TEXT("interfaces")))
+        return true;
+    const TArray<TSharedPtr<FJsonValue>>* Rows = nullptr;
+    if (!Item.TryGetArrayField(TEXT("interfaces"), Rows))
+        return false;
+    TSet<FString> Names;
+    for (const auto& Row : *Rows)
+    {
+        const auto& Data = Row->AsObject();
+        FUnrealNetInterfaceSpec Contract;
+        TArray<FString> Methods;
+        if (!Data.IsValid() || !Data->TryGetStringField(TEXT("name"), Contract.Name) ||
+            Contract.Name.IsEmpty() || Contract.Name.Len() >= NAME_SIZE - 64 || Names.Contains(Contract.Name) ||
+            !Data->TryGetStringField(TEXT("schema"), Contract.Schema) || Contract.Schema.Len() != 16 ||
+            !Data->TryGetStringArrayField(TEXT("methods"), Methods) || Methods.IsEmpty())
+            return false;
+        Names.Add(Contract.Name);
+        for (const FString& Method : Methods)
+        {
+            if (Method.IsEmpty() || Method.Len() >= NAME_SIZE)
+                return false;
+            const FName Name(*Method);
+            if (Contract.Methods.Contains(Name) || !Spec.Functions.ContainsByPredicate([Name](const auto& Fn)
+                { return Fn.Name == Name && Fn.Kind == TEXT("Callable"); }))
+                return false;
+            Contract.Methods.Add(Name);
+        }
+        Spec.Interfaces.Add(MoveTemp(Contract));
+    }
+    return true;
+}
+
 bool ReadClassGroup(const FJsonObject& Data, const FString& Group, TSet<FName>& Names,
                     FLayoutMap& Layouts, FString& Error)
 {
@@ -796,6 +830,11 @@ bool ReadClassGroup(const FJsonObject& Data, const FString& Group, TSet<FName>& 
         }
         if (!ReadFunctions(*Item, Spec, FieldNames, Error))
             return false;
+        if (!ReadInterfaces(*Item, Spec))
+        {
+            Error = TEXT("Invalid managed interface description on ") + Spec.ManagedName;
+            return false;
+        }
         FString ClassJson;
         FJsonSerializer::Serialize(Item.ToSharedRef(), TJsonWriterFactory<>::Create(&ClassJson));
         Spec.Description = (bActor ? FString(TEXT("{\"actors\":[")) :
@@ -1054,6 +1093,12 @@ bool ValidateChanges(const FLayoutMap& Proposed, FString& Error)
             Error = TEXT("Changing a C# class name, base or abstract flag requires prepare: ") + Pair.Key;
             return false;
         }
+        for (const auto& Contract : Pair.Value.Interfaces)
+            if (!Next.Interfaces.Contains(Contract))
+            {
+                Error = TEXT("Changing an existing interface requires prepare: ") + Contract.Name;
+                return false;
+            }
         if (!UnrealNetEnums::ValidateChanges(Pair.Value, Next, Error) ||
             !UnrealNetStructs::ValidateRenames(Pair.Value, Next, Error))
             return false;
@@ -1254,6 +1299,12 @@ bool ApplyLayouts(FLayoutMap& Proposed, FClassMap& Replaced, FUnrealNetAssetWrit
     if (!SaveTarget.IsEmpty())
         Saved.Add(SaveTarget);
     Links.Expand(Saved, true, true);
+    for (const FString& Key : Saved)
+        if (!Proposed.FindChecked(Key).Interfaces.IsEmpty())
+        {
+            Error = TEXT("Saving interface implementations requires a native prepare: ") + Key;
+            return false;
+        }
 
     TSet<FString> Replace, Changed;
     for (const FString& Key : Dynamic)

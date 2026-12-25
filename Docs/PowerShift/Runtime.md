@@ -72,3 +72,9 @@ public override void Override_SetLifeSpan(float seconds) => base.Override_SetLif
 同一覆盖最多调用原生父实现一次，必须在当前对象的游戏线程同步回调内调用。原生端校验对象、方法、参数和返回类型，并为嵌套入口保存上一层上下文。父实现已执行后若托管调用失败，原生回退复用父结果，避免再次执行。普通 BlueprintImplementableEvent 没有原生父实现。此约定只覆盖自动生成的重写，手写专用动画回调仍按其原有约定处理。可扫描的重写签名新增 FGameplayTag 和 int 数组，仍要求 UHT 能精确重建 C++ 签名。
 
 [Test-ShiftActorBases](../../Tools/Tests/Test-ShiftActorBases.ps1) 在真实 PIE 中验证 ACharacter 的 CanJumpInternal 调用父实现，摄像机 Actor 的寿命从 40 秒经父调用变成 45 秒，读回再加 17.25 秒。测试还验证同一回调内错调父方法及重复调用被拒绝。
+
+## P0-6 动态接口与多参数声明
+
+在已准备的 UE 5.9 编辑器中，新增单层 `[UInterface]` 和多个 `[UClass]` 实现后直接编译。编辑器按接口全名和签名共享临时 Blueprint Interface，校验 UE 函数签名后绑定到生成类与骨架类。实现方法参数名需和接口一致。支持按值传递 int、float、bool、string、FVector、FName、FText，返回同类值或 void。含接口继承、TScriptInterface 引脚、ref/out、原生依赖或修改已有接口形状时使用 prepare。临时接口用于 PIE，保存实现类前先切回原生类型。打包继续输出 UINTERFACE 和原生实现。
+
+`Test-ShiftProxies.ps1` 在准备完成后新增两个实现，验证两个类的 ImplementsInterface、无返回值状态更新、整数调用与多参数字符串返回，随后继续跑 Calibration、Rules、Lift 和 K2 代理。只在隔离项目运行。

@@ -149,6 +149,14 @@ struct FUnrealNetActorClassSpec
     }
 };
 
+struct FUnrealNetInterfaceSpec
+{
+    FString Name;
+    FString Schema;
+    TArray<FName> Methods;
+    bool operator==(const FUnrealNetInterfaceSpec&) const = default;
+};
+
 struct FUnrealNetClassSpec
 {
     FString ManagedName;
@@ -173,6 +181,7 @@ struct FUnrealNetClassSpec
     int32 InheritedComponentCount = 0;
     TArray<FUnrealNetActorClassSpec> ActorClasses = {};
     int32 InheritedActorClassCount = 0;
+    TArray<FUnrealNetInterfaceSpec> Interfaces = {};
     TArray<FUnrealNetFieldSpec> DeclaredVariables() const;
     EUnrealNetActorBase ActorBase = EUnrealNetActorBase::Actor;
     bool bDefaultPlayer = false;

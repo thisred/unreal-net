@@ -14,6 +14,8 @@ internal sealed class EditorSchema
     private static readonly JsonSerializerOptions Options = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
     private readonly Dictionary<Type, ScriptSurface> _classes = [];
     private readonly HashSet<Type> _nativeClasses = [];
+    private readonly Dictionary<Type, ScriptSurface> _contracts = [];
+    private readonly HashSet<Type> _pinned = [];
 
     // Shared reflected members of Blueprint roots and reserved K2 pins in ReadSignature.
     private static readonly HashSet<string> BlueprintMembers = new(StringComparer.OrdinalIgnoreCase)
@@ -30,14 +32,15 @@ internal sealed class EditorSchema
     {
         if (!surface.IsUClass)
         {
-            // Legacy script components and interface signatures are always compiled by UHT.
+            if (surface.IsInterface) _contracts.Add(type, surface);
+            _pinned.UnionWith(surface.InterfaceReferences);
             _nativeClasses.UnionWith(surface.ObjectReferences);
             return;
         }
         _classes.Add(type, surface);
         if (surface.NativeObjectHeader != null || surface.NativeActorHeader != null ||
             surface.Functions.Any(m => ScriptSurface.Hook(m) != null) ||
-            surface.RequiresNativeNetworking || surface.InterfaceReferences.Count != 0 ||
+            surface.RequiresNativeNetworking ||
             surface.Structures.Values.Any(row => row.IsTableRow) || !CanDescribe(type, surface))
             _nativeClasses.Add(type);
     }
@@ -77,7 +80,42 @@ internal sealed class EditorSchema
                 f.GetParameters().Any(p => ReservedPins.Contains(ScriptSurface.ParameterName(p))));
     }
 
-    private HashSet<Type> NativeClosure()
+    // Plain Blueprint interfaces can be built from the same function descriptions
+    // as their implementations. A typed interface pin still needs a stable native UClass.
+    private HashSet<Type> DynamicContracts()
+    {
+        static bool IsPin(Type type)
+        {
+            if (type.IsByRef) type = type.GetElementType()!;
+            return type.IsGenericType && type.GetGenericTypeDefinition() == typeof(TScriptInterface<>);
+        }
+        static bool Simple(Type type) => type == typeof(int) || type == typeof(float) || type == typeof(bool) ||
+            type == typeof(string) || type == typeof(FVector) || type == typeof(FName) || type == typeof(FText);
+        var candidates = _contracts.Where(p => p.Value.InterfaceParent == null && p.Value.Functions.All(method =>
+            (method.ReturnType == typeof(void) || Simple(method.ReturnType)) && method.GetParameters().All(pin => Simple(pin.ParameterType))))
+            .Select(p => p.Key).ToHashSet();
+        candidates.ExceptWith(_pinned);
+        foreach (var owner in _classes.Values)
+        {
+            if (owner.Properties.Any(p => p.InterfaceType != null) ||
+                owner.Functions.Any(m => IsPin(m.ReturnType) || m.GetParameters().Any(p => IsPin(p.ParameterType))))
+                candidates.ExceptWith(owner.InterfaceReferences);
+            foreach (var contract in owner.DeclaredInterfaces)
+            {
+                if (!candidates.Contains(contract)) continue;
+                foreach (var method in _contracts[contract].Functions)
+                {
+                    var implementation = owner.Functions.Single(m => m.Name == method.Name);
+                    if (!method.GetParameters().Select(ScriptSurface.ParameterName)
+                        .SequenceEqual(implementation.GetParameters().Select(ScriptSurface.ParameterName)))
+                        candidates.Remove(contract);
+                }
+            }
+        }
+        return candidates;
+    }
+
+    private HashSet<Type> NativeClosure(HashSet<Type> contracts)
     {
         // Inheritance is bidirectional. Other dependencies only flow from
         // a UHT owner to its targets: a Blueprint can use a native class.
@@ -89,9 +127,16 @@ internal sealed class EditorSchema
         {
             if (native.Add(target)) pending.Enqueue(target);
         }
+        var implementations = _classes.SelectMany(p => p.Value.InterfaceReferences.Select(i => (Contract: i, Owner: p.Key)))
+            .ToLookup(p => p.Contract, p => p.Owner);
+        foreach (var group in implementations.Where(group => !contracts.Contains(group.Key)))
+            foreach (var type in group) Require(type);
         while (pending.TryDequeue(out var next))
         {
             var owner = _classes[next];
+            foreach (var contract in owner.InterfaceReferences)
+                if (contracts.Remove(contract))
+                    foreach (var implementation in implementations[contract]) Require(implementation);
             if (owner.ManagedBase is { } parent) Require(parent);
             foreach (var child in children[next]) Require(child);
             // Includes default subobjects, function pins and nested struct members.
@@ -139,7 +184,8 @@ internal sealed class EditorSchema
 
     internal string Serialize(IEnumerable<Type> scripts)
     {
-        var native = NativeClosure();
+        var contracts = DynamicContracts();
+        var native = NativeClosure(contracts);
         var dynamicClasses = _classes.Where(pair => !native.Contains(pair.Key)).ToDictionary();
         string[]? References(ScriptSurface surface, bool useNative)
         {
@@ -152,7 +198,7 @@ internal sealed class EditorSchema
         // force the classes it can hold into the native registry.
         string header = Program.Generate(scripts.Where(type =>
             !type.IsEnum && type.GetCustomAttribute<UStructAttribute>() is not { DataTableRow: false } &&
-            !dynamicClasses.ContainsKey(type)), report: false);
+            !contracts.Contains(type) && !dynamicClasses.ContainsKey(type)), report: false);
         string staticHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header)));
         // Blueprint pins, struct members and containers must reference the same persistent
         // asset. Match complete tokens so renaming FItem never rewrites FItemStack.
@@ -165,6 +211,12 @@ internal sealed class EditorSchema
         var classes = dynamicClasses.OrderBy(pair => pair.Key.FullName, StringComparer.Ordinal).Select(pair => new
         {
             managedName = pair.Key.FullName,
+            interfaces = pair.Value.DeclaredInterfaces.Count == 0 ? null : pair.Value.DeclaredInterfaces.Select(contract => new
+            {
+                name = contract.FullName,
+                schema = _contracts[contract].Schema.ToString("X16"),
+                methods = _contracts[contract].Functions.Select(m => m.Name)
+            }),
             nativeName = pair.Key.Name,
             kind = pair.Value.IsObject ? "Object" :
                 pair.Value.IsComponent ? (pair.Value.IsSceneComponent ? "SceneComponent" : "ActorComponent") : null,

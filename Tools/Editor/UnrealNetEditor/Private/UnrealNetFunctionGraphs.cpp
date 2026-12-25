@@ -7,6 +7,8 @@
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_FunctionResult.h"
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "Kismet2/KismetEditorUtilities.h"
+#include "UObject/Interface.h"
 #include "UObject/MetaData.h"
 #include "UObject/Package.h"
 #include "UnrealNetClassSpec.h"
@@ -233,7 +235,75 @@ bool BuildGraph(UBlueprint* Blueprint, const FUnrealNetClassSpec& Owner, const F
     Graph->bAllowRenaming = false;
     return true;
 }
+UClass* ResolveInterface(const FUnrealNetClassSpec& Spec, const FUnrealNetInterfaceSpec& Contract)
+{
+    const FString Short = Contract.Name.Mid(Contract.Name.Find(TEXT("."), ESearchCase::CaseSensitive,
+        ESearchDir::FromEnd) + 1).RightChop(1);
+    if (UClass* Native = FindObject<UClass>(nullptr, *(TEXT("/Script/OrbitBridge.") + Short)))
+        return Native->HasAnyClassFlags(CLASS_Interface) ? Native : nullptr;
+
+    // The generated implementing classes keep the interface alive. Do not pin old
+    // generations or share a contract across incompatible rollback candidates.
+    static TMap<FString, TWeakObjectPtr<UBlueprint>> Cache;
+    const FString Key = Contract.Name + TEXT(":") + Contract.Schema;
+    if (UBlueprint* Existing = Cache.FindRef(Key).Get())
+        return Existing->GeneratedClass.Get();
+    for (auto It = Cache.CreateIterator(); It; ++It)
+        if (!It.Value().IsValid())
+            It.RemoveCurrent();
+    UPackage* Outer = GetTransientPackage();
+    const FName Unique = MakeUniqueObjectName(Outer, UBlueprint::StaticClass(), FName(*(TEXT("BPI_Orbit_") + Short)));
+    TStrongObjectPtr<UBlueprint> Asset(FKismetEditorUtilities::CreateBlueprint(
+        UInterface::StaticClass(), Outer, Unique, BPTYPE_Interface));
+    if (!Asset.IsValid())
+        return nullptr;
+    Asset->SetFlags(RF_Transient);
+    Asset->ClearFlags(RF_Standalone);
+    for (FName Name : Contract.Methods)
+    {
+        auto Fn = *Spec.Functions.FindByPredicate([Name](const auto& Item) { return Item.Name == Name; });
+        Fn.Kind = TEXT("BlueprintImplementableEvent");
+        if (!BuildGraph(Asset.Get(), Spec, Fn))
+            return nullptr;
+    }
+    FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Asset.Get());
+    FKismetEditorUtilities::CompileBlueprint(Asset.Get(), EBlueprintCompileOptions::SkipSave |
+                                                          EBlueprintCompileOptions::SkipFiBSearchMetaUpdate);
+    if (Asset->Status == BS_Error || !Asset->GeneratedClass || !Asset->GeneratedClass->HasAnyClassFlags(CLASS_Interface))
+        return nullptr;
+    Cache.Add(Key, Asset.Get());
+    return Asset->GeneratedClass.Get();
+}
 } // namespace
+
+bool BindInterfaces(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, FString& Error)
+{
+    for (const auto& Contract : Spec.Interfaces)
+    {
+        UClass* Type = ResolveInterface(Spec, Contract);
+        if (!Type)
+        {
+            Error = TEXT("Unable to build interface ") + Contract.Name;
+            return false;
+        }
+        for (FName Name : Contract.Methods)
+        {
+            UFunction* Target = Blueprint->GeneratedClass->FindFunctionByName(Name);
+            UFunction* Signature = Type->FindFunctionByName(Name);
+            if (!Target || !Signature || !Target->IsSignatureCompatibleWith(Signature))
+            {
+                Error = TEXT("Interface signature mismatch: ") + Contract.Name + TEXT(".") + Name.ToString();
+                return false;
+            }
+        }
+        // K2 has already compiled the dispatch bodies. Publish the interface on the
+        // transient classes only after all of its functions pass UE signature checks.
+        for (UClass* Owner : {Blueprint->GeneratedClass.Get(), Blueprint->SkeletonGeneratedClass.Get()})
+            if (Owner && !Owner->ImplementsInterface(Type))
+                Owner->Interfaces.Emplace(Type, 0, true);
+    }
+    return true;
+}
 
 bool Sync(UBlueprint* Blueprint, const FUnrealNetClassSpec& Previous, const FUnrealNetClassSpec& Next, FString& Error)
 {

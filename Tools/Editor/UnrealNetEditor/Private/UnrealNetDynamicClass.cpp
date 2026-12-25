@@ -606,7 +606,7 @@ bool CompileLayout(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, FStri
         Error = TEXT("Failed to compile editor Blueprint for ") + Spec.ManagedName;
         return false;
     }
-    return true;
+    return UnrealNetFunctions::BindInterfaces(Blueprint, Spec, Error);
 }
 
 bool ApplyLayout(UBlueprint* Blueprint, const FUnrealNetClassSpec& Spec, const TArray<FBPVariableDescription>& Identity,

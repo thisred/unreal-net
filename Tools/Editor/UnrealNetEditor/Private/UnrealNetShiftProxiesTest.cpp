@@ -91,6 +91,44 @@ UBlueprint* BuildEcho()
     return BP;
 }
 
+bool VerifyContract(AActor& Actor, UClass* Other)
+{
+    UClass* Owner = Actor.GetClass();
+    for (const FImplementedInterface& Implemented : Owner->Interfaces)
+    {
+        UClass* Meter = Implemented.Class;
+        if (!Meter || !Meter->FindFunctionByName(TEXT("MeasureCharge")))
+            continue;
+        if (!Other || !Other->ImplementsInterface(Meter) || !Owner->ImplementsInterface(Meter))
+            return false;
+        UFunction* Start = Actor.FindFunction(TEXT("StartMeasuring"));
+        if (!Start || !Meter->FindFunctionByName(TEXT("StartMeasuring")))
+            return false;
+        Actor.ProcessEvent(Start, nullptr);
+        UFunction* Measure = Actor.FindFunction(TEXT("MeasureCharge"));
+        UFunction* Describe = Actor.FindFunction(TEXT("DescribeCharge"));
+        if (!Measure || !Describe || !Meter->FindFunctionByName(TEXT("DescribeCharge")))
+            return false;
+        FStructOnScope Number(Measure), Message(Describe);
+        void* A = Number.GetStructMemory();
+        void* B = Message.GetStructMemory();
+        auto* Units = FindFProperty<FIntProperty>(Measure, TEXT("Units"));
+        auto* Value = FindFProperty<FIntProperty>(Measure, TEXT("ReturnValue"));
+        auto* Label = FindFProperty<FStrProperty>(Describe, TEXT("Label"));
+        auto* Count = FindFProperty<FIntProperty>(Describe, TEXT("Count"));
+        auto* Result = FindFProperty<FStrProperty>(Describe, TEXT("ReturnValue"));
+        if (!Units || !Value || !Label || !Count || !Result)
+            return false;
+        Units->SetPropertyValue_InContainer(A, 7);
+        Actor.ProcessEvent(Measure, A);
+        Label->SetPropertyValue_InContainer(B, TEXT("Battery"));
+        Count->SetPropertyValue_InContainer(B, Value->GetPropertyValue_InContainer(A));
+        Actor.ProcessEvent(Describe, B);
+        return Result->GetPropertyValue_InContainer(B) == TEXT("Battery=21");
+    }
+    return false;
+}
+
 FString Verify(AActor& Probe, AActor& Lab, AActor& Rules, AActor& Lift, AActor& Echo)
 {
     const auto* Flags = FindFProperty<FIntProperty>(Lab.GetClass(), TEXT("Flags"));
@@ -194,6 +232,10 @@ class FCheck final : public IAutomationLatentCommand
             return Fail(TEXT("Missing the proxy actor or marker in PIE."));
         if (Marker->GetPropertyValue_InContainer(*It) == 0)
             return false;
+        UClass* Other = bNative ? FindObject<UClass>(nullptr, TEXT("/Script/OrbitBridge.ShiftSecondMeter"))
+                               : FUnrealNetReflection::Find(TEXT("PowerShiftManaged.AShiftSecondMeter"));
+        if (!VerifyContract(**It, Other))
+            return Fail(TEXT("Shared managed interface or multi-pin dispatch failed."));
         AActor* Lab = nullptr;
         AActor* Lift = nullptr;
         for (TActorIterator<AActor> Actor(World); Actor; ++Actor)

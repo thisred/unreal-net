@@ -23,7 +23,7 @@ internal static partial class SurfaceTests
             .Where(section => root.TryGetProperty(section, out _))
             .SelectMany(section => root.GetProperty(section).EnumerateArray())
             .ToDictionary(item => item.GetProperty("managedName").GetString()!, StringComparer.Ordinal);
-        var dynamicTypes = types.Except(native).ToArray();
+        var dynamicTypes = types.Except(native).Where(t => !t.IsInterface).ToArray();
         if (dynamicTypes.Length != classes.Count)
             throw new InvalidDataException($"Unexpected dynamic classes for {types[0]}: {string.Join(", ", classes.Keys)}.");
         foreach (var type in dynamicTypes)

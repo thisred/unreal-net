@@ -12,6 +12,8 @@ internal static partial class SurfaceTests
             typeof(AChargeStationChild), typeof(UResetLogic), typeof(UResetService), typeof(AInterfacePicker)];
         if (!Program.SelectScripts([.. scripts, typeof(IDisposable)]).ToHashSet().SetEquals(scripts))
             throw new InvalidDataException("Missing or extraneous native interfaces.");
+        VerifyDynamicReferences(typeof(IResetContract), typeof(UResetService), typeof(UResetLogic));
+        VerifyNativeReferences([typeof(IResetContract), typeof(AInterfacePin), typeof(UResetService)]);
         VerifyNativeReferences(scripts, [typeof(ITargetReader), typeof(ARefTarget)]);
         VerifyReferenceGroups([.. scripts, typeof(AChargeObserver)], scripts);
         string header = Program.Generate(scripts, report: false);

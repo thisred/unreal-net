@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)] [string] $Project,
     [string] $Engine,
     [Parameter(ParameterSetName = 'Seed')] [switch] $SeedOnly,
+    [Parameter(ParameterSetName = 'Clean')] [switch] $Clean,
     [Parameter(ParameterSetName = 'Test')] [switch] $Prepared,
     [Parameter(ParameterSetName = 'Scan')] [switch] $Scan
 )
@@ -75,9 +76,29 @@ public abstract partial class AShiftDamageBase : AActor
     }
 }
 
-[UClass]
-public sealed partial class AShiftProxiesProbe : AShiftDamageBase
+[UInterface]
+public interface IShiftMeter
 {
+    [UFunction] void StartMeasuring();
+    [UFunction] int MeasureCharge(int units);
+    [UFunction] string DescribeCharge(string label, int count);
+}
+
+[UClass]
+public sealed partial class AShiftSecondMeter : AActor, IShiftMeter
+{
+    [UFunction] public void StartMeasuring() { }
+    [UFunction] public int MeasureCharge(int units) => units * 2;
+    [UFunction] public string DescribeCharge(string label, int count) => label + ":" + count;
+}
+
+[UClass]
+public sealed partial class AShiftProxiesProbe : AShiftDamageBase, IShiftMeter
+{
+    private int _multiplier;
+    [UFunction] public void StartMeasuring() => _multiplier = 3;
+    [UFunction] public int MeasureCharge(int units) => units * _multiplier;
+    [UFunction] public string DescribeCharge(string label, int count) => label + "=" + count;
     public override float TakeDamage(float amount) => base.TakeDamage(amount) + .25f;
     [UProperty(0, BlueprintReadWrite = true)] public partial int ProxyStage { get; set; }
 
@@ -156,6 +177,13 @@ var flags = calibration.Flags;
 # The active dynamic class remains part of this disposable project's layout between probes.
 if ([IO.File]::Exists($file)) {
     if ([IO.File]::ReadAllText($file) -cne $source) { throw "Refusing to replace $file." }
+    if ($Clean) {
+        if ((Get-Item -LiteralPath $file).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked probe $file" }
+        Remove-Item -LiteralPath $file
+        return
+    }
+} elseif ($Clean) {
+    return
 } elseif ($Prepared) {
     throw 'Run this probe with -SeedOnly before prepare.'
 } else {
