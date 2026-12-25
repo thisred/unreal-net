@@ -3,6 +3,8 @@
 #include "UnrealNetActions.h"
 #include "UnrealNetReflection.h"
 
+#include "Camera/CameraActor.h"
+#include "Engine/StaticMeshActor.h"
 #include "Editor.h"
 #include "Engine/Blueprint.h"
 #include "Engine/Engine.h"
@@ -55,7 +57,8 @@ int32 Read(AActor& Probe, FName Name)
 
 bool CheckSchema(UClass* Type)
 {
-    if (!IsValid(Type) || !Type->IsChildOf<AActor>())
+    if (!IsValid(Type) || !Type->IsChildOf<ACameraActor>() ||
+        !Type->GetDefaultObject<ACameraActor>()->GetCameraComponent())
         return false;
     Type->SetUpRuntimeReplicationData();
     const auto* CDO = Type->GetDefaultObject<AActor>();
@@ -68,14 +71,16 @@ bool CheckSchema(UClass* Type)
         return false;
     TArray<FLifetimeProperty> Props;
     CDO->GetLifetimeReplicatedProps(Props);
-    const auto Registered = [&Props](uint16 Index)
+    const auto* Observer = FindFProperty<FIntProperty>(Type, TEXT("ObserverToken"));
+    const auto Registered = [&Props](uint16 Index, ELifetimeCondition Condition)
     {
-        return Props.ContainsByPredicate([Index](const FLifetimeProperty& Entry)
+        return Props.ContainsByPredicate([Index, Condition](const FLifetimeProperty& Entry)
         {
-            return Entry.RepIndex == Index && Entry.Condition == COND_None;
+            return Entry.RepIndex == Index && Entry.Condition == Condition;
         });
     };
-    if (!Registered(Token->RepIndex) || !Registered(Score->RepIndex))
+    if (!Observer || !Registered(Observer->RepIndex, COND_SkipOwner) ||
+        !Registered(Token->RepIndex, COND_OwnerOnly) || !Registered(Score->RepIndex, COND_None))
         return false;
     for (const TCHAR* Name : {TEXT("RpcStage"), TEXT("NotifyCount"), TEXT("ClientReceipt"), TEXT("BroadcastReceipt")})
     {
@@ -101,6 +106,13 @@ UClass* Resolve(const FString& Mode, FString& Error)
     UClass* Parent = FUnrealNetReflection::Find(Managed);
     if (Mode == TEXT("Dynamic"))
     {
+        UClass* Mesh = FUnrealNetReflection::Find(TEXT("PowerShiftManaged.AShiftNetMesh"));
+        if (!Mesh || !Mesh->IsChildOf<AStaticMeshActor>() || Mesh->HasAnyClassFlags(CLASS_Native) ||
+            !Mesh->GetDefaultObject<AStaticMeshActor>()->GetStaticMeshComponent())
+        {
+            Error = TEXT("The C# mesh did not retain its native mesh component.");
+            return nullptr;
+        }
         if (!FUnrealNetActions::Succeeded() || !Parent || Parent->GetOutermost() != GetTransientPackage() ||
             !CheckSchema(Parent))
         {
@@ -244,6 +256,8 @@ class FCheck final : public IAutomationLatentCommand
             if (Read(*Actor, TEXT("RoundToken")) != 26 || Read(*Actor, TEXT("Score")) != 41 ||
                 Read(*Actor, TEXT("BroadcastReceipt")) != 60)
                 return Fail(TEXT("Replicated fields or multicast values diverged."));
+        if (Read(*Server.Get(), TEXT("ObserverToken")) != 71 || Read(*Client.Get(), TEXT("ObserverToken")) != 0)
+            return Fail(TEXT("SkipOwner sent a server-only observation to the owning player."));
         if (Client->GetOwner() != LocalPC || Read(*Server.Get(), TEXT("NotifyCount")) != 0 ||
             Read(*Client.Get(), TEXT("NotifyCount")) != 2 || Read(*Server.Get(), TEXT("ClientReceipt")) != 0 ||
             Read(*Client.Get(), TEXT("ClientReceipt")) != 52)

@@ -66,7 +66,7 @@ internal sealed partial class ScriptSurface
     internal string? NativeActorHeader { get; }
     internal string? NativeBaseModule { get; }
     internal string? NativeBasePlugin { get; }
-    private Type? NativeActorRoot { get; }
+    internal Type? NativeActorRoot { get; }
     internal bool IsUClass => IsActor || IsObject || IsComponent;
     internal Type? ManagedBase { get; }
     internal int InheritedPropertyCount { get; }

@@ -585,6 +585,8 @@ UClass* ResolveCookedClass(UClass* Native, const FString& Name)
             Native->IsChildOf<ACharacter>() ? Matches(Cast<AOrbitBlueprintCharacter>(Defaults)) :
             Native->IsChildOf<APawn>() ? Matches(Cast<AOrbitBlueprintPawn>(Defaults)) :
             Native->IsChildOf<APlayerController>() ? Matches(Cast<AOrbitBlueprintPlayerController>(Defaults)) :
+            Native->IsChildOf<ACameraActor>() ? Matches(Cast<AOrbitBlueprintCameraActor>(Defaults)) :
+            Native->IsChildOf<AStaticMeshActor>() ? Matches(Cast<AOrbitBlueprintStaticMeshActor>(Defaults)) :
             Native->IsChildOf<AActor>() ? Matches(Cast<AOrbitBlueprintActor>(Defaults)) :
             Native->IsChildOf<USceneComponent>() ? Matches(Cast<UOrbitBlueprintSceneComponent>(Defaults)) :
             Native->IsChildOf<UActorComponent>() ? Matches(Cast<UOrbitBlueprintComponent>(Defaults)) :

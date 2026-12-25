@@ -78,3 +78,9 @@ public override void Override_SetLifeSpan(float seconds) => base.Override_SetLif
 在已准备的 UE 5.9 编辑器中，新增单层 `[UInterface]` 和多个 `[UClass]` 实现后直接编译。编辑器按接口全名和签名共享临时 Blueprint Interface，校验 UE 函数签名后绑定到生成类与骨架类。实现方法参数名需和接口一致。支持按值传递 int、float、bool、string、FVector、FName、FText，返回同类值或 void。含接口继承、TScriptInterface 引脚、ref/out、原生依赖或修改已有接口形状时使用 prepare。临时接口用于 PIE，保存实现类前先切回原生类型。打包继续输出 UINTERFACE 和原生实现。
 
 `Test-ShiftProxies.ps1` 在准备完成后新增两个实现，验证两个类的 ImplementsInterface、无返回值状态更新、整数调用与多参数字符串返回，随后继续跑 Calibration、Rules、Lift 和 K2 代理。只在隔离项目运行。
+
+## P0-7 原生父类与条件复制
+
+准备一次新版插件后，普通 C# 类可直接继承 `ACameraActor` 或 `AStaticMeshActor`，保留 UE 相机、静态网格组件和原生根节点。多层 C# 子类沿用同一宿主。Actor 的 `[UProperty(Replicated = true, Condition = LifetimeCondition.OwnerOnly)]` 等条件会同步到蓝图变量及编译后的属性。原生构建继续从同一声明生成 DOREPLIFETIME_CONDITION。其他未提供蓝图宿主的原生父类、原生虚函数、带旧值的 RepNotify、组件与子对象网络声明仍需 prepare。
+
+`Test-ShiftNet.ps1` 在准备后新增 C# 相机与网格类，检查临时类的原生组件，再把相机类保存为蓝图。在监听服务器与客户端两端核对 OwnerOnly 令牌 26、SkipOwner 观察值 71 / 0、两次 RepNotify，以及 Server、Client、NetMulticast。重开编辑器后用派生蓝图重复，校验源资产和生成蓝图哈希不变。

@@ -12,7 +12,7 @@ internal static partial class SurfaceTests
     private static void VerifyNativeActorBases()
     {
         Type[] native = [typeof(ANativePanel), typeof(ABrightPanel), typeof(ANativeLens)];
-        VerifyReferenceGroups([.. native, typeof(ACameraConsumer)], native);
+        VerifyDynamicReferences([.. native, typeof(ACameraConsumer)]);
         string header = Program.Generate(native, report: false);
         var panel = new ScriptSurface(typeof(ANativePanel));
         var child = new ScriptSurface(typeof(ABrightPanel));

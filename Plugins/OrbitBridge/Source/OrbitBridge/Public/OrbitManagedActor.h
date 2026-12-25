@@ -1,6 +1,8 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Camera/CameraActor.h"
+#include "Engine/StaticMeshActor.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/Pawn.h"
@@ -289,6 +291,110 @@ struct ORBITBRIDGE_API FOrbitBlueprintPlayerLayout
 #endif
 };
 
+// Keep the engine-owned scene roots. UHT requires each unrelated parent to
+// declare its K2 dispatch functions, while the forwarding code is shared.
+UCLASS(Abstract, Blueprintable, BlueprintType)
+class ORBITBRIDGE_API AOrbitBlueprintCameraActor : public ACameraActor, public IOrbitManagedOwner
+{
+    GENERATED_BODY()
+
+  public:
+    AOrbitBlueprintCameraActor();
+    void ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
+                         const TArray<FOrbitBlueprintFunction>& Functions,
+                         const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass = nullptr,
+                         int32 DefaultComponentCount = 0, bool bDispatchDamage = false);
+    const FString& GetManagedName() const;
+    uint64 GetManagedSchema() const;
+    virtual float TakeDamage(float Amount, const FDamageEvent& Event, AController* InstigatorController,
+                             AActor* Causer) override;
+
+    UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    int32 DispatchManagedFunction(FName Method, int32 Argument);
+
+    UFUNCTION(BlueprintCallable, Category = "C#",
+              meta = (BlueprintInternalUseOnly = "true", AutoCreateRefTerm = "Inputs"))
+    FOrbitBlueprintPacket DispatchManagedFrame(FName Method, const TArray<FOrbitBlueprintValue>& Inputs);
+
+  protected:
+    virtual void PostInitializeComponents() override;
+#if WITH_EDITOR
+    virtual void OnConstruction(const FTransform& Transform) override;
+    virtual void BeginPlay() override;
+#endif
+    virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite) override;
+    virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override;
+    virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) override;
+    virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const override;
+    virtual int32 WriteScriptValue(int32 Slot, uint32 Bits) override;
+
+  private:
+    friend struct FOrbitBlueprintBinding;
+    virtual UOrbitScriptComponent* GetOrbitScriptBridge() const override final { return ScriptBridge.Get(); }
+    virtual float InvokeOrbitParentDamage(float Amount, const FDamageEvent& Event, AController* Controller,
+                                         AActor* Causer) override final;
+
+    UPROPERTY()
+    TObjectPtr<UOrbitScriptComponent> ScriptBridge;
+
+    UPROPERTY()
+    bool bOrbitManagedDamage = false;
+
+    UPROPERTY()
+    FOrbitBlueprintPlayerLayout ManagedPlayerLayout;
+};
+
+UCLASS(Abstract, Blueprintable, BlueprintType)
+class ORBITBRIDGE_API AOrbitBlueprintStaticMeshActor : public AStaticMeshActor, public IOrbitManagedOwner
+{
+    GENERATED_BODY()
+
+  public:
+    AOrbitBlueprintStaticMeshActor();
+    void ConfigureScript(const FString& Name, uint64 Schema, const TArray<FName>& Slots,
+                         const TArray<FOrbitBlueprintFunction>& Functions,
+                         const TMap<FName, FOrbitBlueprintEnum>& Enums, UClass* DeclaringClass = nullptr,
+                         int32 DefaultComponentCount = 0, bool bDispatchDamage = false);
+    const FString& GetManagedName() const;
+    uint64 GetManagedSchema() const;
+    virtual float TakeDamage(float Amount, const FDamageEvent& Event, AController* InstigatorController,
+                             AActor* Causer) override;
+
+    UFUNCTION(BlueprintCallable, Category = "C#", meta = (BlueprintInternalUseOnly = "true"))
+    int32 DispatchManagedFunction(FName Method, int32 Argument);
+
+    UFUNCTION(BlueprintCallable, Category = "C#",
+              meta = (BlueprintInternalUseOnly = "true", AutoCreateRefTerm = "Inputs"))
+    FOrbitBlueprintPacket DispatchManagedFrame(FName Method, const TArray<FOrbitBlueprintValue>& Inputs);
+
+  protected:
+    virtual void PostInitializeComponents() override;
+#if WITH_EDITOR
+    virtual void OnConstruction(const FTransform& Transform) override;
+    virtual void BeginPlay() override;
+#endif
+    virtual int32 TransferScriptValue(int32 Slot, int32 Kind, void* Data, int32 Count, bool bWrite) override;
+    virtual int32 InvokeScriptEvent(int32 Slot, int32 Argument, int32& Out) override;
+    virtual int32 InvokeScriptFrame(int32 Slot, FOrbitCallFrame& Frame) override;
+    virtual int32 ReadScriptValue(int32 Slot, uint64& Out) const override;
+    virtual int32 WriteScriptValue(int32 Slot, uint32 Bits) override;
+
+  private:
+    friend struct FOrbitBlueprintBinding;
+    virtual UOrbitScriptComponent* GetOrbitScriptBridge() const override final { return ScriptBridge.Get(); }
+    virtual float InvokeOrbitParentDamage(float Amount, const FDamageEvent& Event, AController* Controller,
+                                         AActor* Causer) override final;
+
+    UPROPERTY()
+    TObjectPtr<UOrbitScriptComponent> ScriptBridge;
+
+    UPROPERTY()
+    bool bOrbitManagedDamage = false;
+
+    UPROPERTY()
+    FOrbitBlueprintPlayerLayout ManagedPlayerLayout;
+};
+
 UCLASS(Abstract, Blueprintable, BlueprintType)
 class ORBITBRIDGE_API AOrbitBlueprintPawn : public AOrbitManagedPawn
 {
@@ -425,6 +531,10 @@ template <typename TObject, typename TVisitor>
 bool VisitOrbitBlueprintActor(TObject* Object, TVisitor&& Visit)
 {
     if (auto* Host = Cast<AOrbitBlueprintActor>(Object))
+        return Visit(Host);
+    if (auto* Host = Cast<AOrbitBlueprintCameraActor>(Object))
+        return Visit(Host);
+    if (auto* Host = Cast<AOrbitBlueprintStaticMeshActor>(Object))
         return Visit(Host);
     if (auto* Host = Cast<AOrbitBlueprintPawn>(Object))
         return Visit(Host);

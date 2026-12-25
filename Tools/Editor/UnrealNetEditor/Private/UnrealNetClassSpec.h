@@ -22,13 +22,14 @@ struct FUnrealNetFieldSpec
     bool bReplicated = false;
     bool bBlueprintReadOnly = false;
     FName RepNotify = NAME_None;
+    ELifetimeCondition Condition = COND_None;
 
     // A child's inherited prefix must mirror its declaring class, including text casing.
     bool operator==(const FUnrealNetFieldSpec& Other) const
     {
         return Name.IsEqual(Other.Name, ENameCase::CaseSensitive) && bLive == Other.bLive &&
                bVisibleInstanceOnly == Other.bVisibleInstanceOnly &&
-               bReplicated == Other.bReplicated && bBlueprintReadOnly == Other.bBlueprintReadOnly &&
+               bReplicated == Other.bReplicated && Condition == Other.Condition && bBlueprintReadOnly == Other.bBlueprintReadOnly &&
                RepNotify.IsEqual(Other.RepNotify, ENameCase::CaseSensitive) &&
                FormerName.IsEqual(Other.FormerName, ENameCase::CaseSensitive) &&
                Kind.Equals(Other.Kind, ESearchCase::CaseSensitive) &&
@@ -135,7 +136,9 @@ enum class EUnrealNetActorBase : uint8
     Actor,
     Pawn,
     Character,
-    PlayerController
+    PlayerController,
+    CameraActor,
+    StaticMeshActor
 };
 
 struct FUnrealNetActorClassSpec

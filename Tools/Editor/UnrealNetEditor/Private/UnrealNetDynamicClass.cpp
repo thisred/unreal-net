@@ -93,6 +93,7 @@ FBPVariableDescription DescribeVariable(const FUnrealNetFieldSpec& Field, const 
     Variable.Category = FText::FromString(Field.Category);
     Variable.PropertyFlags = VariableFlags(Field);
     Variable.RepNotifyFunc = Field.RepNotify;
+    Variable.ReplicationCondition = Field.Condition;
     // Kismet recreates FProperties on compile. Store metadata on the Blueprint variable
     // itself and rebuild it from the declaration so removed keys cannot outlive an edit.
     const auto Set = [&Variable](FName Key, const FString& Value)
@@ -671,6 +672,7 @@ bool FUnrealNetClassSpec::MatchesPropertyMetadata(const UBlueprint& Asset) const
             (Variable->PropertyFlags & Mask) != VariableFlags(Field) ||
             (Property->GetPropertyFlags() & Mask) != VariableFlags(Field) ||
             Variable->RepNotifyFunc != Field.RepNotify || Property->RepNotifyFunc != Field.RepNotify ||
+            Variable->ReplicationCondition != Field.Condition || Property->GetBlueprintReplicationCondition() != Field.Condition ||
             !Variable->Category.ToString().Equals(Field.Category, ESearchCase::CaseSensitive) ||
             !Property->GetMetaData(TEXT("Category")).Equals(Field.Category, ESearchCase::CaseSensitive))
             return false;

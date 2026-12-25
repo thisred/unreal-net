@@ -80,7 +80,7 @@ internal static partial class SurfaceTests
     {
         Type[] native = [typeof(ANetConditional), typeof(ANetPrevious), typeof(ANetPartOwner), typeof(UNetPart),
             typeof(UNetPartChild), typeof(UNetScene), typeof(UNetObject), typeof(UNetObjectChild), typeof(ANetObjectOwner)];
-        VerifyReferenceGroups([.. native, typeof(ANetScore)], native);
+        VerifyReferenceGroups([.. native, typeof(ANetScore)], native[1..]);
         string header = Program.Generate(native, report: false);
         string[] expected =
         [

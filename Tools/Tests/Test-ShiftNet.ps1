@@ -22,9 +22,15 @@ using Orbit.Contracts;
 namespace PowerShiftManaged;
 
 [UClass]
-public sealed partial class AShiftNetProbe : AActor
+public sealed partial class AShiftNetMesh : AStaticMeshActor { }
+
+[UClass]
+public sealed partial class AShiftNetProbe : ACameraActor
 {
-    [UProperty(0, BlueprintReadWrite = true, Replicated = true)]
+    [UProperty(0, BlueprintReadWrite = true, Replicated = true, Condition = LifetimeCondition.SkipOwner)]
+    public partial int ObserverToken { get; set; }
+
+    [UProperty(0, BlueprintReadWrite = true, Replicated = true, Condition = LifetimeCondition.OwnerOnly)]
     public partial int RoundToken { get; set; }
 
     [UProperty(0, BlueprintReadWrite = true, ReplicatedUsing = nameof(OnRep_Score))]
@@ -45,6 +51,7 @@ public sealed partial class AShiftNetProbe : AActor
         if (HasAuthority())
         {
             RpcStage = 1;
+            ObserverToken = 71;
             RoundToken = 17;
             Score = 13;
         }
@@ -144,7 +151,9 @@ if ($Prepared) {
     $flags = @($actor.fields | Where-Object { $_.PSObject.Properties['replicated'] -and $_.replicated })
     $notify = @($flags | Where-Object name -CEQ 'Score')
     $rpcs = @($actor.functions | Where-Object kind -CIn 'Server','Client','NetMulticast')
-    if ($actor.managedName -cne 'PowerShiftManaged.AShiftNetProbe' -or $flags.Count -ne 2 -or
+    if ($actor.managedName -cne 'PowerShiftManaged.AShiftNetProbe' -or $actor.actorBase -cne 'CameraActor' -or $flags.Count -ne 3 -or
+        ($flags | Where-Object name -CEQ 'RoundToken').condition -ne 2 -or
+        ($flags | Where-Object name -CEQ 'ObserverToken').condition -ne 3 -or
         'RoundToken' -cnotin $flags.name -or $notify.Count -ne 1 -or $notify[0].replicatedUsing -cne 'OnRep_Score' -or
         $rpcs.Count -ne 4 -or @($rpcs | Where-Object { !$_.reliable }).Count -ne 0) {
         throw "Invalid network schema in $snapshot."

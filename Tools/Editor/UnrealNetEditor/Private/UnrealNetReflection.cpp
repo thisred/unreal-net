@@ -83,6 +83,10 @@ UClass* FUnrealNetClassSpec::NativeRoot() const
     case EUnrealNetClassKind::Object:
         return UOrbitBlueprintObject::StaticClass();
     default:
+        if (ActorBase == EUnrealNetActorBase::CameraActor)
+            return AOrbitBlueprintCameraActor::StaticClass();
+        if (ActorBase == EUnrealNetActorBase::StaticMeshActor)
+            return AOrbitBlueprintStaticMeshActor::StaticClass();
         if (ActorBase == EUnrealNetActorBase::Pawn)
             return AOrbitBlueprintPawn::StaticClass();
         if (ActorBase == EUnrealNetActorBase::Character)
@@ -430,6 +434,14 @@ bool ReadReplication(const FJsonObject& Data, const FUnrealNetClassSpec& Spec, F
     if (!OptionalNetworkFlag(Data, TEXT("replicated"), Field.bReplicated) ||
         !OptionalNetworkFlag(Data, TEXT("blueprintReadOnly"), Field.bBlueprintReadOnly))
         return false;
+    if (Data.HasField(TEXT("condition")))
+    {
+        int32 Value;
+        if (!Field.bReplicated || !Data.TryGetNumberField(TEXT("condition"), Value) ||
+            Value <= COND_None || Value > COND_Never || Value == COND_Custom || Value == COND_Dynamic)
+            return false;
+        Field.Condition = static_cast<ELifetimeCondition>(Value);
+    }
     if (!Field.bReplicated)
         return !Field.bBlueprintReadOnly && !Data.HasField(TEXT("replicatedUsing"));
     if (Spec.Kind != EUnrealNetClassKind::Actor || !Field.bLive || !NetworkType(Field.Kind, Spec, false))
@@ -698,7 +710,11 @@ bool ReadClassGroup(const FJsonObject& Data, const FString& Group, TSet<FName>& 
                 Error = TEXT("Invalid player declaration on ") + Spec.ManagedName;
                 return false;
             }
-            if (Base == TEXT("Pawn"))
+            if (Base == TEXT("CameraActor") && !Spec.bDefaultPlayer)
+                Spec.ActorBase = EUnrealNetActorBase::CameraActor;
+            else if (Base == TEXT("StaticMeshActor") && !Spec.bDefaultPlayer)
+                Spec.ActorBase = EUnrealNetActorBase::StaticMeshActor;
+            else if (Base == TEXT("Pawn"))
                 Spec.ActorBase = EUnrealNetActorBase::Pawn;
             else if (Base == TEXT("Character"))
                 Spec.ActorBase = EUnrealNetActorBase::Character;

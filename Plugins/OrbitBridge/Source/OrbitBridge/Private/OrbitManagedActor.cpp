@@ -31,6 +31,28 @@ AOrbitManagedActor::AOrbitManagedActor(FName RootName)
     ScriptBridge = CreateOrbitScriptBridge(*this, RootName);
 }
 
+AOrbitBlueprintCameraActor::AOrbitBlueprintCameraActor()
+{
+    ScriptBridge = CreateOrbitScriptBridge(*this, NAME_None);
+}
+
+float AOrbitBlueprintCameraActor::InvokeOrbitParentDamage(float Amount, const FDamageEvent& Event,
+    AController* Controller, AActor* Causer)
+{
+    return Super::TakeDamage(Amount, Event, Controller, Causer);
+}
+
+AOrbitBlueprintStaticMeshActor::AOrbitBlueprintStaticMeshActor()
+{
+    ScriptBridge = CreateOrbitScriptBridge(*this, NAME_None);
+}
+
+float AOrbitBlueprintStaticMeshActor::InvokeOrbitParentDamage(float Amount, const FDamageEvent& Event,
+    AController* Controller, AActor* Causer)
+{
+    return Super::TakeDamage(Amount, Event, Controller, Causer);
+}
+
 AOrbitManagedPawn::AOrbitManagedPawn()
 {
     ScriptBridge = CreateOrbitScriptBridge(*this);
@@ -308,6 +330,8 @@ AOrbitBlueprintRootActor::AOrbitBlueprintRootActor()
     }
 
 ORBIT_IMPLEMENT_BLUEPRINT_ACTOR(AOrbitBlueprintActor)
+ORBIT_IMPLEMENT_BLUEPRINT_ACTOR(AOrbitBlueprintCameraActor)
+ORBIT_IMPLEMENT_BLUEPRINT_ACTOR(AOrbitBlueprintStaticMeshActor)
 ORBIT_IMPLEMENT_BLUEPRINT_ACTOR(AOrbitBlueprintPawn)
 ORBIT_IMPLEMENT_BLUEPRINT_ACTOR(AOrbitBlueprintCharacter)
 ORBIT_IMPLEMENT_BLUEPRINT_ACTOR(AOrbitBlueprintPlayerController)
@@ -328,6 +352,8 @@ ORBIT_IMPLEMENT_BLUEPRINT_ACTOR(AOrbitBlueprintPlayerController)
     }
 
 ORBIT_IMPLEMENT_BLUEPRINT_PREVIEW(AOrbitBlueprintActor)
+ORBIT_IMPLEMENT_BLUEPRINT_PREVIEW(AOrbitBlueprintCameraActor)
+ORBIT_IMPLEMENT_BLUEPRINT_PREVIEW(AOrbitBlueprintStaticMeshActor)
 ORBIT_IMPLEMENT_BLUEPRINT_PREVIEW(AOrbitBlueprintPawn)
 ORBIT_IMPLEMENT_BLUEPRINT_PREVIEW(AOrbitBlueprintCharacter)
 ORBIT_IMPLEMENT_BLUEPRINT_PREVIEW(AOrbitBlueprintPlayerController)

@@ -17,6 +17,11 @@ internal sealed class EditorSchema
     private readonly Dictionary<Type, ScriptSurface> _contracts = [];
     private readonly HashSet<Type> _pinned = [];
 
+    private static string? ActorHost(ScriptSurface surface) =>
+        surface.NativeActorRoot == typeof(ACameraActor) ? "CameraActor" :
+        surface.NativeActorRoot == typeof(AStaticMeshActor) ? "StaticMeshActor" :
+        surface.ActorBase == ScriptActorBase.Actor ? null : surface.ActorBase?.ToString();
+
     // Shared reflected members of Blueprint roots and reserved K2 pins in ReadSignature.
     private static readonly HashSet<string> BlueprintMembers = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -38,7 +43,7 @@ internal sealed class EditorSchema
             return;
         }
         _classes.Add(type, surface);
-        if (surface.NativeObjectHeader != null || surface.NativeActorHeader != null ||
+        if (surface.NativeObjectHeader != null || (surface.NativeActorHeader != null && ActorHost(surface) == null) ||
             surface.Functions.Any(m => ScriptSurface.Hook(m) != null) ||
             surface.RequiresNativeNetworking ||
             surface.Structures.Values.Any(row => row.IsTableRow) || !CanDescribe(type, surface))
@@ -221,7 +226,7 @@ internal sealed class EditorSchema
             kind = pair.Value.IsObject ? "Object" :
                 pair.Value.IsComponent ? (pair.Value.IsSceneComponent ? "SceneComponent" : "ActorComponent") : null,
             managedDamage = pair.Value.HasDamageBridge ? true : (bool?)null,
-            actorBase = pair.Value.ActorBase == ScriptActorBase.Actor ? null : pair.Value.ActorBase?.ToString(),
+            actorBase = ActorHost(pair.Value),
             defaultPlayer = pair.Value.DefaultPawn || pair.Value.DefaultPlayerController ? true : (bool?)null,
             actorDefaults = pair.Value.ActorDefaults is { } defaults ? new
             {
@@ -267,6 +272,7 @@ internal sealed class EditorSchema
                 live = property.Live,
                 replicated = property.Replicated ? true : (bool?)null,
                 replicatedUsing = property.ReplicatedUsing,
+                condition = property.Condition == LifetimeCondition.None ? null : (int?)property.Condition,
                 // C# must still be able to write replicated values exposed read-only to Blueprint.
                 blueprintReadOnly = property.Replicated && !property.BlueprintReadWrite ? true : (bool?)null,
                 formerName = property.NativeFormerName,

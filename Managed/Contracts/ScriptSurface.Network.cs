@@ -8,7 +8,7 @@ internal sealed partial class ScriptSurface
     // A parent registers its own lifetime properties and enables replication in
     // its constructor. Only declarations introduced by this class need emitting.
     internal bool DeclaresNetworking { get; private set; }
-    // The Blueprint route currently supports unconditional Actor replication,
+    // The Blueprint route currently supports Actor replication with lifetime conditions,
     // no-argument notifications and Actor RPCs. Keep richer contracts in UHT.
     internal bool RequiresNativeNetworking { get; private set; }
 
@@ -82,7 +82,7 @@ internal sealed partial class ScriptSurface
         if (!IsNetworkValue(property.PropertyType) && !subobject)
             throw new InvalidDataException($"Unsupported replicated property type {property.PropertyType} on {member}.");
         DeclaresNetworking = true;
-        RequiresNativeNetworking |= !IsActor || subobject || attribute.Condition != LifetimeCondition.None;
+        RequiresNativeNetworking |= !IsActor || subobject;
     }
 
     private void ValidateRepNotifies(Type type)
