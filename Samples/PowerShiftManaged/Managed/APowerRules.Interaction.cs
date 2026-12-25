@@ -46,7 +46,12 @@ public sealed partial class APowerRules
         if (!World.GetInputKey("R").IsDown) resetTime = 0;
         else if (resetTime >= 0) resetTime += deltaSeconds;
         bool restart = requestReset || Summary?.ReplayRequested == true || resetTime >= 1;
-        if (restart) resetTime = -1;
+        if (restart)
+        {
+            resetTime = -1;
+            State.RunSeconds = 0;
+        }
+        else if ((previous & Finished) == 0) State.RunSeconds += deltaSeconds;
 
         var position = crate.GetComponentLocation();
         UPrimitiveComponent? focus = null;

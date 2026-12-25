@@ -92,6 +92,7 @@ if ($Phase -in 'All','Editor') {
     & "$repo/unreal-net.ps1" prepare $Project -Engine $Engine
     & "$PSScriptRoot/Test-PowerLab.ps1" -Project $Project -Engine $Engine
     & "$PSScriptRoot/Test-ShiftAnimation.ps1" -Project $Project -Engine $Engine -Prepared
+    & "$PSScriptRoot/Test-ShiftAssets.ps1" -Project $Project -Engine $Engine -Prepared
     & "$PSScriptRoot/Test-ShiftAbility.ps1" -Project $Project -Engine $Engine -Prepared
     & "$PSScriptRoot/Test-ShiftAI.ps1" -Project $Project -Engine $Engine -Prepared
     & "$PSScriptRoot/Test-ShiftMethods.ps1" -Project $Project -Engine $Engine

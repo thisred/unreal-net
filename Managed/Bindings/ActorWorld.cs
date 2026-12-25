@@ -192,10 +192,18 @@ public sealed unsafe partial class ActorWorld
         return GetObjectProxy<T>(key) ?? throw new InvalidOperationException("UE returned no asset.");
     }
 
-    private ulong StartAssetLoad<T>(string path, int slot) where T : UObject
+    /// <summary>Resolve a registered primary asset through UE, including assets in mounted plugin content.</summary>
+    public T LoadPrimaryAsset<T>(FPrimaryAssetId id) where T : UObject
+    {
+        string path = GetPrimaryAssetPath(id) ?? throw new FileNotFoundException($"Unknown primary asset {id}.");
+        ulong key = StartAssetLoad<T>(path, LoadAssetSlot, primary: true);
+        return GetObjectProxy<T>(key) ?? throw new InvalidOperationException("UE returned no asset.");
+    }
+
+    private ulong StartAssetLoad<T>(string path, int slot, bool primary = false) where T : UObject
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        if ((!path.StartsWith("/Game/", StringComparison.Ordinal) && !path.StartsWith("/Engine/", StringComparison.Ordinal)) ||
+        if ((!primary && !path.StartsWith("/Game/", StringComparison.Ordinal) && !path.StartsWith("/Engine/", StringComparison.Ordinal)) ||
             path.Length > 1023 || path.Contains('\0'))
         {
             throw new ArgumentException("Expected an asset path like /Game/Models/Ship or /Game/Models/Ship.Ship.", nameof(path));

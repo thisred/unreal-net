@@ -202,6 +202,16 @@ PowerShiftManaged 开启 GameplayAbilities，`-ShiftChallenge` 下的巡逻单�
 - `FGameplayTagContainer` 在生成的引擎函数中可作参数和返回值。传输最多 4096 个显式标签，拒绝未注册名称，父标签由 UE 恢复。C# 的 `HasTagExact` 只查显式内容，父级匹配使用标签库的 `HasTag`。
 - `Test-ShiftAbility.ps1 -Prepared` 运行真实 PIE，由 UE 从能力组件独立查询标签计数，断言首次施放、拒绝重复、到期移除和再次激活。示例标签见 `Config/DefaultGameplayTags.ini`。
 
+## P1-7 主资源、Niagara 与存档
+
+在项目 `DefaultGame.ini` 的 AssetManagerSettings 中注册 ShiftFX 类型和 Niagara 默认系统。生成的 `UKismetSystemLibrary.GetPrimaryAssetIdList` 可直接返回 `FPrimaryAssetId[]`，并可通过 `GetPrimaryAssetIdFromObject` 反查。用 `World.GetPrimaryAssetPath(id)` 查询路径，未注册时返回 null。`World.LoadPrimaryAsset<UObject>(id)` 允许加载已注册的插件资源，仍拒绝把关卡、Actor 或类当普通资产借用。普通路径加载仍限 /Game 和 /Engine。
+
+挑战模式施放技能时按 ID 解析系统，创建并复用 UNiagaraComponent、绑定模板、设置 User.Radius 并激活。示例沿用引擎 DefaultSystem，验收核对组件注册和资源身份，不对可见粒子数量或特效美术作断言。
+
+挑战通关面板显示次数和最快用时。C# 的 UShiftRecord 直接继承 USaveGame，经 GameplayStatics 按用户 0、槽位 PowerShift_Challenge 保存和加载。UE 在临时包构建读回对象，插件在首次绑定托管句柄之前把新读回的托管记录归属当前世界。无法识别的已有存档不覆盖。默认解谜模式不写这个槽位。
+
+`Test-ShiftAssets.ps1 -Prepared` 在隔离的 PowerShift 中使用唯一的测试槽位，记录 12345、15432 毫秒，独立读盘检查完成两次、最佳 12345 毫秒，最后清理并验证槽位不存在。加 `-Render` 可在启用离屏渲染的 PIE 中检查同一流程。
+
 ## 后续验收顺序
 
-- P1-7 和 P1-8 验证特效、存档、资产管理与异步调用。
+- P1-8 验证异步蓝图调用、Latent Action 和异步节点。

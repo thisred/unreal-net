@@ -16,7 +16,7 @@ public sealed partial class UPowerSummary : UUserWidget
     [UFunction]
     public void RequestReplay() => ReplayRequested = true;
 
-    internal void Show()
+    internal void Show(string? record = null)
     {
         var root = CreateRoot<UOverlayProxy>("SummaryRoot");
         var card = CreateControl<UBorderProxy>("Report");
@@ -38,6 +38,7 @@ public sealed partial class UPowerSummary : UUserWidget
 
         Label("Kicker", "POWER SHIFT      /      03 OF 03", 12, 6);
         Label("Headline", "Calibration complete", 28, 20);
+        if (record != null) Label("BestTime", record, 15, 14);
         var meter = CreateControl<UProgressBarProxy>("PowerMeter");
         meter.SetFillColorAndOpacity(new FLinearColor(.16f, 1, .75f));
         meter.SetPercent(1);

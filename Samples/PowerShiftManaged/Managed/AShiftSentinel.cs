@@ -1,5 +1,6 @@
 using Orbit.Bindings;
 using Orbit.Contracts;
+using FX = Orbit.Bindings.Native.Niagara;
 using GAS = Orbit.Bindings.Native.GameplayAbilities;
 using Tags = Orbit.Bindings.Native.GameplayTags.UBlueprintGameplayTagLibrary;
 using AI = Orbit.Bindings.Native.AIModule;
@@ -89,7 +90,28 @@ public sealed partial class AShiftSentinel : ACharacter
         var signals = Tags.MakeGameplayTagContainerFromArray(World, [Active, new("PowerShift.Scan.Charged")]);
         if (signals.Count != 2 || !signals.HasTagExact(Active) ||
             !Tags.HasTag(World, signals, new("PowerShift.Scan"), false) || system.AreAbilityTagsBlocked(signals)) return;
-        if (AbilitySystem.ApplyToSelf<UShiftScanEffect>(system, Active)) ScanCount++;
+        if (!AbilitySystem.ApplyToSelf<UShiftScanEffect>(system, Active)) return;
+        ScanCount++;
+        ShowPulse();
+    }
+
+    private void ShowPulse()
+    {
+        var effect = FindComponentByTag<UNiagaraComponent>("ShiftPulse");
+        if (effect == null)
+        {
+            var id = new FPrimaryAssetId("ShiftFX", "DefaultSystem");
+            Engine.UKismetSystemLibrary.GetPrimaryAssetIdList(World, id.PrimaryAssetType, out var systems);
+            if (!systems.Contains(id) || World.GetPrimaryAssetPath(id) == null) return;
+            var template = World.LoadPrimaryAsset<UObject>(id);
+            if (Engine.UKismetSystemLibrary.GetPrimaryAssetIdFromObject(World, template) != id) return;
+            effect = AddComponent<UNiagaraComponent>();
+            effect.AddComponentTag("ShiftPulse");
+            effect.SetAutoDestroy(false);
+            effect.SetAsset(new FX.UNiagaraSystemProxy(template), true);
+        }
+        effect.SetVariableFloat("User.Radius", 600f);
+        effect.Activate(true);
     }
 
     private void StartPatrol()

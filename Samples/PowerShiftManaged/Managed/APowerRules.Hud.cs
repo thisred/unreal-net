@@ -61,7 +61,14 @@ public sealed partial class APowerRules
             if (Summary == null)
             {
                 var panel = World.CreateWidget<UPowerSummary>();
-                panel.Show();
+                string? record = null;
+                if (World.HasLaunchFlag("ShiftChallenge"))
+                {
+                    int elapsed = (int)Math.Clamp(State.RunSeconds * 1000.0, 1, int.MaxValue);
+                    record = RecordChallenge("Challenge", elapsed, out int runs, out int best)
+                        ? $"RUN {runs}     /     BEST {best / 1000f:0.00} s" : "RECORD NOT SAVED";
+                }
+                panel.Show(record);
                 Summary = panel;
                 player.SetInputModeGameAndUI();
             }

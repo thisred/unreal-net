@@ -24,6 +24,37 @@ public static class ScriptText
         }
     }
 
+    public readonly struct PrimaryAssetType : IScriptStructCodec<FPrimaryAssetType>
+    {
+        public static bool SupportsWriterReuse => true;
+        public static FPrimaryAssetType Read(ref ScriptStructReader reader)
+        {
+            reader.Take(ScriptValueKind.PrimaryAssetType, 0);
+            return new FPrimaryAssetType(Name.Read(ref reader));
+        }
+        public static void Write(ScriptStructWriter writer, FPrimaryAssetType value)
+        {
+            writer.Append(ScriptValueKind.PrimaryAssetType, 0);
+            Name.Write(writer, value.Name);
+        }
+    }
+
+    public readonly struct PrimaryAssetId : IScriptStructCodec<FPrimaryAssetId>
+    {
+        public static bool SupportsWriterReuse => true;
+        public static FPrimaryAssetId Read(ref ScriptStructReader reader)
+        {
+            reader.Take(ScriptValueKind.PrimaryAssetId, 0);
+            return new FPrimaryAssetId(new FPrimaryAssetType(Name.Read(ref reader)), Name.Read(ref reader));
+        }
+        public static void Write(ScriptStructWriter writer, FPrimaryAssetId value)
+        {
+            writer.Append(ScriptValueKind.PrimaryAssetId, 0);
+            Name.Write(writer, value.PrimaryAssetType.Name);
+            Name.Write(writer, value.PrimaryAssetName);
+        }
+    }
+
     public readonly struct GameplayTagContainer : IScriptStructCodec<FGameplayTagContainer>
     {
         public static bool SupportsWriterReuse => true;

@@ -582,6 +582,8 @@ public static partial class OrbitExport
                 Package.SourceName: "/Script/CoreUObject" } } math => math.ScriptStruct.SourceName,
             UhtStructProperty { ScriptStruct: { SourceName: "FGameplayTag", Package.SourceName: "/Script/GameplayTags" } } => "FGameplayTag",
             UhtStructProperty { ScriptStruct: { SourceName: "FGameplayTagContainer", Package.SourceName: "/Script/GameplayTags" } } => "FGameplayTagContainer",
+            UhtStructProperty { ScriptStruct: { SourceName: "FPrimaryAssetType", Package.SourceName: "/Script/CoreUObject" } } => "FPrimaryAssetType",
+            UhtStructProperty { ScriptStruct: { SourceName: "FPrimaryAssetId", Package.SourceName: "/Script/CoreUObject" } } => "FPrimaryAssetId",
             UhtObjectProperty { CppForm: UhtObjectCppForm.NativeObject or UhtObjectCppForm.TObjectPtrObject,
                 Class: { SourceName: "AActor", Package.SourceName: "/Script/Engine" } } => "AActor*",
             UhtObjectProperty { CppForm: UhtObjectCppForm.NativeObject or UhtObjectCppForm.TObjectPtrObject,

@@ -4,6 +4,22 @@ namespace Orbit.Bindings;
 
 public sealed partial class ActorWorld
 {
+    /// <summary>Query the UE Asset Manager without loading the object. Returns null for unknown or pathless IDs.</summary>
+    public unsafe string? GetPrimaryAssetPath(FPrimaryAssetId id)
+    {
+        if (!id.IsValid) return null;
+        const int capacity = 4096;
+        char* text = stackalloc char[capacity];
+        var query = (delegate* unmanaged[Cdecl]<uint, char*, int, char*, int, char*, int, int>)Function(PrimaryAssetPathSlot);
+        string type = id.PrimaryAssetType.Name.WireName, name = id.PrimaryAssetName.WireName;
+        fixed (char* t = type, n = name)
+        {
+            int length = query(_mount, t, type.Length, n, name.Length, text, capacity);
+            if (length < 0) AActor.Check(length);
+            return length == 0 ? null : new string(text, 0, length);
+        }
+    }
+
     /// <summary>Request local, non-spatialized playback of a loaded sound. Start time is in seconds.
     /// The optional owner participates in sound concurrency. UE skips playback when audio is disabled.</summary>
     public unsafe void PlaySound2D(USoundBase sound, float volume = 1f, float pitch = 1f,

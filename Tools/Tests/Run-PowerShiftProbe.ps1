@@ -31,7 +31,7 @@ function Invoke-PowerShiftProbe([string] $Mode, [switch] $Capture) {
     $flags = @($uproject, '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoSplash', '-NoAutoSave', '-NoLiveCoding',
         "-ExecCmds=Automation RunTests $test", '-TestExit=Automation Test Queue Empty', "-ReportExportPath=$report",
         '-stdout', '-FullStdOutLogOutput', "-UnrealNet$Suite=$Mode")
-    if ($Suite -in 'ShiftAI','ShiftAbility') { $flags += '-ShiftChallenge' }
+    if ($Suite -in 'ShiftAI','ShiftAbility','ShiftAssets') { $flags += '-ShiftChallenge' }
     if ($Capture) {
         $flags = @($flags | Where-Object { $_ -ne '-NullRHI' }) + @('-RenderOffscreen', '-ShiftCapture', '-NoVSync')
     }

@@ -1232,9 +1232,6 @@ static int32 RequestAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Len
         return -3;
     FString ObjectPath(Length, Path);
     FString Package, AssetName;
-    if (!ObjectPath.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) &&
-        !ObjectPath.StartsWith(TEXT("/Engine/"), ESearchCase::CaseSensitive))
-        return -2;
     if (!ObjectPath.Split(TEXT("."), &Package, &AssetName))
     {
         Package = ObjectPath;
@@ -1244,6 +1241,11 @@ static int32 RequestAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Len
     else if (!AssetName.Equals(FPackageName::GetShortName(Package), ESearchCase::CaseSensitive))
         return -2;
     if (ObjectPath.Len() >= NAME_SIZE || !FPackageName::IsValidObjectPath(ObjectPath))
+        return -2;
+    // Mounted plugins are eligible only for paths actually registered with the primary asset manager.
+    if (!ObjectPath.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) &&
+        !ObjectPath.StartsWith(TEXT("/Engine/"), ESearchCase::CaseSensitive) &&
+        (!UAssetManager::IsInitialized() || !UAssetManager::Get().GetPrimaryAssetIdForPath(FSoftObjectPath(ObjectPath)).IsValid()))
         return -2;
 
     if (bAsync)

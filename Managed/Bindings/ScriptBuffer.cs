@@ -38,7 +38,9 @@ internal enum ScriptValueKind
     Int64 = 34,
     Byte = 35,
     DynamicDelegate = 36,
-    GameplayTagContainer = 38
+    GameplayTagContainer = 38,
+    PrimaryAssetType = 39,
+    PrimaryAssetId = 40
 }
 
 internal sealed unsafe partial class ScriptAccess

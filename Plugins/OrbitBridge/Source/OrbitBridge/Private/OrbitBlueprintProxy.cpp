@@ -4,8 +4,12 @@
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/SaveGame.h"
+#include "Kismet/GameplayStatics.h"
+#include "OrbitManagedObject.h"
 #include "Kismet/BlueprintFunctionLibrary.h"
 #include "GameplayTagContainer.h"
+#include "UObject/PrimaryAssetId.h"
 #include "OrbitBlueprintInspection.h"
 #include "OrbitCallFrame.h"
 #include "UObject/EnumProperty.h"
@@ -105,6 +109,8 @@ FString NativeShape(const FProperty* Field, bool bElement = false)
         if (Type == TBaseStructure<FLinearColor>::Get()) return TEXT("FLinearColor");
         if (Type == FGameplayTag::StaticStruct()) return TEXT("FGameplayTag");
         if (Type == FGameplayTagContainer::StaticStruct()) return TEXT("FGameplayTagContainer");
+        if (Type == FPrimaryAssetType::StaticStruct()) return TEXT("FPrimaryAssetType");
+        if (Type == FPrimaryAssetId::StaticStruct()) return TEXT("FPrimaryAssetId");
         const FString Path = Type->GetPathName();
         if (!Path.StartsWith(TEXT("/Script/")) || Path == TEXT("/Script/Engine.LatentActionInfo") ||
             Path == TEXT("/Script/CoreUObject.InstancedStruct")) return {};
@@ -309,6 +315,8 @@ FCopy FindCodec(const FProperty* Field, uint8 Kind, FStringView Constraint)
     case 22: return Field->IsA<FTextProperty>() ? CopyValue<FText> : nullptr;
     case 23: return Struct && Struct->Struct == FGameplayTag::StaticStruct() ? CopyValue<FGameplayTag> : nullptr;
     case 38: return Struct && Struct->Struct == FGameplayTagContainer::StaticStruct() ? CopyValue<FGameplayTagContainer> : nullptr;
+    case 39: return Struct && Struct->Struct == FPrimaryAssetType::StaticStruct() ? CopyValue<FPrimaryAssetType> : nullptr;
+    case 40: return Struct && Struct->Struct == FPrimaryAssetId::StaticStruct() ? CopyValue<FPrimaryAssetId> : nullptr;
     default: return nullptr;
     }
 }
@@ -454,6 +462,16 @@ int32 Call(UObject* Target, UClass* Base, const FString& Name, FName Id, const u
             return -4;
     }
     const auto& Result = Params[ReturnSlot];
+    // GameplayStatics allocates a fresh save in the transient package. Give a managed
+    // record a real world before issuing its first handle, preserving PIE isolation.
+    if (World && Base == UGameplayStatics::StaticClass() && Id == GET_FUNCTION_NAME_CHECKED(UGameplayStatics, LoadGameFromSlot))
+    {
+        const auto* Value = CastField<FObjectProperty>(Result.Field);
+        auto* Save = Value ? Cast<USaveGame>(Value->GetObjectPropertyValue_InContainer(Data)) : nullptr;
+        if (IsValid(Save) && Cast<IOrbitObjectBinding>(Save) && Save->GetOuter() == GetTransientPackage() &&
+            !Save->Rename(nullptr, World, REN_DontCreateRedirectors | REN_DoNotDirty | REN_NonTransactional))
+            return -4;
+    }
     return !Result.Copy || Result.Copy(*Result.Field, Data, Frame, ReturnSlot, false) ? 0 : -4;
 }
 } // namespace BlueprintProxy

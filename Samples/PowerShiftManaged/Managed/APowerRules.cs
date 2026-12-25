@@ -7,7 +7,7 @@ namespace PowerShiftManaged;
 // latches, grabs and timers. Keeping them on the UE instance preserves a live puzzle on reload.
 [UClass]
 public sealed partial class APowerRules : AActor<(int Step, float Age, float Elapsed, bool Using,
-    bool Walking, bool Waiting, bool Seated, bool Blocked, float ResetTime)>
+    bool Walking, bool Waiting, bool Seated, bool Blocked, float ResetTime, float RunSeconds)>
 {
     [UProperty(0, BlueprintReadWrite = true)] public partial int StateFlags { get; set; }
     [UProperty(0, BlueprintReadWrite = true)] public partial int StableMs { get; set; }

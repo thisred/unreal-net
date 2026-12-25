@@ -35,6 +35,19 @@ public readonly struct FName : IEquatable<FName>
     public static bool operator !=(FName left, FName right) => !left.Equals(right);
 }
 
+public readonly record struct FPrimaryAssetType(FName Name)
+{
+    public FPrimaryAssetType(string name) : this(new FName(name)) { }
+    public override string ToString() => Name.ToString();
+}
+
+public readonly record struct FPrimaryAssetId(FPrimaryAssetType PrimaryAssetType, FName PrimaryAssetName)
+{
+    public FPrimaryAssetId(string type, string name) : this(new FPrimaryAssetType(type), new FName(name)) { }
+    public bool IsValid => !PrimaryAssetType.Name.IsNone && !PrimaryAssetName.IsNone;
+    public override string ToString() => IsValid ? $"{PrimaryAssetType}:{PrimaryAssetName}" : "";
+}
+
 /// <summary>A gameplay tag name. UE checks non-empty tags against the project's registry on transfer.</summary>
 public readonly record struct FGameplayTag(FName Name)
 {

@@ -29,7 +29,9 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
         Literal("FName", 21),
         Literal("FText", 22),
         new("FGameplayTag", B + "FGameplayTag", $"Struct<{B}FGameplayTag, {B}ScriptText.GameplayTag>", 23),
-        new("FGameplayTagContainer", B + "FGameplayTagContainer", $"Struct<{B}FGameplayTagContainer, {B}ScriptText.GameplayTagContainer>", 38)
+        new("FGameplayTagContainer", B + "FGameplayTagContainer", $"Struct<{B}FGameplayTagContainer, {B}ScriptText.GameplayTagContainer>", 38),
+        new("FPrimaryAssetType", B + "FPrimaryAssetType", $"Struct<{B}FPrimaryAssetType, {B}ScriptText.PrimaryAssetType>", 39),
+        new("FPrimaryAssetId", B + "FPrimaryAssetId", $"Struct<{B}FPrimaryAssetId, {B}ScriptText.PrimaryAssetId>", 40)
     ];
 
     private static FrameCodec Subclass(string name, string path) =>
@@ -50,7 +52,7 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
     internal bool IsKey => Native is "int32" or "FName" or "FString" or "int64" or "uint8" ||
         Native.StartsWith("enum:", StringComparison.Ordinal);
 
-    internal bool IsElement => (Kind is 1 or 2 or 4 or 6 or 7 or 8 or 9 or (>= 18 and <= 23) or (>= 29 and <= 32)) && !Native.Contains('<');
+    internal bool IsElement => (Kind is 1 or 2 or 4 or 6 or 7 or 8 or 9 or (>= 18 and <= 23) or (>= 29 and <= 32) or 39 or 40) && !Native.Contains('<');
 
     internal static FrameCodec? FromNative(string name)
     {
@@ -120,6 +122,7 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
         _ when Kind == 31 => $"{B}NativeValues.Component<{Type.TrimEnd('?')}>",
         "FRotator" or "FTransform" or "FLinearColor" =>
             $"{B}ScriptContainers.Structure<{Type}, {B}ScriptMath.{Native[1..]}>",
+        "FPrimaryAssetType" or "FPrimaryAssetId" => $"{B}ScriptContainers.Structure<{Type}, {B}ScriptText.{Native[1..]}>",
         "FGameplayTag" => $"{B}ScriptContainers.Structure<{Type}, {B}ScriptText.GameplayTag>",
         _ => throw new InvalidDataException($"Unsupported nested UE value '{Native}'.")
     };

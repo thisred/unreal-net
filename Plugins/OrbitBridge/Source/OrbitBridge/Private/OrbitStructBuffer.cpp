@@ -3,6 +3,7 @@
 #include "Components/ActorComponent.h"
 #include "GameFramework/Actor.h"
 #include "GameplayTagContainer.h"
+#include "UObject/PrimaryAssetId.h"
 #include "Internationalization/StringTableRegistry.h"
 #include "Internationalization/Text.h"
 #include "Misc/PackageName.h"
@@ -707,6 +708,8 @@ class FOrbitStructTransfer
     static constexpr uint8 LinearColorTag = 20;
     static constexpr uint8 GameplayTag = 23;
     static constexpr uint8 GameplayTagContainer = 38;
+    static constexpr uint8 AssetTypeTag = 39;
+    static constexpr uint8 AssetIdTag = 40;
 
     struct FMembers
     {
@@ -721,6 +724,8 @@ class FOrbitStructTransfer
                 return 1 + 10 * sizeof(double);
             if (NativeTag == LinearColorTag)
                 return 1 + 4 * sizeof(float);
+            if (NativeTag == AssetTypeTag) return 3 + sizeof(int32);
+            if (NativeTag == AssetIdTag) return 5 + 2 * sizeof(int32);
             if (NativeTag == GameplayTagContainer) return 2 + sizeof(int32);
             if (NativeTag == GameplayTag)
                 return 2 + sizeof(int32);
@@ -773,6 +778,10 @@ class FOrbitStructTransfer
             Members->NativeTag = GameplayTag;
         else if (Type == FGameplayTagContainer::StaticStruct())
             Members->NativeTag = GameplayTagContainer;
+        else if (Type == FPrimaryAssetType::StaticStruct())
+            Members->NativeTag = AssetTypeTag;
+        else if (Type == FPrimaryAssetId::StaticStruct())
+            Members->NativeTag = AssetIdTag;
         if (Members->NativeTag)
             return Members;
         // Generated native declarations are already sorted by ordinal C# name. Shipping FNames may lose case.
@@ -833,6 +842,15 @@ class FOrbitStructTransfer
         }
         if (Members.NativeTag == TransformTag)
             return TransferTransform(*reinterpret_cast<FTransform*>(Address));
+        if (Members.NativeTag == AssetTypeTag || Members.NativeTag == AssetIdTag)
+        {
+            auto* Id = Members.NativeTag == AssetIdTag ? reinterpret_cast<FPrimaryAssetId*>(Address) : nullptr;
+            auto& Type = Id ? Id->PrimaryAssetType : *reinterpret_cast<FPrimaryAssetType*>(Address);
+            FName Name = Type.GetName();
+            if (!Packet(Name) || (Id && !Packet(Id->PrimaryAssetName))) return false;
+            if (Source) Type = FPrimaryAssetType(Name);
+            return true;
+        }
         if (Members.NativeTag == GameplayTagContainer)
             return TransferGameplayTags(*reinterpret_cast<FGameplayTagContainer*>(Address));
         if (Members.NativeTag == GameplayTag)
