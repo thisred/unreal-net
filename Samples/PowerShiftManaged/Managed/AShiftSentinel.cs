@@ -1,5 +1,7 @@
 using Orbit.Bindings;
 using Orbit.Contracts;
+using GAS = Orbit.Bindings.Native.GameplayAbilities;
+using Tags = Orbit.Bindings.Native.GameplayTags.UBlueprintGameplayTagLibrary;
 using AI = Orbit.Bindings.Native.AIModule;
 using Engine = Orbit.Bindings.Native.Engine;
 
@@ -30,6 +32,19 @@ public sealed partial class UShiftPulseNotify : UAnimNotify
     }
 }
 
+[UClass, TimedGameplayEffect(1.2f)]
+public sealed partial class UShiftScanEffect : GAS.Bases.UGameplayEffect { }
+
+[UClass, InstantServerAbility]
+public sealed partial class UShiftScanAbility : GAS.Bases.UGameplayAbility
+{
+    public override void Override_K2_ActivateAbility()
+    {
+        var avatar = new GAS.UGameplayAbilityProxy(this).GetAvatarActorFromActorInfo();
+        avatar?.GetScript<AShiftSentinel>()?.EmitScan();
+    }
+}
+
 [UClass]
 [CharacterDefaults(CapsuleRadius = 32, CapsuleHalfHeight = 58, MaxWalkSpeed = 180)]
 public sealed partial class AShiftSentinel : ACharacter
@@ -39,13 +54,42 @@ public sealed partial class AShiftSentinel : ACharacter
 
     [UProperty(0, VisibleInstanceOnly = true)] public partial int PatrolMode { get; set; }
 
+    private static readonly FGameplayTag Active = new("PowerShift.Scan.Active");
+    private UAbilitySystemComponent? _abilities;
+    private UAbilitySystemComponent? Abilities => _abilities ??= PatrolMode == 0
+        ? null : GetComponentsByTag<UAbilitySystemComponent>("ShiftAbilities").FirstOrDefault();
+    [UProperty(0, VisibleInstanceOnly = true)] public partial int ScanCount { get; set; }
+    private float _interval;
+
     public override void BeginPlay()
     {
         var mesh = GetMesh();
         mesh.SetSkeletalMeshAsset(new Engine.USkeletalMeshProxy(World.Load<UObject>("/Engine/EngineMeshes/SkeletalCube.SkeletalCube")));
         mesh.SetRelativeScale3D(new FVector(.44, .44, .44));
         Scanner = UAnimInstance.Bind<UShiftScanAnimation>(mesh);
-        if (World.HasLaunchFlag("ShiftChallenge") && HasAuthority()) StartPatrol();
+        if (World.HasLaunchFlag("ShiftChallenge") && HasAuthority())
+        {
+            StartPatrol();
+            var system = AddComponent<UAbilitySystemComponent>();
+            if (AbilitySystem.Initialize(system) && system.AddComponentTag("ShiftAbilities")) _abilities = system;
+        }
+    }
+
+    [UFunction]
+    public bool TryScan()
+    {
+        if (Abilities is not { } system || system.GetGameplayTagCount(Active) > 0) return false;
+        int before = ScanCount;
+        return AbilitySystem.TryActivate<UShiftScanAbility>(system) && ScanCount == before + 1;
+    }
+
+    internal void EmitScan()
+    {
+        if (Abilities is not { } system) return;
+        var signals = Tags.MakeGameplayTagContainerFromArray(World, [Active, new("PowerShift.Scan.Charged")]);
+        if (signals.Count != 2 || !signals.HasTagExact(Active) ||
+            !Tags.HasTag(World, signals, new("PowerShift.Scan"), false) || system.AreAbilityTagsBlocked(signals)) return;
+        if (AbilitySystem.ApplyToSelf<UShiftScanEffect>(system, Active)) ScanCount++;
     }
 
     private void StartPatrol()
@@ -70,6 +114,14 @@ public sealed partial class AShiftSentinel : ACharacter
 
     public override void Tick(float deltaSeconds)
     {
+        if (Abilities is { } system)
+        {
+            _interval -= deltaSeconds;
+            if (_interval <= 0 && World.GetPlayerPawn(out _) is { } player &&
+                FVector.Dist2D(player.GetActorLocation(), GetActorLocation()) < 600 && TryScan()) _interval = 4;
+            double size = system.GetGameplayTagCount(Active) > 0 ? .72 : .44;
+            GetMesh().SetRelativeScale3D(new FVector(size, size, size));
+        }
         if (Scanner is not { } scanner) return;
         float wave = MathF.Sin(scanner.Phase);
         GetMesh().SetRelativeLocationAndRotation(new FVector(0, 0, 12 + wave * 6),

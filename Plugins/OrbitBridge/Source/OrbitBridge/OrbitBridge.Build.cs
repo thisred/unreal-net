@@ -27,6 +27,8 @@ public class OrbitBridge : ModuleRules
             }
         }
 
+        PrivateDefinitions.Add("ORBIT_WITH_GAS=" + (PublicDependencyModuleNames.Contains("GameplayAbilities") ? "1" : "0"));
+
         if (target.Platform == UnrealTargetPlatform.IOS)
         {
             if (target.Architecture != UnrealArch.Arm64)

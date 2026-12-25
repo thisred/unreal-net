@@ -24,6 +24,26 @@ public static class ScriptText
         }
     }
 
+    public readonly struct GameplayTagContainer : IScriptStructCodec<FGameplayTagContainer>
+    {
+        public static bool SupportsWriterReuse => true;
+        public static FGameplayTagContainer Read(ref ScriptStructReader reader)
+        {
+            reader.Take(ScriptValueKind.GameplayTagContainer, 0);
+            int count = reader.ReadInt32();
+            if (count is < 0 or > 4096) throw new InvalidDataException("Invalid gameplay tag count.");
+            var tags = new FGameplayTag[count];
+            for (int i = 0; i < count; ++i) tags[i] = new FGameplayTag(reader.ReadString());
+            return new FGameplayTagContainer(tags);
+        }
+        public static void Write(ScriptStructWriter writer, FGameplayTagContainer value)
+        {
+            writer.Append(ScriptValueKind.GameplayTagContainer, 0);
+            writer.WriteInt32(value.Count);
+            foreach (var tag in value.Tags) writer.WriteString(tag.Name.WireName);
+        }
+    }
+
     public readonly struct Text : IScriptElement<FText>
     {
         public static bool SupportsWriterReuse => true;

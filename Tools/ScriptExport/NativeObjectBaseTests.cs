@@ -8,6 +8,8 @@ internal static partial class SurfaceTests
 {
     private static void VerifyNativeObjectBases()
     {
+        Reject("directly derive from UGameplayAbility", typeof(UInvalidServerAbility));
+        Reject("directly derive from UGameplayEffect", typeof(UInvalidTimedEffect));
         Type[] family = [typeof(UBaseRecord), typeof(UDerivedRecord)];
         VerifyReferenceGroups([.. family, typeof(USaveObserver)], family);
         string header = Program.Generate(family, report: false);
@@ -21,6 +23,9 @@ internal static partial class SurfaceTests
         Console.WriteLine("PASS  direct native object roots, inherited slots and dynamic consumers.");
     }
 }
+
+[UClass, InstantServerAbility] public sealed class UInvalidServerAbility : UObject { }
+[UClass, TimedGameplayEffect(1f)] public sealed class UInvalidTimedEffect : USaveGame { }
 
 [UClass] public class UBaseRecord : USaveGame
 {

@@ -424,6 +424,21 @@ internal sealed partial class ScriptSurface
             IsSceneComponent ? "orbit-scene-component-v1/" : IsComponent ? "orbit-component-v1/" : "orbit-script-v2/";
         var shape = new StringBuilder(prefix).Append(type.FullName);
         if (NativeObjectHeader != null) shape.Append("|native-object:").Append(type.BaseType!.FullName);
+        if (type.IsDefined(typeof(InstantServerAbilityAttribute), false))
+        {
+            if (NativeObjectHeader == null || type.BaseType?.FullName != "Orbit.Bindings.Native.GameplayAbilities.Bases.UGameplayAbility" ||
+                type.GetMethod("Override_K2_ActivateAbility", BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly,
+                    null, Type.EmptyTypes, null)?.GetBaseDefinition().DeclaringType != type.BaseType)
+                throw new InvalidDataException($"{type.Name} must directly derive from UGameplayAbility and override Override_K2_ActivateAbility.");
+            shape.Append("|instant-server-ability");
+        }
+        if (type.GetCustomAttribute<TimedGameplayEffectAttribute>() is { } timed)
+        {
+            if (NativeObjectHeader == null || type.BaseType?.FullName != "Orbit.Bindings.Native.GameplayAbilities.Bases.UGameplayEffect" ||
+                !float.IsFinite(timed.Seconds) || timed.Seconds <= 0)
+                throw new InvalidDataException($"{type.Name} must directly derive from UGameplayEffect and have a positive finite duration.");
+            shape.Append("|effect-duration:").Append(timed.Seconds.ToString("R", CultureInfo.InvariantCulture));
+        }
         if (NativeActorHeader != null) shape.Append("|native-actor:").Append(type.BaseType!.FullName);
         if (type.IsAbstract) shape.Append("|abstract");
         if (parent != null)

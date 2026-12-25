@@ -193,6 +193,15 @@ PowerShiftManaged 以 `-ShiftChallenge` 启动时，在房间设备就绪后由�
 
 示例在两个端点都能通过 `World.TryProjectToNavigation` 投影时启用寻路。在临时副本上运行 `Test-ShiftAI.ps1 -Prepared`，先在编辑器内临时生成地面、导航体积和 Recast 网格，再用原关卡单独测试无网格分支。两次 PIE 都要求唯一的巡逻单位、有效控制器、运行中的树、正确的黑板、实际移动和 520 厘米路线的折返，校验关卡文件不变。
 
+## P1-6 GAS 即时技能与计时效果
+
+PowerShiftManaged 开启 GameplayAbilities，`-ShiftChallenge` 下的巡逻单位在玩家进入 6 米内施放扫描。C# 创建 UAbilitySystemComponent，调用 `AbilitySystem.Initialize`，以拥有者同时作为 Avatar。首次 `AbilitySystem.TryActivate<UShiftScanAbility>` 授予技能，后续复用同一份能力规格。技能通过 `UGameplayAbilityProxy` 查找拥有者，使用标签库检查信号，再通过 `AbilitySystem.ApplyToSelf<UShiftScanEffect>` 施加 1.2 秒的效果和 `PowerShift.Scan.Active` 标签。有效期间模型放大且不能重施，超时由 GAS 删除标签。默认解谜流程不开启扫描。
+
+- `[InstantServerAbility]` 用于直接继承生成的 `GameplayAbilities.Bases.UGameplayAbility` 并实现 `Override_K2_ActivateAbility` 的类。原生端每个 Actor 一份实例，服务端执行并自动提交和结束。本入口适用于即时技能，不支持跨帧任务或客户端预测。
+- `[TimedGameplayEffect(seconds)]` 直接用于生成的 `UGameplayEffect` 子类。两种标注进入原生类型签名，新增或更改需 `prepare`。生成的基类依赖决定是否编译 GAS 操作，未用相关基类的项目无需新增 GameplayAbilities 依赖。
+- `FGameplayTagContainer` 在生成的引擎函数中可作参数和返回值。传输最多 4096 个显式标签，拒绝未注册名称，父标签由 UE 恢复。C# 的 `HasTagExact` 只查显式内容，父级匹配使用标签库的 `HasTag`。
+- `Test-ShiftAbility.ps1 -Prepared` 运行真实 PIE，由 UE 从能力组件独立查询标签计数，断言首次施放、拒绝重复、到期移除和再次激活。示例标签见 `Config/DefaultGameplayTags.ini`。
+
 ## 后续验收顺序
 
-- P1-6 到 P1-8 验证技能、特效与存档、异步调用。
+- P1-7 和 P1-8 验证特效、存档、资产管理与异步调用。

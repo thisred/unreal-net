@@ -28,7 +28,7 @@ internal static class ActorEmitter
          "HasLaunchFlag", "GetSavedDirectory", "RequestGameScreenshot", "SendPlayerKey", "RequestGameExit",
          "ReadActorClassProperty", "ReadMapPackageName", "MountIoStoreChunk", "OpenGameLevel",
          "GetObjectClassPath", "GetObjectPath", "NewManagedObject", "ReadManagedObjectType", "AddManagedComponent", "ManagedWidget",
-         "BlueprintMember", "ReadDataTable", "AddNamedComponent", "NetworkSubobject", "ConnectToServer", "BindAnimation", "CreateMoveSequence", "ProjectNavigation"];
+         "BlueprintMember", "ReadDataTable", "AddNamedComponent", "NetworkSubobject", "ConnectToServer", "BindAnimation", "CreateMoveSequence", "ProjectNavigation", "AbilityCommand"];
 
     internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body,
         string? GenericDeclaration = null, string? GenericBody = null);

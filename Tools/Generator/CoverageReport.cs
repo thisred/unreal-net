@@ -75,6 +75,7 @@ internal static class CoverageReport
         foreach (string math in new[] { "Vector", "Rotator", "Transform", "LinearColor" })
             values.TryAdd("struct:/Script/CoreUObject." + math, "Orbit.Bindings.F" + math);
         values.TryAdd("struct:/Script/GameplayTags.GameplayTag", "Orbit.Bindings.FGameplayTag");
+        values.TryAdd("struct:/Script/GameplayTags.GameplayTagContainer", "Orbit.Bindings.FGameplayTagContainer");
 
         Entry Resolve(Declaration d)
         {

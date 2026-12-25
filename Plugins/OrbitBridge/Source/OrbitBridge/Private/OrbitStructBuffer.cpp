@@ -377,6 +377,21 @@ class FOrbitStructTransfer
         return true;
     }
 
+    bool TransferGameplayTags(FGameplayTagContainer& Value)
+    {
+        int32 Count = Value.Num();
+        if (!Tag(6) || !Bytes(&Count, sizeof(Count)) || Count < 0 || Count > 4096) return false;
+        FGameplayTagContainer Incoming;
+        for (int32 Index = 0; Index < Count; ++Index)
+        {
+            FGameplayTag Item = Source ? FGameplayTag() : Value.GetByIndex(Index);
+            if (!TransferGameplayTag(Item) || !Item.IsValid()) return false;
+            if (Source) Incoming.AddTag(Item);
+        }
+        if (Source) Value = MoveTemp(Incoming);
+        return true;
+    }
+
     bool TransferArray(TArray<int32>& Values)
     {
         int32 Length = Values.Num();
@@ -691,6 +706,7 @@ class FOrbitStructTransfer
     static constexpr uint8 TransformTag = 19;
     static constexpr uint8 LinearColorTag = 20;
     static constexpr uint8 GameplayTag = 23;
+    static constexpr uint8 GameplayTagContainer = 38;
 
     struct FMembers
     {
@@ -705,6 +721,7 @@ class FOrbitStructTransfer
                 return 1 + 10 * sizeof(double);
             if (NativeTag == LinearColorTag)
                 return 1 + 4 * sizeof(float);
+            if (NativeTag == GameplayTagContainer) return 2 + sizeof(int32);
             if (NativeTag == GameplayTag)
                 return 2 + sizeof(int32);
             return 2 * Fields.Num();
@@ -754,6 +771,8 @@ class FOrbitStructTransfer
             Members->NativeTag = LinearColorTag;
         else if (Type == FGameplayTag::StaticStruct())
             Members->NativeTag = GameplayTag;
+        else if (Type == FGameplayTagContainer::StaticStruct())
+            Members->NativeTag = GameplayTagContainer;
         if (Members->NativeTag)
             return Members;
         // Generated native declarations are already sorted by ordinal C# name. Shipping FNames may lose case.
@@ -814,6 +833,8 @@ class FOrbitStructTransfer
         }
         if (Members.NativeTag == TransformTag)
             return TransferTransform(*reinterpret_cast<FTransform*>(Address));
+        if (Members.NativeTag == GameplayTagContainer)
+            return TransferGameplayTags(*reinterpret_cast<FGameplayTagContainer*>(Address));
         if (Members.NativeTag == GameplayTag)
             return TransferGameplayTag(*reinterpret_cast<FGameplayTag*>(Address));
         if (Members.NativeTag == LinearColorTag)

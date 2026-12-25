@@ -13,6 +13,7 @@ class UActorComponent;
 class FSoftObjectProperty;
 class FScriptInterface;
 struct FGameplayTag;
+struct FGameplayTagContainer;
 
 template <typename P>
 concept COrbitSoftPointer = std::is_same_v<P, TSoftObjectPtr<typename P::ElementType>> ||
@@ -114,14 +115,14 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
     }
 
     template <typename T>
-        requires (IsMathStruct<T> || std::is_same_v<T, FGameplayTag>)
+        requires (IsMathStruct<T> || std::is_same_v<T, FGameplayTag> || std::is_same_v<T, FGameplayTagContainer>)
     static int32 Transfer(T& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
     {
         return TransferStruct(StructType<T>(), &Value, Kind, Data, Count, bWrite);
     }
 
     template <typename T>
-        requires (IsMathStruct<T> || std::is_same_v<T, FGameplayTag>)
+        requires (IsMathStruct<T> || std::is_same_v<T, FGameplayTag> || std::is_same_v<T, FGameplayTagContainer>)
     static int32 Transfer(TArray<T>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
     {
         return TransferStructArray(StructType<T>(), &Value, Kind, Data, Count, bWrite);

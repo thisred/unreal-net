@@ -605,6 +605,29 @@ internal static class Program
         code.AppendLine("  public:");
         if (surface.IsObject)
         {
+            if (type.IsDefined(typeof(InstantServerAbilityAttribute), false))
+            {
+                code.AppendLine($"    {name}(const FObjectInitializer& Init) : Super(Init)");
+                code.AppendLine("    {");
+                code.AppendLine("        InstancingPolicy = EGameplayAbilityInstancingPolicy::InstancedPerActor;");
+                code.AppendLine("        NetExecutionPolicy = EGameplayAbilityNetExecutionPolicy::ServerOnly;");
+                code.AppendLine("    }");
+                code.AppendLine("    virtual void ActivateAbility(FGameplayAbilitySpecHandle Handle, const FGameplayAbilityActorInfo* Info,");
+                code.AppendLine("        FGameplayAbilityActivationInfo Activation, const FGameplayEventData* Event) override");
+                code.AppendLine("    {");
+                code.AppendLine("        const bool bCommitted = CommitAbility(Handle, Info, Activation);");
+                code.AppendLine("        if (bCommitted && IsActive()) K2_ActivateAbility();");
+                code.AppendLine("        if (IsActive()) EndAbility(Handle, Info, Activation, true, !bCommitted);");
+                code.AppendLine("    }");
+            }
+            if (type.GetCustomAttribute<TimedGameplayEffectAttribute>() is { } timed)
+            {
+                code.AppendLine($"    {name}(const FObjectInitializer& Init) : Super(Init)");
+                code.AppendLine("    {");
+                code.AppendLine("        DurationPolicy = EGameplayEffectDurationType::HasDuration;");
+                code.AppendLine(FormattableString.Invariant($"        DurationMagnitude = FGameplayEffectModifierMagnitude(FScalableFloat(static_cast<float>({timed.Seconds:R})));"));
+                code.AppendLine("    }");
+            }
             if (type.BaseType == typeof(UWorldSubsystem))
             {
                 // The stock UE policy also creates instances in non-game editor worlds.

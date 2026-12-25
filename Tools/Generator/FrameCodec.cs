@@ -28,7 +28,8 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
         Math("FLinearColor", 20),
         Literal("FName", 21),
         Literal("FText", 22),
-        new("FGameplayTag", B + "FGameplayTag", $"Struct<{B}FGameplayTag, {B}ScriptText.GameplayTag>", 23)
+        new("FGameplayTag", B + "FGameplayTag", $"Struct<{B}FGameplayTag, {B}ScriptText.GameplayTag>", 23),
+        new("FGameplayTagContainer", B + "FGameplayTagContainer", $"Struct<{B}FGameplayTagContainer, {B}ScriptText.GameplayTagContainer>", 38)
     ];
 
     private static FrameCodec Subclass(string name, string path) =>

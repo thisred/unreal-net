@@ -44,6 +44,22 @@ public readonly record struct FGameplayTag(FName Name)
     public override string ToString() => Name.ToString();
 }
 
+/// <summary>A snapshot of explicit tags. UE reconstructs parent tags on import.</summary>
+public readonly struct FGameplayTagContainer
+{
+    private readonly FGameplayTag[]? _tags;
+    public ReadOnlySpan<FGameplayTag> Tags => _tags;
+    public int Count => Tags.Length;
+    public bool HasTagExact(FGameplayTag tag) => Tags.Contains(tag);
+    public FGameplayTagContainer(params FGameplayTag[] tags)
+    {
+        ArgumentNullException.ThrowIfNull(tags);
+        if (tags.Length > 4096 || Array.Exists(tags, tag => tag.IsEmpty))
+            throw new ArgumentException("Use at most 4096 non-empty gameplay tags.", nameof(tags));
+        _tags = tags.Distinct().ToArray();
+    }
+}
+
 /// <summary>A display snapshot and its UE text history. New literals are culture invariant.</summary>
 public readonly struct FText : IEquatable<FText>
 {

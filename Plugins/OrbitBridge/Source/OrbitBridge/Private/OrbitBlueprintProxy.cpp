@@ -104,6 +104,7 @@ FString NativeShape(const FProperty* Field, bool bElement = false)
         if (Type == TBaseStructure<FTransform>::Get()) return TEXT("FTransform");
         if (Type == TBaseStructure<FLinearColor>::Get()) return TEXT("FLinearColor");
         if (Type == FGameplayTag::StaticStruct()) return TEXT("FGameplayTag");
+        if (Type == FGameplayTagContainer::StaticStruct()) return TEXT("FGameplayTagContainer");
         const FString Path = Type->GetPathName();
         if (!Path.StartsWith(TEXT("/Script/")) || Path == TEXT("/Script/Engine.LatentActionInfo") ||
             Path == TEXT("/Script/CoreUObject.InstancedStruct")) return {};
@@ -307,6 +308,7 @@ FCopy FindCodec(const FProperty* Field, uint8 Kind, FStringView Constraint)
     case 21: return Field->IsA<FNameProperty>() ? CopyValue<FName> : nullptr;
     case 22: return Field->IsA<FTextProperty>() ? CopyValue<FText> : nullptr;
     case 23: return Struct && Struct->Struct == FGameplayTag::StaticStruct() ? CopyValue<FGameplayTag> : nullptr;
+    case 38: return Struct && Struct->Struct == FGameplayTagContainer::StaticStruct() ? CopyValue<FGameplayTagContainer> : nullptr;
     default: return nullptr;
     }
 }
