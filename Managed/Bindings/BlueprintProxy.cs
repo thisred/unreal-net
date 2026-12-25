@@ -14,7 +14,7 @@ public sealed class BlueprintMemberAttribute(string? name = null) : Attribute
     public string? Name { get; } = name;
 }
 
-[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+[AttributeUsage(AttributeTargets.Class | AttributeTargets.Enum | AttributeTargets.Struct, Inherited = false)]
 internal sealed class NativeReferenceAttribute(string descriptor) : Attribute
 {
     public string Descriptor { get; } = descriptor;

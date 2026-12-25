@@ -24,9 +24,10 @@ internal sealed record Widget(string Name, string Type);
 internal sealed record NativeParameter(string Name, string Type, string? Direction);
 internal sealed record NativeMember(string Name, string Type, bool? Writable, NativeParameter[]? Parameters);
 internal sealed record NativeClass(string Module, string Name, string Path, bool Actor, string? Parent, NativeMember[] Members);
+internal sealed record ValueTypeInfo(string Descriptor, NativeParameter[]? Fields, EnumValue[]? Values);
 internal sealed record Surface(Method[] Methods, Signal[] Events, Widget[] Widgets, EnumDefinition[] Enums,
     ComponentDefinition[] Components, ComponentProperty[]? Properties = null, bool AutomaticComponents = false,
-    NativeClass[]? NativeClasses = null, FrameBinding[]? FrameCalls = null);
+    NativeClass[]? NativeClasses = null, FrameBinding[]? FrameCalls = null, ValueTypeInfo[]? ValueTypes = null);
 
 internal static class Program
 {
@@ -152,6 +153,7 @@ internal static class Program
         });
         if (model.NativeClasses is { Length: > 0 }) specification += "\n" + JsonSerializer.Serialize(model.NativeClasses);
         if (plan.FrameCalls.Length != 0) specification += "\n" + JsonSerializer.Serialize(plan.FrameCalls);
+        if (model.ValueTypes is { Length: > 0 }) specification += "\n" + JsonSerializer.Serialize(model.ValueTypes);
         string protocol = standalone ? "orbit-v9/world/" : "orbit-v9/";
         byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(protocol + specification));
         string schema = Convert.ToHexString(digest.AsSpan(0, 8));

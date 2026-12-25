@@ -88,6 +88,8 @@ internal static class ManagedEmitter
         if (model.NativeClasses is { Length: > 0 } classes)
         {
             code.AppendLine("}");
+            foreach (var value in model.ValueTypes ?? [])
+                EmitNativeValue(code, value);
             EmitNativeClasses(code, classes, proxies);
         }
         return code.ToString();
@@ -98,6 +100,49 @@ internal static class ManagedEmitter
     private const string Bindings = "global::Orbit.Bindings.";
     private static FrameCodec NativeCodec(string type) => FrameCodec.FromNative(type)
         ?? throw new InvalidDataException($"Unsupported native proxy type '{type}'. Run Export-Uht.ps1.");
+
+    private static void EmitNativeValue(StringBuilder code, ValueTypeInfo value)
+    {
+        var codec = NativeCodec(value.Descriptor);
+        if (codec.Kind != 32 || !codec.Type.StartsWith(Bindings + "Native.", StringComparison.Ordinal))
+            throw new InvalidDataException($"Invalid native value type {value.Descriptor}.");
+        int dot = codec.Type.LastIndexOf('.');
+        string name = codec.Type[(dot + 1)..];
+        code.AppendLine($"\nnamespace {codec.Type[8..dot]}\n{{");
+        code.AppendLine($"[{Bindings}NativeReference(\"{value.Descriptor}\")]");
+        if (value.Values is { Length: > 0 } entries && value.Descriptor.StartsWith("enum:", StringComparison.Ordinal))
+        {
+            code.AppendLine($"public enum {name} : long\n{{");
+            foreach (var item in entries)
+                code.AppendLine($"    {Identifier(item.Name)} = {item.Value},");
+        }
+        else if (value.Fields is { Length: > 0 } fields && value.Descriptor.StartsWith("struct:", StringComparison.Ordinal))
+        {
+            var contract = $"{Bindings}IScriptElement<{name}>";
+            code.AppendLine($"public struct {name} : {contract}\n{{");
+            foreach (var field in fields)
+                code.AppendLine($"    public {NativeCodec(field.Type).Type} {Identifier(field.Name)} {{ get; set; }}");
+            code.AppendLine($"    static bool {contract}.SupportsWriterReuse => true;");
+            code.AppendLine($"    static {name} {contract}.Read(ref {Bindings}ScriptStructReader reader)\n    {{");
+            code.AppendLine("        reader.BeginNativeRecord();\n        return new()\n        {");
+            foreach (var field in fields)
+            {
+                var f = NativeCodec(field.Type);
+                code.AppendLine($"            {Identifier(field.Name)} = reader.NativeField<{f.Type}, {f.Element}>(),");
+            }
+            code.AppendLine("        };\n    }");
+            code.AppendLine($"    static void {contract}.Write({Bindings}ScriptStructWriter writer, {name} value)\n    {{");
+            code.AppendLine("        writer.BeginNativeRecord();");
+            foreach (var field in fields)
+            {
+                var f = NativeCodec(field.Type);
+                code.AppendLine($"        writer.NativeField<{f.Type}, {f.Element}>(value.{Identifier(field.Name)});");
+            }
+            code.AppendLine("    }");
+        }
+        else throw new InvalidDataException($"Missing native value definition {value.Descriptor}.");
+        code.AppendLine("}\n}");
+    }
 
     private static string Identifier(string name)
     {

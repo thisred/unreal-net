@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "GameplayTagContainer.h"
 #include "OrbitCallFrame.h"
+#include "UObject/EnumProperty.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
@@ -79,11 +80,80 @@ bool CopyObject(const FProperty& Field, void* Container, FOrbitCallFrame& Frame,
     }
 }
 
+// Collection arguments are checked even when the actual collection is empty.
+FString NativeShape(const FProperty* Field, bool bElement = false)
+{
+    if (!Field || Field->ArrayDim != 1 || Field->HasSetterOrGetter() || Field->HasAnyPropertyFlags(CPF_Deprecated | CPF_EditorOnly))
+        return {};
+    if (const auto* Enum = CastField<FEnumProperty>(Field); Enum && Enum->GetEnum())
+        return TEXT("enum:") + Enum->GetEnum()->GetPathName();
+    if (const auto* Byte = CastField<FByteProperty>(Field))
+        return Byte->Enum ? TEXT("enum:") + Byte->Enum->GetPathName() : FString(TEXT("uint8"));
+    if (Field->IsA<FDoubleProperty>()) return TEXT("double");
+    if (Field->IsA<FInt64Property>()) return TEXT("int64");
+    if (const auto* Struct = CastField<FStructProperty>(Field); Struct && Struct->Struct)
+    {
+        const auto* Type = Struct->Struct.Get();
+        if (Type == TBaseStructure<FVector>::Get()) return TEXT("FVector");
+        if (Type == TBaseStructure<FRotator>::Get()) return TEXT("FRotator");
+        if (Type == TBaseStructure<FTransform>::Get()) return TEXT("FTransform");
+        if (Type == TBaseStructure<FLinearColor>::Get()) return TEXT("FLinearColor");
+        if (Type == FGameplayTag::StaticStruct()) return TEXT("FGameplayTag");
+        const FString Path = Type->GetPathName();
+        if (!Path.StartsWith(TEXT("/Script/")) || Path == TEXT("/Script/Engine.LatentActionInfo") ||
+            Path == TEXT("/Script/CoreUObject.InstancedStruct")) return {};
+        return TEXT("struct:") + Path;
+    }
+    if (bElement)
+    {
+        if (const auto* Ref = CastField<FObjectProperty>(Field); Ref && Ref->PropertyClass && !Ref->IsA<FClassProperty>())
+        {
+            const auto* Class = Ref->PropertyClass.Get();
+            if (Class == UObject::StaticClass()) return TEXT("UObject*");
+            if (Class == AActor::StaticClass()) return TEXT("AActor*");
+            if (Class->IsChildOf<AActor>()) return TEXT("actor:") + Class->GetPathName();
+            if (Class->IsChildOf<UActorComponent>()) return TEXT("component:") + Class->GetPathName();
+            return TEXT("object:") + Class->GetPathName();
+        }
+        if (Field->IsA<FIntProperty>()) return TEXT("int32");
+        if (Field->IsA<FFloatProperty>()) return TEXT("float");
+        if (Field->IsA<FBoolProperty>()) return TEXT("bool");
+        if (Field->IsA<FStrProperty>()) return TEXT("FString");
+        if (Field->IsA<FNameProperty>()) return TEXT("FName");
+        if (Field->IsA<FTextProperty>()) return TEXT("FText");
+        return {};
+    }
+    if (const auto* Array = CastField<FArrayProperty>(Field))
+    {
+        const FString Item = NativeShape(Array->Inner, true);
+        if (!Item.IsEmpty()) return TEXT("array<") + Item + TEXT(">");
+    }
+    if (const auto* Set = CastField<FSetProperty>(Field))
+    {
+        const FString Item = NativeShape(Set->ElementProp, true);
+        if (!Item.IsEmpty()) return TEXT("set<") + Item + TEXT(">");
+    }
+    if (const auto* Map = CastField<FMapProperty>(Field))
+    {
+        const FString Key = NativeShape(Map->KeyProp, true);
+        const FString Item = NativeShape(Map->ValueProp, true);
+        if (!Key.IsEmpty() && !Item.IsEmpty()) return TEXT("map<") + Key + TEXT(",") + Item + TEXT(">");
+    }
+    return {};
+}
+
+bool CopyNative(const FProperty& Field, void* Container, FOrbitCallFrame& Frame, int32 Slot, bool bWrite)
+{
+    return Frame.TransferNativeValue(Slot, Field, Container, bWrite);
+}
+
 // Signature codes use ScriptValueKind. Fixed struct codes disambiguate the shared struct frame slot.
 FCopy FindCodec(const FProperty* Field, uint8 Kind, FStringView Constraint)
 {
     if (!Field || Field->ArrayDim != 1 || Field->HasAnyPropertyFlags(CPF_Deprecated | CPF_EditorOnly))
         return nullptr;
+    if (Kind == 32)
+        return !Constraint.IsEmpty() && Constraint.Equals(NativeShape(Field), ESearchCase::CaseSensitive) ? CopyNative : nullptr;
     if (Kind >= 29 && Kind <= 31)
     {
         const auto* Object = CastField<FObjectProperty>(Field);

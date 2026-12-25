@@ -20,6 +20,7 @@ if (!$Clean -and (Test-Path -LiteralPath "$game/Managed/Api.json")) {
 }
 
 $source = @'
+using System.Collections.Generic;
 using Orbit.Bindings;
 using Orbit.Contracts;
 using Orbit.Bindings.Native.PowerShiftManaged;
@@ -32,6 +33,9 @@ public sealed partial class ShiftRelayView : BlueprintProxy
 {
     [BlueprintMember] public partial string Relay(string message, ref int step, out int[] values);
     [BlueprintMember] public partial UShiftRelay? Echo(UShiftRelay? component);
+    [BlueprintMember] public partial FShiftSample[] TransformSamples(Dictionary<FName, FShiftSample> samples,
+        ref EShiftRank rank, out HashSet<string> labels);
+    [BlueprintMember("CountBytes")] public partial int WrongArray(float[] data);
 }
 
 [BlueprintProxy("/Script/ShiftPlugin.ShiftBeacon")]
@@ -93,6 +97,28 @@ public sealed partial class AShiftModulesProbe : AActor
         }
         catch (System.InvalidOperationException) { }
         if (plugin.EchoCount != 2) return -14;
+        var view = new ShiftRelayView(relay);
+        var sample = new FShiftSample
+        {
+            Rank = EShiftRank.High, Label = "原生", Distance = 1.125, Changes = [3, 11], Key = 5000000001L
+        };
+        var samples = new Dictionary<FName, FShiftSample> { [new FName("First")] = sample };
+        var rank = EShiftRank.Low;
+        if ((long)sample.Rank != 7 || relay.TransformSamples(samples, ref rank, out var labels) is not
+            [{ Rank: EShiftRank.High, Label: "原生!", Changes: [3, 11, 4], Distance: 1.25, Key: 5000000002L }] ||
+            rank != EShiftRank.High || !labels.SetEquals(["原生", "Second"])) return -15;
+        rank = EShiftRank.Low;
+        if (view.TransformSamples(samples, ref rank, out labels).Length != 1 || rank != EShiftRank.High ||
+            !labels.Contains("Second") || relay.CountBytes([0, 255, 4]) != 3) return -16;
+        try { view.WrongArray([]); return -17; }
+        catch (System.InvalidOperationException) { }
+        try { rank = (EShiftRank)2; relay.TransformSamples(samples, ref rank, out labels); return -18; }
+        catch (System.ArgumentOutOfRangeException) { }
+        if (relay.ValueCalls != 3) return -19;
+        var parts = relay.RoundTripParts([relay, null]);
+        if (parts.Length != 2 || !ReferenceEquals(parts[0], relay) || parts[1] != null) return -20;
+        var instances = plugin.RoundTripActors([plugin, null]);
+        if (instances.Length != 2 || instances[0]?.Target != beacon || instances[1] != null) return -21;
         ModuleStage = 5;
         return project.Score + plugin.Score + record.Score;
     }
@@ -199,6 +225,28 @@ IMPLEMENT_MODULE(FDefaultModuleImpl, ShiftPlugin)
 #include "Components/ActorComponent.h"
 #include "ShiftBeacon.generated.h"
 
+UENUM(BlueprintType)
+enum class EShiftRank : uint8
+{
+    Low = 0, Unused = 3 UMETA(Hidden), High = 7
+};
+
+USTRUCT(BlueprintType)
+struct SHIFTPLUGIN_API FShiftSample
+{
+    GENERATED_BODY()
+    UPROPERTY(BlueprintReadWrite, Category = "Probe")
+    EShiftRank Rank = EShiftRank::Low;
+    UPROPERTY(BlueprintReadWrite, Category = "Probe")
+    FString Label;
+    UPROPERTY(BlueprintReadWrite, Category = "Probe")
+    double Distance = 0;
+    UPROPERTY(BlueprintReadWrite, Category = "Probe")
+    TArray<int32> Changes;
+    UPROPERTY(BlueprintReadWrite, Category = "Probe")
+    int64 Key = 0;
+};
+
 UCLASS(BlueprintType, meta=(BlueprintSpawnableComponent))
 class SHIFTPLUGIN_API UShiftRelay : public UActorComponent
 {
@@ -206,6 +254,33 @@ class SHIFTPLUGIN_API UShiftRelay : public UActorComponent
 public:
     UFUNCTION(BlueprintCallable, Category = "Probe")
     UShiftRelay* Echo(UShiftRelay* Component) { return Component; }
+
+    UFUNCTION(BlueprintCallable, Category = "Probe")
+    TArray<UShiftRelay*> RoundTripParts(const TArray<UShiftRelay*>& Parts) { return Parts; }
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Probe")
+    int32 ValueCalls = 0;
+
+    UFUNCTION(BlueprintCallable, Category = "Probe")
+    int32 CountBytes(const TArray<uint8>& Data) { ++ValueCalls; return Data.Num(); }
+
+    UFUNCTION(BlueprintCallable, Category = "Probe")
+    TArray<FShiftSample> TransformSamples(const TMap<FName, FShiftSample>& Samples, UPARAM(ref) EShiftRank& Rank,
+                                          TSet<FString>& Labels)
+    {
+        ++ValueCalls;
+        const auto* First = Samples.Find(TEXT("First"));
+        if (!First || Rank != EShiftRank::Low) return {};
+        auto Result = *First;
+        Rank = Result.Rank;
+        Labels.Add(Result.Label);
+        Labels.Add(TEXT("Second"));
+        Result.Label += TEXT("!");
+        Result.Distance += 0.125;
+        Result.Changes.Add(4);
+        ++Result.Key;
+        return {Result};
+    }
 
     UFUNCTION(BlueprintCallable, Category = "Probe")
     FString Relay(const FString& Message, UPARAM(ref) int32& Step, TArray<int32>& Values)
@@ -226,6 +301,9 @@ public:
 
     UFUNCTION(BlueprintCallable, Category = "Probe")
     AShiftBeacon* EchoBeacon(AShiftBeacon* Other) { ++EchoCount; return Other; }
+
+    UFUNCTION(BlueprintCallable, Category = "Probe")
+    TArray<AShiftBeacon*> RoundTripActors(const TArray<AShiftBeacon*>& Instances) { return Instances; }
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Probe")
     int32 Score = 0;
@@ -304,6 +382,10 @@ if ($SeedOnly) { return }
 
 . "$PSScriptRoot/Run-PowerShiftProbe.ps1" ShiftModules ShiftModulesProbe ShiftModules -Prepared:$Prepared
 $bindings = [IO.File]::ReadAllText("$game/Intermediate/Bindings/OrbitBindings.g.cs")
+$rank = [regex]::Match($bindings, '(?s)\benum EShiftRank : long\s*\{([^}]+)\}').Groups[1].Value
+if ($rank -notmatch '\bLow = 0,' -or $rank -notmatch '\bHigh = 7,' -or $rank -match '\bUnused\b') {
+    throw 'The native enum must keep declared values and exclude hidden entries.'
+}
 $recordProxy = [regex]::Match($bindings, '(?s)\bclass UShiftRecordProxy\b.*?(?=\bclass \w+Proxy\b|\bnamespace |\z)').Value
 if (!$recordProxy -or $recordProxy -match '\b(?:EditorCount|OldCharge)\b') {
     throw 'The project record proxy is missing or includes editor-only or deprecated members.'

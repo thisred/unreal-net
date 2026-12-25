@@ -8,6 +8,7 @@
 #include "Misc/PackageName.h"
 #include "Misc/Parse.h"
 #include "OrbitActors.h"
+#include "OrbitCallFrame.h"
 #include "OrbitElementCodec.h"
 #include "OrbitManagedObject.h"
 #include "UObject/EnumProperty.h"
@@ -260,6 +261,7 @@ class FOrbitStructTransfer
 {
     const uint8* Source;
     int32 Remaining;
+    const bool bNativePacket;
     TArray<uint8> Encoded;
 
     bool Bytes(void* Address, int32 Size)
@@ -387,6 +389,15 @@ class FOrbitStructTransfer
 
     bool TransferEnum(const UEnum* Enum, const FNumericProperty* Number, void* Address)
     {
+        if (bNativePacket && Enum && Number)
+        {
+            // Native enums preserve their declared values, including gaps and aliases.
+            int64 Raw = Source ? 0 : Number->GetSignedIntPropertyValue(Address);
+            if (!Tag(32) || !Bytes(&Raw, sizeof(Raw)) || !Number->CanHoldValue(Raw) || !Enum->IsValidEnumValue(Raw))
+                return false;
+            if (Source) Number->SetIntPropertyValue(Address, Raw);
+            return true;
+        }
         if (!Enum || !Number || !Number->IsA<FByteProperty>() || !Tag(5))
             return false;
         // UHT keeps sparse byte values while Blueprint enums are renumbered. Both are emitted in ascending order.
@@ -416,6 +427,7 @@ class FOrbitStructTransfer
         // Both whole containers and individual element writes use the generic object tag.
         // Reject a valid handle to the wrong class before publishing it to UE.
         if (!Bytes(&Key, sizeof(Key)) || FOrbitScriptBuffer::Transfer(Object, Kind, &Key, 1, true) != 0 ||
+            (bNativePacket && !Object && Field->HasAnyPropertyFlags(CPF_NonNullable)) ||
             (Object && !Object->IsA(Field->PropertyClass)))
             return false;
         Field->SetObjectPropertyValue(Address, Object.Get());
@@ -550,8 +562,9 @@ class FOrbitStructTransfer
         FScriptArrayHelper Array(PropertyArray, Address);
         int32 Count = Source ? 0 : Array.Num();
         // An empty name has two one-byte tags followed by the UTF-16 length.
-        const int32 MinBytes = PropertyArray->Inner->IsA<FNameProperty>() ? 6 : 9;
-        if (!Bytes(&Count, sizeof(Count)) || Count < 0 || Count > Remaining / MinBytes)
+        const int32 MinBytes = bNativePacket ? 2 : (PropertyArray->Inner->IsA<FNameProperty>() ? 6 : 9);
+        if (!Bytes(&Count, sizeof(Count)) || Count < 0 || Count > Remaining / MinBytes ||
+            int64(Count) * PropertyArray->Inner->GetSize() > MaxStructBytes * 8)
             return false;
         if (Source)
             Array.Resize(Count);
@@ -566,6 +579,19 @@ class FOrbitStructTransfer
     {
         if (Field->ArrayDim != 1)
             return false;
+        if (bNativePacket)
+        {
+            if (Field->HasAnyPropertyFlags(CPF_Deprecated | CPF_EditorOnly) || Field->HasSetterOrGetter())
+                return false;
+            if (Field->IsA<FDoubleProperty>())
+                return Tag(33) && Bytes(Address, sizeof(double)) && FMath::IsFinite(*static_cast<double*>(Address));
+            if (Field->IsA<FInt64Property>())
+                return Tag(34) && Bytes(Address, sizeof(int64));
+            if (const auto* Byte = CastField<FByteProperty>(Field); Byte && !Byte->Enum)
+                return Tag(35) && Bytes(Address, 1);
+            if (Field->IsA<FArrayProperty>() || Field->IsA<FMapProperty>() || Field->IsA<FSetProperty>())
+                return TransferContainerBody(Field, Address, Depth);
+        }
         if (Field->IsA<FIntProperty>())
             return Tag(6) && Bytes(static_cast<int32*>(Address), sizeof(int32));
         if (Field->IsA<FFloatProperty>())
@@ -594,6 +620,32 @@ class FOrbitStructTransfer
             return TransferEnum(Byte->Enum, Byte, Address);
         if (const auto* Object = CastField<FObjectProperty>(Field))
         {
+            if (bNativePacket && Object->PropertyClass && !Object->IsA<FClassProperty>())
+            {
+                if (Object->PropertyClass->IsChildOf<AActor>())
+                {
+                    auto* Actor = Source ? nullptr : Cast<AActor>(Object->GetObjectPropertyValue(Address));
+                    if (Actor && !OrbitNative::BorrowActor(Actor)) return false;
+                    return TransferReference<AActor>(Object, Address, 4);
+                }
+                if (Object->PropertyClass->IsChildOf<UActorComponent>())
+                {
+                    if (!Tag(31)) return false;
+                    uint64 Key = 0;
+                    if (!Source)
+                    {
+                        auto* Part = Cast<UActorComponent>(Object->GetObjectPropertyValue(Address));
+                        return (!Part || OrbitNative::TrackActorComponent(Part, &Key) == 0) && Bytes(&Key, sizeof(Key));
+                    }
+                    if (!Bytes(&Key, sizeof(Key))) return false;
+                    auto* Part = Key ? OrbitNative::ResolveActorComponent(Key) : nullptr;
+                    if (Key && (!Part || !Part->IsA(Object->PropertyClass))) return false;
+                    if (!Part && Field->HasAnyPropertyFlags(CPF_NonNullable)) return false;
+                    Object->SetObjectPropertyValue(Address, Part);
+                    return true;
+                }
+                return TransferReference<UObject>(Object, Address, 9);
+            }
             if (IsActorReference(Object))
                 return TransferReference<AActor>(Object, Address, 4);
             if (FOrbitScriptBuffer::IsManagedComponentClass(Object->PropertyClass))
@@ -668,7 +720,17 @@ class FOrbitStructTransfer
         for (const auto& Layout : Layouts)
             if (Layout.Key == Type)
                 return *Layout.Value;
-        return *Layouts.Emplace_GetRef(Type, MembersFor(Type)).Value;
+        FLayout Layout = MembersFor(Type);
+        if (bNativePacket && !Layout->NativeTag)
+        {
+            // UHT exports ASCII identifiers in case-insensitive ordinal order. Offsets and
+            // padding vary by target. Never change the cached managed-struct layout.
+            auto Sorted = MakeShared<FMembers, ESPMode::NotThreadSafe>(*Layout);
+            Sorted->Fields.Sort([](const FProperty& A, const FProperty& B)
+                                { return A.GetName().ToUpper() < B.GetName().ToUpper(); });
+            Layout = Sorted;
+        }
+        return *Layouts.Emplace_GetRef(Type, Layout).Value;
     }
 
     static FLayout MembersFor(UScriptStruct* Type)
@@ -762,7 +824,8 @@ class FOrbitStructTransfer
                    FMath::IsFinite(C.B) && FMath::IsFinite(C.A);
         }
         for (const FProperty* Member : Members.Fields)
-            if (!TransferField(Member, Member->ContainerPtrToValuePtr<void>(Address), Depth))
+            if ((bNativePacket && Member->HasAnyPropertyFlags(CPF_NativeAccessSpecifierPrivate | CPF_NativeAccessSpecifierProtected)) ||
+                !TransferField(Member, Member->ContainerPtrToValuePtr<void>(Address), Depth))
                 return false;
         return !Members.Fields.IsEmpty();
     }
@@ -824,7 +887,8 @@ class FOrbitStructTransfer
     }
 
   public:
-    FOrbitStructTransfer(const void* Input, int32 Size) : Source(static_cast<const uint8*>(Input)), Remaining(Size) {}
+    FOrbitStructTransfer(const void* Input, int32 Size, bool bNative = false)
+        : Source(static_cast<const uint8*>(Input)), Remaining(Size), bNativePacket(bNative) {}
 
     static const FProperty* MemberAt(UScriptStruct* Type, int32 Ordinal)
     {
@@ -1100,6 +1164,27 @@ int32 FOrbitScriptBuffer::Transfer(TMap<int32, int32>& Value, int32 Kind, void* 
 int32 FOrbitScriptBuffer::Transfer(TSet<int32>& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
 {
     return Kind == 13 ? TransferPacket(Value, Data, Count, bWrite) : -2;
+}
+
+bool FOrbitCallFrame::TransferNativeValue(int32 Index, const FProperty& Field, void* Container, bool bWrite)
+{
+    FOrbitPendingValue Pending(&Field);
+    if (bWrite)
+    {
+        const auto* Packet = Find<FStructValue>(Index);
+        if (!Packet || Packet->bArray || Packet->Type || Packet->Bytes.IsEmpty() || Packet->Bytes.Num() > MaxStructBytes)
+            return false;
+        FOrbitStructTransfer Decoder(Packet->Bytes.GetData(), Packet->Bytes.Num(), true);
+        if (Decoder.RunElement(&Field, Pending.Address) != 0)
+            return false;
+        Field.SetValue_InContainer(Container, Pending.Address);
+        return true;
+    }
+    Field.GetValue_InContainer(Container, Pending.Address);
+    FOrbitStructTransfer Encoder(nullptr, MaxStructBytes, true);
+    if (Encoder.RunElement(&Field, Pending.Address) <= 0)
+        return false;
+    return Store(Index, FStructValue{nullptr, false, Encoder.TakeBytes()});
 }
 
 bool FOrbitScriptBuffer::EncodeStruct(UScriptStruct* Type, bool bArray, const void* Value, TArray<uint8>& Bytes)

@@ -32,7 +32,11 @@ internal enum ScriptValueKind
     SoftClass = 26,
     Weak = 27,
     Interface = 28,
-    NativeComponent = 31
+    NativeComponent = 31,
+    NativeEnum = 32,
+    Double = 33,
+    Int64 = 34,
+    Byte = 35
 }
 
 internal sealed unsafe partial class ScriptAccess

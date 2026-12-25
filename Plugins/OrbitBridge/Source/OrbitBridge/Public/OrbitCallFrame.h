@@ -155,6 +155,7 @@ struct ORBITBRIDGE_API FOrbitCallFrame
         }
     }
 
+    bool TransferNativeValue(int32 Index, const FProperty& Field, void* Container, bool bWrite);
     int32 Transfer(int32 Index, int32 Kind, void* Data, int32 Count, bool bWrite);
 
     /** A Blueprint thunk can report a default return even though its managed parent failed. */

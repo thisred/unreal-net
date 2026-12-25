@@ -173,7 +173,7 @@ public static class ScriptContainers
 
         public static Dictionary<TKey, TValue> Read(ref ScriptStructReader reader)
         {
-            int count = reader.ReadCount(5);
+            int count = reader.ReadCount(4);
             // A malformed count must not force a large allocation for a user-defined value type.
             int capacity = Math.Min(count, 512 * 1024 / (Unsafe.SizeOf<TKey>() + Unsafe.SizeOf<TValue>()));
             var result = new Dictionary<TKey, TValue>(capacity, Comparer<TKey>());

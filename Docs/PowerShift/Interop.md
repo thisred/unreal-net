@@ -31,9 +31,26 @@ var screen = widgetComponent.GetUserWidgetObject();
 
 复用上述 ShiftModules 验收。项目 UObject 的具体类属性、函数返回值和空值通过，插件 Actor 的参数和返回保持对象身份，原生组件通过生成接口及手写代理来回传递。故意让代理把 AShiftBeacon 引脚声明为 AShiftReceiver，传入 null，检查 UE 调用次数保持不变。动画和 UMG 三个示例调用已检查生成签名，实际业务行为在各自专题验收。
 
+## P0-3 原生枚举、结构体和容器
+
+UHT 扫描公开运行时签名，按模块在 `Orbit.Bindings.Native` 下生成值类型。枚举保存原始整数，省略隐藏项、废弃项和占位上限。带标志位或无法求值的枚举暂不生成。自动结构体限于无父类、反射字段均公开且可读写的 `BlueprintType`。按字段名序列化，避免依赖原生偏移或对齐。只有反射字段参与转换。包含私有状态、特殊构造语义或隐藏资源句柄的类型需要专用绑定。
+
+数组、Map、Set 分别映射为 `T[]`、`Dictionary<TKey, TValue>`、`HashSet<T>`。键支持 int、long、byte、string、FName 和可生成的枚举。结构体可持有集合，数组及字典值可引用结构体、Actor、组件和 UObject。签名校验包含集合参数，即使空集合也区分类型。每个新值参数的编码上限为 64 KiB。生成代理和手写 `[BlueprintMember]` 共用该约定。
+
+```csharp
+var rank = EShiftRank.Low;
+var result = relay.TransformSamples(
+    new Dictionary<FName, FShiftSample>
+    {
+        [new FName("First")] = new() { Rank = EShiftRank.High, Label = "原生", Changes = [3, 11] }
+    }, ref rank, out var labels);
+```
+
+ShiftModules 用同一份 Map 输入，核对 UE 返回的结构体数组、64 位整数、双精度数、数组字段、枚举写回和字符串集合。还检查了空数组声明的类型不匹配、无效枚举、组件与 Actor 数组中的空项和实例身份。
+
 ## 后续验收顺序
 
-- P0-3 到 P0-4 扩展值类型与容器、委托与接口。
+- P0-4 扩展委托与接口。
 - P0-5 到 P0-8 依次覆盖函数库与世界上下文、原生基类、原生事件及覆盖报告。
 - P1-1 到 P1-3 验证蓝图资产生成、编辑器动态注册与 UI。
 - P1-4 到 P1-8 验证动画、AI、技能、特效与存档、异步调用。

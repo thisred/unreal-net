@@ -2,7 +2,8 @@ namespace Orbit.Interop;
 
 // Compiled into the UHT exporter, standalone generator and Roslyn analyzer. A native name,
 // exact C# symbol and reflected frame tag must designate the same value in all three paths.
-internal sealed record FrameCodec(string Native, string Type, string Accessor, int Kind, string? Field = null, string? Path = null)
+internal sealed record FrameCodec(string Native, string Type, string Accessor, int Kind, string? Field = null,
+    string? Path = null, string? PacketCodec = null)
 {
     private const string B = "global::Orbit.Bindings.";
     private static readonly FrameCodec[] All =
@@ -38,9 +39,32 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
         All.ToDictionary(c => c.Type.Replace("global::", ""), StringComparer.Ordinal);
 
     internal static FrameCodec? FromManaged(string symbol) => ManagedNames.GetValueOrDefault(symbol);
+    internal bool IsKey => Native is "int32" or "FName" or "FString" or "int64" or "uint8" ||
+        Native.StartsWith("enum:", StringComparison.Ordinal);
+
+    internal bool IsElement => (Kind is 1 or 2 or 4 or 6 or 7 or 8 or 9 or (>= 18 and <= 23) or (>= 29 and <= 32)) && !Native.Contains('<');
+
     internal static FrameCodec? FromNative(string name)
     {
         if (NativeNames.TryGetValue(name, out var codec)) return codec;
+        if (name == "double") return Packet(name, "double", B + "NativeValues.Real");
+        if (name == "int64") return Packet(name, "long", B + "NativeValues.Integer64");
+        if (name == "uint8") return Packet(name, "byte", B + "NativeValues.Byte");
+        if (name.EndsWith('>'))
+        {
+            if (name.Length > 2048 || name.IndexOf('<') != name.LastIndexOf('<')) return null;
+            if (name.StartsWith("array<", StringComparison.Ordinal) && FromNative(name[6..^1]) is { IsElement: true } item)
+                return Packet(name, item.Type + "[]", $"{B}NativeValues.Sequence<{item.Type}, {item.Element}>");
+            if (name.StartsWith("set<", StringComparison.Ordinal) && FromNative(name[4..^1]) is { IsKey: true } element)
+                return Packet(name, $"global::System.Collections.Generic.HashSet<{element.Type}>",
+                    $"{B}ScriptContainers.Set<{element.Type}, {element.Element}>");
+            int comma = name.IndexOf(',');
+            if (name.StartsWith("map<", StringComparison.Ordinal) && comma > 4 &&
+                FromNative(name[4..comma]) is { IsKey: true } key && FromNative(name[(comma + 1)..^1]) is { IsElement: true } value)
+                return Packet(name, $"global::System.Collections.Generic.Dictionary<{key.Type}, {value.Type}>",
+                    $"{B}ScriptContainers.Map<{key.Type}, {value.Type}, {key.Element}, {value.Element}>");
+            return null;
+        }
         int colon = name.IndexOf(':');
         if (colon < 0) return null;
         string path = name[(colon + 1)..];
@@ -53,14 +77,40 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
         string actor = view + "A" + parts[1] + "Proxy";
         string obj = view + "U" + parts[1] + "Proxy";
         string component = B + "U" + parts[1];
+        string enumeration = view + (char.IsAsciiLetterUpper(parts[1][0]) ? "" : "@") + parts[1];
+        string structure = view + "F" + parts[1];
         return name[..colon] switch
         {
+            "enum" => Packet(name, enumeration, $"{B}NativeValues.Enumeration<{enumeration}>"),
+            "struct" => Packet(name, structure, structure),
             "actor" => new(name, actor + "?", $"NativeActor<{actor}>", 29, Path: path),
             "object" => new(name, obj + "?", $"NativeObject<{obj}>", 30, Path: path),
             "component" => new(name, component + "?", $"NativeComponent<{component}>", 31, Path: path),
             _ => null
         };
     }
+
+    private static FrameCodec Packet(string name, string type, string codec) =>
+        new(name, type, $"NativePacket<{type}, {codec}>", 32, Path: name, PacketCodec: codec);
+
+    internal string Element => PacketCodec ?? Native switch
+    {
+        "int32" => B + "ScriptContainers.Integer",
+        "float" => B + "NativeValues.Single",
+        "bool" => B + "NativeValues.Boolean",
+        "FString" => B + "ScriptContainers.Text",
+        "FName" or "FText" => B + "ScriptText." + Native[1..],
+        "FVector" => B + "NativeValues.Vector",
+        "AActor*" => B + "ScriptContainers.ActorReference",
+        "UObject*" => B + "ScriptContainers.ObjectReference",
+        _ when Kind == 29 => $"{B}NativeValues.Actor<{Type.TrimEnd('?')}>",
+        _ when Kind == 30 => $"{B}NativeValues.Object<{Type.TrimEnd('?')}>",
+        _ when Kind == 31 => $"{B}NativeValues.Component<{Type.TrimEnd('?')}>",
+        "FRotator" or "FTransform" or "FLinearColor" =>
+            $"{B}ScriptContainers.Structure<{Type}, {B}ScriptMath.{Native[1..]}>",
+        "FGameplayTag" => $"{B}ScriptContainers.Structure<{Type}, {B}ScriptText.GameplayTag>",
+        _ => throw new InvalidDataException($"Unsupported nested UE value '{Native}'.")
+    };
 
     internal static string Constraints(IEnumerable<FrameCodec> codecs)
     {

@@ -25,7 +25,26 @@ public sealed partial class BehaviorGenerator
     private static Interop.FrameCodec? ProxyCodec(ITypeSymbol type)
     {
         var known = Interop.FrameCodec.FromManaged(type.ToDisplayString());
-        if (known != null || type.NullableAnnotation != NullableAnnotation.Annotated) return known;
+        if (known != null) return known;
+        if (type.NullableAnnotation != NullableAnnotation.Annotated)
+        {
+            if (type.SpecialType == SpecialType.System_Double) return Interop.FrameCodec.FromNative("double");
+            if (type.SpecialType == SpecialType.System_Int64) return Interop.FrameCodec.FromNative("int64");
+            if (type.SpecialType == SpecialType.System_Byte) return Interop.FrameCodec.FromNative("uint8");
+            if (type is IArrayTypeSymbol { Rank: 1 } array && ProxyCodec(array.ElementType) is { IsElement: true } item)
+                return Interop.FrameCodec.FromNative($"array<{item.Native}>");
+            if (type is INamedTypeSymbol { IsGenericType: true } generic &&
+                generic.ContainingNamespace.ToDisplayString() == "System.Collections.Generic")
+            {
+                var arguments = generic.TypeArguments;
+                if (generic.Name == "HashSet" && arguments.Length == 1 && ProxyCodec(arguments[0]) is { IsKey: true } element)
+                    return Interop.FrameCodec.FromNative($"set<{element.Native}>");
+                if (generic.Name == "Dictionary" && arguments.Length == 2 && ProxyCodec(arguments[0]) is { IsKey: true } key &&
+                    ProxyCodec(arguments[1]) is { IsElement: true } value)
+                    return Interop.FrameCodec.FromNative($"map<{key.Native},{value.Native}>");
+            }
+            if (!type.IsValueType) return null;
+        }
         var attribute = type.GetAttributes().FirstOrDefault(a =>
             a.AttributeClass?.ToDisplayString() == "Orbit.Bindings.NativeReferenceAttribute");
         return attribute?.ConstructorArguments is [{ Value: string descriptor }]

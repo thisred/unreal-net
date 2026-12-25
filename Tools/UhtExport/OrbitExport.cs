@@ -27,6 +27,7 @@ public static class OrbitExport
     private sealed record NativeParameter(string Name, string Type, string? Direction);
     private sealed record NativeMember(string Name, string Type, bool? Writable = null, NativeParameter[]? Parameters = null);
     private sealed record NativeClass(string Module, string Name, string Path, bool Actor, string? Parent, NativeMember[] Members);
+    private sealed record ValueTypeInfo(string Descriptor, NativeParameter[]? Fields, EnumValue[]? Values);
 
     private static readonly string[] WidgetClasses = ["UButton", "UProgressBar", "UTextBlock"];
     private static readonly string[] WorldClasses =
@@ -87,6 +88,7 @@ public static class OrbitExport
             components,
             properties,
             nativeClasses,
+            valueTypes = references?.Values.Values.OrderBy(t => t.Descriptor, StringComparer.Ordinal),
             automaticComponents = automatic ? true : (bool?)null
         };
         var options = new JsonSerializerOptions
@@ -204,6 +206,50 @@ public static class OrbitExport
         private readonly UhtClass _actor = FindClass(session, "Engine", "AActor");
         private readonly HashSet<string> _components = components.Select(c => (c.Module ?? "Engine") + "." + c.Name).ToHashSet();
         internal readonly HashSet<UhtClass> Used = [];
+        internal readonly Dictionary<string, ValueTypeInfo> Values = new(StringComparer.Ordinal);
+        private readonly HashSet<UhtType> _visiting = [];
+        private readonly HashSet<UhtType> _unsupported = [];
+
+        internal string? Value(UhtType type)
+        {
+            string key = (type is UhtEnum ? "enum:" : "struct:") + type.Package.SourceName + "." + type.EngineName;
+            if (Values.ContainsKey(key)) return key;
+            if (_unsupported.Contains(type) || _visiting.Count >= 12 || !_visiting.Add(type)) return null;
+            try
+            {
+                var module = type.HeaderFile.Module;
+                if (!IsRuntimeModule(module) || type.HeaderFile.HeaderFileType is not (UhtHeaderFileType.Public or UhtHeaderFileType.Classes) ||
+                    type.DefineScope != UhtDefineScope.None || type.Deprecated || type.Package.SourceName != "/Script/" + module.ShortName ||
+                    !ProxyIdentifier(module.ShortName) || !ProxyIdentifier(type.EngineName) || HasProxyAnnotation(type)) return null;
+                if (type is UhtEnum e)
+                {
+                    var values = ReadEnums([e]).SingleOrDefault()?.Values;
+                    if (values == null || values.Any(v => !ProxyIdentifier(v.Name) || v.Name == "value__" || v.Name == e.EngineName)) return null;
+                    Values.Add(key, new(key, null, values));
+                    return key;
+                }
+                if (type is not UhtScriptStruct data || data.SuperScriptStruct != null || !data.MetaData.ContainsKey("BlueprintType") ||
+                    data.SourceName != "F" + data.EngineName || data.SourceName is "FLatentActionInfo" or "FInstancedStruct") return null;
+                var fields = new List<NativeParameter>();
+                foreach (var field in data.Children.OfType<UhtProperty>())
+                {
+                    if (!ProxyIdentifier(field.SourceName) || field.SourceName != field.EngineName ||
+                        field.SourceName == data.SourceName || field.SourceName is "GetType" or "ToString" or "GetHashCode" or "Equals" ||
+                        field.Deprecated || field.PropertyExportFlags != UhtPropertyExportFlags.Public ||
+                        field.Getter != null || field.Setter != null || NativeType(field, this, nested: true) is not { } descriptor)
+                        return null;
+                    fields.Add(new(field.SourceName, descriptor, null));
+                }
+                if (fields.Count is 0 or > 128) return null;
+                Values.Add(key, new(key, fields.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToArray(), null));
+                return key;
+            }
+            finally
+            {
+                _visiting.Remove(type);
+                if (!Values.ContainsKey(key)) _unsupported.Add(type);
+            }
+        }
 
         internal bool RuntimeClass(UhtClass type)
         {
@@ -361,13 +407,18 @@ public static class OrbitExport
     }
 
     // Exact FProperty codecs supported by OrbitBlueprintProxy.cpp. Never widen a subclass pin to UObject.
-    private static string? NativeType(UhtProperty field, ReferenceCatalog references)
+    private static string? NativeType(UhtProperty field, ReferenceCatalog references, bool nested = false)
     {
         if (field.DefineScope != UhtDefineScope.None || field.ArrayDimensions != null ||
             (field.PropertyFlags & (EPropertyFlags.EditorOnly | EPropertyFlags.Deprecated)) != 0)
             return null;
         // UhtClassProperty and UhtSoftObjectProperty use different storage and constraints.
         if (field is UhtClassProperty) return null;
+        if (field is UhtEnumProperty enumProperty) return references.Value(enumProperty.Enum);
+        if (field is UhtByteProperty { Enum: { } byteEnum }) return references.Value(byteEnum);
+        if (field is UhtDoubleProperty) return "double";
+        if (field is UhtByteProperty) return "uint8";
+        if (field is UhtInt64Property) return "int64";
         if (field is UhtObjectProperty { CppForm: UhtObjectCppForm.NativeObject or UhtObjectCppForm.TObjectPtrObject } obj &&
             obj.Class.SourceName is not ("AActor" or "UObject"))
             return references.Reference(obj.Class);
@@ -387,7 +438,17 @@ public static class OrbitExport
                 Class: { SourceName: "UObject", Package.SourceName: "/Script/CoreUObject" } } => "UObject*",
             _ => null
         };
-        return name == null ? null : Interop.FrameCodec.FromNative(name)?.Native;
+        if (name != null && !(nested && name.StartsWith('T'))) return Interop.FrameCodec.FromNative(name)?.Native;
+        if (field is UhtStructProperty record) return references.Value(record.ScriptStruct);
+        if (field is UhtArrayProperty array && NativeType(array.ValueProperty, references, true) is { } item)
+            return $"array<{item}>";
+        static bool Key(string kind) => kind is "int32" or "FName" or "FString" or "int64" or "uint8" ||
+            kind.StartsWith("enum:", StringComparison.Ordinal);
+        if (field is UhtSetProperty set && NativeType(set.ValueProperty, references, true) is { } element && Key(element))
+            return $"set<{element}>";
+        if (field is UhtMapProperty map && NativeType(map.KeyProperty, references, true) is { } key && Key(key) &&
+            NativeType(map.ValueProperty, references, true) is { } value) return $"map<{key},{value}>";
+        return null;
     }
 
     private static (UhtClass[] Additional, ComponentProperty[]? Properties) ReadComponentApi(UhtSession session, UhtClass root)
