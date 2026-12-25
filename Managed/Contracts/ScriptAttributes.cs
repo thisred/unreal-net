@@ -95,6 +95,8 @@ public class UPropertyAttribute : Attribute
     public bool Replicated { get; set; }
     /// <summary>Notify a void [UFunction] with no arguments or the previous value. Use nameof(OnRep_Score).</summary>
     public string? ReplicatedUsing { get; set; }
+    /// <summary>Replicate an unordered struct array by a unique int property. Assign snapshots on the server.</summary>
+    public string? FastArrayKey { get; set; }
     /// <summary>Restrict replication of this field. Requires Replicated or ReplicatedUsing.</summary>
     public LifetimeCondition Condition { get; set; }
     internal bool IsReplicated => Replicated || ReplicatedUsing != null;

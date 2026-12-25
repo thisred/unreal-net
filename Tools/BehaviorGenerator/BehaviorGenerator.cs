@@ -132,7 +132,9 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
                         set { this.Write{{accessor}}(nameof(this.{{name}}), {{assigned}}); }
                     }
                 """;
-            if (ContainerSignature(property.Type, live: true) is { } view)
+            // FastArray values are server snapshots. A reflected live view would bypass dirty tracking.
+            bool fast = attribute.NamedArguments.Any(a => a.Key == "FastArrayKey" && a.Value.Value is string);
+            if (!fast && ContainerSignature(property.Type, live: true) is { } view)
             {
                 string viewName = LiveName(context, property);
                 source += $$"""
@@ -144,7 +146,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
                     }
                 """;
             }
-            else if (StructView(property.Type) is { } structView)
+            else if (!fast && StructView(property.Type) is { } structView)
             {
                 string viewName = LiveName(context, property);
                 source += $$"""

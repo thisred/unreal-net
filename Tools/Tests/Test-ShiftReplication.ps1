@@ -52,9 +52,20 @@ public sealed partial class UShiftWallet : UObject
     }
 }
 
+[UStruct]
+public struct FShiftLine
+{
+    [UProperty] public int EntryId { get; set; }
+    [UProperty] public int Units { get; set; }
+}
+
 [UClass]
 public sealed partial class AShiftReplicationProbe : AActor
 {
+    [UProperty(Replicated = true)] public partial FShiftLine Summary { get; set; }
+    [UProperty(Replicated = true, FastArrayKey = nameof(FShiftLine.EntryId))]
+    public partial FShiftLine[] Lines { get; set; }
+
     [DefaultComponent] public UShiftCounter Counter { get; private set; } = null!;
     [UProperty(BlueprintReadWrite = true, Replicated = true)] public partial UShiftWallet? Record { get; set; }
 
@@ -80,6 +91,9 @@ public sealed partial class AShiftReplicationProbe : AActor
 
     private void SetValues(UShiftWallet wallet, int offset)
     {
+        Summary = new FShiftLine { EntryId = 1, Units = offset };
+        Lines = [Summary, new FShiftLine { EntryId = offset, Units = offset + 1 },
+            new FShiftLine { EntryId = 2, Units = 7 }];
         Score = offset + 3;
         Counter.Units = offset + 4;
         wallet.Balance = offset + 5;
@@ -95,17 +109,26 @@ public sealed partial class AShiftReplicationProbe : AActor
         Record = wallet;
         if (Record != wallet || Score != 3 || Counter.Units != 4 || wallet.Balance != 5) { RepStep = -1; return; }
         SetValues(wallet, 10);
+        if (GetType().GetProperty("LinesLive") != null) { RepStep = -3; return; }
+        try { Lines = [Summary, Summary]; RepStep = -4; return; }
+        catch (ArgumentException) { if (Lines.Length != 3) { RepStep = -5; return; } }
         RepStep = 1;
     }
 
     public override void Tick(float deltaSeconds)
     {
         if (HasAuthority()) return;
-        if (RepStep == 6 && Record == null && OwnerCode == 99) { RepStep = 8; return; }
+        if (RepStep == 6 && Record == null && OwnerCode == 99 && Lines.Length == 0) { RepStep = 8; return; }
         if (RepStep is not (2 or 4) || Record is not { } wallet) return;
         int count = RepStep == 2 ? 1 : 2;
         if (Notices < count || Counter.Notices < count || wallet.Notices < count || OwnerCode != (count == 1 ? 18 : 38))
             return;
+        int step = count == 1 ? 10 : 30;
+        var items = Lines;
+        if (Summary.EntryId != 1 || Summary.Units != step || items.Length != 3 ||
+            !items.Any(i => i.EntryId == 1 && i.Units == step) ||
+            !items.Any(i => i.EntryId == step && i.Units == step + 1) ||
+            !items.Any(i => i.EntryId == 2 && i.Units == 7)) return;
         int old = count == 1 ? 0 : 10;
         if (Notices != count || Counter.Notices != count || wallet.Notices != count ||
             LastOld != old + 3 || Counter.LastOld != old + 4 || wallet.LastOld != old + 5 ||
@@ -130,6 +153,7 @@ public sealed partial class AShiftReplicationProbe : AActor
     public int RemoveWallet(int marker)
     {
         if (!HasAuthority() || RepStep != 3 || Record is not { } wallet) return -1;
+        Lines = [];
         RemoveReplicatedSubobject(wallet);
         Record = null;
         OwnerCode = marker;
@@ -155,4 +179,4 @@ $inputs = @($file, "$original/Calibration.umap", "$original/Blueprints/BP_Calibr
 $before = (Get-FileHash -LiteralPath $inputs).Hash
 Invoke-PowerShiftProbe $mode
 if (Compare-Object $before (Get-FileHash -LiteralPath $inputs).Hash) { throw 'An original asset or the probe changed.' }
-Write-Host "Verified $mode component and subobject replication, old values, conditions and removal in PIE. Reports are in $reports."
+Write-Host "Verified $mode struct, FastArray, component and subobject replication, old values, conditions and removal in PIE. Reports are in $reports."

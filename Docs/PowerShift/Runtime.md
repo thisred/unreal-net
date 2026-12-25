@@ -138,3 +138,9 @@ UE 5.9 PowerShift 当前生成 15 类 18 个入口，覆盖 Engine、GameplayAbi
 需要跨帧使用资源时，可写 `using var lease = await World.AcquirePrimaryAssetAsync<UObject>(id, token)`，或对路径调用 AcquireAsync。通过 lease.Asset 访问资源。每次请求有独立句柄，成功前取消走原有清理逻辑。交付后由使用者在游戏线程 Dispose，脚本销毁后随世界轮询清理，模块替换和世界关闭时统一清理。重复 Dispose 安全，释放后读取 Asset 会抛 ObjectDisposedException。World.RetainedAssetCount 统计当前模块保留的句柄。
 
 PowerShift 首次脉冲在 latent 等待期持有一个主资源，Test-ShiftAsync.ps1 验证取消后归零且可再次激活，Test-ShiftAssets.ps1 检查组件的资源 ID、路径和保存读取。释放只移除该请求的引用，其他组件、预加载器或 UE 缓存仍可保留资源。实际回收取决于 UE GC，没有强制卸载包。
+
+## P1-7 自定义结构体复制和 FastArray
+
+在 Replicated 属性上可使用包含整数、浮点、布尔、字符串、名称、向量、旋转、标签、枚举及其嵌套值的 [UStruct]，这类声明通过原生生成路径。Actor 上的高频条目用 `[UProperty(Replicated = true, FastArrayKey = nameof(FShiftLine.EntryId))] public partial FShiftLine[] Lines { get; set; }`。用唯一 int 键作为标识，从服务端赋完整快照，读取顺序没有保证。生成的 FFastArraySerializer 对比同键数据，仅新增和变更项调用 MarkItemDirty，删除调用 MarkArrayDirty。重复键整批拒绝。快照写入有线性开销，网络按 UE 增量机制发送。未提供 FastArray 的 Live 视图、蓝图写入、RepNotify 或自定义 NetSerialize。
+
+Test-ShiftReplication.ps1 在双端 PIE 中核对原生增量序列化标记、Summary 自定义结构、三个条目的新增、保留、更新、替换和清空，另验重复键、复制条件、组件和子对象。尚未针对 Iris 或独立服务器测量流量。

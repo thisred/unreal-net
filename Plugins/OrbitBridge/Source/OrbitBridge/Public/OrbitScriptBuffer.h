@@ -91,6 +91,52 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
     static int32 TransferStruct(UScriptStruct* Type, void* Address, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 TransferStructArray(UScriptStruct* Type, void* Address, int32 Kind, void* Data, int32 Count,
                                      bool bWrite);
+    // C# sees snapshots keyed by a stable game ID. Replication IDs stay private to UE.
+    template <typename T, typename Serializer>
+    static int32 TransferFastArray(Serializer& State, int32 T::*Key, int32 Kind, void* Data, int32 Count, bool bWrite)
+    {
+        TArray<T> Values;
+        if (!bWrite)
+        {
+            Values.Reserve(State.Items.Num());
+            for (const auto& Item : State.Items) Values.Add(Item.Value);
+            return TransferStructArray(T::StaticStruct(), &Values, Kind, Data, Count, false);
+        }
+        const int32 Result = TransferStructArray(T::StaticStruct(), &Values, Kind, Data, Count, true);
+        if (Result != 0) return Result;
+        TMap<int32, int32> Incoming;
+        for (int32 I = 0; I < Values.Num(); ++I)
+        {
+            const int32 Id = Values[I].*Key;
+            if (Incoming.Contains(Id)) return -4;
+            Incoming.Add(Id, I);
+        }
+        bool bRemoved = false;
+        for (int32 I = State.Items.Num() - 1; I >= 0; --I)
+        {
+            auto& Item = State.Items[I];
+            int32 Source;
+            if (!Incoming.RemoveAndCopyValue(Item.Value.*Key, Source))
+            {
+                State.Items.RemoveAtSwap(I, 1, EAllowShrinking::No);
+                bRemoved = true;
+            }
+            else if (!T::StaticStruct()->CompareScriptStruct(&Item.Value, &Values[Source], 0))
+            {
+                Item.Value = MoveTemp(Values[Source]);
+                State.MarkItemDirty(Item);
+            }
+        }
+        if (bRemoved) State.MarkArrayDirty();
+        for (const auto& Pair : Incoming)
+        {
+            auto& Item = State.Items.AddDefaulted_GetRef();
+            Item.Value = MoveTemp(Values[Pair.Value]);
+            State.MarkItemDirty(Item);
+        }
+        return 0;
+    }
+
     static bool EncodeStruct(UScriptStruct* Type, bool bArray, const void* Value, TArray<uint8>& Bytes);
     static bool DecodeStruct(UScriptStruct* Type, bool bArray, TConstArrayView<uint8> Bytes, void* Value);
     static int32 TransferElement(const FProperty* Property, void* Value, void* Data, int32 Count, bool bWrite);

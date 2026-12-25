@@ -348,6 +348,9 @@ internal static class Program
         extraHeaders.Remove("GameFramework/GameModeBase.h");
         code.AppendLine("#include \"OrbitHUD.h\"");
         var ordered = ScriptSurface.OrderedStructures(structs.Values);
+        var fastArrays = entries.SelectMany(e => e.Surface.Properties.Skip(e.Surface.InheritedPropertyCount))
+            .Where(p => p.FastArrayKey != null).ToArray();
+        if (fastArrays.Length > 0) extraHeaders.Add("Net/Serialization/FastArraySerializer.h");
         if (ordered.Any(row => row.IsTableRow)) extraHeaders.Add("Engine/DataTable.h");
         static bool UsesGameplayTag(Type type) => type == typeof(FGameplayTag) ||
             type.HasElementType && UsesGameplayTag(type.GetElementType()!) ||
@@ -419,6 +422,7 @@ internal static class Program
             }
             EmitStruct(code, structure);
         }
+        foreach (var field in fastArrays) EmitFastArray(code, field, names);
         // An editor asset keeps the original UE name even when its C# declaration changes.
         // Reserve aliases only after all current names so swaps and rename chains cannot overlap.
         foreach (var structure in ordered)
@@ -552,6 +556,43 @@ internal static class Program
     private static string DelegateName(string owner, MethodInfo method)
     {
         return $"FOrbit{owner[1..]}_{method.Name}";
+    }
+
+    private static string FastArrayName(ScriptProperty field) => $"FOrbitDelta_{field.Property.DeclaringType!.Name}_{field.Name}";
+
+    private static void EmitFastArray(StringBuilder code, ScriptProperty field, HashSet<string> names)
+    {
+        string name = FastArrayName(field);
+        string item = name + "_Item";
+        if (!names.Add(name[1..]) || !names.Add(item[1..]))
+            throw new InvalidDataException($"Duplicate FastArray name {name}.");
+        code.AppendLine($$"""
+
+            USTRUCT()
+            struct {{item}} : public FFastArraySerializerItem
+            {
+                GENERATED_BODY()
+                UPROPERTY()
+                {{field.Structure!.Type.Name}} Value;
+            };
+
+            USTRUCT()
+            struct {{name}} : public FFastArraySerializer
+            {
+                GENERATED_BODY()
+                UPROPERTY()
+                TArray<{{item}}> Items;
+                bool NetDeltaSerialize(FNetDeltaSerializeInfo& Info)
+                {
+                    return FFastArraySerializer::FastArrayDeltaSerialize<{{item}}, {{name}}>(Items, Info, *this);
+                }
+            };
+
+            template<> struct TStructOpsTypeTraits<{{name}}> : TStructOpsTypeTraitsBase2<{{name}}>
+            {
+                enum { WithNetDeltaSerializer = true };
+            };
+            """);
     }
 
     private static void EmitStruct(StringBuilder code, ScriptStruct structure)
@@ -794,6 +835,12 @@ internal static class Program
         {
             string init = field.Default.Length == 0 ? "" : " = " + field.Default;
             code.AppendLine();
+            if (field.FastArrayKey != null)
+            {
+                code.AppendLine("    UPROPERTY(Replicated, Transient)");
+                code.AppendLine($"    {FastArrayName(field)} {field.Name};");
+                continue;
+            }
             string category = field.Metadata?.Category ?? $"Orbit|{type.Name}";
             string notify = surface.IsViewModel ? "FieldNotify, " : "";
             code.AppendLine($"    UPROPERTY({notify}{PropertyOptions.Generate(field)}, Category = \"{category}\")");
@@ -1005,6 +1052,13 @@ internal static class Program
                     argument = $"{structure.Type.Name}::StaticStruct(), &{argument}";
                 }
                 code.AppendLine($"        case {index}:");
+                if (field.FastArrayKey is { } key)
+                {
+                    string valueType = field.Structure!.Type.Name;
+                    code.AppendLine($"            if ({write} && !this->HasAuthority()) return -4;");
+                    code.AppendLine($"            return FOrbitScriptBuffer::TransferFastArray(this->{field.Name}, &{valueType}::{key}, {kind}, {buffer});");
+                    continue;
+                }
                 bool elements = typed || type.IsArray || type == typeof(Dictionary<int, int>) || type == typeof(HashSet<int>);
                 bool nested = field.Structure != null;
                 if ((elements || nested) && field.Metadata?.VisibleInstanceOnly == true)

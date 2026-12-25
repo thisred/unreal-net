@@ -111,7 +111,10 @@ bool CheckValues(AActor& Target, bool bServer, bool bInitial)
         Record->GetClass()->GetPathName() != TEXT("/Script/OrbitBridge.ShiftWallet") ||
         (bServer && (!Target.GetReplicatedComponents().Contains(Counter) || !Target.IsReplicatedSubObjectRegistered(Record))))
         return false;
-    if (!Replicated(Target, TEXT("Score"), COND_None, TEXT("OnRep_Score")) ||
+    const auto* Delta = FindFProperty<FStructProperty>(Target.GetClass(), TEXT("Lines"));
+    if (!Delta || !(Delta->Struct->StructFlags & STRUCT_NetDeltaSerializeNative) ||
+        !Replicated(Target, TEXT("Summary"), COND_None) || !Replicated(Target, TEXT("Lines"), COND_None) ||
+        !Replicated(Target, TEXT("Score"), COND_None, TEXT("OnRep_Score")) ||
         !Replicated(Target, TEXT("Record"), COND_None) || !Replicated(Target, TEXT("OthersOnly"), COND_SkipOwner) ||
         !Replicated(Target, TEXT("OpeningValue"), COND_InitialOnly) || !Replicated(Target, TEXT("OwnerCode"), COND_OwnerOnly) ||
         !Replicated(*Counter, TEXT("Units"), COND_None, TEXT("OnRep_Units")) ||

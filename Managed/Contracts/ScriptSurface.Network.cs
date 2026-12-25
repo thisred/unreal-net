@@ -79,7 +79,22 @@ internal sealed partial class ScriptSurface
         if (attribute.Replicated && attribute.ReplicatedUsing != null)
             throw new InvalidDataException($"Choose Replicated or ReplicatedUsing on {member}.");
         bool subobject = !IsObject && IsSubobjectClass(property.PropertyType) && HasReplicatedProperty(property.PropertyType);
-        if (!IsNetworkValue(property.PropertyType) && !subobject)
+        var element = StructElement(property.PropertyType);
+        if (element != null)
+        {
+            // Only fields with a supported UE net layout can be nested in a replicated value.
+            static bool Safe(ScriptStruct value) => value.Fields.All(f => f.Structure is { } child
+                ? !f.Type.StartsWith("TArray<", StringComparison.Ordinal) && Safe(child)
+                : f.Enumeration != null || f.Type is "int32" or "float" or "bool" or "FString" or "FName" or "FVector" or "FRotator" or "FGameplayTag");
+            if (!Safe(DescribeStruct(element)))
+                throw new InvalidDataException($"Unsupported nested network field in {member}.");
+            RequiresNativeNetworking = true;
+        }
+        if (attribute.FastArrayKey is { } key && (!IsActor || element == null || !property.PropertyType.IsSZArray ||
+            attribute.BlueprintReadWrite || attribute.VisibleInstanceOnly || attribute.ReplicatedUsing != null ||
+            !DescribeStruct(element).Fields.Any(f => f.Name == key && f.Type == "int32")))
+            throw new InvalidDataException($"FastArrayKey on {member} requires an Actor's Replicated [UStruct][] and an int key. Use C# snapshots without Blueprint or RepNotify access.");
+        if (!IsNetworkValue(property.PropertyType) && !subobject && element == null)
             throw new InvalidDataException($"Unsupported replicated property type {property.PropertyType} on {member}.");
         DeclaresNetworking = true;
         RequiresNativeNetworking |= !IsActor || subobject;

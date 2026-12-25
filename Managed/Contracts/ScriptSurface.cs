@@ -14,6 +14,7 @@ internal sealed record ScriptProperty(PropertyInfo Property, string Name, string
     internal bool BlueprintReadWrite { get; init; }
     internal bool Replicated { get; init; }
     internal string? ReplicatedUsing { get; init; }
+    internal string? FastArrayKey { get; init; }
     internal LifetimeCondition Condition { get; init; }
     internal bool Buffered { get; init; }
     internal ScriptPropertyMetadata? Metadata { get; init; }
@@ -335,7 +336,7 @@ internal sealed partial class ScriptSurface
                 {
                     throw new InvalidDataException($"Expected readable and writable instance property {type.Name}.{p.Name}.");
                 }
-                if (attr.IsReplicated || attr.Condition != LifetimeCondition.None) ValidateReplication(p, attr);
+                if (attr.IsReplicated || attr.Condition != LifetimeCondition.None || attr.FastArrayKey != null) ValidateReplication(p, attr);
                 if (IsObject) ValidateObjectProperty(p, attr);
                 if (IsViewModel && (!attr.VisibleInstanceOnly || attr.IsReplicated ||
                     (p.PropertyType != typeof(int) && p.PropertyType != typeof(float) && p.PropertyType != typeof(bool))))
@@ -353,7 +354,8 @@ internal sealed partial class ScriptSurface
                         throw new InvalidDataException($"Use a supported generated public partial property for {type.Name}.{p.Name}.");
                     }
                     field = field with { Live = true, BlueprintReadWrite = attr.BlueprintReadWrite,
-                        Replicated = attr.IsReplicated, ReplicatedUsing = attr.ReplicatedUsing, Condition = attr.Condition };
+                        Replicated = attr.IsReplicated, ReplicatedUsing = attr.ReplicatedUsing, Condition = attr.Condition,
+                        FastArrayKey = attr.FastArrayKey };
                     LiveSlots.Add(p.Name, Properties.Count);
                 }
                 CheckName(names, field.Name);
@@ -507,6 +509,7 @@ internal sealed partial class ScriptSurface
             if (field.NativeFormerName is { } former) shape.Append("|formerName:").Append(former);
             if (field.Replicated)
                 shape.Append(field.BlueprintReadWrite ? "|replicated:rw:" : "|replicated:ro:").Append(field.ReplicatedUsing);
+            if (field.FastArrayKey != null) shape.Append("|fastArray:").Append(field.FastArrayKey);
             if (field.Condition != LifetimeCondition.None) shape.Append("|condition:").Append(field.Condition);
             field.Metadata?.AppendTo(shape);
             AppendObjectReference(shape, field.ManagedObjectType);
