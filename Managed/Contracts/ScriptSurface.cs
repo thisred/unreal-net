@@ -64,6 +64,8 @@ internal sealed partial class ScriptSurface
     internal bool IsSceneComponent { get; }
     internal string? NativeObjectHeader { get; }
     internal string? NativeActorHeader { get; }
+    internal string? NativeBaseModule { get; }
+    internal string? NativeBasePlugin { get; }
     private Type? NativeActorRoot { get; }
     internal bool IsUClass => IsActor || IsObject || IsComponent;
     internal Type? ManagedBase { get; }
@@ -170,6 +172,9 @@ internal sealed partial class ScriptSurface
                 native.GetCustomAttribute<NativeObjectBaseAttribute>(inherit: false) is { } binding)
             {
                 NativeObjectHeader = binding.Header;
+                NativeBaseModule = binding.Module;
+                NativeBasePlugin = binding.Plugin;
+                names.UnionWith(binding.ReservedMembers);
                 names.UnionWith(native.GetMembers(flags).Select(member => member.Name));
                 names.UnionWith([native.Name, "IOrbitObjectBinding", "UOrbitObjectBinding", "_getUObject"]);
             }
@@ -193,6 +198,8 @@ internal sealed partial class ScriptSurface
             {
                 NativeActorRoot = native;
                 NativeActorHeader = binding.Header;
+                NativeBaseModule = binding.Module;
+                NativeBasePlugin = binding.Plugin;
                 ActorBase = ScriptActorBase.Actor;
             }
             else if (!IsActor)

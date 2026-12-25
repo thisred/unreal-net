@@ -23,6 +23,7 @@ internal sealed record Signal(string Owner, string Name);
 internal sealed record Widget(string Name, string Type);
 internal sealed record NativeParameter(string Name, string Type, string? Direction);
 internal sealed record NativeEvent(string Module, string Owner, string Name, string Signature, bool Component);
+internal sealed record NativeBase(string Module, string Name, string Header, bool Actor, string[] Reserved, string? Plugin);
 internal sealed record NativeLibrary(string Module, string Name, string Path, NativeMember[] Functions);
 internal sealed record NativeMember(string Name, string Type, bool? Writable, NativeParameter[]? Parameters);
 internal sealed record NativeClass(string Module, string Name, string Path, bool Actor, string? Parent, NativeMember[] Members);
@@ -30,7 +31,7 @@ internal sealed record ValueTypeInfo(string Descriptor, NativeParameter[]? Field
 internal sealed record Surface(Method[] Methods, Signal[] Events, Widget[] Widgets, EnumDefinition[] Enums,
     ComponentDefinition[] Components, ComponentProperty[]? Properties = null, bool AutomaticComponents = false,
     NativeClass[]? NativeClasses = null, FrameBinding[]? FrameCalls = null, ValueTypeInfo[]? ValueTypes = null, NativeEvent[]? NativeEvents = null,
-    NativeLibrary[]? Libraries = null);
+    NativeLibrary[]? Libraries = null, NativeBase[]? NativeBases = null);
 
 internal static class Program
 {
@@ -156,6 +157,7 @@ internal static class Program
         });
         if (model.NativeClasses is { Length: > 0 }) specification += "\n" + JsonSerializer.Serialize(model.NativeClasses);
         if (plan.FrameCalls.Length != 0) specification += "\n" + JsonSerializer.Serialize(plan.FrameCalls);
+        if (model.NativeBases is { Length: > 0 }) specification += "\n" + JsonSerializer.Serialize(model.NativeBases);
         if (model.Libraries is { Length: > 0 }) specification += "\n" + JsonSerializer.Serialize(model.Libraries);
         if (model.NativeEvents is { Length: > 0 }) specification += "\n" + JsonSerializer.Serialize(model.NativeEvents);
         if (model.ValueTypes is { Length: > 0 }) specification += "\n" + JsonSerializer.Serialize(model.ValueTypes);

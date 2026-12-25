@@ -1393,7 +1393,7 @@ public sealed partial class AShiftSwitch : AActor
 
 ### 继承 UE 原生基类
 
-可以从已登记的绑定基类直接派生 C# 类型。首次声明以及改变原生继承结构时运行 `prepare`。引擎头文件和 C++ 调度代码由 SDK 生成。
+独立工程可使用 SDK 的专用基类，也可从 `Orbit.Bindings.Native.<模块>.Bases` 下的[自动生成父类](Docs/PowerShift/Interop.md#p0-6-自动发现原生父类)派生，例如 `Orbit.Bindings.Native.Engine.Bases.ATargetPoint`。首次声明以及改变原生继承结构时运行 `prepare`。引擎头文件、所需模块依赖和 C++ 调度代码由 SDK 生成。
 
 ```csharp
 [UClass]

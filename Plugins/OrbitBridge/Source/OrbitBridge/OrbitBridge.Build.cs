@@ -11,6 +11,22 @@ public class OrbitBridge : ModuleRules
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "GameplayTags", "UMG" });
         PrivateDependencyModuleNames.AddRange(new[] { "SlateCore", "PhysicsCore", "InputCore", "EnhancedInput", "ApplicationCore" });
 
+        string header = Path.Combine(ModuleDirectory, "Public", "OrbitScriptTypes.h");
+        if (File.Exists(header))
+        {
+            ExternalDependencies.Add(header);
+            const string prefix = "// OrbitBaseModule ";
+            foreach (string line in File.ReadLines(header))
+            {
+                if (line.StartsWith("#include \"OrbitScriptTypes.generated.h\"", StringComparison.Ordinal)) break;
+                if (!line.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                string module = line.Substring(prefix.Length);
+                if (module.Length == 0 || !module.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
+                    throw new BuildException("Invalid generated native base module.");
+                if (!PublicDependencyModuleNames.Contains(module)) PublicDependencyModuleNames.Add(module);
+            }
+        }
+
         if (target.Platform == UnrealTargetPlatform.IOS)
         {
             if (target.Architecture != UnrealArch.Arm64)

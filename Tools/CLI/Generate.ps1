@@ -45,6 +45,7 @@ function New-UnrealNetBindings {
         Copy-Item -LiteralPath "$tools/Orbit.Bindings.dll","$tools/Orbit.Contracts.dll" -Destination "$work/References" -Force
         Build-UnrealNetModule 1
         Export-UnrealNetScripts 1 $root
+        Write-UnrealNetBridgeDescriptor
         if ((Get-FileHash -LiteralPath "$root/$header").Hash -eq $before) {
             Export-UnrealNetPreviews
             Write-Host "Generated $name bindings at $bindings"

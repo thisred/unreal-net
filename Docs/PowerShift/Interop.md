@@ -88,8 +88,29 @@ double value = UE.UKismetMathLibrary.Sqrt(World, 2.25);
 
 ShiftModules 在 PowerShift 的 Calibration 地图上核对关卡名、世界时间、按标签返回的 Actor 数组、双精度平方根与 UTF-16 字符串长度。测试插件额外声明一个上下文位于参数列表中间的函数，核对传入的世界与关卡 Actor 所在世界一致。
 
+## P0-6 自动发现原生父类
+
+UHT 在当前目标的引擎和插件模块中查找公开、已导出的 Actor 与 UObject。C# 在 `Orbit.Bindings.Native.<模块>.Bases` 下选择同名抽象基类。生成器带入头文件、模块、插件和需保留的原生反射成员名。项目只会为实际用作父类的类型增加 UBT 依赖。现有 `Orbit.Bindings` 下带专用行为的基类仍然可用。
+
+```csharp
+using Roots = Orbit.Bindings.Native.Engine.Bases;
+
+[UClass]
+public sealed partial class ACheckpoint : Roots.ATargetPoint
+{
+    [UProperty(4, BlueprintReadWrite = true)]
+    public partial int MarkerLevel { get; set; }
+
+    public override void BeginPlay() => MarkerLevel += 3;
+}
+```
+
+首次选择或更换原生父类需要 `prepare`。不要手改生成的插件。自动扫描排除 final、明确禁止派生、特殊 Outer、私有头文件、不可导出类型和依赖方向冲突的项目主模块。组件使用已有的组件继承路径。C++ 构造函数可见性、纯虚方法及可选插件的链接条件仍需由目标构建验证。候选列表不代表每个类型都已编译和创建过。
+
+`Tools/Tests/Test-ShiftActorBases.ps1` 复用原静态网格与摄像机测试。派生 `ATargetPoint` 后在游戏中创建实例，检查 BeginPlay 和属性，再销毁 Actor。派生 `UCurveFloat` 后用引擎代理读取曲线值。跨插件用 `UGameplayEffect` 检查自动模块与插件依赖、实例创建和属性读取。
+
 ## 后续验收顺序
 
-- P0-6 到 P0-8 依次覆盖原生基类、原生事件及覆盖报告。
+- P0-7 到 P0-8 依次覆盖原生事件及覆盖报告。
 - P1-1 到 P1-3 验证蓝图资产生成、编辑器动态注册与 UI。
 - P1-4 到 P1-8 验证动画、AI、技能、特效与存档、异步调用。

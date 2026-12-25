@@ -26,6 +26,7 @@ public static class OrbitExport
     private sealed record ComponentProperty(string Owner, string Name, string Type, bool Writable, double? Min, double? Max);
     private sealed record NativeParameter(string Name, string Type, string? Direction);
     private sealed record NativeEvent(string Module, string Owner, string Name, string Signature, bool Component);
+    private sealed record NativeBase(string Module, string Name, string Header, bool Actor, string[] Reserved, string? Plugin);
     private sealed record NativeLibrary(string Module, string Name, string Path, NativeMember[] Functions);
     private sealed record NativeMember(string Name, string Type, bool? Writable = null, NativeParameter[]? Parameters = null);
     private sealed record NativeClass(string Module, string Name, string Path, bool Actor, string? Parent, NativeMember[] Members);
@@ -90,6 +91,7 @@ public static class OrbitExport
             components,
             properties,
             nativeClasses,
+            nativeBases = references?.Bases.OrderBy(t => t.Module, StringComparer.Ordinal).ThenBy(t => t.Name, StringComparer.Ordinal),
             libraries = references?.Libraries.OrderBy(l => l.Path, StringComparer.Ordinal),
             nativeEvents = references?.Events.OrderBy(e => e.Module, StringComparer.Ordinal)
                 .ThenBy(e => e.Owner, StringComparer.Ordinal).ThenBy(e => e.Name, StringComparer.Ordinal),
@@ -213,6 +215,7 @@ public static class OrbitExport
         internal readonly HashSet<UhtClass> Used = [];
         internal readonly List<NativeEvent> Events = [];
         internal readonly List<NativeLibrary> Libraries = [];
+        internal readonly List<NativeBase> Bases = [];
         internal readonly Dictionary<string, ValueTypeInfo> Values = new(StringComparer.Ordinal);
         private readonly HashSet<UhtType> _visiting = [];
         private readonly HashSet<UhtType> _unsupported = [];
@@ -303,6 +306,8 @@ public static class OrbitExport
                 if (component && references.Reference(owner) == null) continue;
                 bool actor = owner.IsChildOf(actorRoot);
                 if (owner.SourceName != (actor ? "A" : "U") + owner.EngineName) continue;
+                if (!component && !library && DescribeBase(owner, actor) is { } root)
+                    references.Bases.Add(root);
                 var members = new List<NativeMember>();
                 foreach (var child in owner.Children)
                 {
@@ -359,6 +364,41 @@ public static class OrbitExport
                     return entry.Value with { Parent = ancestor.Path };
             return entry.Value;
         }).OrderBy(c => c.Path, StringComparer.Ordinal).ToArray();
+    }
+
+    // Deriving in OrbitBridge requires an exported class and a stable public include.
+    // A project game module is downstream of the plugin and cannot be its parent dependency.
+    private static NativeBase? DescribeBase(UhtClass owner, bool actor)
+    {
+        var module = owner.HeaderFile.Module;
+        if (module.Module.ModuleType != UHTModuleType.EngineRuntime && !module.IsPlugin ||
+            owner.ClassExportFlags.HasFlag(UhtClassExportFlags.Final) ||
+            (owner.ClassFlags & (EClassFlags.Interface | EClassFlags.Deprecated)) != 0 ||
+            owner.ClassWithin != null && owner.ClassWithin.SourceName != "UObject" ||
+            owner.SourceName is "UObject" or "AActor" or "UClass" ||
+            ComponentHeader(owner) is not { } header) return null;
+        string? plugin = null;
+        if (module.IsPlugin)
+        {
+            var source = new DirectoryInfo(module.Module.BaseDirectory);
+            while (source != null && !source.Name.Equals("Source", StringComparison.OrdinalIgnoreCase))
+                source = source.Parent;
+            plugin = source?.Parent?.Name;
+            if (plugin == null || !ProxyIdentifier(plugin) || !File.Exists(Path.Combine(source!.Parent!.FullName, plugin + ".uplugin")))
+                return null;
+        }
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        bool? blueprintBase = null;
+        for (var current = owner; current != null && current.SourceName != "UObject"; current = current.SuperClass)
+        {
+            if (blueprintBase == null && current.MetaData.TryGetValue("IsBlueprintBase", out var allowed))
+                blueprintBase = !string.Equals(allowed, "false", StringComparison.OrdinalIgnoreCase);
+            if (blueprintBase == false) return null;
+            if (current.SourceName is "UInterface" or "UField" or "UBlueprint" or "UPackage") return null;
+            foreach (var member in current.Children)
+                if (member is UhtProperty or UhtFunction && ProxyIdentifier(member.EngineName)) names.Add(member.EngineName);
+        }
+        return new(module.ShortName, owner.SourceName, header, actor, names.Order(StringComparer.Ordinal).ToArray(), plugin);
     }
 
     private static bool ProxyIdentifier(string name) => name.Length is > 0 and < 1024 &&

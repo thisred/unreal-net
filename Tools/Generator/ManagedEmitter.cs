@@ -99,6 +99,7 @@ internal static class ManagedEmitter
                 EmitNativeValue(code, value);
             EmitNativeClasses(code, classes, proxies, events);
             foreach (var library in model.Libraries ?? []) EmitLibrary(code, library, proxies);
+            EmitNativeBases(code, model.NativeBases ?? []);
         }
         return code.ToString();
     }
@@ -158,6 +159,37 @@ internal static class ManagedEmitter
             !name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
             throw new InvalidDataException($"Invalid native proxy identifier '{name}'. Run Export-Uht.ps1.");
         return char.IsAsciiLetterUpper(name[0]) ? name : "@" + name;
+    }
+
+    private static void EmitNativeBases(StringBuilder code, NativeBase[] roots)
+    {
+        foreach (var module in roots.GroupBy(r => r.Module))
+        {
+            code.AppendLine($"\nnamespace Orbit.Bindings.Native.{Identifier(module.Key)}.Bases\n{{");
+            foreach (var root in module)
+            {
+                if (root.Name.Length < 2 || root.Name[0] != (root.Actor ? 'A' : 'U') ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(root.Header, @"\A(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.h\z"))
+                    throw new InvalidDataException($"Invalid UE base {root.Name} or header {root.Header}.");
+                string name = Identifier(root.Name);
+                string kind = root.Actor ? "Actor" : "Object";
+                code.Append($"[{Bindings}Native{kind}Base(\"{root.Header}\"");
+                foreach (var member in root.Reserved)
+                {
+                    Identifier(member);
+                    code.Append($", \"{member}\"");
+                }
+                code.Append($", Module = \"{root.Module}\"");
+                if (root.Plugin != null)
+                {
+                    Identifier(root.Plugin);
+                    code.Append($", Plugin = \"{root.Plugin}\"");
+                }
+                code.AppendLine(")]");
+                code.AppendLine($"public abstract class {name} : {Bindings}{(root.Actor ? "AActor" : "UObject")} {{ protected {name}() {{ }} }}");
+            }
+            code.AppendLine("}");
+        }
     }
 
     private static void EmitLibrary(StringBuilder code, NativeLibrary library, List<CoverageRow> rows)

@@ -354,6 +354,11 @@ internal static class Program
         {
             code.AppendLine("#include \"UObject/UnrealType.h\"");
         }
+        // Only roots actually selected by the project add UBT dependencies.
+        foreach (var module in entries.Select(e => e.Surface.NativeBaseModule).OfType<string>().Distinct().Order(StringComparer.Ordinal))
+            code.AppendLine($"// OrbitBaseModule {module}");
+        foreach (var plugin in entries.Select(e => e.Surface.NativeBasePlugin).OfType<string>().Distinct().Order(StringComparer.Ordinal))
+            code.AppendLine($"// OrbitBasePlugin {plugin}");
         foreach (string header in entries.SelectMany(e => e.Surface.Components).Select(c => c.Header).OfType<string>().Concat(extraHeaders)
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {

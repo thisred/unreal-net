@@ -197,9 +197,9 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
         type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Orbit.Bindings.NativeActorBaseAttribute");
 
     private static bool IsBindingRoot(INamedTypeSymbol type) =>
-        type.ContainingType == null && type.ContainingNamespace.ToDisplayString() == "Orbit.Bindings" &&
-        (type.MetadataName is "UObject" or "AActor" or "AActor`1" or "APawn" or "ACharacter" or "APlayerController"
-            or "UActorComponent" or "USceneComponent" || NativeObjectRoot(type) || NativeActorRoot(type));
+        type.ContainingType == null && (NativeObjectRoot(type) || NativeActorRoot(type) ||
+        type.ContainingNamespace.ToDisplayString() == "Orbit.Bindings" && type.MetadataName is "UObject" or "AActor" or "AActor`1" or "APawn" or "ACharacter" or "APlayerController"
+            or "UActorComponent" or "USceneComponent");
 
     // Every project class in the chain, including an abstract base, must declare [UClass].
     private static string? ManagedRoot(INamedTypeSymbol type) => ManagedRoot(type, out _);

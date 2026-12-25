@@ -6,6 +6,8 @@ namespace Orbit.Bindings;
 internal sealed class NativeActorBaseAttribute(string header, params string[] reservedMembers) : Attribute
 {
     internal string Header { get; } = header;
+    public string? Module { get; set; }
+    public string? Plugin { get; set; }
     internal string[] ReservedMembers { get; } = reservedMembers;
 }
 

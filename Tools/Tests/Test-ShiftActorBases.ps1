@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory)] [string] $Project,
     [string] $Engine,
     [Parameter(Mandatory, ParameterSetName = 'Seed')] [switch] $SeedOnly,
+    [Parameter(Mandatory, ParameterSetName = 'Clean')] [switch] $Clean,
     [Parameter(Mandatory, ParameterSetName = 'Test')] [switch] $Prepared
 )
 $ErrorActionPreference = 'Stop'
@@ -17,8 +18,29 @@ $file = "$game/Managed/AShiftActorBasesProbe.cs"
 $source = @'
 using Orbit.Bindings;
 using Orbit.Contracts;
+using Roots = Orbit.Bindings.Native.Engine.Bases;
+using UE = Orbit.Bindings.Native.Engine;
 
 namespace PowerShiftManaged;
+
+[UClass]
+public sealed partial class AShiftAutoTarget : Roots.ATargetPoint
+{
+    [UProperty(4, BlueprintReadWrite = true)] public partial int MarkerLevel { get; set; }
+    public override void BeginPlay() => MarkerLevel += 3;
+}
+
+[UClass]
+public sealed partial class UShiftAutoEffect : Orbit.Bindings.Native.GameplayAbilities.Bases.UGameplayEffect
+{
+    [UProperty(56, BlueprintReadWrite = true)] public partial int EffectProbeId { get; set; }
+}
+
+[UClass]
+public sealed partial class UShiftAutoCurve : Roots.UCurveFloat
+{
+    [UProperty(11, BlueprintReadWrite = true)] public partial int SampleIndex { get; set; }
+}
 
 [UClass, ActorDefaults(Tags = new[] { "Shift.Panel" }, TickGroup = ScriptTickGroup.PrePhysics)]
 public partial class AShiftPanel : AStaticMeshActor
@@ -71,6 +93,12 @@ public sealed partial class AShiftActorBasesProbe : ACameraActor
     public int AdjustLens(int amount)
     {
         if (FindSceneComponent("CameraComponent") is not UCameraComponent lens) return -1;
+        if (World.NewObject<UShiftAutoEffect>().EffectProbeId != 56) return -4;
+        var curve = World.NewObject<UShiftAutoCurve>();
+        if (curve.SampleIndex != 11 || new UE.UCurveFloatProxy(curve).GetFloatValue(0) != 0) return -2;
+        var marker = World.SpawnActor<AShiftAutoTarget>(new FVector(31, -22, 600));
+        if (marker.GetScript<AShiftAutoTarget>()?.MarkerLevel != 7) return -3;
+        marker.Destroy();
         LensAngle += amount;
         lens.SetFieldOfView(LensAngle);
         return LensAngle;
@@ -79,6 +107,9 @@ public sealed partial class AShiftActorBasesProbe : ACameraActor
 '@
 if ([IO.File]::Exists($file)) {
     if ([IO.File]::ReadAllText($file) -cne $source) { throw "Refusing to replace $file." }
+    if ($Clean) { Remove-Item -LiteralPath $file; return }
+} elseif ($Clean) {
+    return
 } elseif ($Prepared) {
     throw 'Run Test-ShiftActorBases.ps1 -SeedOnly before prepare.'
 } else {
@@ -87,6 +118,15 @@ if ([IO.File]::Exists($file)) {
 if ($SeedOnly) { return }
 
 . "$PSScriptRoot/Run-PowerShiftProbe.ps1" ShiftActorBases ShiftActorBasesProbe ShiftActorBases -Prepared:$Prepared
+$baseDeclarations = [IO.File]::ReadAllText("$game/Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h")
+foreach ($expected in 'AShiftAutoTarget : public ATargetPoint', 'UShiftAutoCurve : public UCurveFloat',
+        '#include "Curves/CurveFloat.h"', '#include "Engine/TargetPoint.h"', '// OrbitBaseModule Engine',
+        '// OrbitBaseModule GameplayAbilities', '// OrbitBasePlugin GameplayAbilities',
+        'UShiftAutoEffect : public UGameplayEffect') {
+    if (!$baseDeclarations.Contains($expected)) { throw "Missing native root declaration $expected." }
+}
+$descriptor = Get-Content -LiteralPath "$game/Plugins/OrbitBridge/OrbitBridge.uplugin" -Raw | ConvertFrom-Json
+if ($descriptor.Plugins.Name -notcontains 'GameplayAbilities') { throw 'Missing automatic gameplay ability plugin dependency.' }
 $mode = 'Native'
 $original = "$game/Content/PowerShift"
 $inputs = @($file, "$original/Calibration.umap", "$original/Blueprints/BP_Calibration.uasset",
