@@ -5,6 +5,8 @@
 #include "Dom/JsonObject.h"
 #include "Editor.h"
 #include "Engine/World.h"
+#include "Engine/TargetPoint.h"
+#include "EngineUtils.h"
 #include "FileHelpers.h"
 #include "GameFramework/Actor.h"
 #include "HAL/PlatformMemory.h"
@@ -60,6 +62,60 @@ struct FCall
     }
 };
 
+// All three paths observe the same target points, in the same order, in one uninterrupted PIE frame.
+constexpr int32 PointCount = 128;
+constexpr int32 Passes = 512;
+
+FORCENOINLINE int32 NativePositions(const TArray<AActor*>& Points)
+{
+    FVector Output[PointCount];
+    for (int32 J = 0; J < PointCount; ++J) Output[J] = Points[J]->K2_GetActorLocation();
+    int32 Sum = 0;
+    for (const FVector& P : Output) Sum += int32(P.X + 2 * P.Y + 3 * P.Z);
+    return Sum;
+}
+
+bool ComparePositions(AActor& Owner, double (&Median)[3])
+{
+    FCall Work;
+    if (!Work.Bind(Owner, TEXT("MeasurePositions")) || Work.Run(Owner, 0) != PointCount) return false;
+    TArray<AActor*> Points;
+    Points.SetNumZeroed(PointCount);
+    for (TActorIterator<ATargetPoint> It(Owner.GetWorld()); It; ++It)
+    {
+        const FVector P = It->GetActorLocation();
+        if (P.Y == 137 && P.Z == 513 && P.X >= 1 && P.X <= PointCount && int32(P.X) == P.X)
+        {
+            if (Points[int32(P.X) - 1]) return false;
+            Points[int32(P.X) - 1] = *It;
+        }
+    }
+    if (Points.Contains(nullptr)) return false;
+    const int32 Expected = NativePositions(Points) * Passes;
+    TArray<double> Samples[3];
+    for (int32 Round = 0; Round < 12; ++Round)
+        for (int32 Test = 0; Test < 3; ++Test)
+        {
+            const int32 Mode = (Round + Test) % 3;
+            const double Start = FPlatformTime::Seconds();
+            int32 Sum = 0;
+            if (Mode == 0)
+            {
+                for (int32 I = 0; I < Passes; ++I) Sum += NativePositions(Points);
+            }
+            else Sum = Work.Run(Owner, Mode == 1 ? -Passes : Passes);
+            const double Elapsed = FPlatformTime::Seconds() - Start;
+            if (Sum != Expected) return false;
+            if (Round >= 3) Samples[Mode].Add(Elapsed * 1.e9 / (PointCount * Passes));
+        }
+    for (int32 Mode = 0; Mode < 3; ++Mode)
+    {
+        Samples[Mode].Sort();
+        Median[Mode] = Samples[Mode][4];
+    }
+    return true;
+}
+
 struct FMeasurement
 {
     int32 Calls = 0;
@@ -98,6 +154,7 @@ struct FRound
 {
     FCall ScalarCall, FrameCall, Meter, Arm, Clear;
     FMeasurement Scalar, Frame;
+    double Median[3] = {};
     TWeakObjectPtr<AActor> Probe;
     int32 Collections = 0;
     double GcSeconds = 0;
@@ -108,6 +165,7 @@ struct FRound
     bool Bind(AActor& Owner)
     {
         Probe = &Owner;
+        if (!ComparePositions(Owner, Median)) return false;
         StartMemory = double(FPlatformMemory::GetStats().UsedPhysical);
         Start = FPlatformTime::Seconds();
         return ScalarCall.Bind(Owner, TEXT("StressScalar")) && FrameCall.Bind(Owner, TEXT("StressFrame"), true) &&
@@ -166,6 +224,9 @@ struct FRound
         Data->SetNumberField(TEXT("ueGcSeconds"), GcSeconds);
         Data->SetNumberField(TEXT("processStartBytes"), StartMemory);
         Data->SetNumberField(TEXT("processEndBytes"), double(FPlatformMemory::GetStats().UsedPhysical));
+        Data->SetNumberField(TEXT("nativePositionNs"), Median[0]);
+        Data->SetNumberField(TEXT("scalarPositionNs"), Median[1]);
+        Data->SetNumberField(TEXT("batchPositionNs"), Median[2]);
         Scalar.Write(*Data, TEXT("scalar"));
         Frame.Write(*Data, TEXT("frame"));
         FString Json;

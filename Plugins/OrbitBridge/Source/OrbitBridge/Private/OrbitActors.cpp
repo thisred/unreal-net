@@ -894,6 +894,25 @@ static int32 SpawnTrackedActor(uint32 Mount, UClass* Class, const FOrbitVector* 
     return 0;
 }
 
+int32 CDECL GetActorLocations(uint32 Mount, const uint64* Keys, int32 Count, FOrbitVector* Out)
+{
+    if (!IsInGameThread() || !Keys || !Out || Count <= 0 || Count > 512) return -2;
+    const auto* State = ActorsForMount(Mount);
+    UWorld* World = State ? State->ActorWorld.Get() : nullptr;
+    if (!World) return -1;
+    AActor* Actors[512];
+    for (int32 I = 0; I < Count; ++I)
+    {
+        if (static_cast<uint32>(Keys[I] >> 32) != Mount || !(Keys[I] & WorldBit)) return -2;
+        const auto* Entry = State->Actors.Find(Keys[I]);
+        Actors[I] = Entry ? Entry->Actor.Get() : nullptr;
+        if (!InCurrentWorld(World, Actors[I])) return -1;
+    }
+    for (int32 I = 0; I < Count; ++I)
+        Out[I] = FromVector(Actors[I]->K2_GetActorLocation());
+    return 0;
+}
+
 int32 CDECL SpawnTargetPoint(uint32 Mount, const FOrbitVector* Position, uint64* Out)
 {
     if (!IsInGameThread())

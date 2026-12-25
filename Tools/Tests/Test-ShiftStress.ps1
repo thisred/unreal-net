@@ -89,6 +89,35 @@ public sealed partial class AShiftStressProbe : AActor
         AppContext.SetData(Trace, Id);
     }
 
+    private readonly AActor[] _points = new AActor[128];
+    private readonly FVector[] _positions = new FVector[128];
+
+    [UFunction]
+    public int MeasurePositions(int sample)
+    {
+        if (sample == 0)
+        {
+            for (int i = 0; i < _points.Length; i++)
+                _points[i] = World.SpawnTargetPoint(new FVector(i + 1, 137, 513));
+            World.GetActorLocations([], []);
+            try { World.GetActorLocations(_points, _positions.AsSpan(1)); return -1; }
+            catch (ArgumentException) { }
+            World.GetActorLocations(_points, _positions);
+            for (int i = 0; i < _points.Length; i++)
+                if (_positions[i] != _points[i].GetActorLocation()) return -2;
+            return _points.Length;
+        }
+        int sum = 0;
+        int passes = Math.Abs(sample);
+        for (int i = 0; i < passes; i++)
+        {
+            if (sample > 0) World.GetActorLocations(_points, _positions);
+            else for (int j = 0; j < _points.Length; j++) _positions[j] = _points[j].GetActorLocation();
+            foreach (var p in _positions) sum += (int)(p.X + 2 * p.Y + 3 * p.Z);
+        }
+        return sum;
+    }
+
     [UFunction]
     public int MarkAllocation(int sample)
     {
@@ -224,6 +253,10 @@ for ($i = 0; $i -lt $Rounds; $i++) {
         $sample.scalarCalls -le 0 -or $sample.frameCalls -le 0 -or $sample.elapsedSeconds + 0.001 -lt $Seconds / $Rounds) {
         throw "Managed lifecycle and native counters disagree in round $($i + 1). Inspect $reports."
     }
+    if ($sample.nativePositionNs -le 0 -or $sample.scalarPositionNs -le 0 -or $sample.batchPositionNs -le 0) {
+        throw "Missing same-scene timings in round $($i+1)."
+    }
+    $sample.positionSpeedup = [Math]::Round($sample.scalarPositionNs / $sample.batchPositionNs, 3)
     $mounts += $start.Handle.Substring(0, 8)
     $sample.managedHeapStartBytes = [long]$start.Heap
     $sample.managedHeapEndBytes = [long]$end.Heap

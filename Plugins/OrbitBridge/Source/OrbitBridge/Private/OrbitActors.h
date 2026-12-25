@@ -122,6 +122,7 @@ int32 CDECL ReleaseLoadAsset(uint64 Request);
 int32 PendingAssetCount(uint32 Mount);
 uint64 FindActorKey(AActor* Actor);
 uint64 RegisterScriptActor(AActor* Actor, uint32 AttemptedMount);
+int32 CDECL GetActorLocations(uint32 Mount, const uint64* Keys, int32 Count, FOrbitVector* Out);
 int32 CDECL SpawnTargetPoint(uint32 Mount, const FOrbitVector* Position, uint64* Out);
 int32 CDECL ActorIsValid(uint64 Key, uint8* Out);
 int32 CDECL DestroyActor(uint64 Key);

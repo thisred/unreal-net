@@ -18,6 +18,22 @@ internal struct NativeHit
 
 public sealed unsafe partial class ActorWorld
 {
+    /// <summary>Read up to 512 positions in input order in one game-thread call. Errors leave the destination untouched.</summary>
+    public void GetActorLocations(ReadOnlySpan<AActor> actors, Span<FVector> destination)
+    {
+        if (actors.Length > 512) throw new ArgumentOutOfRangeException(nameof(actors));
+        if (destination.Length < actors.Length) throw new ArgumentException("Provide one result per actor.", nameof(destination));
+        if (actors.IsEmpty) return;
+        ulong* keys = stackalloc ulong[actors.Length];
+        for (int i = 0; i < actors.Length; i++)
+        {
+            if (!ReferenceEquals(actors[i]?.World, this)) throw new ArgumentException("Expected actors in this world.", nameof(actors));
+            keys[i] = actors[i].Id.Key;
+        }
+        var read = (delegate* unmanaged[Cdecl]<uint, ulong*, int, FVector*, int>)Function(GetActorLocationsSlot);
+        fixed (FVector* output = destination) AActor.Check(read(_mount, keys, actors.Length, output));
+    }
+
     private enum QueryKind : byte { Line, SweepBox, OverlapBox }
 
     [StructLayout(LayoutKind.Sequential)]
