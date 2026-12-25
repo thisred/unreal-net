@@ -25,12 +25,15 @@ $saved = @($file, $snapshot, "$assets/Generated/CS_$Probe.uasset", "$assets/BP_$
 $reports = "$game/out/$Suite-$([guid]::NewGuid().ToString('N'))"
 [void][IO.Directory]::CreateDirectory($reports)
 
-function Invoke-PowerShiftProbe([string] $Mode) {
+function Invoke-PowerShiftProbe([string] $Mode, [switch] $Capture) {
     $test = "UnrealNet.Editor.$Suite"
     $report = "$reports/$Mode"
     $flags = @($uproject, '-unattended', '-nop4', '-nosound', '-NullRHI', '-NoSplash', '-NoAutoSave', '-NoLiveCoding',
         "-ExecCmds=Automation RunTests $test", '-TestExit=Automation Test Queue Empty', "-ReportExportPath=$report",
         '-stdout', '-FullStdOutLogOutput', "-UnrealNet$Suite=$Mode")
+    if ($Capture) {
+        $flags = @($flags | Where-Object { $_ -ne '-NullRHI' }) + @('-RenderOffscreen', '-ShiftCapture', '-NoVSync')
+    }
     if ($Suite -in 'ShiftWorlds','ShiftNet','ShiftReplication') { $flags += '-MULTIHOME=127.0.0.1' }
     & $editor @flags *> "$report.log"
     if ($LASTEXITCODE -or ![IO.File]::Exists("$report/index.json")) { throw "Editor did not complete. Inspect $report.log." }

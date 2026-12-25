@@ -1,6 +1,9 @@
 #include "OrbitActors.h"
 
+#include "Animation/WidgetAnimation.h"
 #include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetTree.h"
+#include "MovieScene.h"
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Components/Button.h"
 #include "Components/Image.h"
@@ -31,10 +34,10 @@ int32 CreateManagedWidget(uint32 Mount, const FString& Type, const FString& Path
     if (!World)
         return -1;
     FString Package, Object;
-    if (!Path.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) ||
+    if (!Path.IsEmpty() && (!Path.StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive) ||
         !Path.Split(TEXT("."), &Package, &Object) || Package.Len() >= NAME_SIZE || Object.Len() >= NAME_SIZE ||
         !Object.Equals(FPackageName::GetShortName(Package) + TEXT("_C"), ESearchCase::CaseSensitive) ||
-        !FPackageName::IsValidObjectPath(Path))
+        !FPackageName::IsValidObjectPath(Path)))
         return -4;
 
     UClass* Base = ResolveManagedFactory(EManagedFactory::Object, Type);
@@ -45,14 +48,15 @@ int32 CreateManagedWidget(uint32 Mount, const FString& Type, const FString& Path
         return -4;
 
     // A newly compiled Widget Blueprint may not have been saved yet.
-    UClass* Class = ResolveClassValue(Path);
+    UClass* Class = Path.IsEmpty() ? Base : ResolveClassValue(Path);
     if (!Class && FPackageName::DoesPackageExist(Package))
         Class = StaticLoadClass(UUserWidget::StaticClass(), nullptr, *Path, nullptr,
                                 LOAD_NoWarn | LOAD_Quiet | LOAD_NoRedirects);
     if (ResolveWorld(Mount) != World)
         return -1;
-    if (!IsValid(Class) || !Cast<UWidgetBlueprintGeneratedClass>(Class) || !Class->IsChildOf(Base) ||
-        !Class->GetPathName().Equals(Path, ESearchCase::CaseSensitive) ||
+    if (!IsValid(Class) || !Class->IsChildOf(Base) ||
+        (Path.IsEmpty() ? !Class->HasAnyClassFlags(CLASS_Native) :
+            !Cast<UWidgetBlueprintGeneratedClass>(Class) || !Class->GetPathName().Equals(Path, ESearchCase::CaseSensitive)) ||
         Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
         return -4;
 
@@ -66,6 +70,48 @@ int32 CreateManagedWidget(uint32 Mount, const FString& Type, const FString& Path
     if (ResolveWorld(Mount) != World || !IsValid(Widget))
         return -1;
     return TrackObject(Widget, Out);
+}
+
+int32 WidgetTreeOperation(UUserWidget* Widget, int32 Op, const TCHAR* Text, int32 Count,
+                          const TCHAR* ClassName, int32 Length, uint64* Out)
+{
+    if (!ValidWidgetName(Text, Count) || !IsValid(Widget->WidgetTree)) return -2;
+    const FString Name(Count, Text);
+    if (Name.Equals(TEXT("None"), ESearchCase::IgnoreCase)) return -2;
+    if (Op == 16)
+        return TrackObject(Widget->GetWidgetFromName(FName(*Name, FNAME_Find)), Out);
+    if (Op == 17 || Op == 20)
+    {
+        for (auto* Class = Widget->GetClass(); Class; Class = Class->GetSuperClass())
+            if (const auto* Blueprint = Cast<UWidgetBlueprintGeneratedClass>(Class))
+                for (UWidgetAnimation* Animation : Blueprint->Animations)
+                    if (IsValid(Animation) && IsValid(Animation->MovieScene) &&
+                        Animation->MovieScene->GetName().Equals(Name, ESearchCase::CaseSensitive))
+                    {
+                        if (Op == 17) return TrackObject(Animation, Out);
+                        if (Length < 0) return -2;
+                        Widget->PlayAnimation(Animation, 0.f, Length);
+                        *Out = IsValid(Widget) && Widget->IsAnimationPlaying(Animation);
+                        return 0;
+                    }
+        return 0;
+    }
+    if (!ValidWidgetName(ClassName, Length) ||
+        !FName::IsValidXName(FStringView(Text, Count), INVALID_OBJECTNAME_CHARACTERS TEXT("\\"))) return -2;
+    const FString Path(Length, ClassName);
+    if (!Path.StartsWith(TEXT("/Script/UMG."), ESearchCase::CaseSensitive)) return -4;
+    auto* Class = FindObject<UClass>(nullptr, *Path);
+    UWidgetTree* Tree = Widget->WidgetTree;
+    if (!Class || !Class->HasAnyClassFlags(CLASS_Native) || !Class->IsChildOf<UWidget>() ||
+        Class->IsChildOf<UUserWidget>() || Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists) ||
+        !Class->GetPathName().Equals(Path, ESearchCase::CaseSensitive) ||
+        (Op == 18 && (Tree->RootWidget || Widget->GetCachedWidget().IsValid())) ||
+        StaticFindObjectFast(UObject::StaticClass(), Tree, FName(*Name))) return -4;
+    auto* Control = Tree->ConstructWidget<UWidget>(Class, FName(*Name));
+    if (!IsValid(Control)) return -1;
+    const int32 Result = TrackObject(Control, Out);
+    if (!Result && Op == 18) Tree->RootWidget = Control;
+    return Result;
 }
 
 int32 ReadBoundWidget(UUserWidget* Widget, UClass* Expected, const TCHAR* Name, int32 Count, uint64* Out)
@@ -93,14 +139,15 @@ int32 ReadBoundWidget(UUserWidget* Widget, UClass* Expected, const TCHAR* Name, 
 int32 CDECL ManagedWidget(uint64 Key, int32 Op, const TCHAR* Text, int32 Count, TCHAR* Buffer, int32 Capacity,
                           uint64* Out)
 {
-    if (!IsInGameThread() || !Out || Op < 0 || Op > 14)
+    if (!IsInGameThread() || !Out || Op < 0 || Op > 20)
         return -2;
     *Out = 0;
-    if (Op == 0)
+    if (Op == 0 || Op == 15)
     {
-        if (Key > MAX_uint32 || !ValidWidgetName(Text, Count) || !ValidWidgetName(Buffer, Capacity, NAME_SIZE * 2))
+        if (Key > MAX_uint32 || !ValidWidgetName(Text, Count) ||
+            (Op == 0 && !ValidWidgetName(Buffer, Capacity, NAME_SIZE * 2)))
             return -2;
-        return CreateManagedWidget(static_cast<uint32>(Key), FString(Count, Text), FString(Capacity, Buffer), Out);
+        return CreateManagedWidget(static_cast<uint32>(Key), FString(Count, Text), Op == 15 ? FString() : FString(Capacity, Buffer), Out);
     }
 
     UObject* Object = ResolveTrackedObject(Key);
@@ -109,11 +156,12 @@ int32 CDECL ManagedWidget(uint64 Key, int32 Op, const TCHAR* Text, int32 Count, 
     UWidget* Control = Cast<UWidget>(Object);
     if (!Control)
         return -4;
-    if (Op <= 7 || Op == 14)
+    if (Op <= 7 || Op >= 14)
     {
         UUserWidget* Widget = Cast<UUserWidget>(Control);
         if (!Widget || !Cast<IOrbitObjectBinding>(Widget))
             return -4;
+        if (Op >= 16) return WidgetTreeOperation(Widget, Op, Text, Count, Buffer, Capacity, Out);
         switch (Op)
         {
         case 1:

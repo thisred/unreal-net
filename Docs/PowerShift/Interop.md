@@ -169,7 +169,14 @@ Actor、Pawn、Character 和 PlayerController 的 C# 继承链可以在编辑器
 
 `Test-ShiftProxies.ps1` 的父类将伤害减半后调用 UE 并加 1，子类再加 0.25。对同一个 PIE Actor 先后造成 10、4 点伤害，校验 6.25、3.25 及两次调用计数。动态模式在准备完成后才加入两个 C# 类，要求生成头和两个编辑器 DLL 哈希不变。另以预生成模式复测。玩家类型的继承和原生回退由导出器测试覆盖。
 
+## P1-3 用 C# 创建 UMG 界面
+
+[UPowerSummary.cs](../../Samples/PowerShiftManaged/Managed/UPowerSummary.cs) 直接在运行时构建 PowerShift 通关界面。用 `World.CreateWidget<UPowerSummary>()` 创建托管原生父类实例，首次显示前调用一次 `CreateRoot<UOverlayProxy>`。用 `CreateControl<T>` 构建的控件需要添加到所属面板，类型来自 `Orbit.Bindings.Native.UMG`。UE 控件树持有子控件，业务类通过强引用属性保留顶层面板。按钮事件通过 `SubscribeOnClicked` 连接到带有 `[UFunction]` 的实例方法。重玩会取消订阅、移除面板并恢复游戏输入。保留原有按键和游戏内 HUD。
+
+已有 Widget Blueprint 仍可使用 `World.CreateWidget<T>(path)` 和 `[BindWidget]`。新的 `FindControl<T>` 按设计器名称查找控件，包括列表、滚动框等生成了代理的原生类型。缺失名称返回 null，类型不匹配会报错。`PlayAnimation("Charge")` 立即启动设计器动画，使用 `FindAnimation<UWidgetAnimationProxy>` 获取动画引用后，可通过 `UUserWidgetProxy` 查询、暂停或停止。
+
+`Test-ShiftWidgets.ps1` 使用同一个已准备的隔离副本。默认测试校验两个临时 Widget Blueprint、动画开始和停止、UListView 的对象增删和索引、通关面板构建、重复根节点拒绝、按钮响应、退订与移除。列表仅测试数据操作，动画为有时间范围的临时序列，未测试复杂轨道和虚拟化列表滚动。加 `-Capture` 会启用离屏渲染，将实际关卡规则设为通关，截图保存在报告目录的 `Native/Summary.png`。直接广播 UE 按钮点击事件后检查规则重置和输入恢复，未模拟鼠标命中测试。
+
 ## 后续验收顺序
 
-- P1-3 验证 UMG 控件、列表、动画和事件。
 - P1-4 到 P1-8 验证动画、AI、技能、特效与存档、异步调用。

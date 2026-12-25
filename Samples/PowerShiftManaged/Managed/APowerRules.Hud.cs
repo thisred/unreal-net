@@ -1,4 +1,5 @@
 using Orbit.Bindings;
+using Orbit.Contracts;
 
 namespace PowerShiftManaged;
 
@@ -6,16 +7,27 @@ public sealed partial class APowerRules
 {
     private readonly HudCanvas _hud = new();
 
+    [UProperty(VisibleInstanceOnly = true)] public partial UPowerSummary? Summary { get; set; }
+
+    private void CloseSummary()
+    {
+        if (Summary is not { } panel) return;
+        panel.Close();
+        Summary = null;
+        World.GetPlayerController()?.SetInputModeGameOnly();
+    }
+
     private void PresentHud(int flags, int prompt, bool showMove, float resetProgress)
     {
         var player = World.GetPlayerController();
+        bool complete = (flags & Finished) != 0;
+        if (!complete) CloseSummary();
         if (player == null || !player.TryGetHudSize(out int width, out int height)) return;
         _hud.Clear();
         float unit = MathF.Min(width / 920f, height / 900f);
         float w = width / unit, h = height / unit, cx = w * .5f, cy = h * .5f;
         const float margin = 32;
         float hold = Math.Clamp(resetProgress, 0, 1);
-        bool complete = (flags & Finished) != 0;
         bool charged = (flags & (AutoDoor | Powered2 | Plate)) != 0;
         FLinearColor ink = new(.006f, .016f, .027f, .88f), white = new(.94f, .98f, 1);
         FLinearColor soft = new(.56f, .70f, .77f), track = new(.14f, .22f, .26f);
@@ -46,11 +58,13 @@ public sealed partial class APowerRules
         if (complete)
         {
             Fill(0, 0, w, h, new(.004f, .017f, .028f, .72f));
-            Print("POWER  SHIFT      /      03  OF  03", cx, cy - 110, 14, live, true);
-            Print("Calibration complete", cx, cy - 43, 43, white, true);
-            for (int i = -1; i <= 1; ++i) Fill(cx + 87 * i - 39, cy + 17, 78, 5, live);
-            ResetHint(cx - 91, cy + 72);
-            Print("ESC    Exit", cx, cy + 139, 13, soft, true, false);
+            if (Summary == null)
+            {
+                var panel = World.CreateWidget<UPowerSummary>();
+                panel.Show();
+                Summary = panel;
+                player.SetInputModeGameAndUI();
+            }
             player.SubmitHud(_hud);
             return;
         }

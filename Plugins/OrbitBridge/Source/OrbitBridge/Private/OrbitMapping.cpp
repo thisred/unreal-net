@@ -90,6 +90,11 @@ int32 CDECL SetControllerInput(uint64 Key, uint8 Mode, uint8 Value)
             break;
         case 1: PC->SetIgnoreMoveInput(Value != 0); break;
         case 2: PC->SetIgnoreLookInput(Value != 0); break;
+        case 3:
+            if (!PC->IsLocalController()) return -2;
+            PC->SetShowMouseCursor(Value != 0);
+            PC->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false));
+            break;
         default: return -2;
     }
     return 0;

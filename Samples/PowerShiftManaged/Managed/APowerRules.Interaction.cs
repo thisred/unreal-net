@@ -45,7 +45,7 @@ public sealed partial class APowerRules
         // A negative progress marks a consumed long press until R is released.
         if (!World.GetInputKey("R").IsDown) resetTime = 0;
         else if (resetTime >= 0) resetTime += deltaSeconds;
-        bool restart = requestReset || resetTime >= 1;
+        bool restart = requestReset || Summary?.ReplayRequested == true || resetTime >= 1;
         if (restart) resetTime = -1;
 
         var position = crate.GetComponentLocation();

@@ -57,6 +57,9 @@ public unsafe partial class APlayerController
     /// <summary>Give the game viewport input focus and set mouse cursor visibility.</summary>
     public void SetInputModeGameOnly(bool showMouseCursor = false) => ControllerInput(0, showMouseCursor);
 
+    /// <summary>Let UMG handle input first and route unhandled input to the game.</summary>
+    public void SetInputModeGameAndUI(bool showMouseCursor = true) => ControllerInput(3, showMouseCursor);
+
     /// <summary>UE stacks these requests. Balance each true with one false.</summary>
     public void SetIgnoreMoveInput(bool ignore) => ControllerInput(1, ignore);
 

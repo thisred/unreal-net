@@ -1465,6 +1465,8 @@ public sealed partial class UShiftDashboard : UUserWidget
 
 在有本地玩家的世界调用 `World.CreateWidget<UShiftDashboard>("/Game/UI/WBP_ShiftDashboard.WBP_ShiftDashboard_C")`，取得实例后调用 `AddToViewport()`。用 `RemoveFromParent()` 移除。需要在移除后继续使用时，用强引用属性保存实例。更改绑定声明后重新运行 `prepare` 并编译对应蓝图。
 
+纯 C# 界面可以从 `World.CreateWidget<T>()` 开始，用 `CreateRoot` 和 `CreateControl` 构建 UMG 树。已有蓝图可按名称查找生成的控件代理、播放设计器动画。[PowerShift 通关界面](Samples/PowerShiftManaged/Managed/UPowerSummary.cs) 演示了面板布局和点击回调。[验收范围](Docs/PowerShift/Interop.md)。
+
 ### 从 C# 调用已有蓝图
 
 在已准备的项目上执行 `./unreal-net.ps1 blueprints $Project -Engine $Engine`，即可从已保存的项目蓝图生成 `Managed/UnrealNetBlueprints.g.cs`。例如 `new Orbit.Blueprints.PowerShift.Blueprints.BP_LiftProxy(gate).Drive(.125f, true, false, false)`。[使用方式与扫描范围](Docs/PowerShift/Interop.md)。需要自定义名称或访问临时蓝图时，也可以手写代理。

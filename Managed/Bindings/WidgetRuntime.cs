@@ -5,6 +5,18 @@ namespace Orbit.Bindings
         private delegate* unmanaged[Cdecl]<ulong, int, char*, int, char*, int, ulong*, int> WidgetCall =>
             (delegate* unmanaged[Cdecl]<ulong, int, char*, int, char*, int, ulong*, int>)Function(ManagedWidgetSlot);
 
+        /// <summary>Create a native C# widget and construct its root before adding it to the viewport.</summary>
+        public T CreateWidget<T>() where T : UUserWidget
+        {
+            var scope = ActiveObjects;
+            if (!scope.Writable) throw new InvalidOperationException("Cannot create a widget during recovery.");
+            string type = scope.CheckObjectType(typeof(T));
+            ulong key;
+            fixed (char* name = type)
+                AActor.Check(WidgetCall(_mount, 15, name, type.Length, null, 0, &key));
+            return GetObjectProxy<T>(key) ?? throw new InvalidOperationException($"Cannot create {type}.");
+        }
+
         /// <summary>Instantiate a Widget Blueprint with the given managed parent. Pass its full generated class path.</summary>
         public T CreateWidget<T>(string path) where T : UUserWidget
         {
@@ -19,12 +31,31 @@ namespace Orbit.Bindings
             return GetObjectProxy<T>(key) ?? throw new InvalidOperationException($"Cannot create {path}.");
         }
 
-        internal ulong WidgetOperation(ulong key, int op, string? text = null, int value = 0)
+        internal ulong WidgetOperation(ulong key, int op, string? text = null, int value = 0, int option = 0)
         {
             ulong result;
             fixed (char* chars = text)
-                AActor.Check(WidgetCall(key, op, chars, text?.Length ?? value, null, 0, &result));
+                AActor.Check(WidgetCall(key, op, chars, text?.Length ?? value, null, option, &result));
             return result;
+        }
+
+        internal T? WidgetView<T>(ulong key, int op, string name) where T : BlueprintProxy, INativeView<T, UObject>
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            if (name.Length >= 1024 || name.Contains('\0')) throw new ArgumentException("Invalid widget name.", nameof(name));
+            string? path = null;
+            if (op is 18 or 19)
+            {
+                if (!ActiveObjects.Writable) throw new InvalidOperationException("Cannot build a widget during recovery.");
+                if (Attribute.GetCustomAttribute(typeof(T), typeof(NativeReferenceAttribute)) is not NativeReferenceAttribute binding ||
+                    !binding.Descriptor.StartsWith("object:/Script/UMG.", StringComparison.Ordinal))
+                    throw new ArgumentException("Use a generated native UMG widget proxy.", nameof(T));
+                path = binding.Descriptor["object:".Length..];
+            }
+            ulong result;
+            fixed (char* text = name, source = path)
+                AActor.Check(WidgetCall(key, op, text, name.Length, source, path?.Length ?? 0, &result));
+            return GetObjectProxy<UObject>(result) is { } target ? T.Wrap(target) : null;
         }
 
         internal string WidgetText(ulong key)
@@ -53,6 +84,30 @@ namespace Orbit.Bindings
         public void AddToViewport() => _world.WidgetOperation(_key, 1);
         public void RemoveFromParent() => _world.WidgetOperation(_key, 2);
         public bool IsInViewport() => _world.WidgetOperation(_key, 14) != 0;
+
+        /// <summary>Find a named control using a generated native UMG proxy. A missing name returns null.</summary>
+        public T? FindControl<T>(string name) where T : BlueprintProxy, INativeView<T, UObject> =>
+            _world.WidgetView<T>(_key, 16, name);
+
+        /// <summary>Resolve a Widget Blueprint animation by its designer name, including inherited animations.</summary>
+        public T? FindAnimation<T>(string name) where T : BlueprintProxy, INativeView<T, UObject> =>
+            _world.WidgetView<T>(_key, 17, name);
+
+        /// <summary>Start a designer animation immediately. Zero loops repeats indefinitely.</summary>
+        public bool PlayAnimation(string name, int loops = 1)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            ArgumentOutOfRangeException.ThrowIfNegative(loops);
+            return _world.WidgetOperation(_key, 20, name, option: loops) != 0;
+        }
+
+        /// <summary>Construct the root of an empty widget tree before it is displayed.</summary>
+        public T CreateRoot<T>(string name) where T : BlueprintProxy, INativeView<T, UObject> =>
+            _world.WidgetView<T>(_key, 18, name) ?? throw new InvalidOperationException($"Cannot create root {name}.");
+
+        /// <summary>Construct an unattached control. Add it to a panel before returning to UE.</summary>
+        public T CreateControl<T>(string name) where T : BlueprintProxy, INativeView<T, UObject> =>
+            _world.WidgetView<T>(_key, 19, name) ?? throw new InvalidOperationException($"Cannot create control {name}.");
 
         protected T GetBoundWidget<T>(string name) where T : UMG.UWidget =>
             GetOptionalWidget<T>(name) ?? throw new InvalidOperationException($"Required widget '{name}' is missing.");

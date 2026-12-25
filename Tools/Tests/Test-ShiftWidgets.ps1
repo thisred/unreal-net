@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)] [string] $Project,
     [string] $Engine,
     [Parameter(Mandatory, ParameterSetName = 'Seed')] [switch] $SeedOnly,
-    [Parameter(Mandatory, ParameterSetName = 'Test')] [switch] $Prepared
+    [Parameter(Mandatory, ParameterSetName = 'Test')] [switch] $Prepared,
+    [Parameter(ParameterSetName = 'Test')] [switch] $Capture
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -18,6 +19,7 @@ $source = @'
 using Orbit.Bindings;
 using Orbit.Contracts;
 using UMG = Orbit.Bindings.UMG;
+using NativeUI = Orbit.Bindings.Native.UMG;
 
 namespace PowerShiftManaged;
 
@@ -32,6 +34,22 @@ public sealed partial class UShiftDashboard : UUserWidget
     internal int Populate(int variant)
     {
         if ((OptionalIcon != null) != (variant == 1)) return -2;
+        var anim = FindAnimation<NativeUI.UWidgetAnimationProxy>("Charge");
+        var view = new NativeUI.UUserWidgetProxy(this);
+        if (anim == null || anim.GetEndTime() <= 0 || PlayAnimation("Missing") || !PlayAnimation("Charge") ||
+            !view.IsAnimationPlaying(anim)) return -11;
+        view.StopAnimation(anim);
+        if (view.IsAnimationPlaying(anim)) return -12;
+        if (FindControl<NativeUI.UVerticalBoxProxy>("DashboardRoot")?.GetChildrenCount() != 3 + variant ||
+            FindControl<NativeUI.UWidgetProxy>("Missing") != null) return -13;
+        var list = CreateControl<NativeUI.UListViewProxy>("ResultsList");
+        list.AddItem(Title);
+        list.AddItem(Meter);
+        if (list.GetNumItems() != 2 || list.GetIndexForItem(Meter) != 1) return -14;
+        list.RemoveItem(Title);
+        if (list.GetNumItems() != 1 || list.GetIndexForItem(Meter) != 0) return -15;
+        list.ClearListItems();
+        if (list.GetNumItems() != 0) return -16;
         Title.SetText("Power level");
         ActionButton.SetIsEnabled(false);
         Meter.SetPercent(.375f);
@@ -51,6 +69,28 @@ public sealed partial class AShiftWidgetsProbe : AActor
     [UProperty(BlueprintReadWrite = true)] public partial UShiftDashboard? Dashboard { get; set; }
 
     public override void BeginPlay() => WidgetStage = 1;
+    [UProperty(BlueprintReadWrite = true)] public partial UPowerSummary? Report { get; set; }
+
+    [UFunction]
+    public int OpenReport(int value)
+    {
+        var panel = World.CreateWidget<UPowerSummary>();
+        Report = panel;
+        panel.Show();
+        if (panel.ReplayRequested || !panel.IsInViewport()) return -1;
+        try { panel.CreateRoot<NativeUI.UOverlayProxy>("SecondRoot"); return -2; }
+        catch (InvalidOperationException) { }
+        return value;
+    }
+
+    [UFunction]
+    public int CloseReport(int value)
+    {
+        if (Report is not { ReplayRequested: true } panel) return -3;
+        panel.Close();
+        Report = null;
+        return value;
+    }
 
     [UFunction]
     public int ShowDashboard(int value)
@@ -93,7 +133,8 @@ $temporary = @("$game/Content/UnrealNet/Tests/WBP_ShiftDashboard.uasset", "$game
 foreach ($path in $temporary) {
     if ([IO.File]::Exists($path)) { throw "Refusing to use $path." }
 }
-Invoke-PowerShiftProbe $mode
+Invoke-PowerShiftProbe $mode -Capture:$Capture
+if ($Capture -and ![IO.File]::Exists("$reports/$mode/Summary.png")) { throw 'Missing UMG capture.' }
 foreach ($path in $temporary) {
     if ([IO.File]::Exists($path)) { throw "Unexpected asset on disk at $path." }
 }
