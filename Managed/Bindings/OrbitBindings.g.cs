@@ -528,6 +528,7 @@ public sealed partial class ActorWorld
     internal const int SweepManagedObjectsSlot = 475;
     internal const int GetActorLocationsSlot = 476;
     internal const int FindNamedComponentSlot = 477;
+    private static bool GeneratedRecoveryQuery(int slot) => slot is 58 or 60 or 62 or 64 or 66 or 72 or 74 or 75 or 76 or 77 or 80 or 85 or 86 or 87 or 89 or 92 or 95 or 103 or 113 or 114 or 131 or 146 or 175 or 178 or 179 or 217 or 223;
 }
 
 public unsafe partial class AActor

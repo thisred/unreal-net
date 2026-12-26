@@ -14,7 +14,7 @@ public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
     public int Version { get; } = ScanRules.Version;
     public ulong BindingSchema { get; } = OrbitPanel.Schema;
 
-    public void Open()
+    public void Prepare()
     {
         if (view.World is { } world)
         {
@@ -22,6 +22,10 @@ public sealed class ScanScreen(OrbitPanel view, ScanState state) : IScanScreen
             _model = world.Load<UStaticMesh>(ScanRules.MeshPath);
             _baseMaterial = world.Load<UMaterial>("/Game/Orbit/Signals/M_Signal");
         }
+    }
+
+    public void Open()
+    {
         view.Scan.OnClicked += Scan;
         view.Reset.OnClicked += Reset;
         Refresh();

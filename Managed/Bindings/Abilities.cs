@@ -72,7 +72,7 @@ public static unsafe class AbilitySystem
             throw new InvalidOperationException("Cannot modify GAS attributes during recovery.");
         var type = world.ActiveObjects.CheckObjectType(typeof(T));
         var call = (delegate* unmanaged[Cdecl]<ulong, int, char*, int, char*, int, float*, int>)
-            world.Function(ActorWorld.AbilityAttributeSlot);
+            world.Function(ActorWorld.AbilityAttributeSlot, recoverySafe: action is 0 or 1);
         fixed (char* owner = type, name = attribute)
         {
             int status = call(component.GetNativeKey(world), action, owner, type.Length, name, attribute.Length, &value);

@@ -22,6 +22,10 @@
 #include "StructUtils/InstancedStruct.h"
 #include "StructUtils/UserDefinedStruct.h"
 #include "UObject/UnrealType.h"
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+#include "Misc/EngineVersionComparison.h"
+#endif
 
 namespace OrbitNative
 {
@@ -201,14 +205,32 @@ struct FValueLayout
 
     void VisitField(const FProperty* Field)
     {
-        if (const auto* Array = CastField<FArrayProperty>(Field)) VisitField(Array->Inner);
-        else if (const auto* Set = CastField<FSetProperty>(Field)) VisitField(Set->ElementProp);
-        else if (const auto* Map = CastField<FMapProperty>(Field))
+        // NativeShape's element mode describes leaves only. Record each edge,
+        // even when Visit has already seen the referenced struct or enum.
+        if (const auto* Array = CastField<FArrayProperty>(Field))
         {
-            VisitField(Map->KeyProp);
-            VisitField(Map->ValueProp);
+            Append(TEXT("ARRAY"));
+            VisitField(Array->Inner);
+            return;
         }
-        else if (const auto* Struct = CastField<FStructProperty>(Field)) Visit(Struct->Struct.Get());
+        if (const auto* Set = CastField<FSetProperty>(Field))
+        {
+            Append(TEXT("SET"));
+            VisitField(Set->ElementProp);
+            return;
+        }
+        if (const auto* Map = CastField<FMapProperty>(Field))
+        {
+            Append(TEXT("MAP"));
+            Append(TEXT("KEY"));
+            VisitField(Map->KeyProp);
+            Append(TEXT("VALUE"));
+            VisitField(Map->ValueProp);
+            return;
+        }
+        // Keep the original spelling and byte order for non-container layouts.
+        Append(NativeShape(Field, true).ToUpper());
+        if (const auto* Struct = CastField<FStructProperty>(Field)) Visit(Struct->Struct.Get());
         else if (const auto* Enum = CastField<FEnumProperty>(Field)) Visit(Enum->GetEnum());
         else if (const auto* Byte = CastField<FByteProperty>(Field)) Visit(Byte->Enum.Get());
     }
@@ -240,7 +262,6 @@ struct FValueLayout
             for (const FProperty* Field : Fields)
             {
                 Append(Field->GetName().ToUpper());
-                Append(NativeShape(Field, true).ToUpper());
                 VisitField(Field);
             }
         }
@@ -254,6 +275,63 @@ FString ValueLayout(const UObject* Value, TSet<FName>* Dependencies)
     Layout.Visit(Value);
     return FGuid::NewDeterministicGuid(Layout.Text).ToString(EGuidFormats::Digits);
 }
+
+#if WITH_EDITOR && WITH_DEV_AUTOMATION_TESTS
+template<typename T>
+static T* NewLayoutField(FField* Owner = nullptr, FName Name = TEXT("Items"))
+{
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+    return new T(Owner, Name, RF_NoFlags);
+#else
+    return new T(Owner, Name);
+#endif
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUnrealNetContainerLayoutTest, "UnrealNet.Editor.ContainerLayouts",
+                                 EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FUnrealNetContainerLayoutTest::RunTest(const FString&)
+{
+    // Keep the internal field name unchanged, as when editing an existing UDS.
+    const auto Describe = [](const auto& Field)
+    {
+        FValueLayout Layout;
+        Layout.VisitField(Field.Get());
+        return Layout.Text;
+    };
+    const TUniquePtr<FIntProperty> Scalar(NewLayoutField<FIntProperty>());
+    TestEqual(TEXT("Legacy scalar encoding"), Describe(Scalar), FString(TEXT("5:INT32")));
+    const TUniquePtr<FArrayProperty> Numbers(NewLayoutField<FArrayProperty>());
+    Numbers->Inner = NewLayoutField<FIntProperty>(Numbers.Get(), TEXT("Item"));
+    const TUniquePtr<FArrayProperty> Names(NewLayoutField<FArrayProperty>());
+    Names->Inner = NewLayoutField<FNameProperty>(Names.Get(), TEXT("Item"));
+    const TUniquePtr<FSetProperty> Unique(NewLayoutField<FSetProperty>());
+    Unique->ElementProp = NewLayoutField<FIntProperty>(Unique.Get(), TEXT("Item"));
+    TestNotEqual(TEXT("Element type"), Describe(Numbers), Describe(Names));
+    TestNotEqual(TEXT("Array and set"), Describe(Numbers), Describe(Unique));
+
+    const TUniquePtr<FMapProperty> Counts(NewLayoutField<FMapProperty>());
+    Counts->KeyProp = NewLayoutField<FNameProperty>(Counts.Get(), TEXT("Key"));
+    Counts->ValueProp = NewLayoutField<FIntProperty>(Counts.Get(), TEXT("Value"));
+    const TUniquePtr<FMapProperty> Reversed(NewLayoutField<FMapProperty>());
+    Reversed->KeyProp = NewLayoutField<FIntProperty>(Reversed.Get(), TEXT("Key"));
+    Reversed->ValueProp = NewLayoutField<FNameProperty>(Reversed.Get(), TEXT("Value"));
+    TestNotEqual(TEXT("Map key and value positions"), Describe(Counts), Describe(Reversed));
+    const TUniquePtr<FMapProperty> Nested(NewLayoutField<FMapProperty>());
+    Nested->KeyProp = NewLayoutField<FNameProperty>(Nested.Get(), TEXT("Key"));
+    auto* Targets = NewLayoutField<FArrayProperty>(Nested.Get(), TEXT("Value"));
+    Nested->ValueProp = Targets;
+    auto* Target = NewLayoutField<FObjectProperty>(Targets, TEXT("Item"));
+    Targets->Inner = Target;
+    Target->PropertyClass = AActor::StaticClass();
+    const FString Actors = Describe(Nested);
+    Target->PropertyClass = UActorComponent::StaticClass();
+    TestNotEqual(TEXT("Nested target class"), Describe(Nested), Actors);
+    Target->PropertyClass = AActor::StaticClass();
+    TestEqual(TEXT("Repeatable layout"), Describe(Nested), Actors);
+    return true;
+}
+#endif
 
 #if WITH_EDITOR
 FString InspectType(const FProperty& Field, bool bNativeField)

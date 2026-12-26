@@ -181,7 +181,9 @@ float progress = lift.Drive(.125f, true, false, false);
 
 生成的用户结构体可直接用于 `UDataTable.TryGetRow<T>`。扫描会为蓝图结构体和枚举生成布局指纹，覆盖字段顺序、内部名称、类型、软引用目标、嵌套值和枚举项。读取表行、读写蓝图属性或调用函数前，运行时核对路径和布局，空容器也会检查。布局不一致时，表行查询抛出 `InvalidCastException`，属性或函数操作被拒绝。原生 FTableRowBase 行的读取方式保持不变。
 
-旧版生成文件可用于首次编译。升级后运行 `blueprints` 重扫并重新编译，生成带指纹的快照。布局变化需要重建对应的编辑器模块和发布包，热更会拒绝混用两版布局。`Tools/Tests/Test-BlueprintEmitter.ps1 -Project <已准备的工程目录>` 验证绑定生成、类型约束、布局变化和依赖缺失的跳过行为。
+布局指纹会递归区分数组和集合的元素、字典的键和值以及其中的对象约束。升级前没有容器字段的结构体和枚举保留原指纹。直接或间接包含容器的结构体需要重扫，运行时会拒绝旧指纹。已有发布包应保留整套原版本二进制文件。
+
+旧版生成文件可用于首次编译。升级后先重建编辑器模块，再运行 `blueprints` 重扫并重新编译，生成带指纹的快照。布局变化需要重建发布包，热更会拒绝混用两版布局。编辑器自动化测试 `UnrealNet.Editor.ContainerLayouts` 检查同名字段的容器及约束变化。`Tools/Tests/Test-BlueprintEmitter.ps1 -Project <已准备的工程目录>` 验证绑定生成、类型约束、布局变化和依赖缺失的跳过行为。
 
 `Test-ShiftProxies.ps1 -Scan` 在已准备的 PowerShiftManaged 副本上检查地图和蓝图哈希，动态编译测试 Actor，验证 BP_Calibration、BP_Rules、BP_Lift 的类选择、属性读写、函数返回和错误签名拒绝。另建的 K2 图仅驻留内存，继续使用手工代理覆盖未保存的蓝图场景。
 

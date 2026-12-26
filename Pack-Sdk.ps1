@@ -29,7 +29,7 @@ $files = [ordered]@{
         'Test-ShiftStress.ps1',
         'WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
     'Tools/Tests/Gameplay' = @('Test-Graph.ps1')
-    'Tools/Updates' = @('Publish-GameUpdate.ps1')
+    'Tools/Updates' = @('Publish-GameUpdate.ps1','CheckGameUpdate.cs')
     'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Stage.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1','Features.ps1','Chunks.ps1')
     'Tools/Editor/UnrealNetEditor' = @(
         'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetBlueprintScan.cpp','Private/UnrealNetBlueprintScan.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
@@ -108,7 +108,7 @@ $files = [ordered]@{
         'Orbit.Contracts.csproj','ActorScript.cs','IGameEntry.cs','ScriptAttributes.cs','ScriptSurface.cs','ScriptSurface.Functions.cs','ScriptSurface.Structs.cs'
     )
     'Managed/Host' = @(
-        'GameplayCatalog.cs','StartupUpdate.cs','GameplayDownload.cs',
+        'GameplayCatalog.cs','StartupUpdate.cs','GameplayDownload.cs','BlueprintCompatibility.cs',
         'Orbit.Host.csproj','ActorScripts.cs','DevelopmentReload.cs','MethodUpdates.cs','Entry.cs','GameModule.cs','ScriptBinder.cs','WorldSession.cs'
     )
     $plugin = @('OrbitBridge.uplugin')

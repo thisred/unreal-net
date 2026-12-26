@@ -375,6 +375,13 @@ internal const int Revision = 2;
             GameEntry.AfterRestore = () =>
             {
                 CheckLifetime();
+                var position = GetActorLocation();
+                try { SetActorLocation(position); throw new InvalidDataException("Allowed a world write during entry validation."); }
+                catch (InvalidOperationException) { }
+                try { Battery.Charge = 0; throw new InvalidDataException("Allowed a property write during entry validation."); }
+                catch (InvalidOperationException) { }
+                try { World.SpawnTargetPoint(position); throw new InvalidDataException("Allowed spawn during entry validation."); }
+                catch (InvalidOperationException) { }
                 throw new InvalidOperationException("Intentional component rollback.");
             };
             return;

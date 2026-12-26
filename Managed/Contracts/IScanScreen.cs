@@ -14,6 +14,7 @@ public interface IScanScreen : IDisposable
 {
     int Version { get; }
     ulong BindingSchema { get; }
+    void Prepare();
     void Open();
     void Refresh();
 }

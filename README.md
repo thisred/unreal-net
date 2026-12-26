@@ -755,7 +755,14 @@ $game = 'D:\Games\MyGame'
 ./unreal-net.ps1 stop $game
 ```
 
-`hotfix` 只编译业务 DLL，先在隔离目录重新导出 UE 反射声明，再请求当前进程加载。可多次替换 V2。已挂载的脚本切换到新实例并调用 `OnReload`，原生属性跟随 UE 对象保留。普通 C# 字段需要显式迁移。`-Restore` 切回包内 V1，已发生的场景变更继续保留。改动反射声明、原生代码或绑定范围后需要停止并重新 `build`。
+`hotfix` 只编译业务 DLL，先在隔离目录重新导出 UE 反射声明，再请求当前进程加载。可多次替换 V2。原生属性跟随 UE 对象保留，普通 C# 字段需要显式迁移。`-Restore` 切回包内 V1，已发生的场景变更继续保留。
+
+完整 DLL 替换分两个阶段。
+
+1. **验证。** 候选实例先运行 `OnReload`，随后入口运行 `OnWorldReload`。可以读取已恢复的属性、检查组件和世界时间、登记 `NextFrameAsync` 等待。宿主拒绝通过世界函数表修改 UE 对象或调用任意蓝图函数。验证抛出异常时，宿主取消候选脚本的令牌和等待，保留原实例、原订阅和原调度。文件、网络、共享静态字段和自行启动的后台工作无法由宿主撤销，请延后执行。
+2. **激活。** 验证成功后，宿主退役旧实例，切换调度，启动新子系统，依次调用已恢复脚本的 `OnReloadCommitted` 和入口的 `OnWorldReloadCommitted`。可在此时写属性、生成 Actor 和绑定输入。激活发生异常时记录错误并保留已切换的版本。不要依赖旧版本的退役回调修改世界。
+
+改动 UE 反射声明、原生代码、绑定范围或蓝图代理的类路径、成员名、属性读写权限、函数引脚与值类型布局时，需要停止并重新 `build`，编辑器项目重新 `prepare`。原包缺少蓝图兼容性信息时也需要重建。兼容性检查依据程序集中的声明，无法验证未重新扫描的资源或业务语义。
 
 ### 已有 UE 项目如何接入
 
@@ -872,7 +879,7 @@ view.Scan.SetIsEnabled(!complete);
 
 [GameModule](Managed/Host/GameModule.cs) 从 DLL 字节流加载程序集，为每个版本创建可回收的 `AssemblyLoadContext`，并校验程序集名、版本和绑定指纹。两个版本共享 [Bindings](Managed/Bindings) 和 [Contracts](Managed/Contracts)。[WorldSession](Managed/Host/WorldSession.cs) 复制扫描状态、恢复活动脚本并重新绑定面板，成功后才释放旧回调并请求卸载旧版本。面板关闭时仍可在游戏线程用 `FOrbitBridge::ReloadWorld` 换版。
 
-切换时保留 UE 实例、[ScanState](Managed/Contracts/IScanScreen.cs) 中显式复制的字段和脚本的 `State`。普通业务对象的字段会重新初始化。加载失败时旧版可以继续响应，但候选 DLL 已经写入 UE 世界的内容不会自动撤销。避免在 `Open` 和 `OnReload` 中销毁共享对象。
+切换时保留 UE 实例、[ScanState](Managed/Contracts/IScanScreen.cs) 中显式复制的字段和脚本的 `State`。普通业务对象的字段会重新初始化。示例面板在 `Prepare` 中加载并检查资源，切换成功后才在 `Open` 中修改场景和界面。
 
 当前每个进程支持一个活动游戏世界和至多一个面板，UE 对象只能在游戏线程访问。暂未支持自定义 Widget 父类、任意虚函数覆盖和运行中新增 UE 反射成员。示例将 FText 转为普通字符串，未保留本地化键。当前没有通用批量提交、方法级差分或性能基准。
 
@@ -1950,7 +1957,7 @@ public sealed partial class AScannerBot : AActor
 2. Actor 的 `BeginPlay` 开始时已绑定默认组件。组件可以通过 `Owner` 和 `World` 访问所属 Actor 和世界，重写 `BeginPlay()`、`Tick(float)`、`OnReload()`、`EndPlay(int)`。组件可能比 Actor 的 C# 脚本先启动，避免在组件的 `BeginPlay` 中依赖 `Owner.GetScript<AScannerBot>()`。
 3. `GetComponents<UScannerMount>()` 可以找到支架和派生的探头。按标签查找可用 `FindComponentByTag<UScannerProbe>("Scanner")`，先给探头添加对应标签。拿到 UE 组件代理时，用 `proxy.GetScript<UScannerMount>()` 取当前脚本，类型不符、未激活或已销毁时返回 `null`。需要保存已有组件的引用时，使用下面的可空 `[UProperty]`。
 4. 替换 DLL 时会先按原有 UE 实例重建组件脚本，再绑定 Actor 的默认组件。上例换版后电量仍为 95，`CurrentProbe` 返回新 DLL 中对应原探头的脚本。使用 `AActor<TState>` 时，也可以在共享值类型状态中保存 `ComponentId`，需要时用 `FindComponent<UScannerProbe>(id)` 取回探头。`TSubclassOf<UActorComponent>` 也能保存到该状态中，类标识仅在当前进程有效。
-5. 脚本的 `OnReload` 阶段只读取恢复的属性。等换版成功后再创建自定义组件或销毁组件，例如先 `await World.NextFrameAsync()`。这两项操作在 `OnWorldReload` 返回前也会被拒绝。其他直接修改 UE 世界的操作没有通用回滚保证。
+5. 脚本的 `OnReload` 和入口的 `OnWorldReload` 阶段只读取恢复的属性。在 `OnReloadCommitted` 或 `OnWorldReloadCommitted` 中创建或销毁组件。异步代码也可以先 `await World.NextFrameAsync()`，取消时应立即返回。
 
 运行 [Test-ManagedComponents.ps1](Tools/Tests/Test-ManagedComponents.ps1) 验证 Win64 Shipping 换版和拒绝新版后的恢复。加 `-Editor` 验证蓝图派生、反射调用、PIE 换版和重新进入游戏。
 
@@ -2044,7 +2051,7 @@ finally
 }
 ```
 
-[ScanTargetScript.cs](Managed/Game/ScanTargetScript.cs) 演示组件如何跨换版存活。`BeginPlay` 创建这两个组件，把 `box.Id` 和 `camera.Id` 存入 [ScanScriptState](Managed/Contracts/ScanScriptState.cs)。`OnReload` 用 `Owner.FindComponent<UBoxComponent>(State.Volume)` 和 `Owner.FindComponent<UCameraComponent>(State.Camera)` 找回原实例，检查挂接关系，再应用当前版本的参数。同一 Actor 上有多个相同类型的组件时也能区分。
+[ScanTargetScript.cs](Managed/Game/ScanTargetScript.cs) 演示组件如何跨换版存活。`BeginPlay` 创建这两个组件，把 `box.Id` 和 `camera.Id` 存入 [ScanScriptState](Managed/Contracts/ScanScriptState.cs)。`OnReload` 用 `Owner.FindComponent<UBoxComponent>(State.Volume)` 和 `Owner.FindComponent<UCameraComponent>(State.Camera)` 找回原实例并检查挂接关系，`OnReloadCommitted` 再应用当前版本的参数。同一 Actor 上有多个相同类型的组件时也能区分。
 
 | UE 独立读回的值 | V1 | V2 | 恢复 V1 |
 |---|---:|---:|---:|
@@ -2168,7 +2175,8 @@ public sealed class CounterScript : ActorScript<int>
 | `BeginPlay()` | 首次绑定到活动世界，每个组件实例独立执行 |
 | `Tick(float deltaSeconds)` | 脚本重写或继承了 Tick 实现时，在游戏线程执行，单位为秒 |
 | `OnEvent(string name, int value)` | UE 同步调用当前版本的脚本 |
-| `OnReload()` | 新 C# 实例接收原 Owner 和状态副本后执行，不会重复 BeginPlay |
+| `OnReload()` | 新 C# 实例接收原 Owner 和状态副本后验证，抛出异常会拒绝候选版本 |
+| `OnReloadCommitted()` | 替换成功后对已恢复的实例执行，可修改 UE 世界，不会重复 BeginPlay |
 | `EndPlay(int reason)` | UE 结束组件生命周期。若宿主先解绑，传 -1，此时 Owner 可能已经失效 |
 
 脚本绑定前，桥组件会保留 Tick 以便在宿主就绪后重试。绑定成功后，只有实际重写了 `Tick` 的脚本才会收到逐帧回调。普通 Actor 的桥组件及直接使用生成类的 C# ActorComponent 在没有回调时会停止 Tick。派生的原生或蓝图组件仍可执行自己的 Tick。

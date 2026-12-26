@@ -8,6 +8,9 @@ namespace Orbit.Host;
 internal sealed partial class GameModule : AssemblyLoadContext
 {
     internal IGameEntry Game { get; private set; } = null!;
+    private string? _blueprintStamp;
+    internal string BlueprintStamp => _blueprintStamp ??=
+        BlueprintCompatibility.Stamp(Game.GetType().Assembly.GetTypes());
     private Dictionary<string, byte[]>? _images;
     private readonly Dictionary<string, Assembly> _libraries = new(StringComparer.OrdinalIgnoreCase);
     internal bool IsFeature => _libraries.Count != 0;
@@ -135,7 +138,10 @@ internal sealed partial class GameModule : AssemblyLoadContext
             {
                 try
                 {
-                    var loaded = Create(candidate.Version, candidate.OpenImage());
+                    // Check startup updates against the shipped game, never the previously
+                    // downloaded candidate. Loading metadata does not construct the entry.
+                    string expected = BuiltInBlueprintStamp();
+                    var loaded = Create(candidate.Version, candidate.OpenImage(), expected);
                     loaded._startup = candidate;
                     return loaded;
                 }
@@ -159,12 +165,25 @@ internal sealed partial class GameModule : AssemblyLoadContext
 #endif
     }
 
-    internal static GameModule Create(int version, Stream? startup = null)
+    private static string BuiltInBlueprintStamp()
+    {
+        var context = new GameModule();
+        try { return BlueprintCompatibility.Stamp(context.LoadGame(1, null).GetTypes()); }
+        finally { context.Retire(); }
+    }
+
+    internal static GameModule Create(int version, Stream? startup = null, string? expectedBlueprints = null)
     {
         var context = new GameModule();
         try
         {
             var game = context.LoadGame(version, startup);
+            if (expectedBlueprints != null)
+            {
+                context._blueprintStamp = BlueprintCompatibility.Stamp(game.GetTypes());
+                if (!string.Equals(expectedBlueprints, context._blueprintStamp, StringComparison.Ordinal))
+                    throw new InvalidDataException("Blueprint member or value layout changed. Rebuild the package.");
+            }
 #if ORBIT_STANDALONE
             var types = game.GetExportedTypes().Where(type => type.IsClass && !type.IsAbstract &&
                 !type.ContainsGenericParameters && type.IsAssignableTo(typeof(IGameEntry))).ToArray();

@@ -5,7 +5,7 @@ using Orbit.Contracts;
 
 namespace Orbit.Host;
 
-// Compiled into the temporary SDK host only. No engine or game DLL is needed.
+// Compiled into the temporary SDK host only, with a tiny game and a native table stand-in.
 internal sealed partial class ActorScripts
 {
     private sealed class Idle : AActor
@@ -187,13 +187,145 @@ internal sealed partial class ActorScripts
         try { idle.Required("Camera"); throw new InvalidDataException("A retired actor read its bound component."); }
         catch (ObjectDisposedException) { }
         Console.WriteLine("PASS  Tick override discovery, reload flags, zero allocations, exception and lifetime isolation.");
+        WorldSession.VerifyReload(functions, actor);
     }
 }
 
-// Test the actual unmanaged entry point. Constructing WorldSession normally
-// would load the game DLL, which this isolated host deliberately does not have.
+// The dispatch probe supplies its own registry. The reload probe uses the
+// packaged loader, script binder, update logic and a separate game assembly.
 internal sealed partial class WorldSession
 {
+    internal WorldSession() { }
+    private WorldSession(ActorWorld world) => _world = world;
+
+    private static ulong _schema;
+    private const ulong SubsystemKey = 1UL << 32 | 0x90000001;
+    private const string SubsystemName = "ReloadProbe.UProbeSubsystem";
+    private static ulong _subsystemSchema;
+    private static ulong _frame;
+    private static int _spawned;
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int ReadScript(ulong key, uint component, int slot, ulong* result)
+    {
+        *result = key == SubsystemKey ? _subsystemSchema : _schema;
+        return slot == -1 ? 0 : -1;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int FindSubsystem(uint mount, char* route, int length, ulong* key)
+    {
+        *key = SubsystemKey;
+        return new ReadOnlySpan<char>(route, length).SequenceEqual("subsystem:world:" + SubsystemName) ? 0 : -4;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int ObjectType(ulong key, char* output, int capacity)
+    {
+        SubsystemName.AsSpan().CopyTo(new Span<char>(output, capacity));
+        return SubsystemName.Length;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int ObjectKind(ulong key, NativeObjectKind* result)
+    {
+        *result = NativeObjectKind.ManagedObject;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int ReadClock(uint mount, ulong* frame, double* time)
+    {
+        *frame = ++_frame;
+        *time = _frame;
+        return 0;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int Valid(ulong key, byte* result) { *result = 1; return 0; }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int Kind(ulong key, byte* result) { *result = 0; return 0; }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe int Spawn(uint mount, FVector* position, ulong* key)
+    {
+        *key = (ulong)mount << 32 | (uint)++_spawned;
+        return 0;
+    }
+
+    internal static unsafe void VerifyReload(nint[] functions, ulong actor)
+    {
+        functions[ActorWorld.ReadScriptValueSlot] = (nint)(delegate* unmanaged[Cdecl]<ulong, uint, int, ulong*, int>)&ReadScript;
+        functions[ActorWorld.ReadWorldClockSlot] = (nint)(delegate* unmanaged[Cdecl]<uint, ulong*, double*, int>)&ReadClock;
+        functions[ActorWorld.NewManagedObjectSlot] = (nint)(delegate* unmanaged[Cdecl]<uint, char*, int, ulong*, int>)&FindSubsystem;
+        functions[ActorWorld.ObjectKindSlot] = (nint)(delegate* unmanaged[Cdecl]<ulong, NativeObjectKind*, int>)&ObjectKind;
+        functions[ActorWorld.ReadManagedObjectTypeSlot] = (nint)(delegate* unmanaged[Cdecl]<ulong, char*, int, int>)&ObjectType;
+        functions[ActorWorld.ActorIsValidSlot] = (nint)(delegate* unmanaged[Cdecl]<ulong, byte*, int>)&Valid;
+        functions[ActorWorld.PlayerActorKindSlot] = (nint)(delegate* unmanaged[Cdecl]<ulong, byte*, int>)&Kind;
+        functions[ActorWorld.SpawnTargetPointSlot] = (nint)(delegate* unmanaged[Cdecl]<uint, FVector*, ulong*, int>)&Spawn;
+        var world = new ActorWorld(1, functions);
+        var session = new WorldSession(world);
+        _subsystemSchema = new ScriptSurface(session._module.ResolveScript(SubsystemName)).Schema;
+        session.Start();
+        var old = session.Scripts!;
+        const string name = "ReloadProbe.AProbe";
+        _schema = new ScriptSurface(session._module.ResolveScript(name)).Schema;
+        if (old.Dispatch(actor, 0, 0, name, 0, 0, 0) < 0)
+            throw new InvalidDataException("The initial script failed to start.");
+        var lifetime = old.Actors[actor].LifetimeToken;
+        var pending = world.NextFrameAsync();
+        string root = AppContext.BaseDirectory;
+        string patch = Directory.CreateDirectory(Path.Combine(root, "Patch")).FullName;
+        void Install(string kind) =>
+            File.Copy(Path.Combine(root, kind + ".dll"), Path.Combine(patch, "Orbit.Game.dll"), overwrite: true);
+
+        foreach (string kind in new[] { "PROPERTY", "FUNCTION" })
+        {
+            Install(kind);
+            try { session.Reload(2); throw new InvalidDataException($"Incompatible {kind} patch passed."); }
+            catch (InvalidDataException ex) when (ex.Message.StartsWith("Blueprint member")) { }
+            if (AppContext.GetData("Probe.Created") is not 1 || session.Scripts != old || world.IsReloading)
+                throw new InvalidDataException("Incompatible game entered validation or displaced the old DLL.");
+        }
+        Install("COMPATIBLE");
+        AppContext.SetData("Probe.Reject", true);
+        try { session.Reload(2); throw new InvalidDataException("Reload should have failed."); }
+        catch (ApplicationException ex) when (ex.Message == "candidate rejected") { }
+        if (AppContext.GetData("Probe.Canceled") is not true || AppContext.GetData("Probe.Revoked") is not true ||
+            AppContext.GetData("Probe.Starts") is not 1 || AppContext.GetData("Probe.Stops") != null ||
+            AppContext.GetData("Probe.Activated") != null || _spawned != 0 || session.Scripts != old ||
+            world.IsReloading || world.ActorScripts != old.Actors || world.ObjectScope != old.Objects ||
+            !old.Objects.Writable || lifetime.IsCancellationRequested || pending.IsCompleted)
+            throw new InvalidDataException("Rejection leaked candidate effects or invalidated the live controller.");
+        var rejected = (ExecutionContext)AppContext.GetData("Probe.Context")!;
+        AppContext.SetData("Probe.Context", null);
+        ExecutionContext.Run(rejected, _ =>
+        {
+            try { world.SpawnTargetPoint(default); throw new InvalidDataException("An expired callback mutated the world."); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("retirement")) { }
+        }, null);
+        world.PumpGameTime();
+        if (!pending.IsCompletedSuccessfully) throw new InvalidDataException("The old schedule did not resume.");
+        pending.GetAwaiter().GetResult();
+        AppContext.SetData("Probe.Reject", false);
+        var errors = Console.Error;
+        var diagnostic = new StringWriter();
+        Console.SetError(diagnostic);
+        try { session.Reload(2); }
+        finally { Console.SetError(errors); }
+        if (!diagnostic.ToString().Contains("expected post-commit error"))
+            throw new InvalidDataException("The post-commit exception was not reported.");
+        if (session._module.Game.Version != 2 || world.IsReloading || session.Scripts == old || !lifetime.IsCancellationRequested ||
+            AppContext.GetData("Probe.Activated") is not true || AppContext.GetData("Probe.Committed") is not true ||
+            AppContext.GetData("Probe.Starts") is not 2 || AppContext.GetData("Probe.Stops") is not 1 ||
+            _spawned != 1 || world.ActorScripts != session.Scripts!.Actors || !session.Scripts.Objects.Writable)
+            throw new InvalidDataException("Post-commit exception corrupted the replacement.");
+        session.Stop(0);
+        if (AppContext.GetData("Probe.Stops") is not 2) throw new InvalidDataException("Subsystem teardown was lost.");
+        Console.WriteLine("PASS  Blueprint member compatibility, candidate rollback, cancellation and activation isolation.");
+    }
+
     internal static WorldSession TestSession(ActorScripts scripts)
     {
         var session = (WorldSession)RuntimeHelpers.GetUninitializedObject(typeof(WorldSession));

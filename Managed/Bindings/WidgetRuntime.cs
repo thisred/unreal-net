@@ -2,8 +2,13 @@ namespace Orbit.Bindings
 {
     public sealed unsafe partial class ActorWorld
     {
-        private delegate* unmanaged[Cdecl]<ulong, int, char*, int, char*, int, ulong*, int> WidgetCall =>
-            (delegate* unmanaged[Cdecl]<ulong, int, char*, int, char*, int, ulong*, int>)Function(ManagedWidgetSlot);
+        private int WidgetCall(ulong key, int op, char* text, int count, char* buffer, int capacity, ulong* result)
+        {
+            bool query = op is >= 3 and <= 8 or 10 or 12 or 14 or 16 or 17 or 23;
+            var call = (delegate* unmanaged[Cdecl]<ulong, int, char*, int, char*, int, ulong*, int>)
+                Function(ManagedWidgetSlot, recoverySafe: query);
+            return call(key, op, text, count, buffer, capacity, result);
+        }
 
         /// <summary>Create a native C# widget and construct its root before adding it to the viewport.</summary>
         public T CreateWidget<T>() where T : UUserWidget

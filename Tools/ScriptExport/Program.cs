@@ -1,6 +1,5 @@
 using System.Reflection;
 using System.Runtime.Loader;
-using System.Security.Cryptography;
 using System.Text;
 using Orbit.Bindings;
 using Orbit.Contracts;
@@ -52,11 +51,12 @@ internal static class Program
             }
             var scripts = SelectScripts(types);
             var editor = args[0] == "--assembly" ? new EditorSchema() : null;
-            string layouts = BlueprintLayoutStamp(types);
-            string output = Generate(scripts, editor) + layouts;
+            string stamp = Orbit.Host.BlueprintCompatibility.Stamp(types);
+            string output = Generate(scripts, editor);
+            if (stamp.Length != 0) output += $"\n// Orbit Blueprint contracts {stamp}\n";
             if (editor != null)
             {
-                WriteIfChanged(Path.Combine(root, "Intermediate/UnrealNet/EditorTypes.json"), editor.Serialize(scripts, layouts));
+                WriteIfChanged(Path.Combine(root, "Intermediate/UnrealNet/EditorTypes.json"), editor.Serialize(scripts, stamp));
                 if (indexRoot != null)
                     WriteIfChanged(Path.Combine(root, "Intermediate/UnrealNet/EditorIndex.json"), EditorIndex.Serialize(scripts, indexRoot));
             }
@@ -69,18 +69,6 @@ internal static class Program
             Console.Error.WriteLine(error.Message);
             return 1;
         }
-    }
-
-    // Both the standalone header check and the editor's static hash must reject a
-    // candidate built against different Blueprint records, even in a logic-only DLL.
-    private static string BlueprintLayoutStamp(Type[] types)
-    {
-        var values = types.Where(t => t.IsValueType)
-            .Select(t => t.GetCustomAttribute<NativeReferenceAttribute>())
-            .Where(a => a?.Layout != null).Select(a => $"{a!.Descriptor}:{a.Layout}").Order(StringComparer.Ordinal);
-        string text = string.Join("\n", values);
-        return text.Length == 0 ? "" :
-            $"\n// Orbit Blueprint layouts {Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))}\n";
     }
 
     internal static Type[] SelectScripts(Type[] types)

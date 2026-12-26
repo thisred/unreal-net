@@ -45,11 +45,21 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
     internal ManagedObjectScope Objects => _objects ??= new(module.ResolveScript, _binder.BindObject);
     private readonly List<USubsystem> _subsystems = [];
 
-    internal void StartSubsystems()
+    internal void ValidateSubsystems()
+    {
+        // Resolve the native instances without starting candidate gameplay.
+        foreach (var type in module.SubsystemTypes())
+            world.ResolveSubsystem(type);
+    }
+
+    internal void StartSubsystems(bool afterReload = false)
     {
         Objects.ActivateSubsystem = ActivateSubsystem;
         foreach (var type in module.SubsystemTypes())
-            world.ResolveSubsystem(type);
+        {
+            try { world.ResolveSubsystem(type); }
+            catch (Exception ex) when (afterReload) { ReportFailure(0, 0, 0, ex); }
+        }
     }
 
     private void ActivateSubsystem(USubsystem instance)
@@ -106,11 +116,7 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
 
     internal void Restore(ActorScripts? previous)
     {
-        if (previous == null)
-        {
-            Objects.Writable = true;
-            return;
-        }
+        if (previous == null) return;
         // Validate living native instances before user callbacks. The previous registry stays intact for rollback.
         foreach (ulong key in previous.Objects.Keys)
         {
@@ -140,11 +146,27 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
             using var scope = world.EnterCallback(script);
             script.OnReload();
         }
-        foreach (var script in _active.Values)
+        // Allow GetScript and game framework queries once all peers are
+        // restored. World and property writes are still blocked by IsReloading.
+        foreach (var script in _active.Values) script.Access!.Enabled = true;
+    }
+
+    internal Action CaptureActivation()
+    {
+        var restored = _active.ToArray();
+        return () => ReloadCommitted(restored);
+    }
+
+    private void ReloadCommitted(KeyValuePair<Key, ActorBehavior>[] restored)
+    {
+        // An activation callback can spawn or destroy a sibling synchronously.
+        foreach (var (key, script) in restored)
         {
-            script.Access!.Enabled = true;
+            if (!ReferenceEquals(_active.GetValueOrDefault(key), script)) continue;
+            using var scope = world.EnterCallback(script);
+            try { script.OnReloadCommitted(); }
+            catch (Exception ex) { ReportFailure(key.Actor, key.Component, 0, ex); }
         }
-        Objects.Writable = true;
     }
 
     internal void Revoke()

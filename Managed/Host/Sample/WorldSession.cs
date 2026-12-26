@@ -118,6 +118,7 @@ internal sealed partial class WorldSession
         }
         if (_probe != null)
         {
+            using var verifyScope = _world?.EnterCallback();
             ReadbackProbe.VerifyPanel(_panel!.View);
             if (_world != null)
             {
@@ -180,12 +181,13 @@ internal sealed partial class WorldSession
             SignalMesh = _state.SignalMesh,
             OriginalMaterial = _state.OriginalMaterial
         };
-        var nextPanel = new PanelSession(oldPanel.Id, candidate, nextState, null);
+        var nextPanel = new PanelSession(oldPanel.Id, candidate, nextState, null, activate: false);
         commit = () =>
         {
             _panel = nextPanel;
             _state = nextState;
-            oldPanel.Dispose();
+            try { oldPanel.Dispose(); }
+            finally { nextPanel.Activate(); }
         };
     }
 

@@ -31,7 +31,8 @@ public unsafe partial class AActor
     {
         if ((action == 0 || action == 3) && (_world.IsReloading || !_world.ActiveObjects.Writable))
             throw new InvalidOperationException("Cannot change perception while recovering scripts.");
-        var call = (delegate* unmanaged[Cdecl]<ulong, int, ulong, float, float, int>)_world.Function(ActorWorld.PerceptionSlot);
+        var call = (delegate* unmanaged[Cdecl]<ulong, int, ulong, float, float, int>)
+            _world.Function(ActorWorld.PerceptionSlot, recoverySafe: action is 1 or 2);
         int code = call(Id.Key, action, other?.Id.Key ?? 0, a, b);
         if (code < 0) Check(code);
         return code == 0;

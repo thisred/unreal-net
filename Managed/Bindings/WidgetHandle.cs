@@ -73,7 +73,7 @@ public abstract unsafe class WidgetHandle
         }
     }
 
-    private nint Resolve(int index)
+    private nint Resolve(int index, bool read = false)
     {
         if (_current == null)
         {
@@ -83,6 +83,8 @@ public abstract unsafe class WidgetHandle
         {
             throw new ObjectDisposedException(GetType().Name);
         }
+        if (!read && _current.World is { RejectWorldWrites: true })
+            throw new InvalidOperationException("Cannot update a panel during reload validation or after retirement.");
         return _current.Table[index];
     }
 
@@ -110,7 +112,7 @@ public abstract unsafe class WidgetHandle
 
     internal string ReadText(int index)
     {
-        var call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int>)Resolve(index);
+        var call = (delegate* unmanaged[Cdecl]<ulong, char*, int, int>)Resolve(index, read: true);
         const int capacity = 256;
         char* shortText = stackalloc char[capacity];
         int length = call(_key, shortText, capacity);
@@ -146,7 +148,7 @@ public abstract unsafe class WidgetHandle
 
     internal float ReadFloat(int index)
     {
-        var call = (delegate* unmanaged[Cdecl]<ulong, float*, int>)Resolve(index);
+        var call = (delegate* unmanaged[Cdecl]<ulong, float*, int>)Resolve(index, read: true);
         float value;
         Check(call(_key, &value));
         return value;
@@ -160,7 +162,7 @@ public abstract unsafe class WidgetHandle
 
     internal bool ReadBool(int index)
     {
-        var call = (delegate* unmanaged[Cdecl]<ulong, byte*, int>)Resolve(index);
+        var call = (delegate* unmanaged[Cdecl]<ulong, byte*, int>)Resolve(index, read: true);
         byte value;
         Check(call(_key, &value));
         return value != 0;

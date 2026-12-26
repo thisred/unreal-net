@@ -41,7 +41,7 @@ public sealed unsafe partial class ActorWorld
             throw new ArgumentException("Expected a concrete managed world, game instance or local player subsystem.", nameof(type));
         // Reuse the object registry and ABI. Only the non-creating lookup accepts a scope prefix.
         string route = prefix + scope.CheckObjectType(type);
-        var find = (delegate* unmanaged[Cdecl]<uint, char*, int, ulong*, int>)Function(NewManagedObjectSlot);
+        var find = (delegate* unmanaged[Cdecl]<uint, char*, int, ulong*, int>)Function(NewManagedObjectSlot, recoverySafe: true);
         ulong key;
         fixed (char* text = route)
         {

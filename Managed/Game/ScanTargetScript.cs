@@ -70,8 +70,13 @@ public sealed class ScanTargetScript : ActorScript<ScanScriptState>
         {
             throw new InvalidOperationException("The original scan volume or camera is missing.");
         }
-        ConfigureSensor(volume, camera);
         State.Reloads++;
+    }
+
+    public override void OnReloadCommitted()
+    {
+        ConfigureSensor(Owner.FindComponent<UBoxComponent>(State.Volume)!,
+            Owner.FindComponent<UCameraComponent>(State.Camera)!);
     }
 
     private static void ConfigureSensor(UBoxComponent volume, UCameraComponent camera)

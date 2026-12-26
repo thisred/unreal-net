@@ -71,8 +71,8 @@ internal sealed record ComponentProperty(string Owner, string Name, string Type,
         string read = reflected ? "Field->GetPropertyValue_InContainer(Target)" : $"Target->{Name}";
         if (Type == "bool") read += " ? 1 : 0";
         string result = Type == "bool" ? "raw != 0" : "raw";
-        string call = $"var call = (delegate* unmanaged[Cdecl]<ulong, byte, {wire}*, int>)_world.Function({slot});";
-        string body = $"get\n        {{\n            {wire} raw;\n            {call}\n" +
+        string call = $"var call = (delegate* unmanaged[Cdecl]<ulong, byte, {wire}*, int>)_world.Function({slot}";
+        string body = $"get\n        {{\n            {wire} raw;\n            {call}, recoverySafe: true);\n" +
             $"            Check(call(_key, 0, &raw));\n            return {result};\n        }}";
         string access = "if (!Value) return -2;";
         if (reflected)
@@ -96,7 +96,7 @@ internal sealed record ComponentProperty(string Owner, string Name, string Type,
             string value = Type == "bool" ? "*Value != 0" : "*Value";
             access += reflected ? $"\n    else Field->SetPropertyValue_InContainer(Target, {value});" : $"\n    else Target->{Name} = {value};";
             string input = Type == "bool" ? "value ? (byte)1 : (byte)0" : "value";
-            body += $"\n        set\n        {{\n            {guard}{wire} raw = {input};\n            {call}\n" +
+            body += $"\n        set\n        {{\n            {guard}{wire} raw = {input};\n            {call});\n" +
                 "            Check(call(_key, 1, &raw));\n        }";
         }
         else

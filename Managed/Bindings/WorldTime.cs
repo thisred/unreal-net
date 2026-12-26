@@ -22,10 +22,12 @@ public sealed partial class ActorWorld
     internal void EndReload(bool commit)
     {
         var previous = _previousSchedule ?? throw new InvalidOperationException("No module is loading.");
-        _previousSchedule = null;
         var candidate = _schedule;
         _schedule = commit ? candidate : previous;
-        (commit ? previous : candidate).Close(this);
+        // Cancellation invokes user continuations synchronously. They must not
+        // mutate the winning world through an otherwise valid native handle.
+        try { (commit ? previous : candidate).Close(this); }
+        finally { _previousSchedule = null; }
     }
 
     internal void CancelPendingWork()
@@ -237,17 +239,27 @@ public sealed partial class ActorWorld
 
         internal void Close(ActorWorld world)
         {
+            // A failed native release or a throwing cancellation handler must
+            // not strand the rest of the retiring module's continuations.
+            List<Exception>? errors = null;
+            void Drain(Action cleanup)
+            {
+                try { cleanup(); }
+                catch (Exception ex) { (errors ??= []).Add(ex); }
+            }
             CollectWorkers(closing: true);
-            _downloads?.Cancel();
-            world.CloseInputs(this);
+            if (_downloads != null) Drain(_downloads.Cancel);
+            Drain(() => world.CloseInputs(this));
             Overlaps.Clear();
-            world.PruneOverlaps();
+            Drain(world.PruneOverlaps);
             while (Waits.TryDequeue(out var wait))
             {
-                wait.TryComplete(0, 0);
+                try { wait.TryComplete(0, 0); }
+                catch (Exception ex) { (errors ??= []).Add(ex); }
             }
-            world.CancelAssetLoads(Assets);
-            while (Retained.Count > 0) Retained[^1].Lease.Dispose();
+            Drain(() => world.CancelAssetLoads(Assets));
+            foreach (var record in Retained.ToArray()) Drain(record.Lease.Dispose);
+            if (errors != null) throw new AggregateException(errors);
         }
     }
 
@@ -324,7 +336,7 @@ public sealed partial class ActorWorld
 
     private unsafe int LatentCommand(int op, ulong key)
     {
-        var call = (delegate* unmanaged[Cdecl]<uint, int, ulong*, int>)Function(LatentActionSlot);
+        var call = (delegate* unmanaged[Cdecl]<uint, int, ulong*, int>)Function(LatentActionSlot, recoverySafe: op == 2);
         return call(_mount, op, &key);
     }
 

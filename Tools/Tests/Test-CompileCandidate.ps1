@@ -154,6 +154,10 @@ function Publish-TestLayout {
 Test-Candidate compile '[UnrealNet:Prepare] Editor tools changed. Close the editor and run prepare.'
 $prepared = Get-Content -LiteralPath "$work/Editor.json" -Raw | ConvertFrom-Json -AsHashtable
 $prepared.EditorIndexVersion = 1
+$prepared.Remove('BlueprintContractVersion')
+$prepared | ConvertTo-Json | Set-Content -LiteralPath "$work/Editor.json"
+Test-Candidate patch '[UnrealNet:Prepare] Blueprint member compatibility information is missing or outdated. Close the editor and run prepare.'
+$prepared.BlueprintContractVersion = 1
 $prepared | ConvertTo-Json | Set-Content -LiteralPath "$work/Editor.json"
 $config = "$managed/Orbit.Host.runtimeconfig.json"
 $prior = [IO.File]::ReadAllBytes($config)
@@ -169,6 +173,18 @@ try {
 Test-Candidate patch
 $source = "$game/Managed/ACandidateLabBeacon.cs"
 $original = [IO.File]::ReadAllText($source)
+# A view changes neither the native actor nor a UDS. Editor prepare must
+# still reject it against the old package before touching the live files.
+$view = @'
+[BlueprintProxy("/Game/Probe/BP_Worker.BP_Worker_C")]
+public sealed partial class WorkerView : BlueprintProxy
+{
+    [BlueprintMember("Count")] public partial int Count { get; }
+}
+'@
+[IO.File]::WriteAllText($source, "$original`n$view")
+Test-Candidate patch '[UnrealNet:Prepare] Blueprint contracts'
+[IO.File]::WriteAllText($source, $original)
 # A source-only move leaves the schema intact. The staged patch must choose the active conditional declaration.
 $declaration = 'public sealed partial class ACandidateLabBeacon : AActor'
 $conditional = @"

@@ -11,8 +11,15 @@ public partial interface IGameEntry
     void StartWorld(ActorWorld world);
 
     /// <summary>Runs on the candidate after script restoration, before retiring the old module.
-    /// Throwing rejects the candidate. Direct changes to UE objects are not rolled back.</summary>
+    /// Throw to reject the candidate. World writes are blocked. Avoid external side
+    /// effects, including file writes, until OnWorldReloadCommitted.</summary>
     void OnWorldReload(ActorWorld world)
+    {
+    }
+
+    /// <summary>Runs after the replacement is active. The world is writable and
+    /// an exception is reported without attempting to roll back gameplay.</summary>
+    void OnWorldReloadCommitted(ActorWorld world)
     {
     }
 }

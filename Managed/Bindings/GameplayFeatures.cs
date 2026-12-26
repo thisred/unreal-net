@@ -20,7 +20,7 @@ public sealed partial class ActorWorld
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
         ArgumentNullException.ThrowIfNull(baseUri);
-        if (Environment.CurrentManagedThreadId != _thread || DownloadGameplayFeature is not { } download)
+        if (RejectWorldWrites || Environment.CurrentManagedThreadId != _thread || DownloadGameplayFeature is not { } download)
             throw new InvalidOperationException("Start gameplay downloads in an active feature-enabled game callback.");
         var owner = CurrentInvocation();
         if (owner.Canceled(cancellationToken) is { } canceled) throw new OperationCanceledException(canceled);
@@ -41,7 +41,7 @@ public sealed partial class ActorWorld
 
     private void Travel(string? id)
     {
-        if (Environment.CurrentManagedThreadId != _thread || TravelToFeature == null)
+        if (RejectWorldWrites || Environment.CurrentManagedThreadId != _thread || TravelToFeature == null)
             throw new InvalidOperationException("Gameplay travel requires an active feature-enabled world on the game thread.");
         TravelToFeature(id);
     }

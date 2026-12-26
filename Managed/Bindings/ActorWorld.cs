@@ -54,7 +54,29 @@ public sealed unsafe partial class ActorWorld
         _classes.Clear();
     }
 
-    internal nint Function(int slot)
+    // A replacement can still be rejected until its validation callbacks finish.
+    // Unknown slots fail closed. Multi-purpose slots opt in only on read or
+    // host cleanup paths, never merely because their receiver is a native proxy.
+    private static bool RecoveryQuery(int slot) => slot is
+        ActorIsValidSlot or ComponentIsValidSlot or FindSceneComponentSlot or FindNamedComponentSlot or
+        GetActorClassPathSlot or ReadScriptValueSlot or ComponentKindSlot or ObjectKindSlot or
+        GetObjectNameSlot or GetObjectClassPathSlot or GetObjectPathSlot or GetComponentNameSlot or
+        GetStaticMeshSlot or ReadWorldClockSlot or ReadInputKeySlot or ReadPlayerViewSlot or
+        GetPlayerPawnSlot or FindActorByTagSlot or QueryCollisionSlot or PlayerActorKindSlot or
+        ReadLocalControllerSlot or ReadPossessionSlot or ReadControlRotationSlot or ReadPawnControlSlot or
+        CharacterBodySlot or ReadCharacterMovementStateSlot or ReadHudSizeSlot or HasLaunchFlagSlot or
+        GetSavedDirectorySlot or ReadActorClassPropertySlot or ReadMapPackageNameSlot or ReadManagedObjectTypeSlot or
+        ReadDataTableSlot or PrimaryAssetPathSlot or GetActorLocationsSlot or ProjectNavigationSlot or
+        NewScriptFrameSlot or TransferScriptArgumentSlot or DeleteScriptFrameSlot or
+        LoadAssetSlot or LoadActorClassSlot or BeginLoadAssetSlot or BeginPrimaryAssetSlot or PollLoadAssetSlot or ReleaseLoadAssetSlot or
+        UnbindInputActionSlot or RemoveInputMappingSlot || GeneratedRecoveryQuery(slot);
+
+    // An awaited callback can carry a retired context back to the game thread
+    // after EndReload has already resumed the winning schedule.
+    internal bool RejectWorldWrites => IsReloading ||
+        _invocation.Value is { Schedule.Closed: true } old && !ReferenceEquals(old.Schedule, _schedule);
+
+    internal nint Function(int slot, bool recoverySafe = false)
     {
         if (Environment.CurrentManagedThreadId != _thread)
         {
@@ -63,6 +85,8 @@ public sealed unsafe partial class ActorWorld
         ObjectDisposedException.ThrowIf(_functions.Length == 0, this);
         if (WidgetHandle.World is { } current && !ReferenceEquals(current, this))
             throw new InvalidOperationException("Cannot access another UE game world from the current callback.");
+        if (!recoverySafe && RejectWorldWrites && !RecoveryQuery(slot))
+            throw new InvalidOperationException($"UE operation {slot} is not available during read-only reload validation or after retirement. Defer changes to OnReloadCommitted.");
         return _functions[slot];
     }
 

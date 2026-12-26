@@ -150,6 +150,23 @@ internal static class ActorEmitter
         {
             code.AppendLine($"    internal const int {TrailingAdapters[i]}Slot = {tail + i};");
         }
+        // Slots vary with the UHT surface. Only known engine queries can run
+        // before a DLL replacement commits, never arbitrary reflected getters.
+        var queries = methods.Select((binding, index) => (binding.Method, Slot: Adapters.Length + index))
+            .Where(p => p.Method.LibraryModule == null && p.Method.Key is
+                "AActor.K2_GetActorLocation" or "AActor.K2_GetActorRotation" or "AActor.GetActorScale3D" or
+                "AActor.GetTransform" or "AActor.GetVelocity" or "AActor.GetActorForwardVector" or
+                "AActor.GetActorRightVector" or "AActor.GetActorUpVector" or "AActor.GetOwner" or
+                "AActor.ActorHasTag" or "AActor.GetAttachParentActor" or "AActor.GetComponentByClass" or
+                "AActor.K2_GetComponentsByClass" or "AActor.GetComponentsByTag" or "AActor.FindComponentByTag" or
+                "AActor.GetActorEnableCollision" or "AActor.IsActorTickEnabled" or "AActor.HasAuthority" or
+                "UActorComponent.GetOwner" or "UActorComponent.ComponentHasTag" or "UActorComponent.IsActive" or
+                "USceneComponent.GetAttachParent" or "USceneComponent.K2_GetComponentLocation" or
+                "USceneComponent.K2_GetComponentRotation" or "USceneComponent.K2_GetComponentScale" or
+                "USceneComponent.GetRelativeTransform" or "USceneComponent.IsVisible")
+            .Select(p => p.Slot).ToArray();
+        string allowed = queries.Length == 0 ? "false" : "slot is " + string.Join(" or ", queries);
+        code.AppendLine($"    private static bool GeneratedRecoveryQuery(int slot) => {allowed};");
         code.AppendLine("}");
         foreach (var group in methods.GroupBy(m => m.Proxy))
         {

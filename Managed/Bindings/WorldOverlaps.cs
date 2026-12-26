@@ -63,7 +63,7 @@ public sealed unsafe partial class ActorWorld
 
     private void RemoveOverlap(OverlapListener listener)
     {
-        var uninstall = (delegate* unmanaged[Cdecl]<ulong, nint, int>)Function(SetOverlapSinkSlot);
+        var uninstall = (delegate* unmanaged[Cdecl]<ulong, nint, int>)Function(SetOverlapSinkSlot, recoverySafe: true);
         var key = listener.Source.NativeKey;
         listener.Callback = null;
         var listeners = _overlaps[key];

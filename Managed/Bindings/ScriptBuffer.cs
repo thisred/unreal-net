@@ -53,7 +53,7 @@ internal sealed unsafe partial class ScriptAccess
             CheckEnabled();
         }
         var transfer = (delegate* unmanaged[Cdecl]<ulong, uint, int, int, void*, int, byte, int>)
-            world.Function(ActorWorld.TransferScriptValueSlot);
+            world.Function(ActorWorld.TransferScriptValueSlot, recoverySafe: !write);
         return transfer(owner, id, properties[name], (int)kind, data, count, write ? (byte)1 : (byte)0);
     }
 

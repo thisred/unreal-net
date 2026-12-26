@@ -64,7 +64,7 @@ public sealed unsafe partial class ActorWorld
 
     private ulong FrameworkKey(string request)
     {
-        var query = (delegate* unmanaged[Cdecl]<uint, char*, int, ulong*, int>)Function(NewManagedObjectSlot);
+        var query = (delegate* unmanaged[Cdecl]<uint, char*, int, ulong*, int>)Function(NewManagedObjectSlot, recoverySafe: true);
         ulong key;
         fixed (char* text = request)
             AActor.Check(query(_mount, text, request.Length, &key));

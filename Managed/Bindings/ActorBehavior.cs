@@ -96,8 +96,15 @@ public abstract partial class ActorBehavior
     {
     }
 
-    /// <summary>Called on the replacement script with the live owner and a copy of its prior state.</summary>
+    /// <summary>Validate restored state against the live owner. Native writes are blocked.
+    /// Throw to reject the replacement before activation.</summary>
     public virtual void OnReload()
+    {
+    }
+
+    /// <summary>Apply world changes after this replacement is active. Exceptions are
+    /// reported without rolling back an already committed replacement.</summary>
+    public virtual void OnReloadCommitted()
     {
     }
 

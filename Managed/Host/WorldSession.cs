@@ -92,9 +92,11 @@ internal sealed partial class WorldSession
             throw new InvalidOperationException("Defer reload until the current script callback returns.");
         }
         var previous = _module;
+        using var oldScope = _world?.EnterCallback();
         BeforeReload(previous.Game);
-        var candidate = GameModule.Create(version);
+        GameModule? candidate = null;
         ActorScripts? nextScripts = null;
+        Action? activate = null;
         Action? commit = null;
         bool started = false;
         try
@@ -102,47 +104,69 @@ internal sealed partial class WorldSession
             _world?.BeginReload();
             started = true;
             using var scope = _world?.EnterCallback();
+            candidate = GameModule.Create(version, expectedBlueprints: previous.BlueprintStamp);
             if (_world != null)
             {
                 nextScripts = new ActorScripts(candidate, _world);
                 UseBindings(nextScripts);
                 CandidateLoaded(candidate.Game);
                 nextScripts.Restore(oldScripts);
-                // New game code can synchronously spawn actors that call back into this session.
-                Scripts = nextScripts;
-                nextScripts.StartSubsystems();
+                nextScripts.ValidateSubsystems();
                 candidate.Game.OnWorldReload(_world);
+                activate = nextScripts.CaptureActivation();
             }
             PrepareCommit(candidate.Game, ref commit);
         }
         catch
         {
-            nextScripts?.StopSubsystems();
-            nextScripts?.Revoke();
-            Scripts = oldScripts;
-            UseBindings(oldScripts);
             if (started)
             {
-                _world?.EndReload(commit: false);
+                // A canceled wait, LifetimeToken callback or ALC unload handler can
+                // reenter game code. Keep those callbacks on the losing schedule.
+                using var scope = _world?.EnterCallback();
+                Finish("revoke candidate", () => nextScripts?.Revoke());
+                if (candidate != null)
+                {
+                    Finish("notify rejection", () => Rejected(candidate));
+                    Finish("unload candidate", candidate.Retire);
+                }
+                Finish("cancel candidate", () => _world?.EndReload(commit: false));
+                UseBindings(oldScripts);
             }
-            Rejected(candidate);
-            candidate.Retire();
             throw;
         }
 
+        // Point of no return. A failed notification must never report rejection
+        // to the caller or leave the new module attached to the old registry.
         _module = candidate;
-        oldScripts?.StopSubsystems();
-        oldScripts?.Revoke();
-        _world?.EndReload(commit: true);
-        try
+        UseBindings(oldScripts);
+        Finish("stop previous subsystems", () => oldScripts?.StopSubsystems());
+        Finish("revoke previous scripts", () => oldScripts?.Revoke());
+        Finish("unload previous module", previous.Retire);
+        Finish("cancel previous module", () => _world?.EndReload(commit: true));
+        Scripts = nextScripts;
+        UseBindings(nextScripts);
+        using var activeScope = _world?.EnterCallback();
+        if (_world != null && nextScripts != null)
         {
-            nextScripts?.RefreshTicks();
-            commit?.Invoke();
-            Committed(previous);
+            nextScripts.Objects.Writable = true;
+            Finish("refresh ticks", nextScripts.RefreshTicks);
+            Finish("activate subsystems", () => nextScripts.StartSubsystems(afterReload: true));
+            Finish("activate scripts", activate!);
+            Finish("activate game", () => candidate.Game.OnWorldReloadCommitted(_world));
         }
-        finally
+        if (commit != null) Finish("activate view", commit);
+        Finish("notify commit", () => Committed(previous));
+    }
+
+    private static void Finish(string operation, Action action)
+    {
+        try { action(); }
+        catch (Exception ex)
         {
-            previous.Retire();
+            // Console output and even user-defined Exception.ToString may fail.
+            try { Console.Error.WriteLine($"Orbit reload could not {operation}: {ex}"); }
+            catch (Exception) { }
         }
     }
 

@@ -173,7 +173,7 @@ public abstract unsafe partial class BlueprintProxy
         string name, ReadOnlySpan<byte> kinds, nint frame, string constraints)
     {
         var invoke = (delegate* unmanaged[Cdecl]<ulong, int, char*, int, int, char*, int, byte*, int, nint, char*, int, int>)
-            world.Function(ActorWorld.BlueprintMemberSlot);
+            world.Function(ActorWorld.BlueprintMemberSlot, recoverySafe: operation is 0 or 1);
         fixed (char* path = classPath, member = name, types = constraints)
         fixed (byte* signature = kinds)
             return invoke(key, kind, path, classPath.Length, operation, member, name.Length, signature, kinds.Length,

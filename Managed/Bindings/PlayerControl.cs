@@ -165,7 +165,7 @@ public unsafe partial class ACharacter
     {
         float value = update.GetValueOrDefault();
         if (!float.IsFinite(value) || value < 0) throw new ArgumentOutOfRangeException(nameof(update));
-        var call = (delegate* unmanaged[Cdecl]<ulong, byte, float*, int>)World.Function(slot);
+        var call = (delegate* unmanaged[Cdecl]<ulong, byte, float*, int>)World.Function(slot, recoverySafe: !update.HasValue);
         Check(call(Id.Key, update.HasValue ? (byte)1 : (byte)0, &value));
         return value;
     }

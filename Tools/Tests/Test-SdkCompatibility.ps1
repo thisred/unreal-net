@@ -42,7 +42,7 @@ function Get-SdkWhitelist {
         }
     }
     'unreal-net.ps1','Export-Uht.ps1','Test-Editor.ps1','Managed/Directory.Build.props','Tools/BuildId.txt',
-        'Tools/Tests/Gameplay/Test-Graph.ps1','Tools/Updates/Publish-GameUpdate.ps1',
+        'Tools/Tests/Gameplay/Test-Graph.ps1','Tools/Updates/Publish-GameUpdate.ps1','Tools/Updates/CheckGameUpdate.cs',
         'Tools/Editor/UnrealNetEditor/UnrealNetEditor.Build.cs','Plugins/OrbitBridge/OrbitBridge.uplugin',
         "$runtime/OrbitBridge.Build.cs"
     foreach ($file in '.gitignore','README.md','FirstGame.uproject','Config/DefaultEngine.ini','Config/DefaultGame.ini',
@@ -132,6 +132,42 @@ function Test-BindingTable {
     Write-Host "PASS C# / C++ schema $schema, $offset widget and $world world functions."
 }
 
+function Build-ReloadProbes([string] $HostFolder, [string] $Exporter) {
+    $fixture = "$work/probe"
+    $null = New-Item -ItemType Directory -Path $fixture
+    Copy-Item -LiteralPath "$Root/Tools/Tests/ReloadCandidate.cs" -Destination $fixture
+    @'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>Orbit.Game</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Orbit.Bindings" HintPath="$(HostFolder)/Orbit.Bindings.dll" />
+    <Reference Include="Orbit.Contracts" HintPath="$(HostFolder)/Orbit.Contracts.dll" />
+  </ItemGroup>
+</Project>
+'@ | Set-Content -LiteralPath "$fixture/Probe.csproj" -Encoding utf8NoBOM
+    foreach ($variant in 'BASELINE','PROPERTY','FUNCTION','COMPATIBLE') {
+        & dotnet build $fixture -c Release --nologo -v:q --artifacts-path "$work/probe-build" `
+            "-p:DefineConstants=$variant" "-p:HostFolder=$HostFolder"
+        if ($LASTEXITCODE) { throw "Could not build the $variant reload game." }
+        $target = if ($variant -eq 'BASELINE') { 'Orbit.Game' } else { $variant }
+        Copy-Item -LiteralPath "$work/probe-build/bin/Probe/release/Orbit.Game.dll" -Destination "$HostFolder/$target.dll"
+        $result = "$work/export-$variant"
+        & dotnet $Exporter --assembly "$HostFolder/$target.dll" $result
+        if ($LASTEXITCODE) { throw "Could not export the $variant reload game." }
+        $header = (Get-FileHash -LiteralPath "$result/Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h").Hash
+        $editor = (Get-Content -LiteralPath "$result/Intermediate/UnrealNet/EditorTypes.json" -Raw | ConvertFrom-Json).staticHash
+        if ($variant -eq 'BASELINE') { $baseHeader = $header; $baseEditor = $editor; continue }
+        $compatible = $variant -eq 'COMPATIBLE'
+        if (($header -ceq $baseHeader) -ne $compatible -or ($editor -ceq $baseEditor) -ne $compatible) {
+            throw "Unexpected Blueprint contract compatibility in standalone or editor for $variant."
+        }
+    }
+}
+
 function Invoke-SdkTests([string] $Sdk) {
     # The archive intentionally has no generated UE headers. Use the checked-in
     # binding surface as the UHT input only after verifying the unmodified ZIP.
@@ -157,6 +193,22 @@ function Invoke-SdkTests([string] $Sdk) {
     & dotnet build "$Sdk/Managed/Host" -c Release --nologo -v:q --artifacts-path "$work/dispatch" -p:OrbitStandalone=true `
         -p:OrbitServer=true "-p:OrbitBindingsFile=$bindings" "-p:CustomAfterMicrosoftCommonTargets=$dispatchTargets"
     if ($LASTEXITCODE) { throw 'Host dispatch probe failed to compile.' }
+    $hostRoot = "$work/dispatch/bin/Orbit.Host.Player/release"
+    & dotnet build "$Sdk/Tools/ScriptExport" @argsBuild -p:OrbitStandalone=true "-p:OrbitBindingsFile=$bindings"
+    if ($LASTEXITCODE) { throw 'Packaged exporter failed to compile.' }
+    Build-ReloadProbes $hostRoot "$work/build/bin/Orbit.ScriptExport/release/Orbit.ScriptExport.dll"
+    $publish = @{
+        Managed = $hostRoot; Output = "$work/releases"; PrivateKey = "$work/key.pem"; GenerateKey = $true
+        Version = 2; ManifestUrl = 'https://example.invalid/manifest.json'
+    }
+    try {
+        & "$Sdk/Tools/Updates/Publish-GameUpdate.ps1" @publish -Game "$hostRoot/PROPERTY.dll"
+        throw 'The publisher signed a patch which refers to a missing Blueprint member.'
+    } catch {
+        if (!$_.Exception.Message.Contains('packaged Blueprint contracts') -or (Test-Path -LiteralPath $publish.PrivateKey)) { throw }
+    }
+    & "$Sdk/Tools/Updates/Publish-GameUpdate.ps1" @publish -Game "$hostRoot/COMPATIBLE.dll"
+    if (!(Test-Path -LiteralPath "$work/releases/manifest.json")) { throw 'A compatible update was not published.' }
     & dotnet "$work/dispatch/bin/Orbit.Host.Player/release/Orbit.Host.dll"
     if ($LASTEXITCODE) { throw 'Host dispatch probe failed.' }
     & "$Root/Tools/Tests/Test-BlueprintContract.ps1" -Sdk $Sdk -Bindings $bindings -Work "$work/contract"

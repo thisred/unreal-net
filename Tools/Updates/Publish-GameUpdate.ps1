@@ -37,6 +37,14 @@ if ($gameFile.Length -le 0 -or $gameFile.Length -gt 64MB -or
     throw 'Publish a compatible Orbit.Game assembly of at most 64 MiB.'
 }
 
+# Validate the very bytes that will be signed before creating any release files.
+$image = [IO.File]::ReadAllBytes($gameFile.FullName)
+$digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($image))
+$checked = & dotnet run --file "$PSScriptRoot/CheckGameUpdate.cs" -- $root $gameFile.FullName
+if ($LASTEXITCODE -or @($checked)[-1] -cne $digest) {
+    throw 'Cannot confirm compatibility with the packaged Blueprint contracts. Rebuild the package or use a compatible update.'
+}
+
 function Write-ReleaseFile([string] $File, [byte[]] $Bytes) {
     $stream = [IO.File]::Open($File, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
     try { $stream.Write($Bytes, 0, $Bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
@@ -88,8 +96,6 @@ try {
             throw 'Use a strictly newer version for the same client build.'
         }
     }
-    $image = [IO.File]::ReadAllBytes($gameFile.FullName)
-    $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($image))
     $payload = ConvertTo-ReleaseBytes ([ordered]@{Format=1; BuildId=$buildId; Version=$Version; Size=$image.Length; Sha256=$digest})
     $signature = $signer.SignData($payload, [Security.Cryptography.HashAlgorithmName]::SHA256)
     $envelope = ConvertTo-ReleaseBytes ([ordered]@{Payload=[Convert]::ToBase64String($payload); Signature=[Convert]::ToBase64String($signature)})

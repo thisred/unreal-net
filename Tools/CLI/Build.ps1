@@ -481,6 +481,7 @@ function Install-UnrealNetHost([switch] $Server) {
     if ($editorMode) { Publish-UnrealNetRuntimeFiles -OutputDir $bin }
     Publish-UnrealNetFeatures -Server:$Server
     $manifest = [ordered]@{
+        BlueprintContractVersion = 1
         Player = (Get-FileHash -LiteralPath $player).Hash
         Header = (Get-FileHash -LiteralPath "$root/$header").Hash
         Api = (Get-FileHash -LiteralPath $api).Hash

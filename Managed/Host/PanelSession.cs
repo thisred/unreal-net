@@ -10,7 +10,7 @@ internal sealed class PanelSession : IDisposable
     internal uint Id { get; }
     internal OrbitPanel View { get; }
 
-    internal PanelSession(uint id, IGameEntry game, ScanState state, string? probe)
+    internal PanelSession(uint id, IGameEntry game, ScanState state, string? probe, bool activate = true)
     {
         Id = id;
         View = new OrbitPanel(id);
@@ -22,7 +22,8 @@ internal sealed class PanelSession : IDisposable
         View.Swap.OnClicked += RequestSwitch;
         try
         {
-            _screen.Open();
+            _screen.Prepare();
+            if (activate) Activate();
         }
         catch
         {
@@ -30,6 +31,8 @@ internal sealed class PanelSession : IDisposable
             throw;
         }
     }
+
+    internal void Activate() => _screen.Open();
 
     private void RequestSwitch()
     {

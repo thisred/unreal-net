@@ -53,6 +53,9 @@ function Assert-UnrealNetPackage {
             $manifest.EditorIndexVersion -ne 1 -or ![IO.File]::Exists($exporter))) {
         Stop-UnrealNetBuild "Editor tools changed. $repair"
     }
+    if (!$manifest.PSObject.Properties['BlueprintContractVersion'] -or $manifest.BlueprintContractVersion -ne 1) {
+        Stop-UnrealNetBuild "Blueprint member compatibility information is missing or outdated. $repair"
+    }
     # A project may contain a byte-for-byte copy of the SDK list. Its presence changes discovery.
     if ($manifest.PSObject.Properties['AutomaticComponents'] -and $manifest.AutomaticComponents -ne $automaticComponents) {
         Stop-UnrealNetBuild "Component discovery mode changed. $repair"
@@ -147,6 +150,8 @@ function Stop-UnrealNetGame([Diagnostics.Process] $Process) {
 # Only used to explain a *failed* comparison. Never infer compatibility from a name,
 # an individual member or the formatting of a generated header.
 function Get-UnrealNetChangedDeclaration($Before, $After, [switch] $Native) {
+    if ($Native -and ($Before.PSObject.Properties['blueprintContract']?.Value -cne
+            $After.PSObject.Properties['blueprintContract']?.Value)) { return 'Blueprint contracts' }
     function Read-EditorDeclarations($Manifest) {
         $items = [ordered]@{}
         foreach ($section in 'actors','components','objects') {

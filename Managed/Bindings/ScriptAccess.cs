@@ -68,7 +68,7 @@ internal sealed unsafe partial class ScriptAccess(ActorWorld world, ulong owner,
 
     private void CheckEnabled()
     {
-        if (!Enabled)
+        if (!Enabled || world.IsReloading)
         {
             throw new InvalidOperationException("A candidate script cannot change the live world during recovery.");
         }
