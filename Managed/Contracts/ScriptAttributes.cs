@@ -67,6 +67,13 @@ public sealed class BindComponentAttribute : Attribute
     public bool Optional { get; set; }
 }
 
+/// <summary>Require a managed component's owner to be this project [UClass] actor or a subclass.</summary>
+[AttributeUsage(AttributeTargets.Class, Inherited = true)]
+public sealed class RequiresOwnerAttribute(Type ownerType) : Attribute
+{
+    public Type OwnerType { get; } = ownerType;
+}
+
 /// <summary>Create a default component on a [UClass] Actor. Use a public auto-property with a private setter.</summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class DefaultComponentAttribute : Attribute
@@ -154,6 +161,8 @@ public class UPropertyAttribute : Attribute
 [AttributeUsage(AttributeTargets.Method)]
 public class UFunctionAttribute : Attribute
 {
+    /// <summary>Also export NameWithStatus with a bCallSucceeded output for synchronous Blueprint calls.</summary>
+    public bool ExposeCallStatus { get; set; }
     public bool BlueprintNativeEvent { get; set; }
     public bool BlueprintImplementableEvent { get; set; }
     /// <summary>Run on the server. Declare a public partial void RPC and a private void Name_Implementation.</summary>

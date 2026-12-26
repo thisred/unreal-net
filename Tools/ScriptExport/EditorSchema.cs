@@ -56,6 +56,8 @@ internal sealed class EditorSchema
         if (surface.ActorDefaults?.BlueprintRoot == true) return false;
         // The Blueprint compiler reads component requirements from the native parent class.
         if (surface.BoundComponents.Count != 0) return false;
+        // Owner constraints and checked call wrappers are native methods, including during PIE.
+        if (surface.RequiredOwner != null || surface.Functions.Any(ScriptSurface.ExposesCallStatus)) return false;
         // The dynamic K2 layout uses single-precision pins. Preserve double precision via UHT.
         if (surface.Properties.Any(p => p.NativeType == "double") ||
             surface.Functions.Any(f => f.ReturnType == typeof(double) || f.GetParameters().Any(p =>

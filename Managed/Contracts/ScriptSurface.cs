@@ -276,6 +276,7 @@ internal sealed partial class ScriptSurface
             InheritedFunctionCount = Functions.Count;
             InheritedComponentCount = Components.Count;
         }
+        RequiredOwner = ResolveRequiredOwner(type, parent);
         List<(int Slot, UPropertyAttribute Options)>? metadata = null;
         var members = type.GetMembers(IsUClass ? flags | BindingFlags.DeclaredOnly : flags);
         foreach (var member in members.OrderBy(m => m.Name, StringComparer.Ordinal))
@@ -374,6 +375,12 @@ internal sealed partial class ScriptSurface
             {
                 if (Hook(method) == null) CheckName(names, method.Name);
                 var kind = KindOf(method);
+                if (ExposesCallStatus(method))
+                {
+                    if (!IsUClass || kind != FunctionKind.Callable || method.Name.Length + "WithStatus".Length > 1023)
+                        throw new InvalidDataException($"ExposeCallStatus requires a synchronous [UClass] callable: {type.Name}.{method.Name}.");
+                    CheckName(names, method.Name + "WithStatus");
+                }
                 if (IsRpc(kind)) ValidateRpc(method);
                 if (kind != FunctionKind.Callable)
                 {
@@ -500,6 +507,7 @@ internal sealed partial class ScriptSurface
         if (DefaultPawn) shape.Append("|default:Pawn");
         if (DefaultPlayerController) shape.Append("|default:PlayerController");
         if (GameState != null) shape.Append("|game-state:").Append(GameState.FullName);
+        if (RequiredOwner != null) shape.Append("|requires-owner:").Append(RequiredOwner.FullName);
         if (PlayerState != null) shape.Append("|player-state:").Append(PlayerState.FullName);
         ActorDefaults?.AppendTo(shape);
         CharacterDefaults?.AppendTo(shape, "character-defaults");
@@ -647,6 +655,7 @@ internal sealed partial class ScriptSurface
         foreach (var method in Functions)
         {
             if (Hook(method) == null) CheckName(names, method.Name);
+            if (ExposesCallStatus(method)) CheckName(names, method.Name + "WithStatus");
             inherited.Add(method.Name, method);
             if (IsNativeEvent(KindOf(method)))
             {

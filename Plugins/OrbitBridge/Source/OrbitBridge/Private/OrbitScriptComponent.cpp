@@ -78,6 +78,13 @@ void FOrbitCallFrame::Reject(const UObject* Receiver, const TCHAR* Method, const
            IsInGameThread() ? *GetPathNameSafe(Receiver) : TEXT("<off game thread>"), Method, Stage);
 }
 
+bool FOrbitCallFrame::TryInvoke(TFunctionRef<void()> Invoke)
+{
+    // Reuse the stack-scoped proxy status without opening a re-entrancy window.
+    // A checked call owns its error. A nested failure cannot leak into an outer call.
+    return IsInGameThread() && InvokeOrbitProxy([&]() { Invoke(); return 0; }, nullptr) == 0;
+}
+
 int32 FOrbitScriptDispatch::CallProxy(TFunctionRef<int32()> Invoke, FOrbitCallFrame* Frame)
 {
     return OrbitCallingScript ? OrbitCallingScript->CallBlueprint(Invoke, Frame) : InvokeOrbitProxy(Invoke, Frame);
@@ -169,6 +176,16 @@ bool FOrbitComponentBinding::BindRegisteredActor(bool bBeforeOwner)
     if (Name.IsEmpty())
         return true;
     AActor* Owner = Component->GetOwner();
+    if (const UClass* Required = OrbitRequiredOwner(); Required && (!IsValid(Owner) || !Owner->IsA(Required)))
+    {
+        // Tick retries late host registration. A mismatched owner cannot be repaired by remounting.
+        if (!bOwnerRejected)
+            UE_LOG(LogTemp, Error, TEXT("Orbit component %s [RequiresOwner] requires %s, found %s."),
+                   *Component->GetPathName(), *Required->GetPathName(), *GetPathNameSafe(Owner ? Owner->GetClass() : nullptr));
+        bOwnerRejected = true;
+        return false;
+    }
+    bOwnerRejected = false;
     ActorKey = OrbitNative::RegisterScriptActor(Owner, AttemptedMount);
     if (!ActorKey)
         return false;

@@ -32,6 +32,28 @@ public sealed partial class ACameraPawn : APawn
 
 对运行时动态创建的组件，可以直接调用 `actor.FindComponentByName<UCameraComponent>("Camera")`。此查询允许缺失，不要求在编辑器模板中存在。若需要访问托管组件脚本，先用基类 `UActorComponent` 查询并调用 `GetScript<T>()`。如需由 C# 父类创建组件，使用 `[DefaultComponent]`。将根组件交由蓝图提供时可以单独设置 `[ActorDefaults(BlueprintRoot = true)]`。
 
+## 限制托管组件的宿主
+
+在 `UActorComponent` 或 `USceneComponent` 上声明 `[RequiresOwner(typeof(ACameraPawn))]`，可将它限制到同一托管程序集中的 `[UClass]` Actor 及其派生类。组件子类继承这个限制，可以进一步收窄。宿主可以用 `[DefaultComponent]` 创建组件，蓝图也可以自行添加组件。
+
+```csharp
+[UClass, RequiresOwner(typeof(ACameraPawn))]
+public sealed partial class UCameraMode : UActorComponent
+{
+    [UFunction(ExposeCallStatus = true)]
+    public int ReadMode()
+    {
+        var pawn = Owner.GetScript<ACameraPawn>()
+            ?? throw new InvalidOperationException("Camera pawn has not started.");
+        return pawn.Marker == null ? 0 : 1;
+    }
+}
+```
+
+导出器检查默认子对象。蓝图编译、`blueprints` 扫描和 Cook 检查本地与继承的组件模板以及目标为自身、组件类型固定的添加节点。目标或类型由连线动态提供时，插件在绑定前检查实际宿主。宿主类型匹配并不保证宿主脚本已开始运行。
+
+普通同步 `[UFunction]` 的 `ExposeCallStatus = true` 保留原节点及其返回值，另生成 `ReadModeWithStatus`。蓝图先判断 `bCallSucceeded`，再读取结果。成功返回的 0、负数和 false 都有效。绑定、分发或参数转换失败以及未捕获的托管异常会使该输出为 false。此选项不能用于蓝图事件、接口、委托、RPC 或复制通知。首次声明或更改这两项配置后，重新运行 `prepare` 并编译原生模块。
+
 ## 验证
 
 在 UnrealBindings 根目录执行 `./Tools/Tests/Test-SdkCompatibility.ps1`。该套件覆盖生成的访问器、声明冲突、可空性、继承、编辑器元数据和运行时组件查询。工程级验证还应在 UE 中编译实际子蓝图，检查缺少必需组件时的报错，并在发布包里确认原有组件层级和交互。

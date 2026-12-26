@@ -210,6 +210,23 @@ internal static class FunctionEmitter
             code.AppendLine($"        {prefix}CallScriptFunction({slot}, {value});");
         }
         code.AppendLine("    }");
+        if (ScriptSurface.ExposesCallStatus(method))
+        {
+            // Reuse the original slot, including its scalar fast path and atomic frame conversions.
+            string pins = parameters.Length == 0 ? "" : Arguments(parameters, true) + ", ";
+            string values = string.Join(", ", parameters.Select(ScriptSurface.ParameterName));
+            string assign = result == "void" ? "" : "orbitCheckedResult = ";
+            code.AppendLine();
+            code.AppendLine($"    UFUNCTION(BlueprintCallable, Category = \"Orbit|{owner}\")");
+            code.AppendLine($"    {result} {method.Name}WithStatus({pins}bool& bCallSucceeded)");
+            code.AppendLine("    {");
+            if (result != "void")
+                code.AppendLine($"        {result} orbitCheckedResult = {DefaultValue(result)};");
+            code.AppendLine($"        bCallSucceeded = FOrbitCallFrame::TryInvoke([&] {{ {assign}this->{method.Name}({values}); }});");
+            if (result != "void")
+                code.AppendLine("        return orbitCheckedResult;");
+            code.AppendLine("    }");
+        }
     }
 
     private static void EmitRepNotify(StringBuilder code, MethodInfo method, int slot, ParameterInfo[] parameters)

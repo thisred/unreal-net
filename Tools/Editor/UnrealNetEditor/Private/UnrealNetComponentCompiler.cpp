@@ -1,16 +1,22 @@
 #include "UnrealNetComponentCompiler.h"
 #include "BlueprintCompilationManager.h"
 #include "Components/ActorComponent.h"
+#include "EdGraph/EdGraph.h"
+#include "EdGraphSchema_K2.h"
 #include "Engine/Blueprint.h"
 #include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/SCS_Node.h"
 #include "Engine/SimpleConstructionScript.h"
 #include "GameFramework/Actor.h"
+#include "K2Node_AddComponent.h"
+#include "K2Node_AddComponentByClass.h"
+#include "OrbitScriptComponent.h"
 #include "UObject/ObjectSaveContext.h"
 #include "UObject/UObjectGlobals.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Engine/InheritableComponentHandler.h"
+#include "GameFramework/Pawn.h"
 #include "GameFramework/RotatingMovementComponent.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Misc/AutomationTest.h"
@@ -78,6 +84,89 @@ FString CheckRequirements(const UBlueprint* Asset, UClass* Native, const FString
     return {};
 }
 
+const UClass* RequiredComponentOwner(UActorComponent* Part)
+{
+    const auto* Binding = FOrbitComponentBinding::From(Part);
+    return Binding ? Binding->OrbitRequiredOwner() : nullptr;
+}
+
+FString CheckComponentOwners(const UBlueprint* Asset, UClass* Native,
+    TFunctionRef<const UClass*(UActorComponent*)> Requirement)
+{
+    FString Error;
+    auto Valid = [&](UActorComponent* Part)
+    {
+        if (!IsValid(Part))
+            return true;
+        const UClass* Required = Requirement(Part);
+        if (!Required || Native->IsChildOf(Required))
+            return true;
+        Error = FString::Printf(TEXT("%s [RequiresOwner] component %s (%s) requires %s, found %s."),
+            *Asset->GetPathName(), *Part->GetName(), *Part->GetClass()->GetPathName(),
+            *Required->GetPathName(), *Native->GetPathName());
+        return false;
+    };
+    auto* Generated = Cast<UBlueprintGeneratedClass>(Asset->GeneratedClass.Get());
+    auto ValidTree = [&](const USimpleConstructionScript* Tree)
+    {
+        if (Tree)
+            for (const USCS_Node* Node : Tree->GetAllNodes())
+                if (IsValid(Node) && !Valid(Generated ? Node->GetActualComponentTemplate(Generated) : Node->ComponentTemplate.Get()))
+                    return false;
+        return true;
+    };
+    if (!ValidTree(Asset->SimpleConstructionScript.Get()))
+        return Error;
+    for (const UClass* Base = Asset->ParentClass.Get(); Base && Base != Native; Base = Base->GetSuperClass())
+        if (const auto* Parent = Cast<UBlueprintGeneratedClass>(Base))
+            if (!ValidTree(Parent->SimpleConstructionScript.Get()))
+                return Error;
+    // Never construct a partially compiled Blueprint CDO.
+    const auto* Defaults = Generated ? Cast<AActor>(Generated->GetDefaultObject(false)) : nullptr;
+    if (!Defaults)
+        Defaults = Cast<AActor>(Native->GetDefaultObject(false));
+    if (Defaults)
+        for (UActorComponent* Part : Defaults->GetComponents())
+            if (!Valid(Part))
+                return Error;
+
+    // A literal Add Component on Self has a known owner. Linked classes or targets
+    // can vary per call, so leave those to the binding check on the actual instance.
+    TArray<UEdGraph*> Graphs;
+    Asset->GetAllGraphs(Graphs);
+    for (const UEdGraph* Graph : Graphs)
+    {
+        if (!IsValid(Graph))
+            continue;
+        for (const UEdGraphNode* Node : Graph->Nodes)
+        {
+            if (!IsValid(Node) || !Node->IsNodeEnabled())
+                continue;
+            const auto* TemplateNode = Cast<UK2Node_AddComponent>(Node);
+            const auto* ClassNode = Cast<UK2Node_AddComponentByClass>(Node);
+            if (!TemplateNode && !ClassNode)
+                continue;
+            const auto* Self = Node->FindPin(UEdGraphSchema_K2::PN_Self, EGPD_Input);
+            if (Self && (!Self->LinkedTo.IsEmpty() || Self->DefaultObject))
+                continue;
+            if (TemplateNode)
+            {
+                if (!Valid(TemplateNode->GetTemplateFromNode()))
+                    return Error;
+                continue;
+            }
+            const auto* Pin = ClassNode->GetClassPin();
+            auto* Type = Pin && Pin->LinkedTo.IsEmpty() ? Cast<UClass>(Pin->DefaultObject) : nullptr;
+            while (Type && !Type->HasAnyClassFlags(CLASS_Native))
+                Type = Type->GetSuperClass();
+            if (Type && (Type->IsChildOf<UOrbitScriptComponent>() || Type->IsChildOf<UOrbitScriptSceneComponent>()) &&
+                !Valid(Type->GetDefaultObject<UActorComponent>()))
+                return Error;
+        }
+    }
+    return {};
+}
+
 // Cooking can save a previously compiled Blueprint without running the compiler extension.
 // Inspect the exported class even when its editor-only source asset is not itself being saved.
 void CheckCookedBindings(UObject* Object, FObjectPreSaveContext Context)
@@ -114,6 +203,8 @@ FString UUnrealNetComponentCompiler::CheckBindings(const UBlueprint* Asset)
         Native = Native->GetSuperClass();
     if (!Native || !Native->IsChildOf<AActor>())
         return {};
+    if (FString Error = CheckComponentOwners(Asset, Native, RequiredComponentOwner); !Error.IsEmpty())
+        return Error;
     // Generated classes include inherited requirements. A hand-written native intermediate
     // may not repeat the metadata, so locate the nearest declaration in the native chain.
     for (const UClass* Base = Native; Base; Base = Base->GetSuperClass())
@@ -186,6 +277,32 @@ bool FUnrealNetComponentBindingsTest::RunTest(const FString&)
         CheckRequirements(Child.Get(), Native, Required).Contains(TEXT("editor-only")));
     TestTrue(TEXT("Optional editor-only override can be stripped"), CheckRequirements(Child.Get(), Native, Optional).IsEmpty());
     TestTrue(TEXT("Parent is unaffected"), CheckRequirements(Parent.Get(), Native, Required).IsEmpty());
+    auto RequirePawn = [](UActorComponent* Component) -> const UClass*
+    {
+        return Component->IsA<URotatingMovementComponent>() ? APawn::StaticClass() : nullptr;
+    };
+    TestTrue(TEXT("Wrong component owner is rejected"),
+        CheckComponentOwners(Parent.Get(), Native, RequirePawn).Contains(TEXT("[RequiresOwner]")));
+    TestTrue(TEXT("Wrong inherited component owner is rejected"),
+        CheckComponentOwners(Child.Get(), Native, RequirePawn).Contains(TEXT("/Script/Engine.Pawn")));
+    TestTrue(TEXT("An owner subclass is accepted"),
+        CheckComponentOwners(Child.Get(), Native, [](UActorComponent*) { return AActor::StaticClass(); }).IsEmpty());
+    int32 Value = -1;
+    TestTrue(TEXT("A zero gameplay result is successful"), FOrbitCallFrame::TryInvoke([&] { Value = 0; }));
+    TestEqual(TEXT("Zero result is preserved"), Value, 0);
+    AddExpectedError(TEXT("Orbit call None.CheckedProbe failed during conversion"), EAutomationExpectedErrorFlags::Contains, 1);
+    bool bInnerSucceeded = true;
+    const bool bOuterSucceeded = FOrbitCallFrame::TryInvoke([&]
+    {
+        bInnerSucceeded = FOrbitCallFrame::TryInvoke([]
+        {
+            FOrbitCallFrame::Reject(nullptr, TEXT("CheckedProbe"), TEXT("conversion"));
+        });
+    });
+    TestFalse(TEXT("Conversion rejection is reported"), bInnerSucceeded);
+    TestTrue(TEXT("Checked failure is isolated from its caller"), bOuterSucceeded);
+    TestTrue(TEXT("No stale failure on retry"), FOrbitCallFrame::TryInvoke([&] { Value = -2; }));
+    TestEqual(TEXT("Negative gameplay result is preserved"), Value, -2);
     Child->bGenerateAbstractClass = true;
     TestTrue(TEXT("Abstract Blueprint can defer missing component"),
         CheckRequirements(Child.Get(), Native, TEXT("Absent:/Script/Engine.ActorComponent")).IsEmpty());

@@ -19,6 +19,8 @@ struct ORBITBRIDGE_API FOrbitCallFrame
 {
     /** Report conversion failures before any ref/out values are published. */
     static void Reject(const UObject* Receiver, const TCHAR* Method, const TCHAR* Stage);
+    /** Consume this call's transport/conversion status independently of the gameplay result. */
+    static bool TryInvoke(TFunctionRef<void()> Invoke);
     bool Put(int32 Index, const FString& Value);
     bool Put(int32 Index, const FScriptDelegate& Value) { return Store(Index, Value); }
     bool Put(int32 Index, const FName& Value) { return Store(Index, Value); }

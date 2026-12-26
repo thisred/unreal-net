@@ -17,6 +17,7 @@ class ORBITBRIDGE_API FOrbitComponentBinding
     static FOrbitComponentBinding* From(UActorComponent* Component);
     virtual ~FOrbitComponentBinding() = default;
     virtual const TCHAR* OrbitComponentType() const { return nullptr; }
+    virtual const UClass* OrbitRequiredOwner() const { return nullptr; }
     bool BindRegisteredActor(bool bBeforeOwner = false);
     bool IsScriptBound() const { return ActorKey != 0; }
     void DetachActor(uint64 Key);
@@ -58,6 +59,7 @@ class ORBITBRIDGE_API FOrbitComponentBinding
     FOrbitScriptDispatch ScriptDispatch;
     bool bDispatchTick = true;
     bool bSuspendedBridgeTick = false;
+    bool bOwnerRejected = false;
 };
 
 UCLASS(BlueprintType, ClassGroup = (Orbit), meta = (BlueprintSpawnableComponent))

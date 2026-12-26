@@ -16,6 +16,9 @@ internal sealed partial class ScriptSurface
         return (hook.Name, hook.Kind, hook.Constant, hook.References, hook.Signature);
     }
 
+    internal static bool ExposesCallStatus(MethodInfo method) =>
+        method.GetCustomAttribute<UFunctionAttribute>()?.ExposeCallStatus == true;
+
     internal static bool UsesFrame(MethodInfo method)
     {
         if (Hook(method) != null) return true;
@@ -78,6 +81,17 @@ internal sealed partial class ScriptSurface
         }
 
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "ReturnValue" };
+        if (ExposesCallStatus(method))
+        {
+            if (IsInterface || InterfaceMethods.ContainsKey(method.Name) ||
+                Properties.Any(p => p.ReplicatedUsing == method.Name ||
+                    p.Name.Equals("bCallSucceeded", StringComparison.OrdinalIgnoreCase)) ||
+                BoundWidgets.Any(w => w.Property.Name.Equals("bCallSucceeded", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException($"ExposeCallStatus conflicts with an interface, RepNotify or bCallSucceeded on {method.Name}.");
+            names.Add("bCallSucceeded");
+            names.Add("CallSucceeded");
+            shape.Append("|call-status");
+        }
         foreach (var p in parameters)
         {
             string name = ParameterName(p);

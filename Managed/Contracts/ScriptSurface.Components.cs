@@ -24,7 +24,24 @@ internal sealed partial class ScriptSurface
 {
     internal List<ScriptComponent> Components { get; } = [];
     internal List<ScriptBoundComponent> BoundComponents { get; } = [];
+    internal Type? RequiredOwner { get; }
     internal List<(PropertyInfo Property, string BaseType)> ActorClasses { get; } = [];
+
+    private Type? ResolveRequiredOwner(Type type, ScriptSurface? parent)
+    {
+        if (type.GetCustomAttribute<RequiresOwnerAttribute>(inherit: false) is not { } constraint)
+            return parent?.RequiredOwner;
+        Type owner = constraint.OwnerType;
+        if (!IsComponent || owner == null || !owner.IsSubclassOf(typeof(AActor)) || owner.IsGenericType ||
+            !owner.IsDefined(typeof(UClassAttribute), false) || owner.Assembly != type.Assembly)
+            throw new InvalidDataException($"[RequiresOwner] requires a component and a project [UClass] actor on {type.FullName}.");
+        if (parent?.RequiredOwner is { } inherited && !owner.IsAssignableTo(inherited))
+            throw new InvalidDataException($"[RequiresOwner] on {type.FullName} must preserve or narrow {inherited.FullName}.");
+        // This is a native class dependency, not a default subobject. A legal owner can itself
+        // declare this component, so do not recursively build its surface here.
+        ObjectReferences.Add(owner);
+        return owner;
+    }
 
     private void AddBoundComponent(PropertyInfo property, BindComponentAttribute binding)
     {
@@ -52,7 +69,7 @@ internal sealed partial class ScriptSurface
 
     private void ReserveComponentMembers(HashSet<string> names)
     {
-        names.UnionWith(["OrbitComponentType", "OrbitComponent", "ScriptName", "IsScriptBound", "GetManagedOwner",
+        names.UnionWith(["OrbitComponentType", "OrbitRequiredOwner", "OrbitComponent", "ScriptName", "IsScriptBound", "GetManagedOwner",
             "BeginScript", "TickScript", "EndScript", "DispatchNamedEvent", "CanEditChange",
             "ActorKey", "AttemptedMount", "bTickFailed", "UActorComponent", "USceneComponent",
             "World", "Owner", "Id", "GetScript", "GetOwner", "DestroyComponent", "ComponentTags", "PrimaryComponentTick",
@@ -105,6 +122,9 @@ internal sealed partial class ScriptSurface
                 throw new InvalidDataException($"Unsupported default component type {property.PropertyType.Name} on {member}.");
             if (property.PropertyType.IsAbstract)
                 throw new InvalidDataException($"A [DefaultComponent] requires a concrete component class on {member}.");
+            if (property.PropertyType.GetCustomAttribute<RequiresOwnerAttribute>(inherit: true) is { } required &&
+                !property.DeclaringType.IsAssignableTo(required.OwnerType))
+                throw new InvalidDataException($"[DefaultComponent] {member} violates [RequiresOwner] on {property.PropertyType.Name}.");
         }
         if (ReservedComponentNames.Contains(property.Name) || property.Name.Length > 1023 || property.Name == property.PropertyType.Name ||
             ComponentTypes.CreationHeaders.Keys.Any(t => property.Name == t.Name))

@@ -477,6 +477,10 @@ internal static class Program
                 Console.WriteLine($"{type.FullName} {surface.Schema:X16} | {surface.Properties.Count} properties | {surface.Functions.Count} functions{components}");
             }
         }
+        // Component declarations precede actors, which may create these exact components.
+        // Resolve the owner only after both classes are complete.
+        foreach (var entry in entries.Where(e => e.Surface.RequiredOwner != null).OrderBy(e => e.Type.Name, StringComparer.Ordinal))
+            code.AppendLine($"inline const UClass* {entry.Type.Name}::OrbitRequiredOwner() const {{ return {entry.Surface.RequiredOwner!.Name}::StaticClass(); }}");
         // A project may select its first player class after the editor has already started.
         EmitPlayerGameMode(code, defaultPawn, defaultController);
         EmitClassLookup(code, "Actor", actors);
@@ -768,6 +772,8 @@ internal static class Program
         {
             if (surface.IsComponent)
                 code.AppendLine($"    virtual const TCHAR* OrbitComponentType() const override {{ return TEXT(\"{type.FullName}\"); }}");
+            if (surface.RequiredOwner != null)
+                code.AppendLine("    virtual const UClass* OrbitRequiredOwner() const override;");
             EmitActorInitialization(code, type, name, surface, preview, defaults, players);
         }
         EmitMembers(code, type, name, surface);
