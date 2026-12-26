@@ -134,6 +134,7 @@ $plugin = "$game/Plugins/OrbitBridge"
 $files = @("$plugin/Binaries/Win64/UnrealEditor-OrbitBridge.dll","$plugin/Binaries/Win64/UnrealEditor-UnrealNetEditor.dll",
     "$plugin/Source/OrbitBridge/Public/OrbitScriptTypes.h")
 $native = (Get-FileHash -LiteralPath $files).Hash
+Invoke-EditorTest 'ComponentBindings' @() 'UnrealNet.ComponentBindings'
 Invoke-EditorTest 'Methods' '-UnrealNetMethodFixture' 'UnrealNet.Editor.MethodUpdates'
 Invoke-EditorTest 'Create' "-UnrealNetCreateActor=$name"
 if (![IO.File]::Exists("$game/Managed/$name.cs")) { throw 'No Actor was created.' }

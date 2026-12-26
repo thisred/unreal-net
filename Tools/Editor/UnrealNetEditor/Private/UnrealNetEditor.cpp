@@ -2,6 +2,7 @@
 #include "UnrealNetAutoCompile.h"
 #include "UnrealNetBrowser.h"
 #include "UnrealNetBlueprintScan.h"
+#include "UnrealNetComponentCompiler.h"
 #include "UnrealNetReflection.h"
 
 #include "Containers/Ticker.h"
@@ -479,6 +480,9 @@ class FUnrealNetEditorModule final : public IModuleInterface
   public:
     void StartupModule() override
     {
+        UUnrealNetComponentCompiler::Initialize();
+        if (IsRunningCommandlet())
+            return;
         FUnrealNetReflection::Initialize();
         UnrealNetAutoCompile::Initialize();
         UnrealNetBlueprintScan::Initialize();
@@ -487,6 +491,9 @@ class FUnrealNetEditorModule final : public IModuleInterface
 
     void ShutdownModule() override
     {
+        UUnrealNetComponentCompiler::Shutdown();
+        if (IsRunningCommandlet())
+            return;
         UnrealNetBlueprintScan::Shutdown();
         UnrealNetAutoCompile::Shutdown();
         UnrealNetBrowser::Shutdown();

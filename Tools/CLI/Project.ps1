@@ -79,7 +79,8 @@ function Write-UnrealNetBridgeDescriptor {
     $plugin.Modules[0].PlatformAllowList = @('Win64')
     $plugin.Modules += [ordered]@{
         Name = 'UnrealNetEditor'
-        Type = 'EditorNoCommandlet'
+        # Blueprint component contracts also apply to commandlet compilation and cook.
+        Type = 'Editor'
         LoadingPhase = 'PostEngineInit'
         PlatformAllowList = @('Win64')
     }

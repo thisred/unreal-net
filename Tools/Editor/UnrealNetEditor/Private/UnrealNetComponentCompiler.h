@@ -10,6 +10,8 @@ class UUnrealNetComponentCompiler final : public UBlueprintCompilerExtension
     GENERATED_BODY()
 
   public:
+    static void Initialize();
+    static void Shutdown();
     static FString CheckBindings(const UBlueprint* Asset);
 
   protected:

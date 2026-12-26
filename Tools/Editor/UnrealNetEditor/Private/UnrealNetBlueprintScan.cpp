@@ -1,7 +1,6 @@
 #include "UnrealNetBlueprintScan.h"
 #include "UnrealNetActions.h"
 #include "UnrealNetComponentCompiler.h"
-#include "BlueprintCompilationManager.h"
 #include "Containers/Ticker.h"
 #include "Editor.h"
 #include "HAL/FileManager.h"
@@ -316,7 +315,6 @@ static bool Tick(float)
 
 void Initialize()
 {
-    FBlueprintCompilationManager::RegisterCompilerExtension(UBlueprint::StaticClass(), GetMutableDefault<UUnrealNetComponentCompiler>());
     if (IsRunningCommandlet() || (FApp::IsUnattended() &&
         !FParse::Param(FCommandLine::Get(), TEXT("OrbitWatchTest"))))
         return;
