@@ -28,43 +28,12 @@ function Export-UnrealNetPreviews([string] $Directory = $work) {
     if ($LASTEXITCODE) { throw 'Could not generate editor previews.' }
 }
 
-# Only projects that opt in via 'blueprints -Snapshot' track this file. It stores
-# scan inputs, not generated C#, so the current SDK and UHT surface drive recovery.
-function Write-UnrealNetBlueprintSnapshot([string] $Scan) {
-    $document = [Text.Json.JsonDocument]::Parse([IO.File]::ReadAllText($Scan), [Text.Json.JsonDocumentOptions]::new())
-    try {
-        # Asset registry enumeration order varies between processes. Preserve the
-        # original field, parameter and enum order inside each individual asset.
-        $rows = [Collections.Generic.SortedDictionary[string,Text.Json.JsonElement]]::new([StringComparer]::Ordinal)
-        foreach ($row in $document.RootElement.EnumerateArray()) { $rows.Add($row.GetProperty('path').GetString(), $row) }
-        $bytes = [Text.Json.JsonSerializer]::SerializeToUtf8Bytes([Text.Json.JsonElement[]]$rows.Values,
-            [Text.Json.JsonElement[]], [Text.Json.JsonSerializerOptions]::new())
-    } finally { $document.Dispose() }
-    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
-    $files = [ordered]@{ 'scan.json' = $bytes; 'UnrealNet.v1.sha256' = [Text.Encoding]::ASCII.GetBytes($hash) }
-    $temp = "$blueprintSnapshot.$([guid]::NewGuid().ToString('N')).tmp"
-    try {
-        $archive = [IO.Compression.ZipFile]::Open($temp, [IO.Compression.ZipArchiveMode]::Create)
-        try {
-            foreach ($part in $files.GetEnumerator()) {
-                $entry = $archive.CreateEntry($part.Key)
-                $entry.LastWriteTime = [DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
-                $stream = $entry.Open()
-                try { $stream.Write($part.Value, 0, $part.Value.Length) } finally { $stream.Dispose() }
-            }
-        } finally { $archive.Dispose() }
-        if ([IO.File]::Exists($blueprintSnapshot)) {
-            $previous = [IO.Compression.ZipFile]::OpenRead($blueprintSnapshot)
-            try {
-                if ($previous.Entries.Count -ne 2 -or !$previous.GetEntry('scan.json') -or !$previous.GetEntry('UnrealNet.v1.sha256')) {
-                    throw "Refusing to overwrite an unrelated archive at $blueprintSnapshot."
-                }
-            } finally { $previous.Dispose() }
-            if ((Get-FileHash -LiteralPath $temp).Hash -ceq (Get-FileHash -LiteralPath $blueprintSnapshot).Hash) { return }
-        }
-        [IO.File]::Move($temp, $blueprintSnapshot, $true)
-        Write-Host "Updated Blueprint scan snapshot at $blueprintSnapshot"
-    } finally { [IO.File]::Delete($temp) }
+function Publish-UnrealNetBlueprints([string] $Scan, [switch] $SaveSnapshot) {
+    $generator = "$artifacts/bin/Orbit.Generator/release/Orbit.Generator.dll"
+    $options = @()
+    if ($SaveSnapshot) { $options += '--snapshot' }
+    & dotnet $generator $root --blueprints $Scan @options
+    if ($LASTEXITCODE) { throw 'Could not publish Blueprint proxies.' }
 }
 
 function Read-UnrealNetBlueprintSnapshot([string] $OutputFile) {
@@ -94,9 +63,12 @@ function Sync-UnrealNetBlueprintSnapshot([string] $VerifyScan) {
     $scan = "$scratch/Snapshot.json"
     $surface = "$scratch/Intermediate/Bindings/surface.json"
     $output = "$scratch/Managed/UnrealNetBlueprints.g.cs"
-    [void][IO.Directory]::CreateDirectory("$scratch/Managed")
-    [void][IO.Directory]::CreateDirectory("$scratch/Intermediate/Bindings")
+    # Coordinate restore and verification with the generator's paired publish.
+    $lease = [IO.FileStream]::new("$root/Intermediate/Bindings/BlueprintPublish.lock", 'CreateNew', 'Write', 'None', 1,
+        [IO.FileOptions]::DeleteOnClose)
     try {
+        [void][IO.Directory]::CreateDirectory("$scratch/Managed")
+        [void][IO.Directory]::CreateDirectory("$scratch/Intermediate/Bindings")
         Read-UnrealNetBlueprintSnapshot $scan
         [IO.File]::Copy("$root/Intermediate/Bindings/surface.json", $surface)
         foreach ($inputFile in $scan, $VerifyScan) {
@@ -115,6 +87,7 @@ function Sync-UnrealNetBlueprintSnapshot([string] $VerifyScan) {
             }
         }
     } finally {
+        $lease.Dispose()
         foreach ($file in $output, $scan, $surface) { [IO.File]::Delete($file) }
         foreach ($dir in "$scratch/Managed", "$scratch/Intermediate/Bindings", "$scratch/Intermediate", $scratch) {
             if ([IO.Directory]::Exists($dir) -and !(Get-ChildItem -LiteralPath $dir -Force)) { [IO.Directory]::Delete($dir) }
@@ -148,9 +121,7 @@ function Export-UnrealNetBlueprints([switch] $SaveSnapshot, [switch] $Verify) {
             Write-Host 'Verified project Blueprint proxies against the snapshot and live assets.'
             return
         }
-        & dotnet $generator $root --blueprints $scan
-        if ($LASTEXITCODE) { throw 'Could not generate Blueprint proxies.' }
-        if ($SaveSnapshot -or [IO.File]::Exists($blueprintSnapshot)) { Write-UnrealNetBlueprintSnapshot $scan }
+        Publish-UnrealNetBlueprints -Scan $scan -SaveSnapshot:$SaveSnapshot
     } finally {
         if ([IO.File]::Exists($scan)) { [IO.File]::Delete($scan) }
     }

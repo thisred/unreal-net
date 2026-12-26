@@ -65,7 +65,9 @@ internal static class DoorBindings
 已使用生成代理的工程可在编辑器准备完成后运行一次 `./unreal-net.ps1 blueprints <工程目录> -Snapshot`，将 `Managed/UnrealNetBlueprints.snapshot.zip` 纳入版本控制。压缩包包含按资产路径排序的扫描 JSON 和 SHA-256 校验值。校验用于发现文件损坏，仍应从可信版本库取得快照。旧工程没有这个文件时保持原流程。
 
 - 删除缓存和 `Managed/UnrealNetBlueprints.g.cs` 后，`prepare`、离线 `compile` 或 `build` 会用快照及当前 UHT 导出的类型重新生成缺失的代理。已有源码不会被快照覆盖。已有快照且编辑器构建清单缺失时，`blueprints` 也会先自动准备。
-- 变更资产后运行普通 `blueprints`，同时更新代理和快照。编辑器内自动刷新只更新代理。提交前应检查这两份文件的差异，布局发生变化后重新构建。
+- 扫描会同时识别旧版 `/Script/Engine.UserDefinedStruct` 和当前的用户结构体登记路径。无需为了刷新快照而重新保存旧结构体资产。
+- 启用快照后，普通 `blueprints`、编辑器手动刷新和保存资产后的自动刷新都用同一次扫描更新代理和快照。未启用快照的项目仍然只更新代理。提交前应检查这两份文件的差异，布局发生变化后重新构建。
+- 发布前，生成器检查源码签名与已有快照的校验值。遇到手工修改、快照损坏或其他发布进程占用时停止。两个文件都要更新时先替换快照，若源码替换失败则恢复原快照。若进程被强制终止，重新运行 `blueprints` 并检查两份文件后再构建。
 - 对启用快照的项目，CLI 的 `build`、`server` 在打包前构建编辑器模块并完整扫描资产，在隔离目录生成两份代理，分别使用实时扫描结果和快照。任一份与项目源码不一致都会停止发布，不会用检查结果覆盖文件。
 
-[Test-BlueprintSnapshot.ps1](../Tools/Tests/Test-BlueprintSnapshot.ps1) 可在没有 UE 进程的情况下检查恢复、确定性、过期布局和校验失败。
+[Test-BlueprintSnapshot.ps1](../Tools/Tests/Test-BlueprintSnapshot.ps1) 可在没有 UE 进程的情况下检查编辑器和命令行生成、失败回滚、恢复、确定性、过期布局和校验失败。

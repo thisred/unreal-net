@@ -4,6 +4,7 @@
 #include "Containers/Ticker.h"
 #include "Editor.h"
 #include "HAL/FileManager.h"
+#include "HAL/PlatformProcess.h"
 #include "Misc/App.h"
 #include "Misc/MonitoredProcess.h"
 #include "Misc/PackageName.h"
@@ -124,10 +125,15 @@ struct FEntry
     TSharedPtr<FJsonValue> Description;
 };
 
+// UE moved UUserDefinedStruct into CoreUObject. The interactive editor can
+// retain the original on-disk class path until an old asset is resaved.
+// Match both names without loading or modifying every asset in the project.
+static const FTopLevelAssetPath LegacyStructPath(TEXT("/Script/Engine"), TEXT("UserDefinedStruct"));
+
 static bool IsScannedAsset(const FAssetData& Data)
 {
     return Data.IsInstanceOf(UBlueprint::StaticClass()) || Data.IsInstanceOf(UUserDefinedEnum::StaticClass()) ||
-           Data.IsInstanceOf(UUserDefinedStruct::StaticClass());
+           Data.AssetClassPath == LegacyStructPath || Data.IsInstanceOf(UUserDefinedStruct::StaticClass());
 }
 
 // A value definition is emitted once, even when several classes and containers reference it.
@@ -180,6 +186,7 @@ static bool Export(IAssetRegistry& Registry, const FString& File, const TSet<FNa
     Filter.ClassPaths.Add(UBlueprint::StaticClass()->GetClassPathName());
     Filter.ClassPaths.Add(UUserDefinedEnum::StaticClass()->GetClassPathName());
     Filter.ClassPaths.Add(UUserDefinedStruct::StaticClass()->GetClassPathName());
+    Filter.ClassPaths.AddUnique(LegacyStructPath);
     Filter.PackagePaths.Add(TEXT("/Game"));
     Filter.bRecursiveClasses = Filter.bRecursivePaths = Filter.bIncludeOnlyOnDiskAssets = true;
     TArray<FAssetData> Assets;
@@ -273,9 +280,10 @@ static void Scan()
 
 static void Queue(FName Package)
 {
-    // A project opts in via the editor menu or 'unreal-net blueprints'.
+    // A tracked snapshot still opts in when the local generated source is missing.
     if (!IsInGameThread() || !Package.ToString().StartsWith(TEXT("/Game/")) ||
-        (!bRefresh && !Generator && !FPaths::FileExists(FPaths::ProjectDir() / TEXT("Managed/UnrealNetBlueprints.g.cs"))))
+        (!bRefresh && !Generator && !FPaths::FileExists(FPaths::ProjectDir() / TEXT("Managed/UnrealNetBlueprints.g.cs")) &&
+         !FPaths::FileExists(FPaths::ProjectDir() / TEXT("Managed/UnrealNetBlueprints.snapshot.zip"))))
         return;
     Dirty.Add(Package);
     Deadline = FPlatformTime::Seconds() + 0.45;
@@ -301,16 +309,19 @@ static void ClearRequest()
     RequestFile.Reset();
 }
 
+static bool PollGenerator()
+{
+    if (!Generator) return false;
+    if (Generator->Update()) return true;
+    if (Generator->GetReturnCode() != 0)
+        UE_LOG(LogTemp, Error, TEXT("Blueprint proxy generation failed: %s"), *Generator->GetFullOutputWithoutDelegate());
+    ClearRequest();
+    return false;
+}
+
 static bool Tick(float)
 {
-    if (Generator)
-    {
-        if (Generator->Update())
-            return true;
-        if (Generator->GetReturnCode() != 0)
-            UE_LOG(LogTemp, Error, TEXT("Blueprint proxy generation failed: %s"), *Generator->GetFullOutputWithoutDelegate());
-        ClearRequest();
-    }
+    if (PollGenerator()) return true;
     if ((!bRefresh && Dirty.IsEmpty()) || FPlatformTime::Seconds() < Deadline ||
         FUnrealNetActions::IsBusy() || !GEditor || GEditor->PlayWorld || GEditor->IsPlaySessionInProgress() ||
         IsGarbageCollecting() || UE::IsSavingPackage())
@@ -339,6 +350,7 @@ static bool Tick(float)
         UE_LOG(LogTemp, Error, TEXT("Cannot sync Blueprint proxies. Check assets and run prepare if the generator is missing."));
         return true;
     }
+    // Same publisher as the CLI. It also refreshes an existing scan snapshot.
     const FString Args = FString::Printf(TEXT("\"%s\" \"%s\" --blueprints \"%s\""), *Tool, *(Root / TEXT(".")), *RequestFile);
     Generator = MakeUnique<FMonitoredProcess>(TEXT("dotnet"), Args, Root, true);
     if (!Generator->Launch())
@@ -389,8 +401,15 @@ void Shutdown()
         Module->Get().OnAssetUpdatedOnDisk().Remove(UpdatedHandle);
         Module->Get().OnAssetRenamed().Remove(RenamedHandle);
     }
+    // A normal editor shutdown should let the paired file replacement finish.
+    const double End = FPlatformTime::Seconds() + 5.0;
+    while (PollGenerator() && FPlatformTime::Seconds() < End)
+        FPlatformProcess::Sleep(0.01f);
     if (Generator)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("Blueprint sync timed out during shutdown. Run blueprints before the next build."));
         Generator->Cancel(true);
+    }
     ClearRequest();
     Cache.Reset();
     Dirty.Reset();

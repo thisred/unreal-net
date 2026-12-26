@@ -42,19 +42,19 @@ internal static class Program
     {
         try
         {
-            if (args is [var project, "--blueprints", var scan])
+            if (args is [_, "--blueprints", _] or [_, "--blueprints", _, "--snapshot"])
             {
-                BlueprintEmitter.Generate(Path.GetFullPath(project), scan);
+                BlueprintEmitter.Generate(Path.GetFullPath(args[0]), args[2], args.Length == 4);
                 return 0;
             }
             if (args is not ([_] or [_, "--standalone", _]))
             {
-                throw new InvalidDataException("Usage: Orbit.Generator <project-root> [--standalone <sdk-root>]");
+                throw new InvalidDataException("Usage: Orbit.Generator <project-root> [--standalone <sdk-root> | --blueprints <scan> [--snapshot]]");
             }
             Generate(Path.GetFullPath(args[0]), args.Length == 3 ? Path.GetFullPath(args[2]) : null);
             return 0;
         }
-        catch (Exception ex) when (ex is InvalidDataException or JsonException or IOException)
+        catch (Exception ex) when (ex is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
         {
             Console.Error.WriteLine(ex.Message);
             return 1;

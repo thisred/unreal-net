@@ -82,7 +82,7 @@ $files = [ordered]@{
     'Tools/UhtExport' = @('UhtExport.csproj','OrbitExport.cs','OrbitInventory.cs')
     'Tools/BehaviorGenerator' = @('Orbit.BehaviorGenerator.csproj','BindingAnalyzer.cs','BindingCodeFixes.cs','BehaviorGenerator.cs','BehaviorGenerator.Calls.cs','BehaviorGenerator.Structs.cs','BehaviorGenerator.Containers.cs','BehaviorGenerator.Components.cs','BehaviorGenerator.Widgets.cs','BehaviorGenerator.Proxies.cs')
     'Tools/Generator' = @(
-        'Orbit.Generator.csproj','Program.cs','Api.json','BlueprintEmitter.cs','ActorEmitter.cs','ArrayEmitter.cs','ComponentCatalog.cs',
+        'Orbit.Generator.csproj','Program.cs','Api.json','BlueprintEmitter.cs','BlueprintPublisher.cs','ActorEmitter.cs','ArrayEmitter.cs','ComponentCatalog.cs',
         'ComponentQueryEmitter.cs','CoverageReport.cs','CoverageReport.html','DirectEmitter.cs','EnumCatalog.cs',
         'ManagedEmitter.cs','MotionEmitter.cs','NativeEmitter.cs','WorldPlanner.cs','ComponentProperty.cs',
         'InstanceEmitter.cs','InstanceQueries.cs','FrameCodec.cs'
