@@ -1,5 +1,7 @@
 namespace Orbit.Interop;
 
+internal readonly record struct FrameReference(string Kind, bool Managed = false);
+
 // Compiled into the UHT exporter, standalone generator and Roslyn analyzer. A native name,
 // exact C# symbol and reflected frame tag must designate the same value in all three paths.
 internal sealed record FrameCodec(string Native, string Type, string Accessor, int Kind, string? Field = null,
@@ -76,7 +78,7 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
             $"{B}ScriptContainers.Map<{key.Type}, {value.Type}, {key.Element}, {value.Element}>")
             with { Path = $"map<{key.ElementShape},{value.ElementShape}>" };
 
-    internal static FrameCodec? FromNative(string name, Func<string, string?>? referenceKind = null)
+    internal static FrameCodec? FromNative(string name, Func<string, FrameReference?>? referenceKind = null)
     {
         if (NativeNames.TryGetValue(name, out var codec)) return codec;
         if (name.StartsWith("context:", StringComparison.Ordinal) && name.Length is > 8 and < 1032 &&
@@ -114,7 +116,7 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
                 "/Script/CoreUObject.Object" => B + "UObject",
                 "/Script/Engine.ActorComponent" => B + "UActorComponent",
                 "/Script/Engine.SceneComponent" => B + "USceneComponent",
-                _ => FromNative((referenceKind?.Invoke(path) ?? "object") + ":" + path)?.Type.TrimEnd('?')
+                _ => FromNative((referenceKind?.Invoke(path)?.Kind ?? "object") + ":" + path, referenceKind)?.Type.TrimEnd('?')
             };
             if (target == null) return null;
             var (wrapper, adapter) = name[..colon] switch
@@ -142,6 +144,22 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
         var parts = path[8..].Split('.');
         if (parts.Length != 2 || parts.Any(s => s.Length is 0 or >= 1024 ||
             !(char.IsAsciiLetter(s[0]) || s[0] == '_') || !s.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))) return null;
+        if (referenceKind?.Invoke(path) is { Managed: true } reference)
+        {
+            if (parts[0] != "OrbitBridge" || reference.Kind != name[..colon]) return null;
+            // These are views of the native instance, never references to a
+            // specific version of the attached gameplay script.
+            string prefix = reference.Kind == "actor" ? "A" : "U";
+            string type = "global::Orbit.Blueprints.Managed." + prefix + parts[1] + "Proxy";
+            return reference.Kind switch
+            {
+                "actor" => new(name, type + "?", $"NativeActor<{type}>", 29, Path: path),
+                "object" => new(name, type + "?", $"NativeObject<{type}>", 30, Path: path),
+                "component" => new(name, type + "?", $"NativeComponentView<{type}>", 31, Path: path,
+                    PacketCodec: $"{B}NativeValues.ComponentView<{type}>"),
+                _ => null
+            };
+        }
         string module = char.IsAsciiLetterUpper(parts[0][0]) ? parts[0] : "@" + parts[0];
         string view = B + "Native." + module + ".";
         string actor = view + "A" + parts[1] + "Proxy";

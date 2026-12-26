@@ -7,7 +7,7 @@ namespace Orbit.Generator;
 
 internal static class BlueprintEmitter
 {
-    private sealed record Asset(string Path, NativeMember[]? Members, string? Kind, NativeParameter[]? Fields, EnumValue[]? Values, string? Layout)
+    private sealed record Asset(string Path, NativeMember[]? Members, string? Kind, NativeParameter[]? Fields, EnumValue[]? Values, string? Layout, bool Managed = false)
     {
         public string Descriptor => Kind + ":" + Path;
     }
@@ -22,14 +22,52 @@ internal static class BlueprintEmitter
             ?? throw new InvalidDataException("Empty Blueprint scan.");
         var model = JsonSerializer.Deserialize<Surface>(File.ReadAllText(Path.Combine(root, "Intermediate/Bindings/surface.json")), options)
             ?? throw new InvalidDataException("Missing UHT surface.");
+        var managed = new Dictionary<string, FrameReference>(StringComparer.Ordinal);
+        foreach (var asset in assets.Where(a => a.Managed))
+        {
+            if (asset.Kind is not ("actor" or "object" or "component") || asset.Members == null ||
+                !asset.Path.StartsWith("/Script/OrbitBridge.", StringComparison.Ordinal) ||
+                !managed.TryAdd(asset.Path, new(asset.Kind, true)))
+                throw new InvalidDataException($"Invalid or duplicate managed class in Blueprint scan: {asset.Descriptor}.");
+        }
         var known = (model.ValueTypes ?? []).Select(v => v.Descriptor)
             .Concat((model.NativeClasses ?? []).Select(c => (c.Actor ? "actor:" : "object:") + c.Path))
             .Concat(model.Components.Select(c => $"component:/Script/{c.Module ?? "Engine"}.{c.Name[1..]}"))
-            .Concat(assets.Where(a => a.Kind is "actor" or "object" && a.Members != null).Select(a => a.Descriptor))
+            .Concat(assets.Where(a => a.Managed || a.Kind is "actor" or "object" && a.Members != null).Select(a => a.Descriptor))
             .ToHashSet(StringComparer.Ordinal);
-        string? ReferenceKind(string path) =>
-            known.Contains("actor:" + path) ? "actor" : known.Contains("object:" + path) ? "object" :
-            known.Contains("component:" + path) ? "component" : null;
+        FrameReference? ReferenceKind(string path) =>
+            managed.TryGetValue(path, out var reference) ? reference :
+            known.Contains("actor:" + path) ? new("actor") : known.Contains("object:" + path) ? new("object") :
+            known.Contains("component:" + path) ? new("component") : null;
+
+        // Legacy snapshots have no catalog. Once present, never silently drop a
+        // managed field, its enclosing record or a method which accepts it.
+        if (managed.Count != 0)
+        {
+            void Validate(string owner, string descriptor)
+            {
+                foreach (string pin in descriptor.Split('<', '>', ','))
+                {
+                    int colon = pin.IndexOf(':');
+                    if (colon < 0 || pin[..colon] is not ("actor" or "object" or "component" or "class" or "softclass" or "softobject")) continue;
+                    string path = pin[(colon + 1)..];
+                    if (!path.StartsWith("/Script/OrbitBridge.", StringComparison.Ordinal)) continue;
+                    if (!managed.TryGetValue(path, out var reference) ||
+                        pin[..colon] is "actor" or "object" or "component" && pin[..colon] != reference.Kind)
+                        throw new InvalidDataException($"{owner} references missing or incompatible managed type '{pin}'. Rebuild the editor and rescan.");
+                }
+            }
+            foreach (var asset in assets)
+            {
+                foreach (var field in asset.Fields ?? []) Validate($"{asset.Path}.{field.Name}", field.Type);
+                foreach (var member in asset.Members ?? [])
+                {
+                    Validate($"{asset.Path}.{member.Name}", member.Type);
+                    foreach (var parameter in member.Parameters ?? [])
+                        Validate($"{asset.Path}.{member.Name}({parameter.Name})", parameter.Type);
+                }
+            }
+        }
 
         // A path wrapper must keep its exact class constraint. Never fall back to UObject
         // when the required Blueprint or native proxy is absent from this project.
@@ -86,14 +124,18 @@ internal static class BlueprintEmitter
         var classes = assets.Where(a => a.Members != null).OrderBy(a => a.Path, StringComparer.Ordinal).ToArray();
         foreach (var asset in classes)
         {
-            string full = FrameCodec.BlueprintType(asset.Path, true)
+            string full = (asset.Managed ? FrameCodec.FromNative(asset.Descriptor, ReferenceKind)?.Type.TrimEnd('?') :
+                FrameCodec.BlueprintType(asset.Path, true))
                 ?? throw new InvalidDataException($"Invalid Blueprint path '{asset.Path}'.");
             int dot = full.LastIndexOf('.');
             string ns = full[8..dot], name = full[(dot + 1)..];
             if (!names.Add(full.Replace("@", ""))) throw new InvalidDataException($"Ambiguous proxy name for {asset.Path}.");
             code.AppendLine($"namespace {ns}\n{{");
-            if (asset.Kind is "actor" or "object")
-                code.AppendLine($"[global::Orbit.Bindings.NativeReferenceAttribute({JsonSerializer.Serialize(asset.Descriptor)})]");
+            if (asset.Managed || asset.Kind is "actor" or "object")
+            {
+                string marker = asset.Managed ? ", ManagedView = true" : "";
+                code.AppendLine($"[global::Orbit.Bindings.NativeReferenceAttribute({JsonSerializer.Serialize(asset.Descriptor)}{marker})]");
+            }
             code.AppendLine($"[global::Orbit.Bindings.BlueprintProxyAttribute({JsonSerializer.Serialize(asset.Path)})]");
             code.AppendLine($"public sealed partial class {name} : global::Orbit.Bindings.BlueprintProxy\n{{");
             var members = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { name, "Target", "OpenMember", "OpenComponent",

@@ -58,7 +58,8 @@ public sealed partial class BehaviorGenerator
                 if (reference?.ConstructorArguments is not [{ Value: string descriptor }]) return null;
                 int separator = descriptor.IndexOf(':');
                 if (separator <= 0 || descriptor[..separator] is not ("object" or "actor" or "component")) return null;
-                return Interop.FrameCodec.FromNative(prefix + descriptor[(separator + 1)..], _ => descriptor[..separator]);
+                return Interop.FrameCodec.FromNative(prefix + descriptor[(separator + 1)..],
+                    _ => new(descriptor[..separator], IsManagedView(reference)));
             }
             if (type is IArrayTypeSymbol { Rank: 1 } array && ProxyCodec(array.ElementType, true) is { IsElement: true } item)
                 return Interop.FrameCodec.ArrayOf(item);
@@ -76,7 +77,9 @@ public sealed partial class BehaviorGenerator
         }
         var attribute = NativeReference(type);
         if (attribute?.ConstructorArguments is not [{ Value: string native }]) return null;
-        var codec = Interop.FrameCodec.FromNative(native);
+        var codec = IsManagedView(attribute) && native.IndexOf(':') is int colon && colon > 0
+            ? Interop.FrameCodec.FromNative(native, _ => new(native[..colon], true))
+            : Interop.FrameCodec.FromNative(native);
         if (attribute.NamedArguments.FirstOrDefault(p => p.Key == "Layout").Value.Value is not string layout)
             return codec;
         return codec is { Kind: 32 } && layout.Length == 32 && layout.All(char.IsAsciiHexDigit)
@@ -85,6 +88,9 @@ public sealed partial class BehaviorGenerator
 
     private static AttributeData? NativeReference(ITypeSymbol type) => type.GetAttributes().FirstOrDefault(a =>
         a.AttributeClass?.ToDisplayString() == "Orbit.Bindings.NativeReferenceAttribute");
+
+    private static bool IsManagedView(AttributeData attribute) =>
+        attribute.NamedArguments.FirstOrDefault(p => p.Key == "ManagedView").Value.Value is true;
 
     private static int ProxyKind(ITypeSymbol type) => ProxyCodec(type)?.Kind ?? -1;
 
@@ -114,6 +120,18 @@ public sealed partial class BehaviorGenerator
         code.AppendLine("#nullable enable");
         code.AppendLine($"namespace {type.ContainingNamespace};");
         string[] targets = ["AActor", "UActorComponent", "UObject"];
+        if (NativeReference(type) is { } reference && IsManagedView(reference))
+        {
+            string descriptor = reference.ConstructorArguments[0].Value as string ?? "";
+            if (descriptor == "actor:" + path) targets = ["AActor"];
+            else if (descriptor == "object:" + path) targets = ["UObject"];
+            else if (descriptor == "component:" + path) targets = ["UActorComponent"];
+            else
+            {
+                Error(context, type, "Managed view descriptor must name its reflected actor, object or component class.");
+                return;
+            }
+        }
         string View(string target) => $"global::Orbit.Bindings.INativeView<{owner}, global::Orbit.Bindings.{target}>";
         code.AppendLine($"public partial class {owner} : {string.Join(", ", targets.Select(View))}");
         code.AppendLine("{");

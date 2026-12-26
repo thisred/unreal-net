@@ -20,6 +20,7 @@ public sealed class NativeReferenceAttribute(string descriptor) : Attribute
 {
     public string Descriptor { get; } = descriptor;
     public string? Layout { get; set; }
+    public bool ManagedView { get; set; }
 }
 
 public interface INativeView<T, in TSource> where T : BlueprintProxy
@@ -66,6 +67,12 @@ public readonly unsafe partial struct ScriptValue
         ulong key = value?.GetNativeKey(_access.World) ?? 0;
         WriteBuffer(ScriptValueKind.NativeComponent, &key, 1);
     }
+
+    public T? ReadNativeComponentView<T>() where T : BlueprintProxy, INativeView<T, UActorComponent> =>
+        ReadNativeComponent<UActorComponent>() is { } value ? T.Wrap(value) : null;
+
+    public void WriteNativeComponentView<T>(T? value) where T : BlueprintProxy, INativeView<T, UActorComponent> =>
+        WriteNativeComponent((UActorComponent?)value?.Target);
 }
 
 /// <summary>A game-thread view of a live UE instance. Operations validate the native class and reflected signature.</summary>

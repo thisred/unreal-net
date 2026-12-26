@@ -23,6 +23,7 @@
 #include "OrbitBlueprintInspection.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/UnrealType.h"
+#include "UObject/UObjectIterator.h"
 
 namespace UnrealNetBlueprintScan
 {
@@ -37,13 +38,24 @@ static TSharedRef<FJsonObject> Describe(const FString& Name, const FString& Type
     return Result;
 }
 
-static void ReadMembers(UClass* Class, FValues& Members)
+static bool IsManagedClass(const UClass* Class)
+{
+    // OrbitBridge is intentionally excluded from the UHT surface. Only the
+    // game's exported UClasses live in this generated header.
+    return Class->HasAnyClassFlags(CLASS_Native) &&
+           !Class->HasAnyClassFlags(CLASS_Interface | CLASS_NewerVersionExists | CLASS_Deprecated) &&
+           Class->GetOutermost()->GetFName() == TEXT("/Script/OrbitBridge") &&
+           Class->GetMetaData(TEXT("IncludePath")) == TEXT("OrbitScriptTypes.h");
+}
+
+static void ReadMembers(UClass* Class, FValues& Members, bool bManaged = false)
 {
     // Include inherited gameplay declarations but not the full Engine hierarchy.
     TSet<FName> Seen;
     for (UClass* Owner = Class; Owner && Owner->GetOuterUPackage()->GetName() != TEXT("/Script/Engine") &&
         Owner != UObject::StaticClass(); Owner = Owner->GetSuperClass())
     {
+        if (bManaged && !IsManagedClass(Owner)) break;
         for (TFieldIterator<FProperty> It(Owner, EFieldIterationFlags::None); It; ++It)
         {
             const auto& Field = **It;
@@ -81,6 +93,28 @@ static void ReadMembers(UClass* Class, FValues& Members)
             Item->SetArrayField(TEXT("parameters"), Parameters);
             Members.Add(MakeShared<FJsonValueObject>(Item));
         }
+    }
+}
+
+static void AppendManagedClasses(FValues& Classes)
+{
+    // Keep the catalog inside the scan so recovery does not need a game DLL,
+    // an editor process or a second pass over the project's C# declarations.
+    TArray<UClass*> Managed;
+    for (TObjectIterator<UClass> It; It; ++It)
+        if (IsManagedClass(*It)) Managed.Add(*It);
+    Managed.Sort([](const UClass& A, const UClass& B) { return A.GetName() < B.GetName(); });
+    for (UClass* Class : Managed)
+    {
+        auto Row = MakeShared<FJsonObject>();
+        Row->SetStringField(TEXT("path"), Class->GetPathName());
+        Row->SetBoolField(TEXT("managed"), true);
+        Row->SetStringField(TEXT("kind"), Class->IsChildOf<UActorComponent>() ? TEXT("component") :
+            Class->IsChildOf<AActor>() ? TEXT("actor") : TEXT("object"));
+        FValues Members;
+        ReadMembers(Class, Members, true);
+        Row->SetArrayField(TEXT("members"), Members);
+        Classes.Add(MakeShared<FJsonValueObject>(Row));
     }
 }
 
@@ -212,6 +246,7 @@ static bool Export(IAssetRegistry& Registry, const FString& File, const TSet<FNa
         if (Entry.Description)
             Classes.Add(Entry.Description);
     }
+    AppendManagedClasses(Classes);
     FString Text;
     auto Writer = TJsonWriterFactory<>::Create(&Text);
     if (!FJsonSerializer::Serialize(Classes, Writer) ||

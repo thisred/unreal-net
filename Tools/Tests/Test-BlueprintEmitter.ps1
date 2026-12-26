@@ -28,6 +28,17 @@ Copy-Item -LiteralPath $surface -Destination "$root/Intermediate/Bindings/surfac
 @'
 [
   {"kind":"object","path":"/Game/Art+UI/BP_Menu.BP_Menu_C","members":[]},
+  {"kind":"actor","path":"/Script/OrbitBridge.CropInteractable","managed":true,"members":[
+    {"name":"Progress","type":"double","writable":true}
+  ]},
+  {"kind":"actor","path":"/Script/OrbitBridge.CropVillager","managed":true,"members":[]},
+  {"kind":"object","path":"/Script/OrbitBridge.CropSession","managed":true,"members":[
+    {"name":"Current","type":"actor:/Script/OrbitBridge.CropVillager","writable":false}
+  ]},
+  {"kind":"component","path":"/Script/OrbitBridge.CropDepositComponent","managed":true,"members":[
+    {"name":"HarvestDeposit","type":"void","parameters":[]},
+    {"name":"Remaining","type":"double","writable":true}
+  ]},
   {"kind":"actor","path":"/Game/Harvest/BP_Worker.BP_Worker_C","members":[
     {"name":"Orders","type":"array<struct:/Game/Harvest/Order.Order>","writable":true},
     {"name":"Tint","type":"FColor","writable":true},
@@ -35,6 +46,18 @@ Copy-Item -LiteralPath $surface -Destination "$root/Intermediate/Bindings/surfac
     {"name":"Preview Class","type":"softclass:/Game/Harvest/BP_Worker.BP_Worker_C","writable":true},
     {"name":"Pawn Class","type":"class:/Script/Engine.Pawn","writable":true},
     {"name":"Pawn Classes","type":"array<softclass:/Script/Engine.Pawn>","writable":true},
+    {"name":"Item Class","type":"class:/Script/OrbitBridge.CropInteractable","writable":true},
+    {"name":"Village Class","type":"softclass:/Script/OrbitBridge.CropVillager","writable":true},
+    {"name":"Managed Profiles","type":"array<softobject:/Script/OrbitBridge.CropSession>","writable":true},
+    {"name":"Managed Targets","type":"map<int32,actor:/Script/OrbitBridge.CropInteractable>","writable":true},
+    {"name":"Managed Rules","type":"array<component:/Script/OrbitBridge.CropDepositComponent>","writable":true},
+    {"name":"Rules","type":"component:/Script/OrbitBridge.CropDepositComponent","writable":true},
+    {"name":"Managed Session","type":"object:/Script/OrbitBridge.CropSession","writable":true},
+    {"name":"Assign","type":"actor:/Script/OrbitBridge.CropVillager","parameters":[
+      {"name":"Item","type":"actor:/Script/OrbitBridge.CropInteractable"},
+      {"name":"Rules","type":"component:/Script/OrbitBridge.CropDepositComponent","direction":"ref"},
+      {"name":"Session","type":"object:/Script/OrbitBridge.CropSession","direction":"out"}
+    ]},
     {"name":"Holding","type":"map<enum:/Game/Harvest/Resource.Resource,struct:/Game/Harvest/Stock.Stock>","writable":true},
     {"name":"Icon","type":"softobject:/Script/Engine.Texture2D","writable":true},
     {"name":"Palette","type":"array<FColor>","writable":true},
@@ -72,6 +95,11 @@ Copy-Item -LiteralPath $surface -Destination "$root/Intermediate/Bindings/surfac
     {"name":"Target Class","type":"softclass:/Game/Harvest/BP_Worker.BP_Worker_C"},
     {"name":"Worker Pawn","type":"class:/Script/Engine.Pawn"},
     {"name":"Worker Options","type":"array<softclass:/Script/Engine.Pawn>"},
+    {"name":"Root Class","type":"class:/Script/OrbitBridge.CropInteractable"},
+    {"name":"Worker Class","type":"softclass:/Script/OrbitBridge.CropVillager"},
+    {"name":"Rule","type":"component:/Script/OrbitBridge.CropDepositComponent"},
+    {"name":"Session","type":"object:/Script/OrbitBridge.CropSession"},
+    {"name":"Target","type":"actor:/Script/OrbitBridge.CropInteractable"},
     {"name":"UI Icon","type":"softobject:/Script/Engine.Texture2D"}
   ]},
   {"kind":"enum","path":"/Game/Harvest/Resource.Resource","layout":"33333333333333333333333333333333","values":[
@@ -100,6 +128,7 @@ if ($generated -match 'InvalidRecord|InvalidWrapper|ValidPrefix|BrokenProperty|B
 @'
 using Orbit.Bindings;
 using Orbit.Blueprints.Harvest;
+using Orbit.Blueprints.Managed;
 using APawnProxy = Orbit.Bindings.Native.Engine.APawnProxy;
 using UTexture2DProxy = Orbit.Bindings.Native.Engine.UTexture2DProxy;
 
@@ -108,6 +137,25 @@ internal static class CheckBlueprint
     internal static Type MenuClass => typeof(Orbit.Blueprints.Art_UI.BP_MenuProxy);
     internal static Order? Lookup(UDataTable table) =>
         table.TryGetRow<Order>(new FName("Example"), out var row) ? row : null;
+
+    internal static Stock ManagedReferences(BP_WorkerProxy worker, UActorComponent component, AActor item)
+    {
+        var target = item.As<ACropInteractableProxy>();
+        target.Progress = 0.875;
+        UCropDepositComponentProxy? rule = component.As<UCropDepositComponentProxy>();
+        rule.HarvestDeposit();
+        rule.Remaining = 10.5;
+        worker.Item_Class = TSubclassOf<ACropInteractableProxy>.FromPath("/Script/OrbitBridge.CropInteractable");
+        worker.Village_Class = TSoftClassPtr<ACropVillagerProxy>.FromPath("/Script/OrbitBridge.CropVillager");
+        worker.Managed_Profiles = [TSoftObjectPtr<UCropSessionProxy>.FromPath("")];
+        worker.Managed_Targets = new() { [1] = target };
+        worker.Managed_Rules = [rule, null];
+        ACropVillagerProxy? villager = worker.Assign(target, ref rule, out UCropSessionProxy? session);
+        worker.Managed_Session = session;
+        worker.Rules = rule;
+        return new Stock { Root_Class = worker.Item_Class, Worker_Class = worker.Village_Class, Target = target,
+            Rule = worker.Rules, Session = worker.Managed_Session };
+    }
 
     internal static Resource Deliver(BP_WorkerProxy worker, BP_DepotProxy? depot, BP_WorkerProxy? other)
     {
@@ -170,14 +218,14 @@ if ($LASTEXITCODE) { throw "Blueprint proxy compilation failed in $root." }
 
 # A build alone cannot catch a valid C# signature whose proxy dropped the UE class constraint.
 # Require the same packet descriptor on the read and write paths, including empty containers.
-$worker = Get-Content -LiteralPath "$root/scan.json" -Raw | ConvertFrom-Json | Where-Object kind -eq actor
+$worker = Get-Content -LiteralPath "$root/scan.json" -Raw | ConvertFrom-Json | Where-Object path -eq '/Game/Harvest/BP_Worker.BP_Worker_C'
 $proxy = Get-ChildItem -LiteralPath "$root/Generated" -Recurse -File -Filter '*BP_WorkerProxy.Proxy.g.cs'
 if (@($proxy).Count -ne 1) { throw "Missing unique worker proxy source in $root/Generated." }
 $source = Get-Content -LiteralPath $proxy.FullName -Raw
 if (!$generated.Contains('ITableRow<@Order>.RowStructLayout => "11111111111111111111111111111111"')) {
     throw 'Missing data table row layout.'
 }
-foreach ($field in $worker.members | Where-Object name -in 'Tint','Worker Class','Preview Class','Pawn Class','Pawn Classes','Icon','Palette','Classes','Previews','Icons','Orders','Holding') {
+foreach ($field in $worker.members | Where-Object name -in 'Tint','Worker Class','Preview Class','Pawn Class','Pawn Classes','Icon','Palette','Classes','Previews','Icons','Orders','Holding','Item Class','Village Class','Managed Profiles','Managed Targets','Managed Rules') {
     $constraint = $field.type.Replace('Order.Order', 'Order.Order:layout=11111111111111111111111111111111').
         Replace('Stock.Stock', 'Stock.Stock:layout=22222222222222222222222222222222').
         Replace('Resource.Resource', 'Resource.Resource:layout=33333333333333333333333333333333')
@@ -185,6 +233,11 @@ foreach ($field in $worker.members | Where-Object name -in 'Tint','Worker Class'
         $call = 'OpenMember({0}, "{1}", [32], "{2}")' -f $operation,$field.name,$constraint
         if (!$source.Contains($call)) { throw "Wrong Blueprint packet constraint. Expected $call in $($proxy.FullName)." }
     }
+}
+foreach ($part in 'OpenMember(1, "Rules", [31], "/Script/OrbitBridge.CropDepositComponent")',
+                  'OpenMember(2, "Managed Session", [30], "/Script/OrbitBridge.CropSession")',
+                  'OpenMember(3, "Assign", [29, 95, 158, 29], "/Script/OrbitBridge.CropInteractable|/Script/OrbitBridge.CropDepositComponent|/Script/OrbitBridge.CropSession|/Script/OrbitBridge.CropVillager")') {
+    if (!$source.Contains($part)) { throw "Missing managed class constraint $part in $($proxy.FullName)." }
 }
 if (!$source.Contains('struct:/Game/Harvest/Order.Order:layout=11111111111111111111111111111111|enum:/Game/Harvest/Resource.Resource:layout=33333333333333333333333333333333"')) {
     throw 'Missing layout constraints for a function parameter or return value.'
@@ -207,6 +260,15 @@ function Get-LayoutStamp([string] $Version) {
 }
 $first = Get-LayoutStamp Before
 $scan = Get-Content -LiteralPath "$root/scan.json" -Raw
+# A failed scan must name the offending member and preserve the last generated file.
+foreach ($invalid in 'class:/Script/OrbitBridge.Missing', 'object:/Script/OrbitBridge.CropInteractable') {
+    $scan.Replace('class:/Script/OrbitBridge.CropInteractable', $invalid) | Set-Content -LiteralPath "$root/invalid.json"
+    $message = (& dotnet "$root/Tools/bin/Orbit.Generator/release/Orbit.Generator.dll" $root --blueprints "$root/invalid.json" 2>&1 | Out-String)
+    if (!$LASTEXITCODE -or !$message.Contains($invalid) -or !$message.Contains('BP_Worker_C.Item Class') -or
+        $generated -cne [IO.File]::ReadAllText("$root/Managed/UnrealNetBlueprints.g.cs")) {
+        throw "Invalid managed pin was not rejected atomically: $message"
+    }
+}
 $scan.Replace('33333333333333333333333333333333', '44444444444444444444444444444444') |
     Set-Content -LiteralPath "$root/scan.json"
 dotnet "$root/Tools/bin/Orbit.Generator/release/Orbit.Generator.dll" $root --blueprints "$root/scan.json"
@@ -217,4 +279,4 @@ $second = Get-LayoutStamp After
 if ($first.Header -ceq $second.Header -or $first.Editor -ceq $second.Editor) {
     throw "A different enum layout passed the standalone or editor compatibility check."
 }
-Write-Host 'PASS Blueprint layout constraints, typed Blueprint and native class references, arrays, maps, ref/out and unsupported record exclusions.'
+Write-Host 'PASS Blueprint layouts, typed managed views, native and Blueprint references, arrays, maps, ref/out and missing class diagnostics.'

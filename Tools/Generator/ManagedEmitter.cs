@@ -119,11 +119,11 @@ internal static class ManagedEmitter
     // Orbit.Bindings builds before the game's source generators. Emit direct calls to the same
     // validated reflection bridge used by hand-written [BlueprintProxy] declarations.
     private const string Bindings = "global::Orbit.Bindings.";
-    private static FrameCodec NativeCodec(string type, Func<string, string?>? referenceKind = null) => FrameCodec.FromNative(type, referenceKind)
+    private static FrameCodec NativeCodec(string type, Func<string, FrameReference?>? referenceKind = null) => FrameCodec.FromNative(type, referenceKind)
         ?? throw new InvalidDataException($"Unsupported native proxy type '{type}'. Run Export-Uht.ps1.");
 
     internal static void EmitNativeValue(StringBuilder code, ValueTypeInfo value,
-        Func<string, string?>? referenceKind = null, string? layout = null)
+        Func<string, FrameReference?>? referenceKind = null, string? layout = null)
     {
         var codec = NativeCodec(value.Descriptor);
         if (codec.Kind != 32 || (!codec.Type.StartsWith(Bindings + "Native.", StringComparison.Ordinal) &&

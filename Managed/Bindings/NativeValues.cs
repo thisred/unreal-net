@@ -119,6 +119,15 @@ public static class NativeValues
         public static void Write(ScriptStructWriter writer, T? value) => writer.NativeComponent(value);
     }
 
+    public readonly struct ComponentView<T> : IScriptElement<T?> where T : BlueprintProxy, INativeView<T, UActorComponent>
+    {
+        public static bool SupportsWriterReuse => true;
+        public static T? Read(ref ScriptStructReader reader) =>
+            reader.NativeComponent<UActorComponent>() is { } value ? T.Wrap(value) : null;
+        public static void Write(ScriptStructWriter writer, T? value) =>
+            writer.NativeComponent((UActorComponent?)value?.Target);
+    }
+
     public readonly struct Vector2 : IScriptElement<FVector2D>
     {
         public static bool SupportsWriterReuse => true;
