@@ -77,6 +77,30 @@ public unsafe partial class AActor : ActorBehavior
         return ResolveComponent(null);
     }
 
+    /// <summary>Resolve a live component on this actor. A present component with the wrong type is an error.</summary>
+    public T? FindComponentByName<T>(string name) where T : UActorComponent
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (name.Length >= 1024 || name.Contains('\0') || name.Equals("None", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Expected a UE component name other than None.", nameof(name));
+        if (typeof(T).Assembly != typeof(UActorComponent).Assembly)
+            throw new NotSupportedException("Use a native component type and GetScript<T>() for managed scripts.");
+        var find = (delegate* unmanaged[Cdecl]<ulong, char*, int, ulong*, int>)_world.Function(ActorWorld.FindNamedComponentSlot);
+        ulong key;
+        fixed (char* text = name)
+        {
+            Check(find(Id.Key, text, name.Length, &key));
+        }
+        if (key == 0) return null;
+        var component = _world.GetComponentProxy(key);
+        return component as T ?? throw new InvalidCastException(
+            $"{GetClassPath()}.{name} is {component.GetType().Name}, expected {typeof(T).Name}.");
+    }
+
+    protected T GetBoundComponent<T>(string name) where T : UActorComponent =>
+        FindComponentByName<T>(name) ?? throw new InvalidOperationException(
+            $"Missing required component {GetClassPath()}.{name} ({typeof(T).Name}).");
+
     public USceneComponent? FindSceneComponent(string name)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);

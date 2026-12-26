@@ -2,6 +2,7 @@
 
 #include "Engine/DataTable.h"
 #include "OrbitScriptBuffer.h"
+#include "StructUtils/UserDefinedStruct.h"
 
 namespace OrbitNative
 {
@@ -46,16 +47,19 @@ int32 CDECL ReadDataTable(uint64 Key, const TCHAR* Type, int32 TypeLength, const
             return -2;
         const FString Expected(TypeLength, Type);
         const UScriptStruct* RowType = Table->GetRowStruct();
-        if (!Expected.StartsWith(TEXT("/Script/OrbitBridge."), ESearchCase::CaseSensitive) ||
-            !IsValid(RowType) || !RowType->IsChildOf(FTableRowBase::StaticStruct()) ||
-            !RowType->GetPathName().Equals(Expected, ESearchCase::CaseSensitive))
+        if (!IsValid(RowType) || !RowType->GetPathName().Equals(Expected, OrbitNative::ReflectedNameCase))
+            return -4;
+        // UE accepts Blueprint user-defined rows without a native FTableRowBase superclass.
+        const bool bBlueprintRow = Expected.StartsWith(TEXT("/Game/")) && RowType->IsA<UUserDefinedStruct>();
+        if (!bBlueprintRow && (!Expected.StartsWith(TEXT("/Script/OrbitBridge."), ESearchCase::CaseSensitive) ||
+                               !RowType->IsChildOf(FTableRowBase::StaticStruct())))
             return -4;
         // Find misses without interning arbitrary strings in the global name table.
         const FName Id(NameLength, Name, FNAME_Find);
         const uint8* Row = Id.IsNone() ? nullptr : Table->FindRowUnchecked(Id);
         if (!Row)
             return 0;
-        if (!FOrbitScriptBuffer::EncodeStruct(const_cast<UScriptStruct*>(RowType), false, Row, Bytes))
+        if (!FOrbitScriptBuffer::EncodeStruct(const_cast<UScriptStruct*>(RowType), false, Row, Bytes, bBlueprintRow))
             return -3;
     }
     if (Bytes.Num() <= Capacity)

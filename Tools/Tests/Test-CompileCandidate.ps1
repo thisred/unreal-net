@@ -11,6 +11,32 @@ $cli = "$sdk/unreal-net.ps1"
 $game = "$sdk/out/Candidate-$([guid]::NewGuid().ToString('N').Substring(0,8))/CandidateLab"
 & $cli init $game
 $work = "$game/Intermediate/UnrealNet"
+& {
+    # Reproduce a pinned SDK extracted inside a project's build directory.
+    . "$sdk/Tools/CLI/Editor.ps1"
+    $root = $game
+    $uproject = Get-Item -LiteralPath "$root/CandidateLab.uproject"
+    $sdkRoot = "$root/Intermediate/SDK/CacheTest"
+    $Engine = "$root/Intermediate/MockEngine"
+    foreach ($dir in 'Managed/Bindings','Managed/Contracts','Managed/Host','Tools/BehaviorGenerator',
+        'Tools/CLI','Tools/Editor','Tools/Generator','Tools/UhtExport','Tools/ScriptExport',
+        'Plugins/OrbitBridge/Source/OrbitBridge/Private','Managed/Host/obj','Managed/Host/Intermediate') {
+        [void][IO.Directory]::CreateDirectory("$sdkRoot/$dir")
+    }
+    [void][IO.Directory]::CreateDirectory("$Engine/Engine/Build")
+    [IO.File]::WriteAllText("$Engine/Engine/Build/Build.version",'{}')
+    [IO.File]::WriteAllText("$sdkRoot/unreal-net.ps1",'# test')
+    $cpp = "$sdkRoot/Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitManagedActor.cpp"
+    [IO.File]::WriteAllText($cpp,'original')
+    $stamp = Get-UnrealNetEditorInputs
+    [IO.File]::WriteAllText($cpp,'patched')
+    $updated = Get-UnrealNetEditorInputs
+    if ($stamp -ceq $updated) { throw 'SDK patch under Intermediate was ignored.' }
+    [IO.File]::WriteAllText("$sdkRoot/Managed/Host/obj/Auto.cs",'ignored')
+    [IO.File]::WriteAllText("$sdkRoot/Managed/Host/Intermediate/Auto.cs",'ignored')
+    if ($updated -cne (Get-UnrealNetEditorInputs)) { throw 'Compiler intermediates affected the editor stamp.' }
+    Write-Host 'PASS SDK source stamp under Intermediate and build output exclusions.'
+}
 $artifacts = & "$sdk/Tools/CLI/BuildCache.ps1" "$work/Build"
 $managed = "$game/Binaries/UnrealNet/Win64/Managed"
 $player = "$game/Plugins/OrbitBridge/Binaries/Win64/UnrealEditor-OrbitBridge.dll"
@@ -44,14 +70,48 @@ Copy-Item -LiteralPath "$work/EditorTypes.json" -Destination "$managed/NativeTyp
 Copy-Item -LiteralPath "$work/EditorTypes.json","$work/EditorIndex.json" -Destination $managed
 [IO.File]::WriteAllText($player, 'native module')
 [IO.File]::WriteAllText("$managed/Patch/Orbit.Game.dll", 'previous patch')
-@{
-    Player = (Get-FileHash -LiteralPath $player).Hash
-    Header = (Get-FileHash -LiteralPath $header).Hash
-    Api = (Get-FileHash -LiteralPath "$sdk/Tools/Generator/Api.json").Hash
-    AutomaticComponents = $true
-    Bindings = (Get-FileHash -LiteralPath "$managed/Orbit.Bindings.dll").Hash
-    Contracts = (Get-FileHash -LiteralPath "$managed/Orbit.Contracts.dll").Hash
-} | ConvertTo-Json | Set-Content -LiteralPath "$work/Editor.json"
+& {
+    $sdkRoot = $sdk
+    $root = $game
+    $uproject = Get-Item -LiteralPath "$root/CandidateLab.uproject"
+    $name = $uproject.BaseName
+    $header = 'Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h'
+    $bridge = "$root/Plugins/OrbitBridge"
+    $bin = Split-Path -Parent $managed
+    $editorMode = $true
+    $features = @()
+    $api = "$sdkRoot/Tools/Generator/Api.json"
+    $automaticComponents = $true
+    $stateFile = "$work/Editor.json"
+    . "$sdkRoot/Tools/CLI/Project.ps1"
+    . "$sdkRoot/Tools/CLI/Build.ps1"
+    . "$sdkRoot/Tools/CLI/Features.ps1"
+    . "$sdkRoot/Tools/CLI/Generate.ps1"
+    . "$sdkRoot/Tools/CLI/Session.ps1"
+    [IO.File]::WriteAllText("$bridge/.unreal-net", 'Test project')
+    Install-UnrealNetBridge
+    Install-UnrealNetHost
+    $prepared = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json -AsHashtable
+    $prepared.Remove('EditorIndexVersion')
+    $prepared | ConvertTo-Json | Set-Content -LiteralPath $stateFile
+
+    # Standard Package Project must build a release game and never ship Roslyn.
+    $descriptor = Get-Content -LiteralPath "$bridge/OrbitBridge.uplugin" -Raw | ConvertFrom-Json
+    if ($descriptor.PreBuildSteps.Win64[0] -notlike '*Stage.ps1*') { throw 'No Win64 pre-build step.' }
+    & "$PSHOME/pwsh.exe" -NoProfile -NonInteractive -File "$bridge/Stage.ps1" -Project $uproject.FullName -Kind Game
+    if ($LASTEXITCODE) { throw 'Failed to stage the game host.' }
+    $folder = "$work/Runtime/Game/Managed"
+    foreach ($path in (Get-UnrealNetHostFiles $folder).Values) {
+        if (![IO.File]::Exists($path)) { throw "Missing $path" }
+    }
+    if ([IO.File]::Exists("$folder/Microsoft.CodeAnalysis.dll") -or
+        (Get-FileHash -LiteralPath "$folder/Orbit.Host.dll").Hash -eq $prepared.Host -or
+        (Get-FileHash -LiteralPath "$folder/Orbit.Game.dll").Hash -ne
+            (Get-FileHash -LiteralPath "$work/Game1/bin/CandidateLab/release/Orbit.Game.dll").Hash) {
+        throw 'Player staging reused the editor binaries.'
+    }
+    Write-Host 'PASS Win64 pre-build step, non-editor host and standalone runtime.'
+}
 
 function Test-Candidate([string] $Mode, [string] $Expected, [string] $Id = [guid]::NewGuid().ToString('N')) {
     $live = @("$managed/Orbit.Game.dll","$managed/Patch/Orbit.Game.dll","$managed/NativeTypes.json",
@@ -95,6 +155,17 @@ Test-Candidate compile '[UnrealNet:Prepare] Editor tools changed. Close the edit
 $prepared = Get-Content -LiteralPath "$work/Editor.json" -Raw | ConvertFrom-Json -AsHashtable
 $prepared.EditorIndexVersion = 1
 $prepared | ConvertTo-Json | Set-Content -LiteralPath "$work/Editor.json"
+$config = "$managed/Orbit.Host.runtimeconfig.json"
+$prior = [IO.File]::ReadAllBytes($config)
+try {
+    [IO.File]::WriteAllText($config,'{}')
+    Test-Candidate patch '[UnrealNet:Prepare] Package mismatch (HostConfig). Close the editor and run prepare.'
+} finally { [IO.File]::WriteAllBytes($config, $prior) }
+$fxr = (Get-ChildItem -Path "$managed/../DotNet/host/fxr/*/hostfxr.dll" -File | Select-Object -First 1).FullName
+[IO.File]::Move($fxr,"$fxr.off")
+try {
+    Test-Candidate compile '[UnrealNet:Prepare] Missing local .NET 11 hostfxr.dll. Run prepare for the editor or rebuild the game.'
+} finally { [IO.File]::Move("$fxr.off",$fxr) }
 Test-Candidate patch
 $source = "$game/Managed/ACandidateLabBeacon.cs"
 $original = [IO.File]::ReadAllText($source)
@@ -205,3 +276,26 @@ Test-Candidate patch '[UnrealNet:StopPIE] ECandidateTier.Rare'
 [IO.File]::WriteAllText("$managed/Orbit.Features.json", '{}')
 Test-Candidate patch '[UnrealNet:Feature] Orbit.Features.json'
 Write-Host 'PASS staged compile and patch, nested struct and enum edits, active vs native schemas, feature guard and no writes to active outputs.'
+
+# Verify the packaged analyzer, getter implementation and native parent metadata together.
+$bound = @'
+    [BindComponent(Name = "OrbitRoot")] public partial USceneComponent Anchor { get; }
+    [BindComponent(Optional = true)] public partial UPhysicsHandleComponent? Handle { get; }
+'@
+$fixture = $original.Replace('public override void BeginPlay()', "$bound`n    public override void BeginPlay()")
+$probe = "$work/BoundComponents"
+[IO.File]::WriteAllText($source, $fixture.Replace('UPhysicsHandleComponent?', 'UPhysicsHandleComponent'))
+$diagnostic = & dotnet build "$game/Managed" -c Release --artifacts-path "$probe" --nologo -v:q 2>&1
+if (!$LASTEXITCODE -or !($diagnostic -match 'ORBIT001.*BindComponent')) {
+    throw "Expected a non-nullable optional component diagnostic. Received $diagnostic"
+}
+[IO.File]::WriteAllText($source, $fixture)
+& dotnet build "$game/Managed" -c Release --artifacts-path "$probe" --nologo -v:q
+if ($LASTEXITCODE) { throw 'Generated component accessors failed to build.' }
+& dotnet "$export/Orbit.ScriptExport.dll" --assembly "$probe/bin/CandidateLab/release/Orbit.Game.dll" $probe
+if ($LASTEXITCODE -or ![IO.File]::ReadAllText("$probe/Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h").Contains(
+    'OrbitBoundComponents="OrbitRoot:/Script/Engine.SceneComponent|?Handle:/Script/Engine.PhysicsHandleComponent"')) {
+    throw 'Missing editor validation metadata for existing components.'
+}
+[IO.File]::WriteAllText($source, $original)
+Write-Host 'PASS named component accessors, optional nullability diagnostics and editor metadata.'

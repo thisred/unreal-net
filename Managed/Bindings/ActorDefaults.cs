@@ -20,6 +20,9 @@ public sealed class ActorDefaultsAttribute : Attribute
     /// <summary>Name of the generated scene root on a plain AActor or AActor&lt;TState&gt;.</summary>
     public string? RootName { get; set; }
 
+    /// <summary>Leave the scene root to an existing Blueprint subclass (plain Actor or Pawn only).</summary>
+    public bool BlueprintRoot { get; set; }
+
     /// <summary>Inherit leaves the engine defaults of the actor and script component unchanged.</summary>
     public ScriptTickGroup TickGroup { get; set; }
 }

@@ -137,7 +137,8 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
         return 0;
     }
 
-    static bool EncodeStruct(UScriptStruct* Type, bool bArray, const void* Value, TArray<uint8>& Bytes);
+    // bNative encodes a single reflected record with the same header and field order as a Blueprint proxy.
+    static bool EncodeStruct(UScriptStruct* Type, bool bArray, const void* Value, TArray<uint8>& Bytes, bool bNative = false);
     static bool DecodeStruct(UScriptStruct* Type, bool bArray, TConstArrayView<uint8> Bytes, void* Value);
     static int32 TransferElement(const FProperty* Property, void* Value, void* Data, int32 Count, bool bWrite);
     static int32 TransferNestedElement(const FProperty* Property, void* Value, void* Data, int32 Count, bool bWrite);

@@ -89,6 +89,9 @@ class ORBITBRIDGE_API AOrbitManagedPawn : public APawn, public IOrbitManagedOwne
   public:
     AOrbitManagedPawn();
 
+  protected:
+    explicit AOrbitManagedPawn(FName RootName);
+
   private:
     virtual UOrbitScriptComponent* GetOrbitScriptBridge() const override final { return ScriptBridge.Get(); }
     virtual float InvokeOrbitParentDamage(float Amount, const FDamageEvent& Event, AController* InstigatorController,

@@ -439,14 +439,33 @@ function Build-UnrealNetGame([switch] $Server) {
         Write-Host "Preserved previous $platform archive at $previous"
     }
     if ([IO.File]::Exists($stateFile)) { [IO.File]::Delete($stateFile) }
-    Invoke-UnrealNetCookWithChunks -ProjectRoot $root -Features $features -LobbyMap $lobby `
-        -CookGeneratedClasses:($factories.Count -gt 0) -Cook { & $uat @options }
+    # Let UBT stage the same non-editor files as a normal Package Project build.
+    # The CLI already owns Command.lock and generated the matching game DLL.
+    $kind = if ($Server) { 'Server' } else { 'Game' }
+    $stage = "$work/Runtime/$kind"
+    Publish-UnrealNetRuntimeFiles -OutputDir $stage -Server:$Server
+    $previousStage = $env:UNREALNET_PREPARED_RUNTIME
+    try {
+        $env:UNREALNET_PREPARED_RUNTIME = [IO.Path]::GetFullPath($stage)
+        Invoke-UnrealNetCookWithChunks -ProjectRoot $root -Features $features -LobbyMap $lobby `
+            -CookGeneratedClasses:($factories.Count -gt 0) -Cook { & $uat @options }
+    } finally {
+        $env:UNREALNET_PREPARED_RUNTIME = $previousStage
+    }
     if ($LASTEXITCODE -or !(Test-Path -LiteralPath $player -PathType Leaf)) { throw "UE $platform Shipping build failed. Expected $player" }
+    foreach ($file in 'Orbit.Host.dll','Orbit.Host.deps.json','Orbit.Host.runtimeconfig.json','Orbit.Bindings.dll','Orbit.Contracts.dll','Orbit.Game.dll') {
+        if (![IO.File]::Exists("$managed/$file") -or
+            (Get-FileHash -LiteralPath "$managed/$file").Hash -cne (Get-FileHash -LiteralPath "$stage/Managed/$file").Hash) {
+            throw "UE did not stage the current $kind runtime ($file). Rebuild the Win64 target."
+        }
+    }
     Install-UnrealNetHost -Server:$Server
     Write-Host "Ready: $player"
 }
 
-function Install-UnrealNetHost([switch] $Server) {
+function Publish-UnrealNetRuntimeFiles([string] $OutputDir, [switch] $Server) {
+    $bin = $OutputDir
+    $managed = "$bin/Managed"
     & dotnet publish "$sdkRoot/Managed/Host/Orbit.Host.csproj" -c Release -p:OrbitStandalone=true "-p:OrbitEditor=$editorMode" "-p:OrbitServer=$Server" `
         "-p:OrbitHostReferences=$work/References" --artifacts-path $artifacts -o $managed
     if ($LASTEXITCODE) { throw 'Publishing standalone host failed.' }
@@ -456,6 +475,10 @@ function Install-UnrealNetHost([switch] $Server) {
     }
     Copy-Item -LiteralPath "${gameBuild}1/bin/$name/release/Orbit.Game.dll" -Destination $managed -Force
     Install-UnrealNetRuntime
+}
+
+function Install-UnrealNetHost([switch] $Server) {
+    if ($editorMode) { Publish-UnrealNetRuntimeFiles -OutputDir $bin }
     Publish-UnrealNetFeatures -Server:$Server
     $manifest = [ordered]@{
         Player = (Get-FileHash -LiteralPath $player).Hash
@@ -465,6 +488,9 @@ function Install-UnrealNetHost([switch] $Server) {
         Bindings = (Get-FileHash -LiteralPath "$managed/Orbit.Bindings.dll").Hash
         Contracts = (Get-FileHash -LiteralPath "$managed/Orbit.Contracts.dll").Hash
         Game = (Get-FileHash -LiteralPath "$managed/Orbit.Game.dll").Hash
+    }
+    foreach ($item in (Get-UnrealNetHostFiles $managed).GetEnumerator()) {
+        $manifest[$item.Key] = (Get-FileHash -LiteralPath $item.Value).Hash
     }
     if ($editorMode) { $manifest.EditorIndexVersion = 1 }
     $manifest | ConvertTo-Json | Set-Content -LiteralPath $stateFile -Encoding utf8NoBOM

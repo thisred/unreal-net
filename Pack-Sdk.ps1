@@ -30,12 +30,13 @@ $files = [ordered]@{
         'WorldQueries.cs','QueryLab.cpp','PlayerProbes.cs')
     'Tools/Tests/Gameplay' = @('Test-Graph.ps1')
     'Tools/Updates' = @('Publish-GameUpdate.ps1')
-    'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1','Features.ps1','Chunks.ps1')
+    'Tools/CLI' = @('DefaultEngine.ps1','BuildCache.ps1','Project.ps1','Generate.ps1','Build.ps1','Stage.ps1','Session.ps1','Verify.ps1','Editor.ps1','EditorMethods.targets','Actor.ps1','Features.ps1','Chunks.ps1')
     'Tools/Editor/UnrealNetEditor' = @(
         'UnrealNetEditor.Build.cs','Private/UnrealNetActions.h','Private/UnrealNetBlueprintScan.cpp','Private/UnrealNetBlueprintScan.h','Private/UnrealNetEditor.cpp','Private/UnrealNetEditorTest.cpp',
         'Private/UnrealNetBrowser.h','Private/UnrealNetBrowser.cpp','Private/UnrealNetBrowserIndex.cpp',
         'Private/UnrealNetBrowserTest.cpp','Private/UnrealNetAutoCompile.h','Private/UnrealNetAutoCompile.cpp',
         'Private/UnrealNetComponentTest.cpp','Private/UnrealNetObjectTest.cpp','Private/UnrealNetHierarchyTest.cpp',
+        'Private/UnrealNetComponentCompiler.cpp','Private/UnrealNetComponentCompiler.h',
         'Private/UnrealNetReferenceTest.cpp','Private/UnrealNetPlayerTest.cpp',
         'Private/UnrealNetDefaultComponents.cpp','Private/UnrealNetDefaultComponents.h',
         'Private/UnrealNetClassSpec.h','Private/UnrealNetDynamicActor.h','Private/UnrealNetDynamicActor.cpp',
@@ -96,6 +97,7 @@ $files = [ordered]@{
         'ScriptContainers.cs','ScriptElements.cs','ScriptMath.cs','NativeText.cs','ScriptText.cs','ScriptClass.cs',
         'SoftReferences.cs','ScriptWeak.cs','ScriptInterface.cs','NativeObjectBases.cs','NativeActorBases.cs',
         'Subsystems.cs','GameFramework.cs','Widgets.cs','WidgetRuntime.cs','Animation.cs','Navigation.cs','Abilities.cs','BlueprintProxy.cs','DataRows.cs',
+        'BlueprintContract.cs',
         'ScriptAccess.cs','ScriptBuffer.cs','ScriptCollections.cs','ScriptFrame.cs','ScriptStruct.cs','ScriptValue.cs','StatefulActor.cs','UActorComponent.cs',
         'UObject.cs','ManagedObjects.cs','UPrimitiveComponent.cs','USceneComponent.cs','WidgetHandle.cs','WorldArrays.cs','WorldTime.cs',
         'WorldInput.cs','WorldQueries.cs','WorldOverlaps.cs','EnhancedInput.cs','PlayerActors.cs','PlayerControl.cs'

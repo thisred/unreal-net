@@ -1,5 +1,7 @@
 #include "UnrealNetBlueprintScan.h"
 #include "UnrealNetActions.h"
+#include "UnrealNetComponentCompiler.h"
+#include "BlueprintCompilationManager.h"
 #include "Containers/Ticker.h"
 #include "Editor.h"
 #include "HAL/FileManager.h"
@@ -11,6 +13,10 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Dom/JsonObject.h"
 #include "Engine/Blueprint.h"
+#include "Engine/UserDefinedEnum.h"
+#include "GameFramework/Actor.h"
+#include "StructUtils/UserDefinedStruct.h"
+#include "Components/ActorComponent.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
@@ -85,6 +91,46 @@ struct FEntry
     TSharedPtr<FJsonValue> Description;
 };
 
+static bool IsScannedAsset(const FAssetData& Data)
+{
+    return Data.IsInstanceOf(UBlueprint::StaticClass()) || Data.IsInstanceOf(UUserDefinedEnum::StaticClass()) ||
+           Data.IsInstanceOf(UUserDefinedStruct::StaticClass());
+}
+
+// A value definition is emitted once, even when several classes and containers reference it.
+static TSharedPtr<FJsonValue> DescribeValue(UObject* Asset)
+{
+    auto Row = MakeShared<FJsonObject>();
+    Row->SetStringField(TEXT("path"), Asset->GetPathName());
+    FValues Items;
+    if (const auto* Enum = Cast<UUserDefinedEnum>(Asset))
+    {
+        Row->SetStringField(TEXT("kind"), TEXT("enum"));
+        // Skip the synthetic MAX. Authored names are independent of the editor's display culture.
+        for (int32 I = 0; I < Enum->NumEnums() - 1; ++I)
+        {
+            auto Item = MakeShared<FJsonObject>();
+            Item->SetStringField(TEXT("name"), Enum->GetAuthoredNameStringByIndex(I));
+            Item->SetNumberField(TEXT("value"), Enum->GetValueByIndex(I));
+            Items.Add(MakeShared<FJsonValueObject>(Item));
+        }
+        Row->SetArrayField(TEXT("values"), Items);
+    }
+    else if (auto* Struct = Cast<UUserDefinedStruct>(Asset))
+    {
+        Row->SetStringField(TEXT("kind"), TEXT("struct"));
+        TArray<const FProperty*> Fields;
+        for (TFieldIterator<FProperty> It(Struct); It; ++It) Fields.Add(*It);
+        // Match the native packet layout in OrbitStructBuffer, including the GUID suffixes.
+        Fields.Sort([](const FProperty& A, const FProperty& B) { return A.GetName().ToUpper() < B.GetName().ToUpper(); });
+        for (const FProperty* Field : Fields)
+            Items.Add(MakeShared<FJsonValueObject>(Describe(Struct->GetAuthoredNameForField(Field), InspectType(*Field, true))));
+        Row->SetArrayField(TEXT("fields"), Items);
+    }
+    else return nullptr;
+    return MakeShared<FJsonValueObject>(Row);
+}
+
 static TMap<FName, FEntry> Cache;
 static TSet<FName> Dirty;
 static bool bRefresh = false;
@@ -98,6 +144,8 @@ static bool Export(IAssetRegistry& Registry, const FString& File, const TSet<FNa
 {
     FARFilter Filter;
     Filter.ClassPaths.Add(UBlueprint::StaticClass()->GetClassPathName());
+    Filter.ClassPaths.Add(UUserDefinedEnum::StaticClass()->GetClassPathName());
+    Filter.ClassPaths.Add(UUserDefinedStruct::StaticClass()->GetClassPathName());
     Filter.PackagePaths.Add(TEXT("/Game"));
     Filter.bRecursiveClasses = Filter.bRecursivePaths = Filter.bIncludeOnlyOnDiskAssets = true;
     TArray<FAssetData> Assets;
@@ -126,7 +174,14 @@ static bool Export(IAssetRegistry& Registry, const FString& File, const TSet<FNa
         {
             ++Inspected;
             Entry.Packages.Add(Asset.PackageName);
-            UBlueprint* Blueprint = Cast<UBlueprint>(Asset.GetAsset());
+            UObject* Loaded = Asset.GetAsset();
+            if (Loaded && !Loaded->IsA<UBlueprint>())
+            {
+                Entry.Description = DescribeValue(Loaded);
+                if (Entry.Description) Classes.Add(Entry.Description);
+                continue;
+            }
+            UBlueprint* Blueprint = Cast<UBlueprint>(Loaded);
             if (Blueprint && (Blueprint->IsEditorOnly() ||
                 (Blueprint->BlueprintType != BPTYPE_Normal && Blueprint->BlueprintType != BPTYPE_Const)))
                 continue;
@@ -136,12 +191,21 @@ static bool Export(IAssetRegistry& Registry, const FString& File, const TSet<FNa
                 return false;
             }
             UClass* Class = Blueprint->GeneratedClass.Get();
+            // A scan may load an already compiled asset without invoking the compiler extension.
+            const FString BindingError = UUnrealNetComponentCompiler::CheckBindings(Blueprint);
+            if (!BindingError.IsEmpty())
+            {
+                UE_LOG(LogTemp, Error, TEXT("%s"), *BindingError);
+                return false;
+            }
             for (UClass* Parent = Class->GetSuperClass(); Parent; Parent = Parent->GetSuperClass())
                 Entry.Packages.Add(Parent->GetOutermost()->GetFName());
             FValues Members;
             ReadMembers(Class, Members);
             auto Row = MakeShared<FJsonObject>();
             Row->SetStringField(TEXT("path"), Class->GetPathName());
+            if (!Class->IsChildOf<UActorComponent>())
+                Row->SetStringField(TEXT("kind"), Class->IsChildOf<AActor>() ? TEXT("actor") : TEXT("object"));
             Row->SetArrayField(TEXT("members"), Members);
             Entry.Description = MakeShared<FJsonValueObject>(Row);
         }
@@ -184,7 +248,7 @@ static void Queue(FName Package)
 
 static void Changed(const FAssetData& Data)
 {
-    if (IsInGameThread() && Data.IsInstanceOf(UBlueprint::StaticClass()))
+    if (IsInGameThread() && IsScannedAsset(Data))
         Queue(Data.PackageName);
 }
 
@@ -214,7 +278,7 @@ static bool Tick(float)
     }
     if ((!bRefresh && Dirty.IsEmpty()) || FPlatformTime::Seconds() < Deadline ||
         FUnrealNetActions::IsBusy() || !GEditor || GEditor->PlayWorld || GEditor->IsPlaySessionInProgress() ||
-        IsGarbageCollecting() || GIsSavingPackage)
+        IsGarbageCollecting() || UE::IsSavingPackage())
         return true;
     IAssetRegistry& Registry = FModuleManager::GetModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
     if (Registry.IsLoadingAssets())
@@ -252,6 +316,7 @@ static bool Tick(float)
 
 void Initialize()
 {
+    FBlueprintCompilationManager::RegisterCompilerExtension(UBlueprint::StaticClass(), GetMutableDefault<UUnrealNetComponentCompiler>());
     if (IsRunningCommandlet() || (FApp::IsUnattended() &&
         !FParse::Param(FCommandLine::Get(), TEXT("OrbitWatchTest"))))
         return;
@@ -259,15 +324,18 @@ void Initialize()
     SavedHandle = UPackage::PackageSavedWithContextEvent.AddLambda(
         [](const FString&, UPackage* Package, FObjectPostSaveContext Context)
         {
-            if (IsInGameThread() && Package && !Context.IsCooking() && !Context.IsProceduralSave() &&
-                FindObject<UBlueprint>(Package, *FPackageName::GetShortName(Package)))
-                Queue(Package->GetFName());
+            if (IsInGameThread() && Package && !Context.IsCooking() && !Context.IsProceduralSave())
+            {
+                const UObject* Asset = FindObject<UObject>(Package, *FPackageName::GetShortName(Package));
+                if (Asset && (Asset->IsA<UBlueprint>() || Asset->IsA<UUserDefinedStruct>() || Asset->IsA<UUserDefinedEnum>()))
+                    Queue(Package->GetFName());
+            }
         });
     DeletedHandle = Registry.OnAssetRemoved().AddStatic(&Changed);
     UpdatedHandle = Registry.OnAssetUpdatedOnDisk().AddStatic(&Changed);
     RenamedHandle = Registry.OnAssetRenamed().AddLambda([](const FAssetData& Asset, const FString& Old)
     {
-        if (IsInGameThread() && Asset.IsInstanceOf(UBlueprint::StaticClass()))
+        if (IsInGameThread() && IsScannedAsset(Asset))
         {
             Queue(FName(*FPackageName::ObjectPathToPackageName(Old)));
             Queue(Asset.PackageName);

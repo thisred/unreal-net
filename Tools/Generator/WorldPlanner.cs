@@ -67,6 +67,7 @@ internal static class WorldPlanner
         {
             "AActor.GetRootComponent", "AActor.IsValid", "AActor.Destroy", "AActor.GetClassPath",
             "AActor.FindSceneComponent", "AActor.TakeDamage", "AActor.Id", "AActor.AddComponent", "AActor.FindComponent",
+            "AActor.FindComponentByName", "AActor.GetBoundComponent",
             "UActorComponent.IsValid", "UActorComponent.NativeKey", "UActorComponent.GetNativeKey",
             "UActorComponent.GetName", "UActorComponent.Id", "UActorComponent.Check", "UActorComponent.CreateProxy",
             "UActorComponent.AddComponentTag", "UActorComponent.RemoveComponentTag", "UActorComponent.UpdateComponentTag",

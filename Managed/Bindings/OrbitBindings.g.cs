@@ -4,7 +4,7 @@ namespace Orbit.Bindings;
 
 public sealed class OrbitPanel
 {
-    public const ulong Schema = 0xBE032390A1BA8526UL;
+    public const ulong Schema = 0x37C6721FA4D685F9UL;
     internal const int FunctionCount = 13;
     public ActorWorld? World { get; }
     public UButton Scan { get; }
@@ -427,7 +427,7 @@ internal static class ComponentTypes
 
 public sealed partial class ActorWorld
 {
-    internal const int FunctionCount = 477;
+    internal const int FunctionCount = 478;
     internal const int SpawnTargetPointSlot = 0;
     internal const int ActorIsValidSlot = 1;
     internal const int DestroyActorSlot = 2;
@@ -527,6 +527,7 @@ public sealed partial class ActorWorld
     internal const int BindViewFieldSlot = 474;
     internal const int SweepManagedObjectsSlot = 475;
     internal const int GetActorLocationsSlot = 476;
+    internal const int FindNamedComponentSlot = 477;
 }
 
 public unsafe partial class AActor

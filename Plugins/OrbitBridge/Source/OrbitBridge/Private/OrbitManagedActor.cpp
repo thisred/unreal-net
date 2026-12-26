@@ -54,8 +54,13 @@ float AOrbitBlueprintStaticMeshActor::InvokeOrbitParentDamage(float Amount, cons
 }
 
 AOrbitManagedPawn::AOrbitManagedPawn()
+    : AOrbitManagedPawn(TEXT("OrbitRoot"))
 {
-    ScriptBridge = CreateOrbitScriptBridge(*this);
+}
+
+AOrbitManagedPawn::AOrbitManagedPawn(FName RootName)
+{
+    ScriptBridge = CreateOrbitScriptBridge(*this, RootName);
 }
 
 AOrbitManagedCharacter::AOrbitManagedCharacter()
@@ -121,13 +126,17 @@ void IOrbitManagedOwner::NotifyScriptReplication(int32 Index, TFunction<void()> 
 int32 IOrbitManagedOwner::CallScriptFunction(int32 Index, int32 Value)
 {
     auto* ScriptBridge = GetOrbitScriptBridge();
-    return IsValid(ScriptBridge) ? ScriptBridge->CallScriptFunction(Index, Value) : -1;
+    if (IsValid(ScriptBridge)) return ScriptBridge->CallScriptFunction(Index, Value);
+    FOrbitCallFrame::Reject(Cast<UObject>(this), TEXT("scalar"), TEXT("bridge lookup"));
+    return 0;
 }
 
 int32 IOrbitManagedOwner::CallScriptFrame(int32 Index, FOrbitCallFrame& Frame)
 {
     auto* ScriptBridge = GetOrbitScriptBridge();
-    return IsValid(ScriptBridge) ? ScriptBridge->CallScriptFrame(Index, Frame) : -1;
+    if (IsValid(ScriptBridge)) return ScriptBridge->CallScriptFrame(Index, Frame);
+    FOrbitCallFrame::Reject(Cast<UObject>(this), TEXT("frame"), TEXT("bridge lookup"));
+    return -1;
 }
 
 void IOrbitManagedOwner::PreserveScriptFailure(int32 Error)

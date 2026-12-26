@@ -60,6 +60,12 @@ internal static partial class SurfaceTests
         Reject("duplicate actor tag", typeof(ADuplicateTag));
         Reject("Invalid or duplicate actor tag", typeof(AUnsafeTag));
         Reject("Invalid TickGroup", typeof(AInvalidTickGroup));
+        VerifyNativeReferences([typeof(ABlueprintScene)], [typeof(ABlueprintPawn)]);
+        string migrated = Program.Generate([typeof(ABlueprintScene), typeof(ABlueprintPawn)], report: false);
+        if (!migrated.Contains("ABlueprintScene() : Super(NAME_None)") ||
+            !migrated.Contains("ABlueprintPawn() : Super(NAME_None)"))
+            throw new InvalidDataException("Opted-in actors and pawns must leave the root to the Blueprint.");
+        Reject("BlueprintRoot requires", typeof(ADuplicateRoot));
         Console.WriteLine("PASS  dynamic and native Actor defaults, inherited tags and tick groups, safe root names and component slots.");
     }
 }
@@ -81,6 +87,9 @@ public class ALateRoom : ATaggedRoom
 
 [UClass] public sealed class AInheritedRoom : ALateRoom { }
 [UClass, ActorDefaults] public sealed class AEmptyDefaults : AActor { }
+[UClass, ActorDefaults(BlueprintRoot = true)] public sealed class ABlueprintScene : AActor { }
+[UClass, ActorDefaults(BlueprintRoot = true)] public sealed class ABlueprintPawn : APawn { }
+[UClass, ActorDefaults(BlueprintRoot = true, RootName = "Conflict")] public sealed class ADuplicateRoot : AActor { }
 [UClass, ActorDefaults(RootName = "OrbitRoot")] public sealed class ANamedOrbitRoot : AActor { }
 [UClass, ActorDefaults(Tags = new[] { "Part" })] public sealed class ATaggedPart : AActor
 {

@@ -142,6 +142,24 @@ function Invoke-SdkTests([string] $Sdk) {
     & dotnet build "$Sdk/Managed/Host" @argsBuild -p:OrbitStandalone=true -p:OrbitServer=true "-p:OrbitBindingsFile=$bindings"
     if ($LASTEXITCODE) { throw 'Packaged server host failed to compile.' }
 
+    # Exercise the real packaged dispatch code in a separate executable build.
+    $dispatchTargets = "$work/HostDispatch.targets"
+    Copy-Item -LiteralPath "$Root/Tools/Tests/HostDispatch.cs" -Destination "$work/HostDispatch.cs"
+    @'
+<Project>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Orbit.Host'"><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Orbit.Host'">
+    <Compile Include="$(MSBuildThisFileDirectory)HostDispatch.cs" />
+  </ItemGroup>
+</Project>
+'@ | Set-Content -LiteralPath $dispatchTargets -Encoding utf8NoBOM
+    & dotnet build "$Sdk/Managed/Host" -c Release --nologo -v:q --artifacts-path "$work/dispatch" -p:OrbitStandalone=true `
+        -p:OrbitServer=true "-p:OrbitBindingsFile=$bindings" "-p:CustomAfterMicrosoftCommonTargets=$dispatchTargets"
+    if ($LASTEXITCODE) { throw 'Host dispatch probe failed to compile.' }
+    & dotnet "$work/dispatch/bin/Orbit.Host.Player/release/Orbit.Host.dll"
+    if ($LASTEXITCODE) { throw 'Host dispatch probe failed.' }
+    & "$Root/Tools/Tests/Test-BlueprintContract.ps1" -Sdk $Sdk -Bindings $bindings -Work "$work/contract"
+
     $tests = "$Sdk/Tools/Tests"
     foreach ($file in 'Test-HostReferences.ps1','Test-CompileCandidate.ps1','Test-FeatureMethods.ps1','FeatureMethods.cs',
         'Gameplay/Download.cs','Gameplay/Test-Download.ps1') {

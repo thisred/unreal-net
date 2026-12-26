@@ -25,6 +25,14 @@ internal static partial class SurfaceTests
                 {
                     if (WidgetHandle.World?.Function(0) != 2 || WidgetHandle.FindWorld(first) != server)
                         throw new InvalidDataException("Lost the original connection.");
+                    var access = new ScriptAccess(WidgetHandle.World, 1, 1, [], []);
+                    if (access.ResolveActor(0) != null) throw new InvalidDataException("Null Actor changed.");
+                    try
+                    {
+                        access.ResolveActor(((ulong)first << 32) | 0x80000001);
+                        throw new InvalidDataException("A foreign Actor pin was silently accepted.");
+                    }
+                    catch (ArgumentException) { }
                     try
                     {
                         server.Function(0);

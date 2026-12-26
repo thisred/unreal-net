@@ -10,7 +10,8 @@ internal static class ActorDefaultsEmitter
     internal static string Initializer(Type type, ScriptSurface surface)
     {
         // Suppress the native OrbitRoot only in the constructor that creates its replacement.
-        if (surface.Components.Any(c => c.IsRoot && c.Property.DeclaringType == type))
+        if (surface.Components.Any(c => c.IsRoot && c.Property.DeclaringType == type) ||
+            type.GetCustomAttribute<ActorDefaultsAttribute>(false)?.BlueprintRoot == true)
             return " : Super(NAME_None)";
         return surface.IsActor && type.GetCustomAttribute<ActorDefaultsAttribute>(false)?.RootName is { } root
             ? $" : Super(FName(TEXT(\"{root}\")))" : "";

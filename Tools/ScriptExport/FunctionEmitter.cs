@@ -197,7 +197,7 @@ internal static class FunctionEmitter
         code.AppendLine("    {");
         if (repNotify)
         {
-            EmitRepNotify(code, slot, parameters);
+            EmitRepNotify(code, method, slot, parameters);
         }
         else if (ScriptSurface.UsesFrame(method))
         {
@@ -212,7 +212,7 @@ internal static class FunctionEmitter
         code.AppendLine("    }");
     }
 
-    private static void EmitRepNotify(StringBuilder code, int slot, ParameterInfo[] parameters)
+    private static void EmitRepNotify(StringBuilder code, MethodInfo method, int slot, ParameterInfo[] parameters)
     {
         if (parameters.Length == 0)
         {
@@ -236,6 +236,7 @@ internal static class FunctionEmitter
             code.AppendLine("            FOrbitCallFrame orbitFrame;");
             code.AppendLine($"            if (orbitFrame.Put(0, orbitPrevious{(pointer ? ".Get()" : "")}))");
             code.AppendLine($"                this->CallScriptFrame({slot}, orbitFrame);");
+            code.AppendLine($"            else FOrbitCallFrame::Reject(this, TEXT(\"{method.Name}\"), TEXT(\"previous value conversion\"));");
         }
         code.AppendLine("        });");
     }
@@ -279,13 +280,16 @@ internal static class FunctionEmitter
         MethodInfo? contract)
     {
         string fail = result == "void" ? "return;" : $"return {DefaultValue(result)};";
-        EmitContainerLookup(code, method, "        ", fail, contract?.DeclaringType);
+        string Reject(string stage) =>
+            $"{{ FOrbitCallFrame::Reject(this, TEXT(\"{method.Name}\"), TEXT(\"{stage}\")); {fail} }}";
+        EmitContainerLookup(code, method, "        ", Reject("function lookup"), contract?.DeclaringType);
         // A C# implementation may give its parameters different names than the interface declaration.
         var reflected = contract?.GetParameters() ?? parameters;
         code.AppendLine("        FOrbitCallFrame orbitFrame;");
         foreach (var p in parameters.Where(p => !p.IsOut))
         {
-            code.AppendLine($"        if (!orbitFrame.{Transfer("Put", reflected[p.Position], ScriptSurface.ParameterName(p))}) {fail}");
+            string input = ScriptSurface.ParameterName(p);
+            code.AppendLine($"        if (!orbitFrame.{Transfer("Put", reflected[p.Position], input)}) {Reject("input " + input)}");
         }
         code.AppendLine($"        if (CallScriptFrame({slot}, orbitFrame) != 0) {fail}");
         // Publish ref/out only after every conversion, including the return value, succeeds.
@@ -294,12 +298,12 @@ internal static class FunctionEmitter
         {
             string type = ScriptSurface.NativeType(p.ParameterType);
             code.AppendLine($"        {type} orbitOut{p.Position} = {DefaultValue(type)};");
-            code.AppendLine($"        if (!orbitFrame.{Transfer("Get", reflected[p.Position], $"orbitOut{p.Position}")}) {fail}");
+            code.AppendLine($"        if (!orbitFrame.{Transfer("Get", reflected[p.Position], $"orbitOut{p.Position}")}) {Reject("output " + ScriptSurface.ParameterName(p))}");
         }
         if (result != "void")
         {
             code.AppendLine($"        {result} orbitResult = {DefaultValue(result)};");
-            code.AppendLine($"        if (!orbitFrame.{Transfer("Get", method.ReturnParameter, "orbitResult")}) {fail}");
+            code.AppendLine($"        if (!orbitFrame.{Transfer("Get", method.ReturnParameter, "orbitResult")}) {Reject("return value conversion")}");
         }
         foreach (var p in outputs)
         {

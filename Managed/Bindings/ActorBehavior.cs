@@ -3,6 +3,7 @@ namespace Orbit.Bindings;
 public abstract partial class ActorBehavior
 {
     private CancellationTokenSource? _lifetime;
+    internal ActorWorld.TickContext? TickScope;
 
     /// <summary>For attached behaviors. Canceled on EndPlay or when this version of the script is retired.</summary>
     public CancellationToken LifetimeToken { get; private set; }
@@ -18,6 +19,7 @@ public abstract partial class ActorBehavior
     internal void Retire()
     {
         Access = null;
+        TickScope = null;
         using var lifetime = _lifetime;
         _lifetime = null;
         lifetime?.Cancel();

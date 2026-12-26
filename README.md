@@ -626,7 +626,7 @@ public void AnnounceLoot()
 
 | C# 类型 | 蓝图引脚和约束 |
 |---|---|
-| `AActor?` | Actor 引用，可传空。非空值必须是当前世界中已登记的 Actor |
+| `AActor?` | Actor 引用，可传空。同世界有效 Actor 首次传入时自动借用句柄，数组元素采用相同规则 |
 | `AWeaponBase?` 等自定义 Actor | 蓝图引脚保留声明的类。C# 接收当前版本的脚本实例，可以传入派生类 |
 | `UChargeCell?`、`UScannerMount?` 等自定义组件 | 蓝图引脚保留组件类型。C# 可以直接访问同一世界中其他 Actor 的组件 |
 | `UObject?` | Object 引用，可传空。沿用 UE 弱引用和世界校验，已知类型保留具体代理，其他对象可使用 `GetName()`、`IsValid()`。跨帧使用前检查有效性 |
@@ -712,6 +712,8 @@ World.GetPlayerController()?.ConnectToServer(endpoint);
 缺少预编译 Server 目标时，命令会说明原因。可先使用 UE 编辑器的 `-server` 和独立客户端进程检查网络行为。该方式无法验证 Shipping 专服目标的编译、烹饪和部署。
 
 ### 单独验证 Win64 Shipping
+
+**UE 编辑器打包**　常规单入口项目执行过 `prepare` 后，可以使用编辑器的 Windows 打包命令。保留原生构建步骤，让 [预构建脚本](Tools/CLI/Stage.ps1) 用 .NET 11 重新编译业务 DLL、检查原生声明，并生成独立的游戏宿主。UBT 将运行时与托管程序集作为松散文件部署到可执行文件旁的 `DotNet` 和 `Managed` 目录。反射声明变更时先关闭编辑器并重新 `prepare`。使用玩法分块、已保存的 `CS_*` 生成蓝图或需要下面的 `verify`、`hotfix` 时，用 SDK 的 `build` 完成烘焙和归档。
 
 在未改动的模板上执行以下命令。先关闭项目编辑器，再构建原生模块。
 
@@ -1291,7 +1293,7 @@ public partial void LootChanged(int total);
 | `FLinearColor` | `FLinearColor` | 四个有限的单精度分量，顺序为 RGBA，支持高于 1 的亮度 |
 | `FRotator[]`、`FTransform[]`、`FLinearColor[]` | 对应的 `TArray` | 这些数学类型也可作结构体成员和字典值，暂不支持用作集合元素、字典键或复制字段 |
 | `int[]` | `TArray<int32>` | getter 返回副本，修改后要赋回属性 |
-| `AActor?` | `TObjectPtr<AActor>` | 通过当前世界的登记句柄转换，空引用或已销毁的对象读为 `null`，未登记的有效对象会报错 |
+| `AActor?` | `TObjectPtr<AActor>` | 同世界有效对象按需借用句柄，空引用或已销毁的对象读为 `null`。借用不改变所有权 |
 | [自定义 Actor](#直接引用自定义-actor)，例如 `AWeaponBase?` | `TObjectPtr<AWeaponBase>` | 实时读写，接收该类和派生类的当前脚本实例 |
 | [自定义组件](#直接引用自定义组件)，例如 `UScannerMount?` | `TObjectPtr<UScannerMount>` | 实时读写，支持派生组件。组件销毁后读到 `null` |
 | `UObject?` | `TObjectPtr<UObject>` | 可读写通过当前世界校验的对象代理和空引用。C# 代理不持有 UE 强引用 |
@@ -1469,7 +1471,11 @@ public sealed partial class UShiftDashboard : UUserWidget
 
 ### 从 C# 调用已有蓝图
 
+如果 C# 是蓝图的父类，请将游戏规则需要的数据和回调声明为接口，在独立适配文件里让具体代理实现接口。用 [BlueprintContract](Docs/BlueprintContracts.md) 注册各蓝图的实现，使用 [BindComponent](Docs/BindComponent.md) 按名称和类型读取已有组件。只有某个分支需要的可调用函数可放在该分支的脚本组件中。已有控件若被蓝图图表使用，可通过 `FindControl<T>()` 取得原控件，避免父类声明同名属性改变原有引脚类型。
+
 在已准备的项目上执行 `./unreal-net.ps1 blueprints $Project -Engine $Engine`，即可从已保存的项目蓝图生成 `Managed/UnrealNetBlueprints.g.cs`。例如 `new Orbit.Blueprints.PowerShift.Blueprints.BP_LiftProxy(gate).Drive(.125f, true, false, false)`。[使用方式与扫描范围](Docs/PowerShift/Interop.md)。需要自定义名称或访问临时蓝图时，也可以手写代理。
+
+扫描还会生成项目枚举、字段均可绑定的用户结构体和对应的容器签名。修改这些资产后请重新扫描并编译。蓝图调用 C# 发生异常时，UE 日志会记录接收对象、操作、槽位和异常堆栈，标量返回类型会回退到默认值。正常的负数返回值仍按原值传递。诊断时请查看日志，单靠默认值无法判断调用是否成功。
 
 ```csharp
 [BlueprintProxy("/Game/PowerShift/Blueprints/BP_Lift.BP_Lift_C")]
@@ -1512,6 +1518,18 @@ if (table.TryGetRow<FShiftPrice>(config.ItemCode, out var price))
 ```
 
 `GetRowNames()` 返回当前表的行名快照。查不到行时 `TryGetRow<T>` 返回 `false`，UE 行类型不一致时抛出 `InvalidCastException`。读取按标记的字段解码，返回结构体副本，修改副本不会改写表。单行沿用结构体的 64 KiB 上限，行名列表最多 1 MiB。
+
+对已有的蓝图数据表，先用 `blueprints` 生成项目结构体。用生成的结构体作为 `TryGetRow<T>` 的类型参数即可，插件会核对完整的结构体资产路径。以 Cropout 中的职业表为例。
+
+```csharp
+using Orbit.Blueprints.Blueprint.Villagers;
+
+var jobs = world.Load<UDataTable>("/Game/Blueprint/Villagers/DT_Jobs");
+if (jobs.TryGetRow<ST_Job>(new FName("Wood"), out var job) && !job.Tool.IsNull)
+    Console.WriteLine(job.Tool.Path);
+```
+
+蓝图结构体的 `FColor` 按通道读写。类选择器和软引用保留声明的目标类型。硬类引用写入时必须能解析为已加载且符合基类约束的类。软对象和软类读写保留资产路径，不触发同步加载。目标已加载时还会校验类型。`default` 表示空引用。
 
 ### 用一个函数传入多个值、返回数组和更新数量
 
@@ -1601,8 +1619,8 @@ if (view.World is { } world)
 - [ActorWorld](Managed/Bindings/ActorWorld.cs) 随世界会话启动和释放，关闭面板后仍可用。仅在 UE 游戏线程调用。UIKit 验证程序没有 UE 世界，`view.World` 为 `null`。
 - 使用完整的 `/Game/目录/资产名.资产名_C` 生成类路径。支持可实例化的 Actor 蓝图，保留原有 `SpawnTargetPoint`。类同步加载，在世界会话期间由 UE 强引用。找不到类或类不可实例化会抛出 `TypeLoadException`。蓝图的默认碰撞策略等设置可能阻止生成。
 - [原生注册表](Plugins/OrbitBridge/Source/OrbitBridge/Private/OrbitActors.cpp) 用弱引用跟踪创建的 Actor 和组件，通过挂载代数和不复用的序号识别对象。UE 从其他路径销毁 Actor 时，销毁回调会撤销登记。卸载时清理其余目标，释放类缓存。
-- `GetClassPath()` 查询实际类路径。`GetRootComponent()` 返回根组件，`FindSceneComponent(name)` 按运行时名称区分大小写查找，缺失返回 `null`。支持 `USceneComponent` 及派生类共有的位置、旋转、缩放、方向、子组件数量、插槽查询和可见性操作。`GetRelativeTransform()` 查询相对变换，`GetComponentToWorld()` 查询世界变换。父 Actor 销毁后，组件的 `IsValid()` 返回 `false`，读写抛出 `ObjectDisposedException`。
-- 同一 Actor 的 C# 代理仍被引用时，`FindActor` 和 `GetOwner` 复用该实例。销毁后 `FindActor` 返回 `null`，旧引用的读写、重复销毁或作为另一个调用的参数都会抛出 `ObjectDisposedException`。未登记的外部 Owner 不归此注册表管理，查询会报告不支持。
+- `GetClassPath()` 查询实际类路径。`GetRootComponent()` 返回根组件，`FindSceneComponent(name)` 按运行时 FName 查找。保留名称拼写的编辑器构建检查大小写，未保留拼写的 Shipping 构建忽略大小写，缺失返回 `null`。支持 `USceneComponent` 及派生类共有的位置、旋转、缩放、方向、子组件数量、插槽查询和可见性操作。`GetRelativeTransform()` 查询相对变换，`GetComponentToWorld()` 查询世界变换。父 Actor 销毁后，组件的 `IsValid()` 返回 `false`，读写抛出 `ObjectDisposedException`。
+- 同一 Actor 的 C# 代理仍被引用时，`FindActor` 和 `GetOwner` 复用该实例。销毁后 `FindActor` 返回 `null`，旧引用的读写、重复销毁或作为另一个调用的参数都会抛出 `ObjectDisposedException`。同一世界的外部 Owner 可按需借用句柄，仍由原有代码管理其生命周期。
 - `FVector` 以三个 double 传递，位置单位为厘米。`SetActorLocation` 返回移动结果，可选 `teleport`。加上 `out FHitResult hit` 参数可开启 Sweep 并读取碰撞结果。`FRotator` 以度表示俯仰、偏航和翻滚。接口还支持缩放、方向、速度、碰撞、隐藏、Owner、标签、距离、点积、Tick 间隔和寿命。
 
 ### 用 C# 读取按键、检测命中和抓取物体
@@ -1722,6 +1740,7 @@ public sealed partial class ALampSwitch : AActor
 
 - **挂接**　场景组件默认挂到根节点。用 `Parent = nameof(Sensor)` 指向本类或父类的场景组件。停止 PIE，点「编译 C#」即可新增默认组件或调整挂点。派生蓝图保留组件模板，Actor 在 `BeginPlay` 和 `OnReload` 前能读到组件。
 - **根组件**　把上例 `Sensor` 的标记换成 `[DefaultComponent(Root = true)]`，碰撞盒就成为根组件，`Lamp` 挂在碰撞盒下。显式根只能在继承树顶端的 `AActor` 或 `AActor<TState>` 脚本声明一次，不能再指定 `Parent` 或自定义 `RootName`。省略时沿用 `OrbitRoot`。
+- **沿用蓝图根组件**　迁移已有蓝图时，可在直接继承普通 Actor 或 Pawn 的首个脚本上声明 `[ActorDefaults(BlueprintRoot = true)]`。此时蓝图子类提供根组件。脚本及其派生类不能再声明默认组件，也不能指定 `RootName`。直接创建该脚本的原生类时不会自动补根组件。
 - **保存与迁移**　创建派生蓝图时，C# 组件类和关联的宿主会一起保存。已发布组件的删除、改名、换类型或切换根需要迁移蓝图引用，编辑器会拒绝直接覆盖。修改方法体仍可在 PIE 中热更。
 
 **动作**　[BindInputAction](Managed/Bindings/EnhancedInput.cs) 支持 `Started`、`Triggered`、`Ongoing`、`Canceled`、`Completed`，每次绑定一个阶段。帧末回调收到 UE 处理后的值，数字键和一维轴读 `X`，移动轴读 `X`、`Y`，三维轴读 `Vector`。玩家控制器或 Pawn 的 Enhanced Input 组件已绑定某个动作时，可用唯一短名，如 `"IA_Move"`。同名动作使用完整路径。路径首次使用可能同步加载资源。
@@ -2147,10 +2166,14 @@ public sealed class CounterScript : ActorScript<int>
 | 回调 | 触发时机 |
 |---|---|
 | `BeginPlay()` | 首次绑定到活动世界，每个组件实例独立执行 |
-| `Tick(float deltaSeconds)` | UE 组件在游戏线程 Tick，单位为秒 |
+| `Tick(float deltaSeconds)` | 脚本重写或继承了 Tick 实现时，在游戏线程执行，单位为秒 |
 | `OnEvent(string name, int value)` | UE 同步调用当前版本的脚本 |
 | `OnReload()` | 新 C# 实例接收原 Owner 和状态副本后执行，不会重复 BeginPlay |
 | `EndPlay(int reason)` | UE 结束组件生命周期。若宿主先解绑，传 -1，此时 Owner 可能已经失效 |
+
+脚本绑定前，桥组件会保留 Tick 以便在宿主就绪后重试。绑定成功后，只有实际重写了 `Tick` 的脚本才会收到逐帧回调。普通 Actor 的桥组件及直接使用生成类的 C# ActorComponent 在没有回调时会停止 Tick。派生的原生或蓝图组件仍可执行自己的 Tick。
+
+若 `Tick` 抛出异常，宿主会记录错误并暂停该实例的托管 Tick。修复后，成功应用方法更新或替换 DLL 会重新启用仍有 Tick 实现的脚本，无需重新生成 Actor。未发生变化、编译失败或换版被拒绝时，暂停状态保持不变。
 
 [ActorScript<TState>](Managed/Contracts/ActorScript.cs) 将跨版本数据保存在 `State`。使用共享程序集中的无托管引用值类型，比如 [ScanScriptState](Managed/Contracts/ScanScriptState.cs)。普通脚本字段会随实例替换而重置。[ActorScripts](Managed/Host/ActorScripts.cs) 以 Actor 句柄和原生组件编号区分实例，先在候选 DLL 中恢复所有活动脚本，再切换界面。缺失类型或状态不兼容会拒绝补丁。请避免在换版回调中产生不可回滚的外部副作用。
 
@@ -2409,6 +2432,7 @@ if (target.FindSceneComponent("SignalMesh") is UStaticMeshComponent mesh)
 | `./Generate.ps1` | 从 C# 导出 Actor 和脚本组件，扫描 UHT，生成双端绑定 |
 | `./Verify-Monster.ps1` | 验证无 UI 换版、复杂函数调用、实时属性、掉落多播、蓝图覆盖、父调用、重建 UI 和单独销毁 |
 | `./Verify-Monster.ps1 -TestCallFailure` | 验证嵌套回调失败时的参数保护，报告目录见 `out/CallFailureRun.path` |
+| `./Tools/Tests/Test-TickReload.ps1 -Project ../CropoutManaged` | 在已编译的 CropoutManaged 同名副本中运行 Win64 编辑器游戏进程，故意触发一次 Tick 异常。检查拒绝补丁、应用 V2、恢复 V1 后的逐实例 Tick 状态和旧 DLL 回收。日志保留在 `out/TickReload-*/Tick.log`。 |
 | `dotnet build UnrealBindings.slnx -c Release` | 编译 C# 解决方案，默认使用已生成的绑定 |
 | `./Tools/Tests/Test-SdkCompatibility.ps1` | Windows 上无需安装 UE。重复打包并比较源码 SDK，核对文件、引擎配置、.NET 11、C# 和 C++ 调用表，执行宿主、方法更新、分包下载与导出测试。GitHub Actions 的 Managed SDK 工作流在推送和 PR 时运行同一脚本。 |
 | `./Test-Generator.ps1` | 先运行 `./Generate.ps1` 或 `./Build.ps1`。检查 Roslyn 诊断、脚本导出、枚举值和指纹、双端槽位、报告完整性、重排一致性、UIKit 表隔离和错误签名 |

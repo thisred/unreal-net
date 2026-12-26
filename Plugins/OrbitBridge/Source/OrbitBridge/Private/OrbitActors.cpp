@@ -339,9 +339,31 @@ int32 CDECL SetScriptSink(uint32 Mount, FOrbitScriptSink Sink)
     return 0;
 }
 
-int32 DispatchScript(uint64 OwnerKey, uint32 ScriptId, EScriptOperation Operation, const FString* Text, float Delta,
-                     int32 Value, FOrbitCallFrame* Frame)
+// A scalar reply can be any int32, including the three interop error codes.
+// Read a one-shot diagnostic only for an ambiguous reply, leaving the hot path
+// and the size of the callback ABI unchanged. Old sinks reject this operation.
+static FORCENOINLINE bool ReadScriptFailure(FOrbitScriptSink Sink, uint32 Mount, uint64 OwnerKey, uint32 ScriptId,
+                                            EScriptOperation Operation, int32 Value)
 {
+    TCHAR Error[4096];
+    const int32 Length = Sink(Mount, OwnerKey, ScriptId, static_cast<int32>(EScriptOperation::ReadFailure),
+                              nullptr, UE_ARRAY_COUNT(Error), 0.f, static_cast<int32>(Operation), Error);
+    if (Length <= 0 || Length >= static_cast<int32>(UE_ARRAY_COUNT(Error)))
+        return false;
+    Error[Length] = 0;
+    const UObject* Receiver = ScriptId ? static_cast<UObject*>(ResolveActor(OwnerKey)) : ResolveTrackedObject(OwnerKey);
+    const int32 Op = static_cast<int32>(Operation);
+    const int32 Slot = Operation == EScriptOperation::CallFrame ? Value :
+                       Operation >= EScriptOperation::FirstFunction ? Op - static_cast<int32>(EScriptOperation::FirstFunction) : -1;
+    UE_LOG(LogTemp, Error, TEXT("Orbit managed callback failed on %s (operation %d, slot %d): %s"),
+           *GetPathNameSafe(Receiver), Op, Slot, Error);
+    return true;
+}
+
+int32 DispatchScript(uint64 OwnerKey, uint32 ScriptId, EScriptOperation Operation, const FString* Text, float Delta,
+                     int32 Value, FOrbitCallFrame* Frame, int32* Status)
+{
+    if (Status) *Status = -1;
     if (!IsInGameThread() || !(OwnerKey & WorldBit))
         return -1;
     const uint32 ScriptMount = static_cast<uint32>(OwnerKey >> 32);
@@ -361,8 +383,12 @@ int32 DispatchScript(uint64 OwnerKey, uint32 ScriptId, EScriptOperation Operatio
     // EndPlay still belongs to the retiring mount after its world handles have been invalidated.
     else if (Operation != EScriptOperation::End && !ResolveActor(OwnerKey))
         return -1;
-    return ScriptSink(ScriptMount, OwnerKey, ScriptId, static_cast<int32>(Operation), Text ? **Text : nullptr,
-                      Text ? Text->Len() : 0, Delta, Value, Frame);
+    const int32 Reply = ScriptSink(ScriptMount, OwnerKey, ScriptId, static_cast<int32>(Operation), Text ? **Text : nullptr,
+                                   Text ? Text->Len() : 0, Delta, Value, Frame);
+    const bool bError = Reply < 0 && Reply >= -3 &&
+                        ReadScriptFailure(ScriptSink, ScriptMount, OwnerKey, ScriptId, Operation, Value);
+    if (Status) *Status = (bError || Operation == EScriptOperation::CallFrame) ? Reply : 0;
+    return Reply;
 }
 
 bool MountActors(UWorld* World, uint32 Mount)
@@ -570,7 +596,7 @@ UClass* ResolveCookedClass(UClass* Native, const FString& Name)
     const FString Path = TEXT("/Game/UnrealNet/Generated/") + Asset + TEXT(".") + Asset + TEXT("_C");
     UClass* Class = StaticLoadClass(UObject::StaticClass(), nullptr, *Path, nullptr, LOAD_NoRedirects);
     if (IsValid(Class) && Cast<UBlueprintGeneratedClass>(Class) &&
-        Class->GetPathName().Equals(Path, ESearchCase::CaseSensitive) &&
+        Class->GetPathName().Equals(Path, OrbitNative::ReflectedNameCase) &&
         Class->HasAnyClassFlags(CLASS_Abstract) == Native->HasAnyClassFlags(CLASS_Abstract))
     {
         const UObject* Defaults = Class->GetDefaultObject();
@@ -646,8 +672,8 @@ bool IsClassValue(const UClass* Base, const UClass* Value)
         Value->HasAnyClassFlags(CLASS_Deprecated | CLASS_NewerVersionExists))
         return false;
     if (Value->HasAnyClassFlags(CLASS_Native))
-        return Value->GetOutermost()->GetName().StartsWith(TEXT("/Script/"), ESearchCase::CaseSensitive);
-    if (!Cast<UBlueprintGeneratedClass>(Value) || !Value->GetName().EndsWith(TEXT("_C"), ESearchCase::CaseSensitive))
+        return Value->GetOutermost()->GetName().StartsWith(TEXT("/Script/"), OrbitNative::ReflectedNameCase);
+    if (!Cast<UBlueprintGeneratedClass>(Value) || !Value->GetName().EndsWith(TEXT("_C"), OrbitNative::ReflectedNameCase))
         return false;
 #if WITH_EDITOR
     if (Value->GetOutermost() == GetTransientPackage())
@@ -657,7 +683,7 @@ bool IsClassValue(const UClass* Base, const UClass* Value)
         return !Name.IsEmpty() && Resolver.IsBound() && Resolver.Execute(Name) == Value;
     }
 #endif
-    return Value->GetOutermost()->GetName().StartsWith(TEXT("/Game/"), ESearchCase::CaseSensitive);
+    return Value->GetOutermost()->GetName().StartsWith(TEXT("/Game/"), OrbitNative::ReflectedNameCase);
 }
 
 UClass* ResolveClassValue(const FString& Path)
@@ -683,7 +709,7 @@ UClass* ResolveClassValue(const FString& Path)
         return nullptr;
     const FName Name(*Object, FNAME_Find);
     UClass* Type = Name.IsNone() ? nullptr : FindObjectFast<UClass>(Outer, Name);
-    return IsValid(Type) && Type->GetPathName().Equals(Path, ESearchCase::CaseSensitive) ? Type : nullptr;
+    return IsValid(Type) && Type->GetPathName().Equals(Path, OrbitNative::ReflectedNameCase) ? Type : nullptr;
 }
 
 void ConfigurePlayerDefaults(AGameModeBase& Mode, const FString& NativePawn, const FString& NativeController,
@@ -1326,7 +1352,7 @@ static int32 RequestAsset(uint32 Mount, uint8 Kind, const TCHAR* Path, int32 Len
             UObject* Existing = Id.IsNone() ? nullptr : FindObjectFast<UObject>(Outer, Id);
             if (IsValid(Existing) && (Existing->IsA<UDataAsset>() || Existing->IsA<UDataTable>()) &&
                 !Existing->HasAnyFlags(RF_NeedLoad | RF_NeedPostLoad | RF_NeedPostLoadSubobjects) &&
-                Existing->IsAsset() && Existing->GetPathName().Equals(ObjectPath, ESearchCase::CaseSensitive))
+                Existing->IsAsset() && Existing->GetPathName().Equals(ObjectPath, OrbitNative::ReflectedNameCase))
                 return TrackLoadedAsset(Existing, AssetClass, Out);
         }
     }
@@ -1498,7 +1524,7 @@ int32 TrackActorComponent(UActorComponent* Component, uint64* Out)
     AActor* Owner = Component->GetOwner();
     if (!IsValid(Owner) || Owner->IsActorBeingDestroyed())
         return -1;
-    const uint64 ActorKey = FindActorKey(Owner);
+    const uint64 ActorKey = BorrowActor(Owner);
     return ActorKey ? FindOrTrackComponent(ActorKey, Component, Out) : -3;
 }
 
@@ -1639,7 +1665,7 @@ int32 CDECL FindSceneComponent(uint64 ActorKey, const TCHAR* Name, int32 Length,
             return -2;
         for (USceneComponent* Candidate : TInlineComponentArray<USceneComponent*>(Actor))
         {
-            if (IsValid(Candidate) && Requested.Equals(Candidate->GetName(), ESearchCase::CaseSensitive))
+            if (IsValid(Candidate) && Requested.Equals(Candidate->GetName(), OrbitNative::ReflectedNameCase))
             {
                 Component = Candidate;
                 break;
@@ -1649,6 +1675,33 @@ int32 CDECL FindSceneComponent(uint64 ActorKey, const TCHAR* Name, int32 Length,
     if (!IsValid(Component) || Component->IsBeingDestroyed() || Component->GetOwner() != Actor)
         return 0;
     return FindOrTrackComponent(ActorKey, Component, Out);
+}
+
+int32 CDECL FindNamedComponent(uint64 ActorKey, const TCHAR* Name, int32 Length, uint64* Out)
+{
+    int32 NullIndex;
+    if (!IsInGameThread() || !Out || !Name || Length <= 0 || Length >= NAME_SIZE ||
+        FStringView(Name, Length).FindChar(0, NullIndex))
+        return -2;
+    *Out = 0;
+    AActor* Actor = ResolveActor(ActorKey);
+    if (!Actor)
+        return -1;
+    const FName Id(Length, Name, FNAME_Find);
+    if (Id.IsNone())
+        return 0;
+    // Re-resolve after SCS reconstruction. The actor index reuses live handles by object identity.
+    UActorComponent* Found = nullptr;
+    for (UActorComponent* Candidate : Actor->GetComponents())
+    {
+        if (!IsValid(Candidate) || Candidate->GetFName() != Id || Candidate->IsBeingDestroyed() ||
+            Candidate->GetOwner() != Actor || !FStringView(Name, Length).Equals(Candidate->GetName(), ReflectedNameCase))
+            continue;
+        if (Found)
+            return -4;
+        Found = Candidate;
+    }
+    return Found ? FindOrTrackComponent(ActorKey, Found, Out) : 0;
 }
 
 int32 CDECL ComponentIsValid(uint64 Key, uint8* Out)

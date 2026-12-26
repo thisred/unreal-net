@@ -631,10 +631,14 @@ internal static class Program
         {
             // A Blueprint cannot supply the managed instance of an abstract C# class.
             // Subsystems also have a unique native identity in their owner's UE collection.
-            code.AppendLine(type.IsAbstract
-                ? "UCLASS(Abstract, NotBlueprintable, BlueprintType)"
-                : type.IsAssignableTo(typeof(USubsystem)) ? "UCLASS(NotBlueprintable, BlueprintType)"
-                : "UCLASS(Blueprintable, BlueprintType)");
+            string options = type.IsAbstract ? "Abstract, NotBlueprintable, BlueprintType" :
+                type.IsAssignableTo(typeof(USubsystem)) ? "NotBlueprintable, BlueprintType" : "Blueprintable, BlueprintType";
+            if (surface.BoundComponents.Count != 0)
+            {
+                string requirements = string.Join("|", surface.BoundComponents.Select(component => component.Metadata));
+                options += $", meta=(OrbitBoundComponents=\"{requirements}\")";
+            }
+            code.AppendLine($"UCLASS({options})");
             var parent = surface.ManagedBase?.Name ?? (surface.NativeActorHeader != null
                 ? $"{type.BaseType!.Name}, public IOrbitManagedOwner"
                 : surface.NativeObjectHeader != null ? $"{type.BaseType!.Name}, public IOrbitObjectBinding"

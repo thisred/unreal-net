@@ -18,6 +18,31 @@ function Get-UnrealNetSession {
     if ($process -and $process.Path -eq [IO.Path]::GetFullPath($player)) { return $process }
 }
 
+function Get-UnrealNetHostFiles([string] $Folder) {
+    # Match the highest local hostfxr patch selected by OrbitHost.cpp. Look next
+    # to the managed folder, not at the developer's machine-wide .NET install.
+    $dotnet = [IO.Path]::GetFullPath("$Folder/../DotNet")
+    $fxr = "$dotnet/host/fxr"
+    $version = if ([IO.Directory]::Exists($fxr)) {
+        Get-ChildItem -LiteralPath $fxr -Directory |
+            Where-Object { $_.Name -match '^11\.0\.\d+$' -and [IO.File]::Exists("$($_.FullName)/hostfxr.dll") } |
+            Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1 -ExpandProperty Name
+    }
+    if (!$version) { Stop-UnrealNetBuild 'Missing local .NET 11 hostfxr.dll. Run prepare for the editor or rebuild the game.' }
+    $shared = "$dotnet/shared/Microsoft.NETCore.App/$version"
+    return @{
+        Host = "$Folder/Orbit.Host.dll"
+        HostConfig = "$Folder/Orbit.Host.runtimeconfig.json"
+        HostDependencies = "$Folder/Orbit.Host.deps.json"
+        HostFxr = "$fxr/$version/hostfxr.dll"
+        HostPolicy = "$shared/hostpolicy.dll"
+        CoreClr = "$shared/coreclr.dll"
+        CoreLib = "$shared/System.Private.CoreLib.dll"
+        Jit = "$shared/clrjit.dll"
+        RuntimeDependencies = "$shared/Microsoft.NETCore.App.deps.json"
+    }
+}
+
 function Assert-UnrealNetPackage {
     $repair = if ($editorMode) { 'Close the editor and run prepare.' } else { 'Rebuild the game.' }
     if (!(Test-Path -LiteralPath $stateFile)) { Stop-UnrealNetBuild "Missing build manifest. $repair" }
@@ -39,9 +64,11 @@ function Assert-UnrealNetPackage {
         Bindings = "$managed/Orbit.Bindings.dll"
         Contracts = "$managed/Orbit.Contracts.dll"
     }
+    $checks += Get-UnrealNetHostFiles $managed
     if (!$editorMode) { $checks.Game = "$managed/Orbit.Game.dll" }
     foreach ($key in $checks.Keys) {
-        if (![IO.File]::Exists($checks[$key]) -or (Get-FileHash -LiteralPath $checks[$key]).Hash -ne $manifest.$key) {
+        if (!$manifest.PSObject.Properties[$key] -or ![IO.File]::Exists($checks[$key]) -or
+            (Get-FileHash -LiteralPath $checks[$key]).Hash -ne $manifest.$key) {
             Stop-UnrealNetBuild "Package mismatch ($key). $repair"
         }
     }

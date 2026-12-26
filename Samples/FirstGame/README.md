@@ -282,7 +282,9 @@ public void AnnounceLoot()
 Get-Content .\out\Verify.json
 ```
 
-首次构建会编译原生插件、运行 UHT、生成双向绑定、烘焙并打包 Win64 Shipping，随后复制本地 .NET 11 运行时。只需生成绑定和 C# 编译引用时运行 `& $net generate .`，再打开 [FirstGame.csproj](Managed/FirstGame.csproj)。
+首次构建会编译原生插件、运行 UHT、生成双向绑定、烘焙并打包 Win64 Shipping，同时部署本地 .NET 11 运行时。只需生成绑定和 C# 编译引用时运行 `& $net generate .`，再打开 [FirstGame.csproj](Managed/FirstGame.csproj)。
+
+普通单入口项目完成 `prepare` 后，也可以从 UE 编辑器打包 Windows 版本。保留原生构建步骤，UBT 会重新编译游戏 DLL，使用独立的游戏宿主。修改原生声明后先重新 `prepare`。已保存 `CS_*` 生成蓝图、使用玩法分块或需要 `verify` 和 `hotfix` 时，请使用上面的 SDK 构建命令。
 
 ## 改动一次行为
 

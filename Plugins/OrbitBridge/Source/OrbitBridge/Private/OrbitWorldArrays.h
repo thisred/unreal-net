@@ -14,7 +14,7 @@ inline int32 GetWorldArrayKey(AActor* Actor, uint64* Out)
 {
     if (!Actor)
         return -1;
-    *Out = FindActorKey(Actor);
+    *Out = BorrowActor(Actor);
     return *Out ? 0 : -3;
 }
 

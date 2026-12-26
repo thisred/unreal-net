@@ -111,6 +111,55 @@ public sealed partial class ActorWorld
         return new CallbackScope(this, script);
     }
 
+    // Reuse the immutable context of a top-level Tick. Writing AsyncLocal every frame
+    // allocates even if the same Invocation is reused. ExecutionContext.Run also lets
+    // work started by Tick capture the correct lifetime when it leaves the game thread.
+    internal sealed class TickContext
+    {
+        private readonly ActorBehavior _script;
+        private readonly ExecutionContext _parent;
+        private readonly ExecutionContext _context;
+        private readonly Schedule _schedule;
+        private float _delta;
+
+        internal TickContext(ActorWorld world, ActorBehavior script, ExecutionContext parent)
+        {
+            _script = script;
+            _parent = parent;
+            _schedule = world._schedule;
+            using var scope = world.EnterCallback(script);
+            _context = ExecutionContext.Capture()!;
+        }
+
+        internal bool Matches(ActorWorld world, ExecutionContext parent) =>
+            ReferenceEquals(_parent, parent) && ReferenceEquals(_schedule, world._schedule);
+
+        internal void Run(float delta)
+        {
+            _delta = delta;
+            ExecutionContext.Run(_context, static state =>
+            {
+                var tick = (TickContext)state!;
+                tick._script.Tick(tick._delta);
+            }, this);
+        }
+    }
+
+    internal void DispatchTick(ActorBehavior script, float delta)
+    {
+        // Never retain a nested callback's caller, or override suppressed context flow.
+        if (_invocation.Value != null || ExecutionContext.Capture() is not { } parent)
+        {
+            using var scope = EnterCallback(script);
+            script.Tick(delta);
+            return;
+        }
+        var tick = script.TickScope;
+        if (tick == null || !tick.Matches(this, parent))
+            script.TickScope = tick = new TickContext(this, script, parent);
+        tick.Run(delta);
+    }
+
     internal readonly struct CallbackScope : IDisposable
     {
         private readonly ActorWorld _world;

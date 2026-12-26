@@ -64,7 +64,7 @@ int32 CreateManagedWidget(uint32 Mount, const FString& Type, const FString& Path
         return -1;
     if (!IsValid(Class) || !Class->IsChildOf(Base) ||
         (Path.IsEmpty() ? !Class->HasAnyClassFlags(CLASS_Native) :
-            !Cast<UWidgetBlueprintGeneratedClass>(Class) || !Class->GetPathName().Equals(Path, ESearchCase::CaseSensitive)) ||
+            !Cast<UWidgetBlueprintGeneratedClass>(Class) || !Class->GetPathName().Equals(Path, OrbitNative::ReflectedNameCase)) ||
         Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists))
         return -4;
 
@@ -94,7 +94,7 @@ int32 WidgetTreeOperation(UUserWidget* Widget, int32 Op, const TCHAR* Text, int3
             if (const auto* Blueprint = Cast<UWidgetBlueprintGeneratedClass>(Class))
                 for (UWidgetAnimation* Animation : Blueprint->Animations)
                     if (IsValid(Animation) && IsValid(Animation->MovieScene) &&
-                        Animation->MovieScene->GetName().Equals(Name, ESearchCase::CaseSensitive))
+                        Animation->MovieScene->GetName().Equals(Name, OrbitNative::ReflectedNameCase))
                     {
                         if (Op == 17) return TrackObject(Animation, Out);
                         if (Length < 0) return -2;
@@ -112,7 +112,7 @@ int32 WidgetTreeOperation(UUserWidget* Widget, int32 Op, const TCHAR* Text, int3
     UWidgetTree* Tree = Widget->WidgetTree;
     if (!Class || !Class->HasAnyClassFlags(CLASS_Native) || !Class->IsChildOf<UWidget>() ||
         Class->IsChildOf<UUserWidget>() || Class->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists) ||
-        !Class->GetPathName().Equals(Path, ESearchCase::CaseSensitive) ||
+        !Class->GetPathName().Equals(Path, OrbitNative::ReflectedNameCase) ||
         (Op == 18 && (Tree->RootWidget || Widget->GetCachedWidget().IsValid())) ||
         StaticFindObjectFast(UObject::StaticClass(), Tree, FName(*Name))) return -4;
     auto* Control = Tree->ConstructWidget<UWidget>(Class, FName(*Name));

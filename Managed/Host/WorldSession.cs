@@ -75,7 +75,9 @@ internal sealed partial class WorldSession
     {
         if (Scripts is { IsDispatching: true })
             throw new InvalidOperationException("Defer the method update until the script callback returns.");
-        return _module.UpdateMethods(slot);
+        int status = _module.UpdateMethods(slot);
+        if (status == 0) Scripts?.RefreshTicks();
+        return status;
     }
 #endif
 
@@ -134,6 +136,7 @@ internal sealed partial class WorldSession
         _world?.EndReload(commit: true);
         try
         {
+            nextScripts?.RefreshTicks();
             commit?.Invoke();
             Committed(previous);
         }

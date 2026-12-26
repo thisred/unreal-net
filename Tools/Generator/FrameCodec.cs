@@ -13,6 +13,7 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
         Packet("FVector2D", B + "FVector2D", B + "NativeValues.Vector2"),
         Packet("FVector4", B + "FVector4", B + "NativeValues.Vector4"),
         Packet("FQuat", B + "FQuat", B + "NativeValues.Quaternion"),
+        Packet("FColor", B + "FColor", B + "NativeValues.Color"),
         Packet("FInstancedStruct", B + "FInstancedStruct", B + "FInstancedStruct"),
         new("FVector", B + "FVector", "LiveVector", 2, "FStructProperty"),
         new("TArray<int32>", "int[]", "IntArray", 3),
@@ -89,6 +90,38 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
         int colon = name.IndexOf(':');
         if (colon < 0) return null;
         string path = name[(colon + 1)..];
+        if (name[..colon] is "class" or "softclass" or "softobject")
+        {
+            string? target = path switch
+            {
+                "/Script/Engine.Actor" => B + "AActor",
+                "/Script/CoreUObject.Object" => B + "UObject",
+                "/Script/Engine.ActorComponent" => B + "UActorComponent",
+                "/Script/Engine.SceneComponent" => B + "USceneComponent",
+                _ => FromNative("object:" + path)?.Type.TrimEnd('?')
+            };
+            if (target == null) return null;
+            var (wrapper, adapter) = name[..colon] switch
+            {
+                "class" => ("TSubclassOf", "Class"),
+                "softclass" => ("TSoftClassPtr", "SoftClass"),
+                _ => ("TSoftObjectPtr", "SoftObject")
+            };
+            return Packet(name, $"{B}{wrapper}<{target}>", $"{B}NativeValues.{adapter}<{target}>");
+        }
+        if (path.StartsWith("/Game/", StringComparison.Ordinal))
+        {
+            string? type = BlueprintType(path, name[..colon] is "actor" or "object");
+            if (type == null) return null;
+            return name[..colon] switch
+            {
+                "enum" => Packet(name, type, $"{B}NativeValues.Enumeration<{type}>"),
+                "struct" => Packet(name, type, type),
+                "actor" => new(name, type + "?", $"NativeActor<{type}>", 29, Path: path),
+                "object" => new(name, type + "?", $"NativeObject<{type}>", 30, Path: path),
+                _ => null
+            };
+        }
         if (!path.StartsWith("/Script/", StringComparison.Ordinal)) return null;
         var parts = path[8..].Split('.');
         if (parts.Length != 2 || parts.Any(s => s.Length is 0 or >= 1024 ||
@@ -109,6 +142,27 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
             "component" => new(name, component + "?", $"NativeComponent<{component}>", 31, Path: path),
             _ => null
         };
+    }
+
+    internal static string BlueprintIdentifier(string name)
+    {
+        string id = new(name.Select(c => char.IsLetterOrDigit(c) || c == '_' ? c : '_').ToArray());
+        return id.Length == 0 || char.IsDigit(id[0]) ? "_" + id : id;
+    }
+
+    // Keep scanner and Roslyn proxy symbols identical, including escaped folder names.
+    internal static string? BlueprintType(string path, bool proxy)
+    {
+        int dot = path.IndexOf('.');
+        if (!path.StartsWith("/Game/", StringComparison.Ordinal) || dot is <= 6 or >= 1024 ||
+            dot != path.LastIndexOf('.') || path.Length - dot is <= 1 or > 1024 ||
+            path.Contains("//", StringComparison.Ordinal) || path[dot - 1] == '/' ||
+            path.AsSpan(dot + 1).Contains('/') || (proxy && !path.EndsWith("_C", StringComparison.Ordinal)) ||
+            // Permit project package names such as Art+UI. Reject path and packet separators.
+            path.Any(c => char.IsWhiteSpace(c) || char.IsControl(c) || c is ':' or '\\' or '"' or '<' or '>' or ',' or '|')) return null;
+        var parts = path[6..dot].Split('/');
+        return "global::Orbit.Blueprints" + string.Concat(parts[..^1].Select(p => ".@" + BlueprintIdentifier(p))) +
+            "." + (proxy ? "" : "@") + BlueprintIdentifier(parts[^1]) + (proxy ? "Proxy" : "");
     }
 
     private static FrameCodec Packet(string name, string type, string codec) =>

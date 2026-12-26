@@ -17,6 +17,8 @@ class IOrbitObjectBinding;
 /** One synchronous call. Slots 0..15 are arguments and slot 16 is the return value. */
 struct ORBITBRIDGE_API FOrbitCallFrame
 {
+    /** Report conversion failures before any ref/out values are published. */
+    static void Reject(const UObject* Receiver, const TCHAR* Method, const TCHAR* Stage);
     bool Put(int32 Index, const FString& Value);
     bool Put(int32 Index, const FScriptDelegate& Value) { return Store(Index, Value); }
     bool Put(int32 Index, const FName& Value) { return Store(Index, Value); }
@@ -291,7 +293,8 @@ class ORBITBRIDGE_API FOrbitNativeParent final
 /** Per-instance state shared by script components and generated UObjects during synchronous calls. */
 struct FOrbitScriptDispatch
 {
-    int32 CallManaged(uint64 OwnerKey, uint32 ScriptId, int32 Index, int32 Value, FOrbitCallFrame* Frame = nullptr);
+    int32 CallManaged(const UObject* Receiver, uint64 OwnerKey, uint32 ScriptId, int32 Index, int32 Value,
+                      FOrbitCallFrame* Frame = nullptr);
     int32 CallBlueprint(TFunctionRef<int32()> Invoke, FOrbitCallFrame* Frame = nullptr);
     static int32 CallProxy(TFunctionRef<int32()> Invoke, FOrbitCallFrame* Frame = nullptr);
 

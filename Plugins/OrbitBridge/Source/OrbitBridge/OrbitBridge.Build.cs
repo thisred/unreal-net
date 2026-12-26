@@ -43,9 +43,24 @@ public class OrbitBridge : ModuleRules
         }
         else if (target.Platform == UnrealTargetPlatform.Win64)
         {
-            if (target.bBuildEditor && File.Exists(Path.Combine(PluginDirectory, ".unreal-net")))
+            if (File.Exists(Path.Combine(PluginDirectory, ".unreal-net")))
             {
-                PrivateDefinitions.Add("UNREALNET_EDITOR_HOST=1");
+                if (target.bBuildEditor)
+                {
+                    PrivateDefinitions.Add("UNREALNET_EDITOR_HOST=1");
+                }
+                else if (target.Type == TargetType.Game || target.Type == TargetType.Client || target.Type == TargetType.Server)
+                {
+                    // The generated plugin's pre-build step publishes a player host into this
+                    // target-specific directory. Never stage editor code, PDBs or PIE patches.
+                    string source = "$(ProjectDir)/Intermediate/UnrealNet/Runtime/" + target.Type + "/";
+                    foreach (string file in new[] { "Orbit.Host.dll", "Orbit.Host.deps.json", "Orbit.Host.runtimeconfig.json",
+                        "Orbit.Bindings.dll", "Orbit.Contracts.dll", "Orbit.Game.dll" })
+                    {
+                        RuntimeDependencies.Add("$(TargetOutputDir)/Managed/" + file, source + "Managed/" + file, StagedFileType.NonUFS);
+                    }
+                    RuntimeDependencies.Add("$(TargetOutputDir)/DotNet/...", source + "DotNet/...", StagedFileType.NonUFS);
+                }
             }
             AddWindowsHost();
         }

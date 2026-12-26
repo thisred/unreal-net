@@ -383,7 +383,7 @@ internal sealed class DirectEmitter(EnumCatalog enums, IReadOnlySet<string> comp
                 if (type == "AActor*")
                 {
                     _native.Add($"auto* Value = {call};");
-                    _native.Add("*Out = FindActorKey(Value);");
+                    _native.Add("*Out = BorrowActor(Value);");
                     _native.Add("if (Value && !*Out) return -3;");
                     _after.Add("return __key == 0 ? null : _world.FindActor(new ActorId(__key));");
                 }

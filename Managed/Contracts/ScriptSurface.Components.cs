@@ -5,6 +5,11 @@ using Orbit.Bindings;
 
 namespace Orbit.Contracts;
 
+internal sealed record ScriptBoundComponent(PropertyInfo Property, string Name, string ClassPath, bool Optional)
+{
+    internal string Metadata => (Optional ? "?" : "") + Name + ":" + ClassPath;
+}
+
 internal sealed record ScriptComponent(PropertyInfo Property, string? Parent, string? Header, bool IsRoot)
 {
     internal ScriptOverrides? CameraDefaults { get; init; }
@@ -18,7 +23,32 @@ internal sealed record ScriptComponent(PropertyInfo Property, string? Parent, st
 internal sealed partial class ScriptSurface
 {
     internal List<ScriptComponent> Components { get; } = [];
+    internal List<ScriptBoundComponent> BoundComponents { get; } = [];
     internal List<(PropertyInfo Property, string BaseType)> ActorClasses { get; } = [];
+
+    private void AddBoundComponent(PropertyInfo property, BindComponentAttribute binding)
+    {
+        string member = $"{property.DeclaringType!.Name}.{property.Name}";
+        if (!IsActor || property.IsDefined(typeof(UPropertyAttribute)) || property.IsDefined(typeof(BindWidgetAttribute)) ||
+            property.IsDefined(typeof(DefaultComponentAttribute)) || property.IsDefined(typeof(ActorClassPropertyAttribute)))
+            throw new InvalidDataException($"Use [BindComponent] alone on a [UClass] Actor property: {member}.");
+        Type type = property.PropertyType;
+        if (!type.IsAssignableTo(typeof(UActorComponent)) || type.Assembly != typeof(UActorComponent).Assembly ||
+            ComponentTypes.ClassPaths.FirstOrDefault(path => path.EndsWith("." + type.Name[1..], StringComparison.Ordinal)) is not { } path)
+            throw new InvalidDataException($"Unsupported [BindComponent] type on {member}. Use a native component proxy.");
+        if (property.GetMethod is not { IsPublic: true, IsStatic: false } || property.SetMethod != null ||
+            property.GetIndexParameters().Length != 0 || !property.IsDefined(typeof(GeneratedBindingAttribute)))
+            throw new InvalidDataException($"Expected a public get-only partial [BindComponent] property on {member}.");
+        var state = new NullabilityInfoContext().Create(property).ReadState;
+        if (state != (binding.Optional ? NullabilityState.Nullable : NullabilityState.NotNull))
+            throw new InvalidDataException($"Only [BindComponent(Optional = true)] properties must be nullable: {member}.");
+        string name = binding.Name ?? property.Name;
+        if (name.Length is 0 or >= 1024 || name.Equals("None", StringComparison.OrdinalIgnoreCase) ||
+            name.Any(c => !char.IsLetterOrDigit(c) && c is not ('_' or '-')) ||
+            BoundComponents.Any(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException($"Invalid or duplicate [BindComponent] name '{name}' on {member}.");
+        BoundComponents.Add(new(property, name, path, binding.Optional));
+    }
 
     private void ReserveComponentMembers(HashSet<string> names)
     {

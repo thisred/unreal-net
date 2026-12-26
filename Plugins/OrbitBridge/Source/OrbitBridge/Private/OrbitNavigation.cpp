@@ -35,9 +35,9 @@ int32 CDECL OrbitNative::CreateMoveSequence(uint32 Mount, int32 Count, float Wai
     Tree->RootNode = Root;
     for (int32 Index = 0; Index < Count; ++Index)
     {
-        auto& Entry = Board->Keys.AddDefaulted_GetRef();
-        Entry.EntryName = FName(*FString::Printf(TEXT("Waypoint%d"), Index));
-        Entry.KeyType = NewObject<UBlackboardKeyType_Vector>(Board);
+        auto& Waypoint = Board->Keys.AddDefaulted_GetRef();
+        Waypoint.EntryName = FName(*FString::Printf(TEXT("Waypoint%d"), Index));
+        Waypoint.KeyType = NewObject<UBlackboardKeyType_Vector>(Board);
         UBTTask_MoveTo* Move = Pathfinding ? NewObject<UBTTask_MoveTo>(Tree) : NewObject<UBTTask_MoveDirectlyToward>(Tree);
         if (!Pathfinding)
         {
@@ -46,7 +46,7 @@ int32 CDECL OrbitNative::CreateMoveSequence(uint32 Mount, int32 Count, float Wai
             Move->bRequireNavigableEndLocation = FValueOrBBKey_Bool(false);
         }
         auto* Selector = Key->ContainerPtrToValuePtr<FBlackboardKeySelector>(Move);
-        Selector->SelectedKeyName = Entry.EntryName;
+        Selector->SelectedKeyName = Waypoint.EntryName;
         Root->Children.AddDefaulted_GetRef().ChildTask = Move;
         if (WaitSeconds > 0)
         {

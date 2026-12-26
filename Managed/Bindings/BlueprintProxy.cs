@@ -15,7 +15,8 @@ public sealed class BlueprintMemberAttribute(string? name = null) : Attribute
 }
 
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Enum | AttributeTargets.Struct, Inherited = false)]
-internal sealed class NativeReferenceAttribute(string descriptor) : Attribute
+[System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+public sealed class NativeReferenceAttribute(string descriptor) : Attribute
 {
     public string Descriptor { get; } = descriptor;
 }
@@ -160,18 +161,44 @@ public abstract unsafe partial class BlueprintProxy
         public void Dispose() => _frame.Dispose();
     }
 
+    private static int InvokeMember(ActorWorld world, ulong key, int kind, string classPath, int operation,
+        string name, ReadOnlySpan<byte> kinds, nint frame, string constraints)
+    {
+        var invoke = (delegate* unmanaged[Cdecl]<ulong, int, char*, int, int, char*, int, byte*, int, nint, char*, int, int>)
+            world.Function(ActorWorld.BlueprintMemberSlot);
+        fixed (char* path = classPath, member = name, types = constraints)
+        fixed (byte* signature = kinds)
+            return invoke(key, kind, path, classPath.Length, operation, member, name.Length, signature, kinds.Length,
+                frame, types, constraints.Length);
+    }
+
+    internal static bool Matches(object target, string classPath)
+    {
+        // Op 0 performs UE's IsA check without loading assets or invoking any member.
+        ObjectDisposedException.ThrowIf(target is ActorBehavior { Access.IsCurrent: false }
+            or ActorBehavior { NativeActor: not null, Access: null }, target);
+        (ActorWorld world, ulong key, int kind) = target switch
+        {
+            AActor actor => (actor.World, actor.Id.Key, 1),
+            UActorComponent part => (part.World, part.NativeKey, 2),
+            UObject obj => (obj.WeakWorld, obj.GetNativeKey(obj.WeakWorld), 3),
+            _ => throw new ArgumentException("Expected a UE actor, component or object.", nameof(target))
+        };
+        return InvokeMember(world, key, kind, classPath, 0, "", [], 0, "") switch
+        {
+            0 => true,
+            -4 => false,
+            -1 => throw new ObjectDisposedException(target.GetType().Name),
+            var status => throw new InvalidOperationException($"Failed to check UE class {classPath} ({status}).")
+        };
+    }
+
     internal void Dispatch(int operation, string name, ReadOnlySpan<byte> kinds, nint frame, string constraints = "")
     {
         ObjectDisposedException.ThrowIf(!_access.IsCurrent, this);
         if (operation > 1 && !_access.Enabled)
             throw new InvalidOperationException("A candidate script cannot change the live world during recovery.");
-        var invoke = (delegate* unmanaged[Cdecl]<ulong, int, char*, int, int, char*, int, byte*, int, nint, char*, int, int>)
-            _access.Function(ActorWorld.BlueprintMemberSlot);
-        int result;
-        fixed (char* path = _path, member = name, types = constraints)
-        fixed (byte* signature = kinds)
-            result = invoke(_key, _kind, path, _path.Length, operation, member, name.Length, signature, kinds.Length, frame,
-                types, constraints.Length);
+        int result = InvokeMember(_access.World, _key, _kind, _path, operation, name, kinds, frame, constraints);
         if (result == 0) return;
         ObjectDisposedException.ThrowIf(result == -1, this);
         if (operation == 6 && result == -4)

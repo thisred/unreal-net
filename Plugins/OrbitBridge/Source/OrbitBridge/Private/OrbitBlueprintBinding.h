@@ -3,6 +3,7 @@
 #include "Components/ActorComponent.h"
 #include "Net/NetPushModelHelpers.h"
 #include "OrbitManagedActor.h"
+#include "OrbitCallFrame.h"
 #include "OrbitScriptBuffer.h"
 #include "UObject/UnrealType.h"
 
@@ -119,13 +120,19 @@ struct FOrbitBlueprintBinding
             return -1;
         const auto* Defaults = FindDefaults(Instance);
         if (!Defaults)
-            return -1;
+        {
+            FOrbitCallFrame::Reject(Instance, *Method.ToString(), TEXT("dynamic receiver lookup"));
+            return 0;
+        }
         // Saved graphs name methods. Alphabetical slots can shift after recompilation.
         const int32 Slot = Layout(Defaults).ManagedFunctionSlots.IndexOfByPredicate(
             [Method](const FOrbitBlueprintFunction& Entry)
             { return Entry.Name == Method && Entry.bDispatch && Entry.Result.IsNone(); });
         if (Slot == INDEX_NONE)
-            return -1;
+        {
+            FOrbitCallFrame::Reject(Instance, *Method.ToString(), TEXT("dynamic function lookup"));
+            return 0;
+        }
         if constexpr (std::is_base_of_v<AActor, T>)
         {
             if (Layout(Defaults).ManagedFunctionSlots[Slot].bRepNotify)
@@ -150,6 +157,7 @@ struct FOrbitBlueprintBinding
                                            { return Instance->CallScriptFrame(Slot, Frame); }))
         {
             Instance->PreserveScriptFailure(-2);
+            FOrbitCallFrame::Reject(Instance, *Method.ToString(), TEXT("dynamic frame conversion or dispatch"));
             return {};
         }
         return Packet;

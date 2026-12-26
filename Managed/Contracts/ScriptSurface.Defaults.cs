@@ -38,12 +38,13 @@ internal sealed record ScriptEditorPreview(string Name, string LightScalePropert
     }
 }
 
-internal sealed record ScriptActorDefaults(string? RootName, string[] Tags, ScriptTickGroup TickGroup)
+internal sealed record ScriptActorDefaults(string? RootName, string[] Tags, ScriptTickGroup TickGroup, bool BlueprintRoot)
 {
     internal void AppendTo(StringBuilder shape)
     {
         // Root names and tags cannot contain the schema separators ':' or '|'.
         shape.Append("|actor-defaults:").Append(RootName).Append(':').Append(TickGroup);
+        if (BlueprintRoot) shape.Append("|blueprint-root");
         foreach (var tag in Tags) shape.Append(':').Append(tag);
     }
 }
@@ -106,6 +107,8 @@ internal sealed partial class ScriptSurface
 
     private ScriptActorDefaults? ResolveActorDefaults(Type type, ScriptActorDefaults? inherited)
     {
+        if (inherited?.BlueprintRoot == true && Components.Count != 0)
+            throw new InvalidDataException($"Inherited BlueprintRoot conflicts with default components on {type.FullName}.");
         // Subobject names are case-insensitive, including components declared on descendants.
         if (inherited?.RootName is { } root && Components.Skip(InheritedComponentCount)
                 .Any(c => c.Name.Equals(root, StringComparison.OrdinalIgnoreCase)))
@@ -113,6 +116,9 @@ internal sealed partial class ScriptSurface
         if (type.GetCustomAttribute<ActorDefaultsAttribute>(false) is not { } defaults) return inherited;
         if (!IsActor)
             throw new InvalidDataException($"[ActorDefaults] requires a [UClass] actor on {type.FullName}.");
+        if (defaults.BlueprintRoot && (ActorBase is not (ScriptActorBase.Actor or ScriptActorBase.Pawn) ||
+            NativeActorRoot != null || ManagedBase != null || defaults.RootName != null || Components.Count != 0))
+            throw new InvalidDataException($"BlueprintRoot requires a plain Actor or Pawn with no native root or default components on {type.FullName}.");
         if (defaults.RootName is { } name)
         {
             if (ActorBase != ScriptActorBase.Actor || NativeActorRoot != null)
@@ -134,14 +140,14 @@ internal sealed partial class ScriptSurface
             if (!ValidName(tag, tag: true) || !declared.Add(tag))
                 throw new InvalidDataException($"Invalid or duplicate actor tag on {type.FullName}.");
 
-        if (defaults.RootName == null && defaults.Tags.Length == 0 && defaults.TickGroup == ScriptTickGroup.Inherit)
+        if (!defaults.BlueprintRoot && defaults.RootName == null && defaults.Tags.Length == 0 && defaults.TickGroup == ScriptTickGroup.Inherit)
             return inherited;
         // Mirror the C++ constructor chain: AddUnique preserves the first spelling,
         // and an omitted tick group leaves the parent's actor and script ticks alone.
         var tags = inherited == null ? defaults.Tags :
             inherited.Tags.Concat(defaults.Tags).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var tick = defaults.TickGroup == ScriptTickGroup.Inherit && inherited != null ? inherited.TickGroup : defaults.TickGroup;
-        return new(defaults.RootName ?? inherited?.RootName, tags, tick);
+        return new(defaults.RootName ?? inherited?.RootName, tags, tick, defaults.BlueprintRoot || inherited?.BlueprintRoot == true);
 
         static bool ValidName(string? name, bool tag) =>
             !string.IsNullOrEmpty(name) && name.Length < 1024 && !name.Equals("None", StringComparison.OrdinalIgnoreCase) &&

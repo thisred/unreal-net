@@ -7,6 +7,10 @@ namespace Orbit.Host;
 public static partial class Entry
 {
     [ThreadStatic] private static Dictionary<uint, WorldSession>? _sessions;
+    // UE consumes this synchronously before resuming the caller. Never retain an
+    // Exception, MethodInfo or delegate here: the gameplay assembly is collectible.
+    [ThreadStatic] private static (ulong Owner, uint Script, int Operation, string? Detail) _scriptFailure;
+    private const int ReadFailure = -4;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     public static unsafe int Dispatch(int operation, uint mount, int slot, ulong schema, nint* functions,
@@ -126,23 +130,46 @@ public static partial class Entry
     {
         try
         {
+            // The callback ABI is unchanged. For ReadFailure only, frame points to a
+            // writable UTF-16 buffer, length is its capacity, value the failed operation.
+            if (operation == ReadFailure)
+            {
+                var failure = _scriptFailure;
+                _scriptFailure = default;
+                if (failure.Detail == null || owner >> 32 != mount || failure.Owner != owner ||
+                    failure.Script != id || failure.Operation != value || frame == 0 || length <= 1)
+                    return 0;
+                var destination = new Span<char>((void*)frame, length);
+                int count = Math.Min(failure.Detail.Length, length - 1);
+                failure.Detail.AsSpan(0, count).CopyTo(destination);
+                destination[count] = '\0';
+                return count;
+            }
+            _scriptFailure = default;
             if (owner >> 32 != mount || _sessions?.GetValueOrDefault(mount)?.Scripts is not { } scripts ||
                 length < 0 || length > 1024 || (length > 0 && text == null))
             {
+                _scriptFailure = (owner, id, operation, "Missing world session or invalid callback arguments.");
                 return -1;
             }
             using var binding = new WidgetHandle.BindingScope(mount);
-            return scripts.Dispatch(owner, id, operation, new ReadOnlySpan<char>(text, length), deltaSeconds, value, frame);
+            int result = scripts.Dispatch(owner, id, operation, new ReadOnlySpan<char>(text, length), deltaSeconds, value, frame);
+            // A nested callback may have failed while the outer method handled it.
+            _scriptFailure = default;
+            return result;
         }
         catch (Exception ex)
         {
             // An exception must never cross the unmanaged callback boundary.
             try
             {
-                _sessions?.GetValueOrDefault(mount)?.Scripts?.ReportFailure(owner, id, operation, ex);
+                string detail = _sessions?.GetValueOrDefault(mount)?.Scripts?.ReportFailure(owner, id, operation, ex)
+                    ?? ex.ToString();
+                _scriptFailure = (owner, id, operation, detail.Replace('\0', '\uFFFD'));
             }
             catch
             {
+                _scriptFailure = (owner, id, operation, "The script threw and its exception could not be formatted.");
                 return -3;
             }
             return -2;

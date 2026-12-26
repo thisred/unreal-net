@@ -14,19 +14,19 @@ public readonly partial struct ScriptValue
 
 public ref partial struct ScriptStructReader
 {
-    internal void BeginNativeRecord() => Take(ScriptValueKind.Struct, 0);
+    public void BeginNativeRecord() => Take(ScriptValueKind.Struct, 0);
     internal T? NativeComponent<T>() where T : UActorComponent
     {
         ulong key = BinaryPrimitives.ReadUInt64LittleEndian(Take(ScriptValueKind.NativeComponent, 8));
         return key == 0 ? null : _access.World.GetComponentProxy<T>(key);
     }
 
-    internal T NativeField<T, TCodec>() where TCodec : IScriptElement<T> => TCodec.Read(ref this);
+    public T NativeField<T, TCodec>() where TCodec : IScriptElement<T> => TCodec.Read(ref this);
 }
 
 public sealed partial class ScriptStructWriter
 {
-    internal void BeginNativeRecord() => Append(ScriptValueKind.Struct, 0);
+    public void BeginNativeRecord() => Append(ScriptValueKind.Struct, 0);
 
     internal void NativeComponent(UActorComponent? value)
     {
@@ -34,7 +34,7 @@ public sealed partial class ScriptStructWriter
         BinaryPrimitives.WriteUInt64LittleEndian(Append(ScriptValueKind.NativeComponent, 8), value?.GetNativeKey(access.World) ?? 0);
     }
 
-    internal void NativeField<T, TCodec>(T value) where TCodec : IScriptElement<T>
+    public void NativeField<T, TCodec>(T value) where TCodec : IScriptElement<T>
     {
         // Default-initialized records contain null collections. UE stores empty collections.
         if (value is null && (typeof(T).IsArray || typeof(T).IsGenericType)) WriteContainerCount(0);
@@ -46,6 +46,54 @@ public sealed partial class ScriptStructWriter
 // checks the full native type path (including collection arguments) before dispatch.
 public static class NativeValues
 {
+    // Use the same tags, path validation and null representation as script properties.
+    public readonly struct Class<T> : IScriptElement<TSubclassOf<T>> where T : class
+    {
+        public static bool SupportsWriterReuse => true;
+        public static TSubclassOf<T> Read(ref ScriptStructReader reader) =>
+            ScriptValue.PathCodec<TSubclassOf<T>>.Read(ref reader);
+        public static void Write(ScriptStructWriter writer, TSubclassOf<T> value) =>
+            ScriptValue.PathCodec<TSubclassOf<T>>.Write(writer, value);
+    }
+
+    public readonly struct SoftObject<T> : IScriptElement<TSoftObjectPtr<T>> where T : class
+    {
+        public static bool SupportsWriterReuse => true;
+        public static TSoftObjectPtr<T> Read(ref ScriptStructReader reader) =>
+            ScriptValue.PathCodec<TSoftObjectPtr<T>>.Read(ref reader);
+        public static void Write(ScriptStructWriter writer, TSoftObjectPtr<T> value) =>
+            ScriptValue.PathCodec<TSoftObjectPtr<T>>.Write(writer, value);
+    }
+
+    public readonly struct SoftClass<T> : IScriptElement<TSoftClassPtr<T>> where T : class
+    {
+        public static bool SupportsWriterReuse => true;
+        public static TSoftClassPtr<T> Read(ref ScriptStructReader reader) =>
+            ScriptValue.PathCodec<TSoftClassPtr<T>>.Read(ref reader);
+        public static void Write(ScriptStructWriter writer, TSoftClassPtr<T> value) =>
+            ScriptValue.PathCodec<TSoftClassPtr<T>>.Write(writer, value);
+    }
+
+    // Match the ordinal property order of UHT's existing CoreUObject.Color record.
+    public readonly struct Color : IScriptElement<FColor>
+    {
+        public static bool SupportsWriterReuse => true;
+        public static FColor Read(ref ScriptStructReader reader)
+        {
+            reader.BeginNativeRecord();
+            byte a = Byte.Read(ref reader), b = Byte.Read(ref reader), g = Byte.Read(ref reader);
+            return new(Byte.Read(ref reader), g, b, a);
+        }
+        public static void Write(ScriptStructWriter writer, FColor value)
+        {
+            writer.BeginNativeRecord();
+            Byte.Write(writer, value.A);
+            Byte.Write(writer, value.B);
+            Byte.Write(writer, value.G);
+            Byte.Write(writer, value.R);
+        }
+    }
+
     public readonly struct Actor<T> : IScriptElement<T?> where T : BlueprintProxy, INativeView<T, AActor>
     {
         public static bool SupportsWriterReuse => true;

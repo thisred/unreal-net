@@ -300,11 +300,18 @@ internal sealed partial class ScriptSurface
             if (IsUClass && member is PropertyInfo reflected &&
                 (reflected.GetMethod is { IsVirtual: true, IsFinal: false } || reflected.SetMethod is { IsVirtual: true, IsFinal: false }) &&
                 (reflected.IsDefined(typeof(UPropertyAttribute)) || reflected.IsDefined(typeof(DefaultComponentAttribute)) ||
-                    reflected.IsDefined(typeof(ActorClassPropertyAttribute)) || reflected.IsDefined(typeof(BindWidgetAttribute))))
+                    reflected.IsDefined(typeof(ActorClassPropertyAttribute)) || reflected.IsDefined(typeof(BindWidgetAttribute)) ||
+                    reflected.IsDefined(typeof(BindComponentAttribute))))
                 throw new InvalidDataException($"Reflected properties must be non-virtual: {type.Name}.{reflected.Name}.");
             string? formerName = member is PropertyInfo previous ? ReadFormerName(previous) : null;
             if (formerName != null && (!IsUClass || !member.IsDefined(typeof(UPropertyAttribute))))
                 throw new InvalidDataException($"[FormerlySerializedAs] requires a [UProperty] on a [UClass] or [UStruct]: {type.Name}.{member.Name}.");
+            if (member is PropertyInfo bound && bound.GetCustomAttribute<BindComponentAttribute>() is { } binding)
+            {
+                CheckName(names, bound.Name);
+                AddBoundComponent(bound, binding);
+                continue;
+            }
             if (member is PropertyInfo widget && widget.GetCustomAttribute<BindWidgetAttribute>() is { } widgetBinding)
             {
                 CheckName(names, widget.Name);
@@ -500,6 +507,8 @@ internal sealed partial class ScriptSurface
             shape.Append("|editor-preview:").Append(scene.Name).Append(':').Append(scene.LightScaleProperty);
         if (OverridesDamage) shape.Append("|override:TakeDamage");
         foreach (var contract in DeclaredInterfaces) AppendInterface(shape, "implements", contract);
+        foreach (var bound in BoundComponents.Where(c => c.Property.DeclaringType == type))
+            shape.Append("|bound-component:").Append(bound.Metadata);
         foreach (var widget in BoundWidgets.Where(w => w.Property.DeclaringType == type))
             shape.Append(widget.Optional ? "|optional-widget:" : "|widget:")
                 .Append(widget.Property.PropertyType.Name).Append(':').Append(widget.Property.Name);
@@ -605,10 +614,16 @@ internal sealed partial class ScriptSurface
         Properties.AddRange(parent.Properties);
         Functions.AddRange(parent.Functions);
         Components.AddRange(parent.Components);
+        BoundComponents.AddRange(parent.BoundComponents);
         ActorClasses.AddRange(parent.ActorClasses);
         BoundWidgets.AddRange(parent.BoundWidgets);
 
         var inherited = new Dictionary<string, MemberInfo>(StringComparer.Ordinal);
+        foreach (var component in BoundComponents)
+        {
+            CheckName(names, component.Property.Name);
+            inherited.Add(component.Property.Name, component.Property);
+        }
         foreach (var widget in BoundWidgets)
         {
             CheckName(names, widget.Property.Name);

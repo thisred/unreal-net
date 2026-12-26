@@ -119,18 +119,18 @@ class ORBITBRIDGE_API AMonster : public AOrbitManagedActor
     FString ResolveLoot(const FString& ItemLabel, FVector Weights, AActor* SourceActor, EMonsterStance Mode, UPARAM(ref) int32& Quantity, TArray<int32>& Rewards)
     {
         FOrbitCallFrame orbitFrame;
-        if (!orbitFrame.Put(0, ItemLabel)) return {};
-        if (!orbitFrame.Put(1, Weights)) return {};
-        if (!orbitFrame.Put(2, SourceActor)) return {};
-        if (!orbitFrame.Put(3, Mode)) return {};
-        if (!orbitFrame.Put(4, Quantity)) return {};
+        if (!orbitFrame.Put(0, ItemLabel)) { FOrbitCallFrame::Reject(this, TEXT("ResolveLoot"), TEXT("input ItemLabel")); return {}; }
+        if (!orbitFrame.Put(1, Weights)) { FOrbitCallFrame::Reject(this, TEXT("ResolveLoot"), TEXT("input Weights")); return {}; }
+        if (!orbitFrame.Put(2, SourceActor)) { FOrbitCallFrame::Reject(this, TEXT("ResolveLoot"), TEXT("input SourceActor")); return {}; }
+        if (!orbitFrame.Put(3, Mode)) { FOrbitCallFrame::Reject(this, TEXT("ResolveLoot"), TEXT("input Mode")); return {}; }
+        if (!orbitFrame.Put(4, Quantity)) { FOrbitCallFrame::Reject(this, TEXT("ResolveLoot"), TEXT("input Quantity")); return {}; }
         if (CallScriptFrame(11, orbitFrame) != 0) return {};
         int32 orbitOut4 = {};
-        if (!orbitFrame.Get(4, orbitOut4)) return {};
+        if (!orbitFrame.Get(4, orbitOut4)) { FOrbitCallFrame::Reject(this, TEXT("ResolveLoot"), TEXT("output Quantity")); return {}; }
         TArray<int32> orbitOut5 = {};
-        if (!orbitFrame.Get(5, orbitOut5)) return {};
+        if (!orbitFrame.Get(5, orbitOut5)) { FOrbitCallFrame::Reject(this, TEXT("ResolveLoot"), TEXT("output Rewards")); return {}; }
         FString orbitResult = {};
-        if (!orbitFrame.Get(16, orbitResult)) return {};
+        if (!orbitFrame.Get(16, orbitResult)) { FOrbitCallFrame::Reject(this, TEXT("ResolveLoot"), TEXT("return value conversion")); return {}; }
         Quantity = MoveTemp(orbitOut4);
         Rewards = MoveTemp(orbitOut5);
         return orbitResult;
@@ -141,20 +141,20 @@ class ORBITBRIDGE_API AMonster : public AOrbitManagedActor
     virtual FString RollLoot_Implementation(const FString& ItemLabel, FVector Weights, AActor* SourceActor, EMonsterStance Mode, float Scale, bool Boosted, int32& Quantity, TArray<int32>& Rewards)
     {
         FOrbitCallFrame orbitFrame;
-        if (!orbitFrame.Put(0, ItemLabel)) return {};
-        if (!orbitFrame.Put(1, Weights)) return {};
-        if (!orbitFrame.Put(2, SourceActor)) return {};
-        if (!orbitFrame.Put(3, Mode)) return {};
-        if (!orbitFrame.Put(4, Scale)) return {};
-        if (!orbitFrame.Put(5, Boosted)) return {};
-        if (!orbitFrame.Put(6, Quantity)) return {};
+        if (!orbitFrame.Put(0, ItemLabel)) { FOrbitCallFrame::Reject(this, TEXT("RollLoot"), TEXT("input ItemLabel")); return {}; }
+        if (!orbitFrame.Put(1, Weights)) { FOrbitCallFrame::Reject(this, TEXT("RollLoot"), TEXT("input Weights")); return {}; }
+        if (!orbitFrame.Put(2, SourceActor)) { FOrbitCallFrame::Reject(this, TEXT("RollLoot"), TEXT("input SourceActor")); return {}; }
+        if (!orbitFrame.Put(3, Mode)) { FOrbitCallFrame::Reject(this, TEXT("RollLoot"), TEXT("input Mode")); return {}; }
+        if (!orbitFrame.Put(4, Scale)) { FOrbitCallFrame::Reject(this, TEXT("RollLoot"), TEXT("input Scale")); return {}; }
+        if (!orbitFrame.Put(5, Boosted)) { FOrbitCallFrame::Reject(this, TEXT("RollLoot"), TEXT("input Boosted")); return {}; }
+        if (!orbitFrame.Put(6, Quantity)) { FOrbitCallFrame::Reject(this, TEXT("RollLoot"), TEXT("input Quantity")); return {}; }
         if (CallScriptFrame(12, orbitFrame) != 0) return {};
         int32 orbitOut6 = {};
-        if (!orbitFrame.Get(6, orbitOut6)) return {};
+        if (!orbitFrame.Get(6, orbitOut6)) { FOrbitCallFrame::Reject(this, TEXT("RollLoot"), TEXT("output Quantity")); return {}; }
         TArray<int32> orbitOut7 = {};
-        if (!orbitFrame.Get(7, orbitOut7)) return {};
+        if (!orbitFrame.Get(7, orbitOut7)) { FOrbitCallFrame::Reject(this, TEXT("RollLoot"), TEXT("output Rewards")); return {}; }
         FString orbitResult = {};
-        if (!orbitFrame.Get(16, orbitResult)) return {};
+        if (!orbitFrame.Get(16, orbitResult)) { FOrbitCallFrame::Reject(this, TEXT("RollLoot"), TEXT("return value conversion")); return {}; }
         Quantity = MoveTemp(orbitOut6);
         Rewards = MoveTemp(orbitOut7);
         return orbitResult;

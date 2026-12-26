@@ -8,6 +8,35 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
     private readonly record struct Key(ulong Actor, uint Component);
 
     private readonly Dictionary<Key, ActorBehavior> _active = [];
+    // Keep Type references in this module only so retired gameplay DLLs can unload.
+    private readonly Dictionary<Type, bool> _tickOverrides = [];
+
+    private bool HasTick(ActorBehavior script)
+    {
+        var type = script.GetType();
+        if (_tickOverrides.TryGetValue(type, out bool enabled)) return enabled;
+        // A "new Tick" can hide an inherited override. Only the virtual slot matters.
+        for (var t = type; t != null && t != typeof(ActorBehavior); t = t.BaseType)
+        {
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Public |
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly;
+            var method = t.GetMethod(nameof(ActorBehavior.Tick), 0, flags, null, [typeof(float)], null);
+            if (method?.GetBaseDefinition().DeclaringType != typeof(ActorBehavior)) continue;
+            enabled = true;
+            break;
+        }
+        return _tickOverrides[type] = enabled;
+    }
+
+    internal unsafe void RefreshTicks()
+    {
+        // Only a committed update may resume a Tick suspended after an exception.
+        // The native side validates each handle again in case an owner already retired.
+        if (_active.Count == 0) return;
+        var write = (delegate* unmanaged[Cdecl]<ulong, uint, int, uint, int>)world.Function(ActorWorld.WriteScriptValueSlot);
+        foreach (var (key, script) in _active)
+            write(key.Actor, key.Component, -3, HasTick(script) ? 1u : 0u);
+    }
     // Only the generated actor class owns this slot. Arbitrary attached components are separate.
     internal Dictionary<ulong, AActor> Actors { get; } = [];
     internal ComponentScriptRegistry Components { get; } = new();
@@ -184,7 +213,8 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
                     return -1;
                 }
                 Record("BeginPlay", key, script);
-                return 0;
+                // Older native hosts accept any nonnegative Begin result.
+                return HasTick(script) ? 0 : 1;
             }
             catch
             {
@@ -200,9 +230,14 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
             if (id != 0 || (operation != -2 && operation < 4) ||
                 _objects is not { Writable: true } || !ReferenceEquals(world.ObjectScope, _objects) ||
                 world.GetObjectProxy<UObject>(owner) is not { Access: { } access } instance)
-                return -1;
+                return Unbound(operation);
             using var scope = world.EnterCallback();
             return DispatchCall(instance.Calls, access, operation, value, frame);
+        }
+        if (operation == 1)
+        {
+            world.DispatchTick(current, deltaSeconds);
+            return 0;
         }
         if (operation == 2)
         {
@@ -219,22 +254,26 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
                     throw new InvalidOperationException("TakeDamage returned a non-finite value.");
                 }
                 return BitConverter.SingleToInt32Bits(taken);
-            case 1:
-                current.Tick(deltaSeconds);
-                return 0;
             case 3:
                 return current.OnEvent(text.ToString(), value);
             default:
-                return current.Access == null ? -1 : DispatchCall(current.Calls, current.Access, operation, value, frame);
+                return current.Access == null ? Unbound(operation) : DispatchCall(current.Calls, current.Access, operation, value, frame);
         }
     }
+
+    // Scalar UFunctions can legitimately return any int, including -1. Invalid
+    // routes must go through the callback error channel, never the business value.
+    private static int Unbound(int operation) => operation >= 4 || operation == -2
+        ? throw new InvalidOperationException("The script receiver is not bound in this world.")
+        : -1;
 
     private static int DispatchCall(Delegate?[] calls, ScriptAccess access, int operation, int value, nint frame)
     {
         if (operation != -2)
         {
             int slot = operation - 4;
-            return (uint)slot < (uint)calls.Length && calls[slot] is Func<int, int> scalar ? scalar(value) : -1;
+            if ((uint)slot < (uint)calls.Length && calls[slot] is Func<int, int> scalar) return scalar(value);
+            return operation >= 4 ? throw new MissingMethodException($"No scalar script function in slot {slot}.") : -1;
         }
         if (frame == 0 || (uint)value >= (uint)calls.Length) return -1;
         if (calls[value] is Action<ScriptCall> call)
@@ -285,14 +324,12 @@ internal sealed partial class ActorScripts(GameModule module, ActorWorld world)
     partial void Record(string action, Key key, ActorBehavior script);
     partial void WriteFailure(string detail, ref bool handled);
 
-    internal void ReportFailure(ulong owner, uint id, int operation, Exception error)
+    internal string ReportFailure(ulong owner, uint id, int operation, Exception error)
     {
         string detail = $"Script {owner}/{id} callback {operation} failed: {error}";
         bool handled = false;
         WriteFailure(detail, ref handled);
-        if (!handled)
-        {
-            Console.Error.WriteLine(detail);
-        }
+        if (!handled) Console.Error.WriteLine(detail);
+        return detail;
     }
 }

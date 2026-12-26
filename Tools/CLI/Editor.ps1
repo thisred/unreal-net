@@ -18,10 +18,17 @@ function Get-UnrealNetEditorInputs {
             'Tools/CLI','Tools/Editor','Tools/Generator','Tools/UhtExport','Tools/ScriptExport','Plugins/OrbitBridge/Source') |
             ForEach-Object { "$sdkRoot/$_" }
         if ([IO.Directory]::Exists("$root/Source")) { $dirs += "$root/Source" }
-        $inputs = @(Get-ChildItem -LiteralPath $dirs -Recurse -File | Where-Object {
-            $_.FullName -notmatch '[/\\](obj|bin|Intermediate|Binaries)[/\\]' -and
-                $_.Extension -in '.cpp','.inl','.inc','.h','.cs','.csproj','.props','.targets','.ps1','.uplugin'
+        # The SDK itself may live under a project's Intermediate/SDK directory.
+        # Exclude build outputs only below each individual source root.
+        $inputs = @(foreach ($dir in $dirs) {
+            Get-ChildItem -LiteralPath $dir -Recurse -File | Where-Object {
+                $_.Extension -in '.cpp','.inl','.inc','.h','.cs','.csproj','.props','.targets','.ps1','.uplugin' -and
+                    [IO.Path]::GetRelativePath($dir,$_.FullName) -notmatch '(^|[/\\])(obj|bin|Intermediate|Binaries)[/\\]'
+            }
         })
+        foreach ($file in 'Managed/Directory.Build.props','Export-Uht.ps1','Plugins/OrbitBridge/OrbitBridge.uplugin') {
+            if ([IO.File]::Exists("$sdkRoot/$file")) { $inputs += Get-Item -LiteralPath "$sdkRoot/$file" }
+        }
         $inputs += Get-Item -LiteralPath $uproject.FullName,"$sdkRoot/unreal-net.ps1","$Engine/Engine/Build/Build.version"
         foreach ($inputFile in $inputs | Sort-Object FullName) {
             $hash.AppendData([Text.Encoding]::UTF8.GetBytes($inputFile.FullName))

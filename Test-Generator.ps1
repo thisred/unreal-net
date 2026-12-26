@@ -164,7 +164,7 @@ function Assert-WorldCoverage($Root, $Model, $Spec, $Files, $PostUpdate = 5) {
         'PlaySound2D', 'AddRuntimeInputMapping', 'SetControllerInput',
         'HasLaunchFlag', 'GetSavedDirectory', 'RequestGameScreenshot', 'SendPlayerKey', 'RequestGameExit',
         'ReadActorClassProperty', 'ReadMapPackageName', 'MountIoStoreChunk', 'OpenGameLevel',
-        'GetObjectClassPath', 'GetObjectPath', 'NewManagedObject', 'ReadManagedObjectType', 'AddManagedComponent', 'ManagedWidget', 'BlueprintMember', 'ReadDataTable', 'AddNamedComponent', 'NetworkSubobject', 'ConnectToServer', 'BindAnimation', 'CreateMoveSequence', 'ProjectNavigation', 'AbilityCommand', 'PrimaryAssetPath', 'BeginPrimaryAsset', 'LatentAction', 'AbilityAttribute', 'InsertBehaviorTask', 'Perception', 'BindViewField', 'SweepManagedObjects', 'GetActorLocations')
+        'GetObjectClassPath', 'GetObjectPath', 'NewManagedObject', 'ReadManagedObjectType', 'AddManagedComponent', 'ManagedWidget', 'BlueprintMember', 'ReadDataTable', 'AddNamedComponent', 'NetworkSubobject', 'ConnectToServer', 'BindAnimation', 'CreateMoveSequence', 'ProjectNavigation', 'AbilityCommand', 'PrimaryAssetPath', 'BeginPrimaryAsset', 'LatentAction', 'AbilityAttribute', 'InsertBehaviorTask', 'Perception', 'BindViewField', 'SweepManagedObjects', 'GetActorLocations', 'FindNamedComponent')
     $next = $adapters - $trailingAdapters.Count
     if ($next -ne 58) { throw 'The original world adapter prefix must retain its 58 slots.' }
     foreach ($row in $report.methods | Sort-Object slot) {
@@ -957,6 +957,7 @@ public class UUnmarkedScene : USceneComponent { }
 [UClass] public class UPart : UPartBase { }
 [UClass] public sealed partial class UBadPart : UPart
 {
+    [BindComponent] public partial UBoxComponent InvalidBindingOwner { get; }
     public new int PartWeight => 0;
     [UFunction] public override string InspectPart(string id) => id;
     [DefaultComponent] public UPart NestedPart { get; private set; } = null!;
@@ -968,6 +969,11 @@ public class UUnmarkedScene : USceneComponent { }
 }
 [UClass] public sealed partial class ABadParts : AActor
 {
+    [BindComponent, DefaultComponent] public partial USceneComponent BoundAndCreated { get; }
+    [BindComponent] public partial UPart BoundScriptPart { get; }
+    [BindComponent(Name = "Bad|Name")] public partial UBoxComponent InvalidBindingName { get; }
+    [BindComponent] public partial USceneComponent? NullableRequiredBinding { get; }
+    [BindComponent] public partial USceneComponent WritableBinding { get; set; }
     [DefaultComponent] public ULogic Brain { get; private set; } = null!;
     [DefaultComponent] public UPartBase AbstractPart { get; private set; } = null!;
     [DefaultComponent] public UPart? NullablePart { get; private set; }
@@ -1000,6 +1006,7 @@ public class UUnmarkedScene : USceneComponent { }
         'UnmarkedSet','RequiredActorResult','RequiredActorInput','UnsupportedRoot','ActorArraySignal',
         'UOrphanScene','UCameraSubclass','UWrongScriptBase','ABadComponentName','UComponentPawn','UDoubleMarker',
         'PartWeight','InspectPart','NestedPart','AbstractPart','NullablePart','PublicPart','UnmarkedPart',
+        'InvalidBindingOwner','BoundAndCreated','BoundScriptPart','InvalidBindingName','NullableRequiredBinding','WritableBinding',
         'NonSceneParent','NonSceneChild','SnapshotPart','MixedPart','RequiredPartField','RequiredPart','RequiredParts',
         'RequiredPartValues','MissingPartClass','MissingPartBase','NativeScene','NativeCameras','RequiredPartResult',
         'RequiredPartInput','NativeComponentInput','PartArrayChanged')
@@ -1105,7 +1112,7 @@ public class UUnmarkedScene : USceneComponent { }
     $second.parameterNames = @('bEnabled')
     $conflicts = @('UPrimitiveComponent.GetName', 'UPhysicsHandleComponent.GetNativeKey', 'UBoxComponent.GetMass', 'UCameraComponent.AttachTo',
         'UBoxComponent.SubscribeOverlap', 'UCameraComponent.DestroyComponent', 'UBoxComponent.Id', 'AActor.FindComponent',
-        'UStaticMeshComponent.GetStaticMesh')
+        'AActor.FindComponentByName', 'AActor.GetBoundComponent', 'UStaticMeshComponent.GetStaticMesh')
     $siblings = @('UBoxComponent.GetSyntheticSize', 'UCameraComponent.GetSyntheticSize')
     foreach ($key in $conflicts + $siblings) {
         $item = $template.PSObject.Copy()

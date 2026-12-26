@@ -22,9 +22,10 @@ public sealed partial class BehaviorGenerator
             path.StartsWith("/Game/", StringComparison.Ordinal) && path.EndsWith("_C", StringComparison.Ordinal);
     }
 
-    private static Interop.FrameCodec? ProxyCodec(ITypeSymbol type)
+    private static Interop.FrameCodec? ProxyCodec(ITypeSymbol type, bool nested = false)
     {
         var known = Interop.FrameCodec.FromManaged(type.ToDisplayString());
+        if (nested && known is { Kind: 24 }) return Interop.FrameCodec.FromNative("class:" + known.Path);
         if (known != null) return known;
         if (type.ToDisplayString() == "Orbit.Bindings.DynamicDelegate") return Interop.FrameCodec.FromNative("delegate");
         if (InterfaceAccessor(type) is { } accessor && type is INamedTypeSymbol { TypeArguments: [var contract] } &&
@@ -35,7 +36,26 @@ public sealed partial class BehaviorGenerator
             if (type.SpecialType == SpecialType.System_Double) return Interop.FrameCodec.FromNative("double");
             if (type.SpecialType == SpecialType.System_Int64) return Interop.FrameCodec.FromNative("int64");
             if (type.SpecialType == SpecialType.System_Byte) return Interop.FrameCodec.FromNative("uint8");
-            if (type is IArrayTypeSymbol { Rank: 1 } array && ProxyCodec(array.ElementType) is { IsElement: true } item)
+            if (type is INamedTypeSymbol { TypeArguments: [var target], Name: "TSubclassOf" or "TSoftClassPtr" or "TSoftObjectPtr" } wrapper &&
+                wrapper.ContainingNamespace.ToDisplayString() == "Orbit.Bindings")
+            {
+                var prefix = wrapper.Name switch
+                {
+                    "TSubclassOf" => "class:",
+                    "TSoftClassPtr" => "softclass:",
+                    _ => "softobject:"
+                };
+                var path = target.ToDisplayString() switch
+                {
+                    "Orbit.Bindings.AActor" => "/Script/Engine.Actor",
+                    "Orbit.Bindings.UObject" => "/Script/CoreUObject.Object",
+                    "Orbit.Bindings.UActorComponent" => "/Script/Engine.ActorComponent",
+                    "Orbit.Bindings.USceneComponent" => "/Script/Engine.SceneComponent",
+                    _ => NativeReferencePath(target)
+                };
+                return path == null ? null : Interop.FrameCodec.FromNative(prefix + path);
+            }
+            if (type is IArrayTypeSymbol { Rank: 1 } array && ProxyCodec(array.ElementType, true) is { IsElement: true } item)
                 return Interop.FrameCodec.FromNative($"array<{item.Native}>");
             if (type is INamedTypeSymbol { IsGenericType: true } generic &&
                 generic.ContainingNamespace.ToDisplayString() == "System.Collections.Generic")
@@ -44,7 +64,7 @@ public sealed partial class BehaviorGenerator
                 if (generic.Name == "HashSet" && arguments.Length == 1 && ProxyCodec(arguments[0]) is { IsKey: true } element)
                     return Interop.FrameCodec.FromNative($"set<{element.Native}>");
                 if (generic.Name == "Dictionary" && arguments.Length == 2 && ProxyCodec(arguments[0]) is { IsKey: true } key &&
-                    ProxyCodec(arguments[1]) is { IsElement: true } value)
+                    ProxyCodec(arguments[1], true) is { IsElement: true } value)
                     return Interop.FrameCodec.FromNative($"map<{key.Native},{value.Native}>");
             }
             if (!type.IsValueType) return null;
@@ -53,6 +73,15 @@ public sealed partial class BehaviorGenerator
             a.AttributeClass?.ToDisplayString() == "Orbit.Bindings.NativeReferenceAttribute");
         return attribute?.ConstructorArguments is [{ Value: string descriptor }]
             ? Interop.FrameCodec.FromNative(descriptor) : null;
+    }
+
+    private static string? NativeReferencePath(ITypeSymbol type)
+    {
+        var attribute = type.GetAttributes().FirstOrDefault(a =>
+            a.AttributeClass?.ToDisplayString() == "Orbit.Bindings.NativeReferenceAttribute");
+        if (attribute?.ConstructorArguments is not [{ Value: string descriptor }]) return null;
+        return descriptor.StartsWith("object:", StringComparison.Ordinal) ? descriptor[7..] :
+            descriptor.StartsWith("actor:/Game/", StringComparison.Ordinal) ? descriptor[6..] : null;
     }
 
     private static int ProxyKind(ITypeSymbol type) => ProxyCodec(type)?.Kind ?? -1;

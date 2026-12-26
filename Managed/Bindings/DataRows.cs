@@ -3,8 +3,11 @@ using System.Buffers.Binary;
 
 namespace Orbit.Bindings;
 
-/// <summary>Implemented by generated partial structs marked with UStruct(DataTableRow = true).</summary>
-public interface ITableRow<T> : IScriptStructCodec<T> where T : struct { }
+/// <summary>Generated UE row types identify their exact reflected struct, including the package.</summary>
+public interface ITableRow<T> : IScriptStructCodec<T> where T : struct
+{
+    static virtual string RowStructPath => "/Script/OrbitBridge." + typeof(T).Name[1..];
+}
 
 public sealed unsafe partial class UDataTable
 {
@@ -40,7 +43,7 @@ public sealed unsafe partial class UDataTable
     {
         value = default;
         if (name.IsNone) return false;
-        var data = ReadTable("/Script/OrbitBridge." + typeof(T).Name[1..], name.ToString(), out int count);
+        var data = ReadTable(T.RowStructPath, name.ToString(), out int count);
         try
         {
             if (count == 0) return false;

@@ -451,6 +451,44 @@ class FOrbitStructTransfer
         return true;
     }
 
+    bool TransferSoftReference(const FSoftObjectProperty& Field, void* Address)
+    {
+        const FOrbitSoftType Type = FOrbitSoftType::FromProperty(Field);
+        FString Path;
+        if (!Source)
+            Path = Field.GetPropertyValue(Address).ToSoftObjectPath().ToString();
+        // Preserve unloaded paths. Accepts checks resolved objects without loading assets.
+        if (!Tag(Type.Kind) || !TransferString(Path) || !Type.Accepts(Path) ||
+            (Path.IsEmpty() && Field.HasAnyPropertyFlags(CPF_NonNullable)))
+            return false;
+        if (Source)
+            Field.SetPropertyValue(Address, FSoftObjectPtr(FSoftObjectPath(Path)));
+        return true;
+    }
+
+    bool TransferClassReference(const FClassProperty& Field, void* Address)
+    {
+        const UClass* Base = Field.MetaClass.Get();
+        TOrbitPathValue<FOrbitScriptBuffer::ClassKind> ClassPath;
+        if (!Source)
+        {
+            UObject* Object = Field.GetObjectPropertyValue(Address);
+            UClass* Value = Cast<UClass>(Object);
+            if ((Object && !Value) || !OrbitNative::IsClassValue(Base, Value) ||
+                (!Value && Field.HasAnyPropertyFlags(CPF_NonNullable)))
+                return false;
+            if (Value) ClassPath.Path = Value->GetPathName();
+            return Packet(ClassPath);
+        }
+        if (!Packet(ClassPath)) return false;
+        UClass* Value = ClassPath.Path.IsEmpty() ? nullptr : OrbitNative::ResolveClassValue(ClassPath.Path);
+        if ((!Value && (!ClassPath.Path.IsEmpty() || Field.HasAnyPropertyFlags(CPF_NonNullable))) ||
+            !OrbitNative::IsClassValue(Base, Value))
+            return false;
+        Field.SetObjectPropertyValue(Address, Value);
+        return true;
+    }
+
     template <typename T>
     bool Packet(T& Value)
     {
@@ -606,6 +644,10 @@ class FOrbitStructTransfer
                 return Tag(34) && Bytes(Address, sizeof(int64));
             if (const auto* Byte = CastField<FByteProperty>(Field); Byte && !Byte->Enum)
                 return Tag(35) && Bytes(Address, 1);
+            if (const auto* Soft = CastField<FSoftObjectProperty>(Field))
+                return TransferSoftReference(*Soft, Address);
+            if (const auto* Picker = CastField<FClassProperty>(Field))
+                return TransferClassReference(*Picker, Address);
             if (Field->IsA<FArrayProperty>() || Field->IsA<FMapProperty>() || Field->IsA<FSetProperty>())
                 return TransferContainerBody(Field, Address, Depth);
         }
@@ -1028,6 +1070,10 @@ class FOrbitStructTransfer
 
     bool Run(UScriptStruct* Type, bool bArray, void* Address)
     {
+        // Script arrays use per-element lengths. Native arrays instead go through
+        // TransferContainerBody on their FArrayProperty, never this single-row path.
+        if (bNativePacket && (bArray || !Tag(10)))
+            return false;
         const auto& Members = NestedMembers(Type);
         if (!Members.NativeTag && Members.Fields.IsEmpty())
             return false;
@@ -1285,9 +1331,9 @@ bool FOrbitCallFrame::TransferNativeValue(int32 Index, const FProperty& Field, v
     return Store(Index, FStructValue{nullptr, false, Encoder.TakeBytes()});
 }
 
-bool FOrbitScriptBuffer::EncodeStruct(UScriptStruct* Type, bool bArray, const void* Value, TArray<uint8>& Bytes)
+bool FOrbitScriptBuffer::EncodeStruct(UScriptStruct* Type, bool bArray, const void* Value, TArray<uint8>& Bytes, bool bNative)
 {
-    FOrbitStructTransfer Transfer(nullptr, MaxStructBytes);
+    FOrbitStructTransfer Transfer(nullptr, MaxStructBytes, bNative);
     if (!Type || !Value || !Transfer.Run(Type, bArray, const_cast<void*>(Value)))
         return false;
     Bytes = Transfer.TakeBytes();

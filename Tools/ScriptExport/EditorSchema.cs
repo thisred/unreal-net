@@ -52,6 +52,10 @@ internal sealed class EditorSchema
 
     private static bool CanDescribe(Type type, ScriptSurface surface)
     {
+        // Only native constructors can omit the root before the existing Blueprint runs its SCS.
+        if (surface.ActorDefaults?.BlueprintRoot == true) return false;
+        // The Blueprint compiler reads component requirements from the native parent class.
+        if (surface.BoundComponents.Count != 0) return false;
         bool Reserved(string name) => BlueprintMembers.Contains(name) || surface.IsActor &&
             (name.Equals("bOrbitManagedDamage", StringComparison.OrdinalIgnoreCase) ||
              name.Equals("ManagedDefaultComponentCount", StringComparison.OrdinalIgnoreCase) ||

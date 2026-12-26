@@ -11,6 +11,11 @@ struct FOrbitCallFrame;
 
 namespace OrbitNative
 {
+// Cooked builds can share one display spelling for every case variant of an FName.
+// Preserve exact editor validation, but compare reflected names as UE stores them.
+inline constexpr ESearchCase::Type ReflectedNameCase =
+    WITH_CASE_PRESERVING_NAME ? ESearchCase::CaseSensitive : ESearchCase::IgnoreCase;
+
 enum class EManagedFactory { Actor, Object, Component, ClassReference };
 // Only native engine entry points select a world. Once inside a managed callback,
 // an argument carrying another world's mount must fail instead of switching context.
@@ -38,10 +43,11 @@ bool IsClassValue(const UClass* Base, const UClass* Value);
 
 using FOrbitScriptSink = int32(CDECL*)(uint32 Mount, uint64 OwnerKey, uint32 ScriptId, int32 Operation,
                                        const TCHAR* Text, int32 Length, float Delta, int32 Value,
-                                       FOrbitCallFrame* Frame);
+                                       void* FrameOrErrorBuffer);
 
 enum class EScriptOperation : int32
 {
+    ReadFailure = -4,
     CallFrame = -2,
     TakeDamage = -1,
     Begin = 0,
@@ -67,7 +73,7 @@ int32 CDECL BlueprintMember(uint64 Key, int32 TargetKind, const TCHAR* ClassPath
                             int32 Op, const TCHAR* Name, int32 NameLength, const uint8* Kinds, int32 Count,
                             FOrbitCallFrame* Frame, const TCHAR* Constraints, int32 ConstraintLength);
 int32 DispatchScript(uint64 OwnerKey, uint32 ScriptId, EScriptOperation Operation, const FString* Text, float Delta,
-                     int32 Value, FOrbitCallFrame* Frame = nullptr);
+                     int32 Value, FOrbitCallFrame* Frame = nullptr, int32* Status = nullptr);
 
 struct FOrbitVector
 {
@@ -133,6 +139,7 @@ int32 CDECL SpawnActor(uint64 ClassKey, const FOrbitVector* Position, uint64* Ou
 int32 AddRuntimeComponent(uint64 ActorKey, UClass* ComponentClass, const TCHAR* Name, int32 Length, uint64* Out);
 int32 CDECL DestroyComponent(uint64 Key);
 int32 CDECL FindSceneComponent(uint64 ActorKey, const TCHAR* Name, int32 Length, uint64* Out);
+int32 CDECL FindNamedComponent(uint64 ActorKey, const TCHAR* Name, int32 Length, uint64* Out);
 int32 CDECL ComponentIsValid(uint64 Key, uint8* Out);
 int32 CDECL GetComponentName(uint64 Key, TCHAR* Out, int32 Capacity);
 } // namespace OrbitNative

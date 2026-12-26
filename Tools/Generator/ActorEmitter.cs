@@ -28,7 +28,7 @@ internal static class ActorEmitter
          "HasLaunchFlag", "GetSavedDirectory", "RequestGameScreenshot", "SendPlayerKey", "RequestGameExit",
          "ReadActorClassProperty", "ReadMapPackageName", "MountIoStoreChunk", "OpenGameLevel",
          "GetObjectClassPath", "GetObjectPath", "NewManagedObject", "ReadManagedObjectType", "AddManagedComponent", "ManagedWidget",
-         "BlueprintMember", "ReadDataTable", "AddNamedComponent", "NetworkSubobject", "ConnectToServer", "BindAnimation", "CreateMoveSequence", "ProjectNavigation", "AbilityCommand", "PrimaryAssetPath", "BeginPrimaryAsset", "LatentAction", "AbilityAttribute", "InsertBehaviorTask", "Perception", "BindViewField", "SweepManagedObjects", "GetActorLocations"];
+         "BlueprintMember", "ReadDataTable", "AddNamedComponent", "NetworkSubobject", "ConnectToServer", "BindAnimation", "CreateMoveSequence", "ProjectNavigation", "AbilityCommand", "PrimaryAssetPath", "BeginPrimaryAsset", "LatentAction", "AbilityAttribute", "InsertBehaviorTask", "Perception", "BindViewField", "SweepManagedObjects", "GetActorLocations", "FindNamedComponent"];
 
     internal sealed record Conversion(string Parameters, string Native, string Declaration, string Body,
         string? GenericDeclaration = null, string? GenericBody = null);
@@ -249,7 +249,7 @@ internal static class ActorEmitter
             ("void", ["bool"]) when owner == "AActor" => new("uint8 Value", $"Target->{name}(Value != 0);",
                 $"void {managed}(bool value)", $"WriteBool({slot}, value);"),
             ("AActor*", []) when owner == "AActor" => new("uint64* Out", $"AActor* Value = Target->{name}();\n" +
-                "    *Out = FindActorKey(Value);\n    if (Value && !*Out) return -3;",
+                "    *Out = BorrowActor(Value);\n    if (Value && !*Out) return -3;",
                 $"AActor? {managed}()", $"return ReadActor({slot});"),
             ("void", ["AActor*"]) when owner == "AActor" && name == "SetOwner" =>
                 new("uint64 Value", "AActor* Owner = Value ? ResolveActor(Value) : nullptr;\n" +

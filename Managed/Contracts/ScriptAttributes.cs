@@ -57,6 +57,16 @@ public sealed class BindWidgetAttribute : Attribute
     public bool Optional { get; set; }
 }
 
+/// <summary>Resolve an existing native or Blueprint component by name on this actor, without creating it.</summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class BindComponentAttribute : Attribute
+{
+    /// <summary>UE component name. If omitted, use the C# property name.</summary>
+    public string? Name { get; set; }
+    /// <summary>Allow a missing component. A present component must always match the declared type.</summary>
+    public bool Optional { get; set; }
+}
+
 /// <summary>Create a default component on a [UClass] Actor. Use a public auto-property with a private setter.</summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]
 public sealed class DefaultComponentAttribute : Attribute

@@ -93,7 +93,7 @@ bool CopyObject(const FProperty& Field, void* Container, FOrbitCallFrame& Frame,
 }
 
 // Collection arguments are checked even when the actual collection is empty.
-FString NativeShape(const FProperty* Field, bool bElement = false)
+FString NativeShape(const FProperty* Field, bool bElement = false, bool bColorAlias = true)
 {
     if (!Field || Field->ArrayDim != 1 || Field->HasSetterOrGetter() || Field->HasAnyPropertyFlags(CPF_Deprecated | CPF_EditorOnly))
         return {};
@@ -103,6 +103,15 @@ FString NativeShape(const FProperty* Field, bool bElement = false)
         return Byte->Enum ? TEXT("enum:") + Byte->Enum->GetPathName() : FString(TEXT("uint8"));
     if (Field->IsA<FDoubleProperty>()) return TEXT("double");
     if (Field->IsA<FInt64Property>()) return TEXT("int64");
+    if (const auto* Soft = CastField<FSoftObjectProperty>(Field))
+    {
+        const FOrbitSoftType Reference = FOrbitSoftType::FromProperty(*Soft);
+        if (!IsValid(Reference.Base)) return {};
+        const TCHAR* Prefix = Reference.Kind == FOrbitSoftType::ClassKind ? TEXT("softclass:") : TEXT("softobject:");
+        return Prefix + Reference.Base->GetPathName();
+    }
+    if (const auto* Picker = CastField<FClassProperty>(Field); Picker && Picker->MetaClass)
+        return TEXT("class:") + Picker->MetaClass->GetPathName();
     if (const auto* Struct = CastField<FStructProperty>(Field); Struct && Struct->Struct)
     {
         const auto* Type = Struct->Struct.Get();
@@ -113,13 +122,15 @@ FString NativeShape(const FProperty* Field, bool bElement = false)
         if (Type == TBaseStructure<FRotator>::Get()) return TEXT("FRotator");
         if (Type == TBaseStructure<FTransform>::Get()) return TEXT("FTransform");
         if (Type == TBaseStructure<FLinearColor>::Get()) return TEXT("FLinearColor");
+        if (bColorAlias && Type == TBaseStructure<FColor>::Get()) return TEXT("FColor");
         if (Type == FGameplayTag::StaticStruct()) return TEXT("FGameplayTag");
         if (Type == FGameplayTagContainer::StaticStruct()) return TEXT("FGameplayTagContainer");
         if (Type == FPrimaryAssetType::StaticStruct()) return TEXT("FPrimaryAssetType");
         if (Type == FPrimaryAssetId::StaticStruct()) return TEXT("FPrimaryAssetId");
         const FString Path = Type->GetPathName();
         if (Type == FInstancedStruct::StaticStruct()) return TEXT("FInstancedStruct");
-        if (!Path.StartsWith(TEXT("/Script/")) || Path == TEXT("/Script/Engine.LatentActionInfo")) return {};
+        if ((!Path.StartsWith(TEXT("/Script/")) && !Path.StartsWith(TEXT("/Game/"))) ||
+            Path == TEXT("/Script/Engine.LatentActionInfo")) return {};
         return TEXT("struct:") + Path;
     }
     if (bElement)
@@ -143,28 +154,28 @@ FString NativeShape(const FProperty* Field, bool bElement = false)
     }
     if (const auto* Array = CastField<FArrayProperty>(Field))
     {
-        const FString Item = NativeShape(Array->Inner, true);
+        const FString Item = NativeShape(Array->Inner, true, bColorAlias);
         if (!Item.IsEmpty()) return TEXT("array<") + Item + TEXT(">");
     }
     if (const auto* Set = CastField<FSetProperty>(Field))
     {
-        const FString Item = NativeShape(Set->ElementProp, true);
+        const FString Item = NativeShape(Set->ElementProp, true, bColorAlias);
         if (!Item.IsEmpty()) return TEXT("set<") + Item + TEXT(">");
     }
     if (const auto* Map = CastField<FMapProperty>(Field))
     {
-        const FString Key = NativeShape(Map->KeyProp, true);
-        const FString Item = NativeShape(Map->ValueProp, true);
+        const FString Key = NativeShape(Map->KeyProp, true, bColorAlias);
+        const FString Item = NativeShape(Map->ValueProp, true, bColorAlias);
         if (!Key.IsEmpty() && !Item.IsEmpty()) return TEXT("map<") + Key + TEXT(",") + Item + TEXT(">");
     }
     return {};
 }
 
 #if WITH_EDITOR
-FString InspectType(const FProperty& Field)
+FString InspectType(const FProperty& Field, bool bNativeField)
 {
-    // Use the same shape and access checks as the invocation path, including exact object constraints.
-    if (const auto* Picker = CastField<FClassProperty>(&Field); Picker && Picker->MetaClass &&
+    // A standalone class pin can use the dedicated class slot. A field inside a record always uses a packet.
+    if (const auto* Picker = CastField<FClassProperty>(&Field); !bNativeField && Picker && Picker->MetaClass &&
         Field.ArrayDim == 1 && !Field.HasSetterOrGetter() && !Field.HasAnyPropertyFlags(CPF_Deprecated | CPF_EditorOnly))
     {
         const UClass* Base = Picker->MetaClass.Get();
@@ -265,21 +276,26 @@ FCopy FindCodec(const FProperty* Field, uint8 Kind, FStringView Constraint)
     {
         const auto* Picker = CastField<FClassProperty>(Field);
         return Picker && Picker->MetaClass && !Picker->HasSetterOrGetter() &&
-            Constraint.Equals(Picker->MetaClass->GetPathName(), ESearchCase::CaseSensitive) ? CopyClass : nullptr;
+            Constraint.Equals(Picker->MetaClass->GetPathName(), OrbitNative::ReflectedNameCase) ? CopyClass : nullptr;
     }
     if (Kind == 28)
     {
         const auto* Pin = CastField<FInterfaceProperty>(Field);
-        return Pin && Pin->InterfaceClass && Constraint.Equals(Pin->InterfaceClass->GetPathName(), ESearchCase::CaseSensitive)
+        return Pin && Pin->InterfaceClass && Constraint.Equals(Pin->InterfaceClass->GetPathName(), OrbitNative::ReflectedNameCase)
             ? CopyInterface : nullptr;
     }
     if (Kind == 32)
-        return !Constraint.IsEmpty() && Constraint.Equals(NativeShape(Field), ESearchCase::CaseSensitive) ? CopyNative : nullptr;
+    {
+        // UHT also publishes Color under its reflected path. Both names use exactly the same packet.
+        const bool bColorAlias = !Constraint.Contains(TEXT("struct:/Script/CoreUObject.Color"));
+        return !Constraint.IsEmpty() && Constraint.Equals(NativeShape(Field, false, bColorAlias),
+            OrbitNative::ReflectedNameCase) ? CopyNative : nullptr;
+    }
     if (Kind >= 29 && Kind <= 31)
     {
         const auto* Object = CastField<FObjectProperty>(Field);
         if (!Object || Object->IsA<FClassProperty>() || Object->HasSetterOrGetter() || !Object->PropertyClass ||
-            Constraint.IsEmpty() || !Constraint.Equals(Object->PropertyClass->GetPathName(), ESearchCase::CaseSensitive))
+            Constraint.IsEmpty() || !Constraint.Equals(Object->PropertyClass->GetPathName(), OrbitNative::ReflectedNameCase))
             return nullptr;
         if (Object->PropertyClass->IsChildOf<AActor>()) return Kind == 29 ? CopyObject<AActor> : nullptr;
         if (Object->PropertyClass->IsChildOf<UActorComponent>()) return Kind == 31 ? CopyObject<UActorComponent> : nullptr;
@@ -387,7 +403,7 @@ bool Signature(const UFunction* Function, const FString& Name, const uint8* Kind
                int32 NumArgs, FParameter* Params, bool bLibrary)
 {
     const bool bReturns = Kinds[NumArgs] != 0;
-    if (!Callable(Function, bLibrary) || !Function->GetName().Equals(Name, ESearchCase::CaseSensitive) ||
+    if (!Callable(Function, bLibrary) || !Function->GetName().Equals(Name, OrbitNative::ReflectedNameCase) ||
         Function->NumParms != NumArgs + int32(bReturns))
         return false;
     // Iterate this implementation only. K2 can place a return pin before other output pins.
@@ -428,7 +444,7 @@ bool Signature(const UFunction* Function, const FString& Name, const uint8* Kind
         {
             const auto* Context = CastField<FObjectProperty>(Field);
             if (!bLibrary || bReturn || bFoundContext || !Context || Context->PropertyClass != UObject::StaticClass() ||
-                Field->ArrayDim != 1 || !Types[Index].Equals(Field->GetName(), ESearchCase::CaseSensitive)) return false;
+                Field->ArrayDim != 1 || !Types[Index].Equals(Field->GetName(), OrbitNative::ReflectedNameCase)) return false;
 #if WITH_METADATA
             if (Function->GetMetaData(TEXT("WorldContext")) != Field->GetName()) return false;
 #endif
@@ -440,7 +456,7 @@ bool Signature(const UFunction* Function, const FString& Name, const uint8* Kind
         {
             const auto* Info = CastField<FStructProperty>(Field);
             if (!bLibrary || bReturn || bReturns || bFoundLatent || !Info || Info->ArrayDim != 1 ||
-                Info->Struct != FLatentActionInfo::StaticStruct() || !Types[Index].Equals(Field->GetName(), ESearchCase::CaseSensitive))
+                Info->Struct != FLatentActionInfo::StaticStruct() || !Types[Index].Equals(Field->GetName(), OrbitNative::ReflectedNameCase))
                 return false;
 #if WITH_METADATA
             if (Function->GetMetaData(TEXT("LatentInfo")) != Field->GetName()) return false;
@@ -605,12 +621,12 @@ int32 CDECL BlueprintMember(uint64 Key, int32 TargetKind, const TCHAR* ClassPath
     const auto* Field = FindFProperty<FProperty>(Base, Id);
     if (Op == 4 || Op == 5)
     {
-        if (Kinds[0] != 36 || ConstraintLength || !Field || !Field->GetName().Equals(Exact, ESearchCase::CaseSensitive) ||
+        if (Kinds[0] != 36 || ConstraintLength || !Field || !Field->GetName().Equals(Exact, OrbitNative::ReflectedNameCase) ||
             Field != FindFProperty<FProperty>(Target->GetClass(), Id)) return -4;
         return Subscribe(Target, Field, *Frame, Op == 4);
     }
     const bool bWrite = Op == 2;
-    if (!Field || !Field->GetName().Equals(Exact, ESearchCase::CaseSensitive) || !Accessible(*Field, bWrite) ||
+    if (!Field || !Field->GetName().Equals(Exact, OrbitNative::ReflectedNameCase) || !Accessible(*Field, bWrite) ||
         Field != FindFProperty<FProperty>(Target->GetClass(), Id))
         return -4;
     const FCopy Copy = FindCodec(Field, Kinds[0], Types[0]);

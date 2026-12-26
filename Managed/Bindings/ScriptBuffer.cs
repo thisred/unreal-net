@@ -59,13 +59,23 @@ internal sealed unsafe partial class ScriptAccess
 
     internal AActor? ResolveActor(ulong key)
     {
+        ValidateActorWorld(key);
         return key == 0 ? null : world.FindActor(new ActorId(key));
+    }
+
+    // An external Blueprint can build the call frame before a mount is selected.
+    // Never let a foreign actor masquerade as a null parameter in that case.
+    private void ValidateActorWorld(ulong key)
+    {
+        if (key != 0 && key >> 32 != world.BindingMount)
+            throw new ArgumentException("The actor parameter belongs to another UE world.");
     }
 
     // Only strong references resolve the versioned script. All replacements are attached
     // before OnReload starts, but public GetScript<T>() stays gated until recovery succeeds.
     internal T? ResolveActor<T>(ulong key) where T : AActor
     {
+        ValidateActorWorld(key);
         return key != 0 && world.IsValid(new ActorId(key)) &&
             world.ActorScripts?.GetValueOrDefault(key) is T { Access.IsCurrent: true } script ? script : null;
     }

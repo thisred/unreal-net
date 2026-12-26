@@ -19,7 +19,10 @@ internal static partial class SurfaceTests
             "orbitFrame.Put(4, Total)", "orbitFrame.Get(4, orbitOut4)", "orbitFrame.Get(5, orbitOut5)",
             "orbitFrame.Get(16, orbitResult)", "Frame.Get(4, orbitArg4)", "Frame.Put(4, orbitArg4)", "Frame.Put(5, orbitArg5)",
             "Frame.Put(16, orbitResult)", "bool Inspect(float Ratio, bool Enabled)", "FVector Query();",
-            "int32 Scalar(int32 Count)", "return CallScriptFunction(4, Count);"
+            "int32 Scalar(int32 Count)", "return CallScriptFunction(4, Count);",
+            "FOrbitCallFrame::Reject(this, TEXT(\"Evaluate\"), TEXT(\"input Source\"))",
+            "FOrbitCallFrame::Reject(this, TEXT(\"Evaluate\"), TEXT(\"output Values\"))",
+            "FOrbitCallFrame::Reject(this, TEXT(\"Evaluate\"), TEXT(\"return value conversion\"))"
         ];
         foreach (string fragment in expected)
         {
