@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Orbit.Bindings;
+using Orbit.Contracts;
 
 namespace Orbit.Host;
 
@@ -27,6 +28,8 @@ internal sealed partial class ActorScripts
         }
     }
     private sealed class Inherited : Ticking;
+    private sealed class Part : UActorComponent;
+    private sealed class Behavior : ActorScript<int>;
 
     private static readonly List<(ulong Actor, uint Component, int Slot, uint Tick)> Writes = [];
 
@@ -74,6 +77,46 @@ internal sealed partial class ActorScripts
         Console.WriteLine("PASS  named native component lookup, proxy identity, missing, incompatible and cross-world components.");
     }
 
+    private static void CheckScriptRetirement(ActorWorld world, AActor proxy)
+    {
+        static void Reject(Action action)
+        {
+            try { action(); }
+            catch (ObjectDisposedException) { return; }
+            throw new InvalidDataException("An outgoing script accessed its replacement's owner.");
+        }
+        static ManagedObjectScope Scope() => new(_ => throw new NotSupportedException(),
+            (_, _, _) => throw new NotSupportedException());
+
+        var original = world.ObjectScope = Scope();
+        var part = new Part();
+        var behavior = new Behavior();
+        part.Attach(proxy);
+        behavior.Attach(proxy);
+        part.Access = new ScriptAccess(world, proxy.Id.Key, 3, [], []);
+        behavior.Access = new ScriptAccess(world, proxy.Id.Key, 4, [], []);
+        void CheckOwners()
+        {
+            if (part.Owner != proxy || behavior.Owner != proxy)
+                throw new InvalidDataException("A live script lost its owner.");
+        }
+        CheckOwners();
+        world.ObjectScope = Scope();
+        Reject(() => _ = part.Owner);
+        Reject(() => _ = behavior.Owner);
+        world.ObjectScope = original; // A rejected candidate must restore access.
+        CheckOwners();
+        int canceled = 0;
+        part.LifetimeToken.Register(() => { Reject(() => _ = part.Owner); canceled++; });
+        behavior.LifetimeToken.Register(() => { Reject(() => _ = behavior.Owner); canceled++; });
+        part.Retire();
+        behavior.Retire();
+        if (canceled != 2 || proxy.FindComponentByName<UCameraComponent>("Camera") == null)
+            throw new InvalidDataException("Retiring scripts invalidated the stable UE actor.");
+        world.ObjectScope = null;
+        Console.WriteLine("PASS  component and ActorScript owners across reload, rollback and retirement.");
+    }
+
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static int Write(ulong actor, uint component, int slot, uint tick)
     {
@@ -91,11 +134,13 @@ internal sealed partial class ActorScripts
         functions[ActorWorld.GetActorClassPathSlot] = (nint)(delegate* unmanaged[Cdecl]<ulong, char*, int, int>)&ClassPath;
         var world = new ActorWorld(1, functions);
         var proxy = new AActor(world, new ActorId(actor));
+        CheckScriptRetirement(world, proxy);
         var scripts = new ActorScripts(null!, world);
         var active = new Inherited();
         var idle = new Idle();
         active.Attach(proxy);
         idle.Attach(proxy);
+        idle.Access = new ScriptAccess(world, actor, 2, [], []);
         CheckComponentBindings(idle);
         scripts._active.Add(new Key(actor, 1), active);
         scripts._active.Add(new Key(actor, 2), idle);
@@ -135,11 +180,12 @@ internal sealed partial class ActorScripts
             if (!world.SwitchToGameThreadAsync().IsCanceled)
                 throw new InvalidDataException("Captured Tick work outlived the actor.");
         }, null);
-        idle.Access = new ScriptAccess(world, actor, 2, [], []);
         idle.Calls = [new Func<int, int>(value => value),
             new Func<int, int>(_ => throw new ApplicationException("test callback"))];
         Entry.VerifyScriptFailures(scripts, actor);
         idle.Retire();
+        try { idle.Required("Camera"); throw new InvalidDataException("A retired actor read its bound component."); }
+        catch (ObjectDisposedException) { }
         Console.WriteLine("PASS  Tick override discovery, reload flags, zero allocations, exception and lifetime isolation.");
     }
 }

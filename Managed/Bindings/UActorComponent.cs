@@ -15,7 +15,16 @@ public unsafe partial class UActorComponent : ActorBehavior
     }
 
     public ActorWorld World => _world;
-    public AActor Owner => NativeActor ?? GetOwner() ?? throw new InvalidOperationException("The component has no owner.");
+    public AActor Owner
+    {
+        get
+        {
+            if (NativeActor == null)
+                return GetOwner() ?? throw new InvalidOperationException("The component has no owner.");
+            ObjectDisposedException.ThrowIf(Access is not { IsCurrent: true }, this);
+            return NativeActor;
+        }
+    }
 
     protected UActorComponent() { }
 

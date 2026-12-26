@@ -5,7 +5,14 @@ public unsafe partial class AActor : ActorBehavior
     private ActorWorld? _attached;
     private ActorWorld _world
     {
-        get { return _attached ?? throw new InvalidOperationException("An actor needs a live UE instance."); }
+        get
+        {
+            if (_attached == null) throw new InvalidOperationException("An actor needs a live UE instance.");
+            // Native proxies survive a reload. A retired behavior must not use the same
+            // actor key to reach the replacement's components, even from cancellation.
+            ObjectDisposedException.ThrowIf(NativeActor != null && Access is not { IsCurrent: true }, this);
+            return _attached;
+        }
     }
     public ActorId Id { get; private set; }
     public ActorWorld World
@@ -32,7 +39,8 @@ public unsafe partial class AActor : ActorBehavior
 
     public bool IsValid()
     {
-        return _world.IsValid(Id);
+        return _attached != null && (NativeActor == null || Access is { IsCurrent: true }) &&
+            _attached.IsValid(Id);
     }
 
     /// <summary>Resolve this UE actor's current managed class, including a Blueprint subclass.

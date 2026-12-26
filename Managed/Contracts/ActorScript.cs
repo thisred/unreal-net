@@ -6,7 +6,11 @@ public abstract class ActorScript : ActorBehavior
 {
     public AActor Owner
     {
-        get { return NativeActor; }
+        get
+        {
+            ObjectDisposedException.ThrowIf(Access is not { IsCurrent: true }, this);
+            return NativeActor;
+        }
     }
 
     internal abstract override object CaptureState();
