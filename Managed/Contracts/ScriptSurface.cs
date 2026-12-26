@@ -824,6 +824,7 @@ internal sealed partial class ScriptSurface
         if (attribute.IsLive && value == null)
         {
             var type = p.PropertyType;
+            if (type == typeof(double)) value = 0d;
             if (attribute.IsReplicated)
             {
                 if (type == typeof(int)) value = 0;
@@ -941,6 +942,13 @@ internal sealed partial class ScriptSurface
                     literal += ".0";
                 }
                 return new(p, p.Name, "float", literal + "f");
+            }
+            if (value is double real && double.IsFinite(real))
+            {
+                string literal = real.ToString("R", CultureInfo.InvariantCulture);
+                if (!literal.Contains('.') && !literal.Contains('E')) literal += ".0";
+                // WriteScriptValue is limited to 32 bits. Live doubles use the typed transfer slot.
+                return new(p, p.Name, "double", literal) { Buffered = attribute.IsLive };
             }
         }
         throw new InvalidDataException($"Unsupported type or mismatched default for {p.DeclaringType?.Name}.{p.Name}.");

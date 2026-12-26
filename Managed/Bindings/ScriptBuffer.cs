@@ -128,6 +128,9 @@ public abstract partial class ActorBehavior
     /// <summary>Maximum UTF-16 code units or array elements per live property.</summary>
     public const int MaxPropertyElements = 65536;
 
+    protected double ReadDouble(string name) => new ScriptValue(Native, name).ReadDouble();
+    protected void WriteDouble(string name, double value) => new ScriptValue(Native, name).WriteDouble(value);
+
     protected string ReadString(string name)
     {
         return new ScriptValue(Native, name).ReadString();

@@ -46,6 +46,7 @@ internal sealed partial class ScriptSurface
         if (type == typeof(void)) return "void";
         if (type == typeof(int)) return "int32";
         if (type == typeof(float)) return "float";
+        if (type == typeof(double)) return "double";
         if (type == typeof(bool)) return "bool";
         if (type == typeof(string)) return "FString";
         if (type == typeof(int[])) return "TArray<int32>";

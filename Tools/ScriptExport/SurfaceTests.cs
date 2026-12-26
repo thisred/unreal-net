@@ -47,6 +47,7 @@ internal static partial class SurfaceTests
         }
 
         Reject("mismatched default", typeof(WrongDefaultScript));
+        Reject("mismatched default", typeof(ANonFiniteDouble));
         Reject("readable and writable", typeof(ReadOnlyScript));
         Reject("Unsupported Blueprint argument", typeof(WrongSignatureScript));
         Reject("Invalid Blueprint parameter", typeof(ReservedParameterScript));
@@ -62,6 +63,7 @@ internal static partial class SurfaceTests
         VerifyBufferAndDelegateExports();
         VerifyEnumLayout();
         VerifyFunctionFrames();
+        VerifyDoubles();
         VerifyEditorFunctions();
         VerifyEditorComponents();
         VerifyPropertyMetadata();
@@ -286,6 +288,21 @@ internal static partial class SurfaceTests
         Reject("Unsupported Blueprint argument", typeof(AUnmarkedCall));
         Reject("Unsupported Blueprint argument", typeof(AObjectKey));
         Console.WriteLine("PASS  typed UObject function signatures, struct members, reference containers, export dependencies and schema.");
+    }
+
+    private static void VerifyDoubles()
+    {
+        Type[] types = [typeof(ADoubleSlots), typeof(UDoubleObject), typeof(ADoubleFunction)];
+        VerifyNativeReferences(types);
+        string header = Program.Generate(types, report: false);
+        if (!header.Contains("double Progress = 0.0;") ||
+            !header.Contains("double Threshold = 1.0000000000000002;") ||
+            !header.Contains("FOrbitScriptBuffer::Transfer(this->Progress, Kind, Data, Count, bWrite)") ||
+            !header.Contains("FOrbitScriptBuffer::Transfer(this->Intensity, Kind, Data, Count, bWrite)") ||
+            !header.Contains("&Threshold, sizeof(double))") ||
+            !header.Contains("double ScaleValue(double Input)") ||
+            header.Contains("WriteScriptValue("))
+            throw new InvalidDataException("Expected exact native double defaults, snapshot reads, transfer slots and calls.");
     }
 
     private static void VerifyNativeReferences(params Type[][] cases)
@@ -966,10 +983,35 @@ public sealed class ReadOnlyScript : ActorScript<int>
 public sealed class WrongSignatureScript : ActorScript<int>
 {
     [OrbitFunction]
-    public int Add(double points)
+    public int Add(decimal points)
     {
         return (int)points;
     }
+}
+
+[UClass]
+public sealed class ADoubleSlots : AActor
+{
+    [GeneratedBinding, UProperty(0.0, BlueprintReadWrite = true)] public double Progress { get; set; }
+    [UProperty(1.0000000000000002)] public double Threshold { get; private set; }
+}
+
+[UClass]
+public sealed class UDoubleObject : UObject
+{
+    [GeneratedBinding, UProperty(BlueprintReadWrite = true)] public double Intensity { get; set; }
+}
+
+[UClass]
+public sealed class ADoubleFunction : AActor
+{
+    [UFunction] public double ScaleValue(double input) => input;
+}
+
+[UClass]
+public sealed class ANonFiniteDouble : AActor
+{
+    [UProperty(double.NaN)] public double Value { get; private set; }
 }
 
 [OrbitScript]

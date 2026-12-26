@@ -919,6 +919,7 @@ internal static class Program
                 "int32" => $"{result} = static_cast<uint32>({access}); return 0;",
                 "bool" => $"{result} = {access} ? 1 : 0; return 0;",
                 "float" => $"{result} = 0; FMemory::Memcpy(&{result}, &{access}, sizeof(float)); return 0;",
+                "double" => $"FMemory::Memcpy(&{result}, &{access}, sizeof(double)); return 0;",
                 "FOrbitComponentReference" => $"return ReadReference({access}, {result});",
                 _ => throw new InvalidDataException(field.NativeType)
             };

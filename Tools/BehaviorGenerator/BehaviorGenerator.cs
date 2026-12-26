@@ -371,6 +371,7 @@ public sealed partial class BehaviorGenerator : IIncrementalGenerator
 
     private static string? Accessor(ITypeSymbol type)
     {
+        if (type.SpecialType == SpecialType.System_Double) return "Double";
         if (Interop.FrameCodec.FromManaged(type.ToDisplayString()) is { Kind: > 0 } codec)
             return codec.Accessor;
         if (type.NullableAnnotation == NullableAnnotation.Annotated)

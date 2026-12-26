@@ -51,6 +51,7 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
     static constexpr uint8 TextKind = 22;
     static constexpr uint8 ClassKind = 24;
     static constexpr uint8 InterfaceKind = 28;
+    static constexpr uint8 DoubleKind = 33;
     template <COrbitSoftPointer P>
     static int32 Transfer(P& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
     {
@@ -74,6 +75,7 @@ struct ORBITBRIDGE_API FOrbitScriptBuffer
     static int32 Transfer(FText& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(FString& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(FVector& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
+    static int32 Transfer(double& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(TArray<int32>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(TMap<int32, int32>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);
     static int32 Transfer(TSet<int32>& Value, int32 Kind, void* Data, int32 Count, bool bWrite);

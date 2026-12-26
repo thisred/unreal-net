@@ -3,12 +3,28 @@
 #include "Misc/AutomationTest.h"
 #include "OrbitCallFrame.h"
 #include "OrbitScriptBuffer.h"
+#include <limits>
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FUnrealNetMathTypeTest, "UnrealNet.Editor.MathTypes",
                                  EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FUnrealNetMathTypeTest::RunTest(const FString&)
 {
+    // This value rounds to 1.0 if either direction goes through a float.
+    constexpr double Precise = 1.0000000000000002;
+    constexpr int32 DoubleKind = FOrbitScriptBuffer::DoubleKind;
+    double DoubleInput = 0;
+    double DoubleResult = 0;
+    double InvalidDouble = std::numeric_limits<double>::infinity();
+    FOrbitCallFrame DoubleFrame;
+    TestTrue(TEXT("Exact double argument, return value and atomic invalid writes"),
+             DoubleFrame.Put(0, Precise) &&
+             DoubleFrame.Transfer(0, DoubleKind, &DoubleInput, 1, false) == 1 && DoubleInput == Precise &&
+             DoubleFrame.Transfer(16, DoubleKind, &DoubleInput, 1, true) == 0 &&
+             DoubleFrame.Transfer(16, DoubleKind, &InvalidDouble, 1, true) < 0 &&
+             DoubleFrame.Transfer(16, DoubleKind, &DoubleInput, 0, true) < 0 &&
+             DoubleFrame.Get(16, DoubleResult) && DoubleResult == Precise);
+
     // Compare with the exact managed wire format, including array element framing.
     const auto Verify = []<typename T, typename V, size_t N>(T Value, uint8 Tag, const V (&Parts)[N])
     {

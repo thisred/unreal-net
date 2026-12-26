@@ -61,8 +61,9 @@ internal sealed partial class ScriptSurface
             string? Limit(string key, double value)
             {
                 if (double.IsNaN(value)) return null;
-                if (options.VisibleInstanceOnly || field.NativeType is not ("float" or "int32") ||
-                    !float.IsFinite((float)value) || field.NativeType == "int32" && value != (int)value)
+                if (options.VisibleInstanceOnly || field.NativeType is not ("float" or "double" or "int32") ||
+                    !double.IsFinite(value) || field.NativeType == "float" && !float.IsFinite((float)value) ||
+                    field.NativeType == "int32" && value != (int)value)
                     throw new InvalidDataException($"Invalid {key} on {member}.");
                 return value.ToString("R", CultureInfo.InvariantCulture);
             }

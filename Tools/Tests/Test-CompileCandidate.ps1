@@ -277,10 +277,12 @@ Test-Candidate patch '[UnrealNet:StopPIE] ECandidateTier.Rare'
 Test-Candidate patch '[UnrealNet:Feature] Orbit.Features.json'
 Write-Host 'PASS staged compile and patch, nested struct and enum edits, active vs native schemas, feature guard and no writes to active outputs.'
 
-# Verify the packaged analyzer, getter implementation and native parent metadata together.
+# Verify the packaged analyzer, slot accessors and native parent metadata together.
 $bound = @'
     [BindComponent(Name = "OrbitRoot")] public partial USceneComponent Anchor { get; }
     [BindComponent(Optional = true)] public partial UPhysicsHandleComponent? Handle { get; }
+    [UProperty(0.0, BlueprintReadWrite = true)] public partial double Progress { get; set; }
+    [UFunction] public double SetProgress(double input) => Progress = input;
 '@
 $fixture = $original.Replace('public override void BeginPlay()', "$bound`n    public override void BeginPlay()")
 $probe = "$work/BoundComponents"
@@ -291,11 +293,11 @@ if (!$LASTEXITCODE -or !($diagnostic -match 'ORBIT001.*BindComponent')) {
 }
 [IO.File]::WriteAllText($source, $fixture)
 & dotnet build "$game/Managed" -c Release --artifacts-path "$probe" --nologo -v:q
-if ($LASTEXITCODE) { throw 'Generated component accessors failed to build.' }
+if ($LASTEXITCODE) { throw 'Generated component or double accessors failed to build.' }
 & dotnet "$export/Orbit.ScriptExport.dll" --assembly "$probe/bin/CandidateLab/release/Orbit.Game.dll" $probe
 if ($LASTEXITCODE -or ![IO.File]::ReadAllText("$probe/Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h").Contains(
     'OrbitBoundComponents="OrbitRoot:/Script/Engine.SceneComponent|?Handle:/Script/Engine.PhysicsHandleComponent"')) {
     throw 'Missing editor validation metadata for existing components.'
 }
 [IO.File]::WriteAllText($source, $original)
-Write-Host 'PASS named component accessors, optional nullability diagnostics and editor metadata.'
+Write-Host 'PASS named component accessors, optional nullability diagnostics, double slots and editor metadata.'

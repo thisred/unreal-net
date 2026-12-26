@@ -664,6 +664,20 @@ int32 FOrbitScriptBuffer::Transfer(FString& Value, int32 Kind, void* Data, int32
     return 0;
 }
 
+int32 FOrbitScriptBuffer::Transfer(double& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
+{
+    if (Kind != DoubleKind || !ValidBuffer(Data, Count) || (bWrite && Count != 1))
+        return -2;
+    if (!bWrite)
+        return FMath::IsFinite(Value) ? CopyElements(&Value, 1, Data, Count) : -4;
+    double Next;
+    FMemory::Memcpy(&Next, Data, sizeof(Next));
+    if (!FMath::IsFinite(Next))
+        return -4;
+    Value = Next;
+    return 0;
+}
+
 int32 FOrbitScriptBuffer::Transfer(FVector& Value, int32 Kind, void* Data, int32 Count, bool bWrite)
 {
     if (Kind != 2 || !ValidBuffer(Data, Count) || (bWrite && Count != 3))
@@ -1125,6 +1139,11 @@ bool FOrbitCallFrame::Put(int32 Index, float Value)
     return FMath::IsFinite(Value) && Store(Index, Value);
 }
 
+bool FOrbitCallFrame::Put(int32 Index, double Value)
+{
+    return FMath::IsFinite(Value) && Store(Index, Value);
+}
+
 bool FOrbitCallFrame::Put(int32 Index, bool Value)
 {
     return Store(Index, Value);
@@ -1388,6 +1407,8 @@ int32 FOrbitCallFrame::Transfer(int32 Index, int32 Kind, void* Data, int32 Count
         return Buffer.operator()<FName>();
     if (Kind == FOrbitScriptBuffer::TextKind)
         return Buffer.operator()<FText>();
+    if (Kind == FOrbitScriptBuffer::DoubleKind)
+        return Buffer.operator()<double>();
     if (Kind == FOrbitSoftType::ObjectKind || Kind == FOrbitSoftType::ClassKind)
     {
         const auto* Previous = Slot.TryGet<FSoftValue>();

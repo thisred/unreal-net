@@ -321,6 +321,19 @@ public readonly unsafe partial struct ScriptValue
         WriteBuffer(ScriptValueKind.Single, &value, 1);
     }
 
+    public double ReadDouble()
+    {
+        double value;
+        ReadExact(ScriptValueKind.Double, &value, 1);
+        return double.IsFinite(value) ? value : throw new InvalidDataException($"Non-finite UE double for {Name}.");
+    }
+
+    public void WriteDouble(double value)
+    {
+        if (!double.IsFinite(value)) throw new ArgumentOutOfRangeException(nameof(value), "Expected a finite double.");
+        WriteBuffer(ScriptValueKind.Double, &value, 1);
+    }
+
     public bool ReadBoolean()
     {
         byte value;

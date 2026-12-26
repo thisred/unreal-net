@@ -36,6 +36,7 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     bool GetMappedEnum(int32 Index, uint8& Byte) const;
     bool Put(int32 Index, int32 Value);
     bool Put(int32 Index, float Value);
+    bool Put(int32 Index, double Value);
     bool Put(int32 Index, bool Value);
 
     bool PutSoftValue(int32 Index, FOrbitSoftType Type, const FString& Path);
@@ -247,7 +248,7 @@ struct ORBITBRIDGE_API FOrbitCallFrame
     // Kinds 10 and 11 share the struct variant. 15 and 16 are property-only operations.
     using FValue = TVariant<FEmptyVariantState, FString, FVector, TArray<int32>, uint64, FEnumValue, int32, float, bool,
                             FObjectValue, FStructValue, TMap<int32, int32>, TSet<int32>, FContainerValue,
-                            FComponentValue, FName, FText, FClassValue, FSoftValue, FInterfaceValue, FScriptDelegate>;
+                            FComponentValue, FName, FText, FClassValue, FSoftValue, FInterfaceValue, FScriptDelegate, double>;
     FValue Slots[17];
     int32 Error = 0;
 

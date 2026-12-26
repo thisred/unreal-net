@@ -140,6 +140,11 @@ public class UPropertyAttribute : Attribute
         DefaultValue = value;
     }
 
+    public UPropertyAttribute(double value)
+    {
+        DefaultValue = value;
+    }
+
     public UPropertyAttribute(bool value)
     {
         DefaultValue = value;
@@ -183,6 +188,10 @@ public sealed class OrbitPropertyAttribute : UPropertyAttribute
     }
 
     public OrbitPropertyAttribute(float value) : base(value)
+    {
+    }
+
+    public OrbitPropertyAttribute(double value) : base(value)
     {
     }
 

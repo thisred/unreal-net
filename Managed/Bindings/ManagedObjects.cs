@@ -197,6 +197,8 @@ public abstract partial class UObject
     protected void WriteInt32(string name, int value) => Native.Write(name, unchecked((uint)value));
     protected float ReadSingle(string name) => BitConverter.UInt32BitsToSingle(Native.Read(name));
     protected void WriteSingle(string name, float value) => Native.Write(name, BitConverter.SingleToUInt32Bits(value));
+    protected double ReadDouble(string name) => new ScriptValue(Native, name).ReadDouble();
+    protected void WriteDouble(string name, double value) => new ScriptValue(Native, name).WriteDouble(value);
     protected bool ReadBoolean(string name) => Native.Read(name) != 0;
     protected void WriteBoolean(string name, bool value) => Native.Write(name, value ? 1u : 0u);
     protected string ReadString(string name) => new ScriptValue(Native, name).ReadString();
