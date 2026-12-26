@@ -59,7 +59,24 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
 
     internal bool IsElement => (Kind is 1 or 2 or 4 or 6 or 7 or 8 or 9 or (>= 18 and <= 23) or (>= 29 and <= 32) or 39 or 40) && !Native.Contains('<');
 
-    internal static FrameCodec? FromNative(string name)
+    // Keep the element's exact managed type and its optional Blueprint layout in
+    // the constraint. Even an empty container must reject a stale element type.
+    private string ElementShape => Kind == 32 ? Path! : Native;
+    internal static FrameCodec ArrayOf(FrameCodec item) =>
+        Packet($"array<{item.Native}>", item.Type + "[]", $"{B}NativeValues.Sequence<{item.Type}, {item.Element}>")
+            with { Path = $"array<{item.ElementShape}>" };
+
+    internal static FrameCodec SetOf(FrameCodec item) =>
+        Packet($"set<{item.Native}>", $"global::System.Collections.Generic.HashSet<{item.Type}>",
+            $"{B}ScriptContainers.Set<{item.Type}, {item.Element}>")
+            with { Path = $"set<{item.ElementShape}>" };
+
+    internal static FrameCodec MapOf(FrameCodec key, FrameCodec value) =>
+        Packet($"map<{key.Native},{value.Native}>", $"global::System.Collections.Generic.Dictionary<{key.Type}, {value.Type}>",
+            $"{B}ScriptContainers.Map<{key.Type}, {value.Type}, {key.Element}, {value.Element}>")
+            with { Path = $"map<{key.ElementShape},{value.ElementShape}>" };
+
+    internal static FrameCodec? FromNative(string name, Func<string, string?>? referenceKind = null)
     {
         if (NativeNames.TryGetValue(name, out var codec)) return codec;
         if (name.StartsWith("context:", StringComparison.Ordinal) && name.Length is > 8 and < 1032 &&
@@ -75,16 +92,15 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
         if (name.EndsWith('>'))
         {
             if (name.Length > 2048 || name.IndexOf('<') != name.LastIndexOf('<')) return null;
-            if (name.StartsWith("array<", StringComparison.Ordinal) && FromNative(name[6..^1]) is { IsElement: true } item)
-                return Packet(name, item.Type + "[]", $"{B}NativeValues.Sequence<{item.Type}, {item.Element}>");
-            if (name.StartsWith("set<", StringComparison.Ordinal) && FromNative(name[4..^1]) is { IsKey: true } element)
-                return Packet(name, $"global::System.Collections.Generic.HashSet<{element.Type}>",
-                    $"{B}ScriptContainers.Set<{element.Type}, {element.Element}>");
+            if (name.StartsWith("array<", StringComparison.Ordinal) && FromNative(name[6..^1], referenceKind) is { IsElement: true } item)
+                return ArrayOf(item);
+            if (name.StartsWith("set<", StringComparison.Ordinal) && FromNative(name[4..^1], referenceKind) is { IsKey: true } element)
+                return SetOf(element);
             int comma = name.IndexOf(',');
             if (name.StartsWith("map<", StringComparison.Ordinal) && comma > 4 &&
-                FromNative(name[4..comma]) is { IsKey: true } key && FromNative(name[(comma + 1)..^1]) is { IsElement: true } value)
-                return Packet(name, $"global::System.Collections.Generic.Dictionary<{key.Type}, {value.Type}>",
-                    $"{B}ScriptContainers.Map<{key.Type}, {value.Type}, {key.Element}, {value.Element}>");
+                FromNative(name[4..comma], referenceKind) is { IsKey: true } key &&
+                FromNative(name[(comma + 1)..^1], referenceKind) is { IsElement: true } value)
+                return MapOf(key, value);
             return null;
         }
         int colon = name.IndexOf(':');
@@ -98,7 +114,7 @@ internal sealed record FrameCodec(string Native, string Type, string Accessor, i
                 "/Script/CoreUObject.Object" => B + "UObject",
                 "/Script/Engine.ActorComponent" => B + "UActorComponent",
                 "/Script/Engine.SceneComponent" => B + "USceneComponent",
-                _ => FromNative("object:" + path)?.Type.TrimEnd('?')
+                _ => FromNative((referenceKind?.Invoke(path) ?? "object") + ":" + path)?.Type.TrimEnd('?')
             };
             if (target == null) return null;
             var (wrapper, adapter) = name[..colon] switch

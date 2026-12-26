@@ -19,6 +19,7 @@ public sealed class BlueprintMemberAttribute(string? name = null) : Attribute
 public sealed class NativeReferenceAttribute(string descriptor) : Attribute
 {
     public string Descriptor { get; } = descriptor;
+    public string? Layout { get; set; }
 }
 
 public interface INativeView<T, in TSource> where T : BlueprintProxy

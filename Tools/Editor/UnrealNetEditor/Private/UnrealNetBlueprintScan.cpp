@@ -97,7 +97,7 @@ static bool IsScannedAsset(const FAssetData& Data)
 }
 
 // A value definition is emitted once, even when several classes and containers reference it.
-static TSharedPtr<FJsonValue> DescribeValue(UObject* Asset)
+static TSharedPtr<FJsonValue> DescribeValue(UObject* Asset, TSet<FName>& Dependencies)
 {
     auto Row = MakeShared<FJsonObject>();
     Row->SetStringField(TEXT("path"), Asset->GetPathName());
@@ -127,6 +127,7 @@ static TSharedPtr<FJsonValue> DescribeValue(UObject* Asset)
         Row->SetArrayField(TEXT("fields"), Items);
     }
     else return nullptr;
+    Row->SetStringField(TEXT("layout"), ValueLayout(Asset, &Dependencies));
     return MakeShared<FJsonValueObject>(Row);
 }
 
@@ -176,7 +177,7 @@ static bool Export(IAssetRegistry& Registry, const FString& File, const TSet<FNa
             UObject* Loaded = Asset.GetAsset();
             if (Loaded && !Loaded->IsA<UBlueprint>())
             {
-                Entry.Description = DescribeValue(Loaded);
+                Entry.Description = DescribeValue(Loaded, Entry.Packages);
                 if (Entry.Description) Classes.Add(Entry.Description);
                 continue;
             }

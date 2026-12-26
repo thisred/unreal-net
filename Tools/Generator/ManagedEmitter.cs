@@ -119,10 +119,11 @@ internal static class ManagedEmitter
     // Orbit.Bindings builds before the game's source generators. Emit direct calls to the same
     // validated reflection bridge used by hand-written [BlueprintProxy] declarations.
     private const string Bindings = "global::Orbit.Bindings.";
-    private static FrameCodec NativeCodec(string type) => FrameCodec.FromNative(type)
+    private static FrameCodec NativeCodec(string type, Func<string, string?>? referenceKind = null) => FrameCodec.FromNative(type, referenceKind)
         ?? throw new InvalidDataException($"Unsupported native proxy type '{type}'. Run Export-Uht.ps1.");
 
-    internal static void EmitNativeValue(StringBuilder code, ValueTypeInfo value)
+    internal static void EmitNativeValue(StringBuilder code, ValueTypeInfo value,
+        Func<string, string?>? referenceKind = null, string? layout = null)
     {
         var codec = NativeCodec(value.Descriptor);
         if (codec.Kind != 32 || (!codec.Type.StartsWith(Bindings + "Native.", StringComparison.Ordinal) &&
@@ -133,7 +134,10 @@ internal static class ManagedEmitter
         string Member(string field) => codec.Type.StartsWith("global::Orbit.Blueprints.", StringComparison.Ordinal)
             ? "@" + FrameCodec.BlueprintIdentifier(field) : Identifier(field);
         code.AppendLine($"\nnamespace {codec.Type[8..dot]}\n{{");
-        code.AppendLine($"[{Bindings}NativeReference(\"{value.Descriptor}\")]");
+        if (layout != null && (layout.Length != 32 || !layout.All(char.IsAsciiHexDigit)))
+            throw new InvalidDataException($"Invalid Blueprint layout on {value.Descriptor}.");
+        string metadata = layout == null ? "" : $", Layout = \"{layout}\"";
+        code.AppendLine($"[{Bindings}NativeReference(\"{value.Descriptor}\"{metadata})]");
         if (value.Values is { Length: > 0 } entries && value.Descriptor.StartsWith("enum:", StringComparison.Ordinal))
         {
             if (value.Flags) code.AppendLine("[global::System.Flags]");
@@ -150,17 +154,19 @@ internal static class ManagedEmitter
             if (blueprint)
             {
                 code.AppendLine($"    static string {Bindings}ITableRow<{name}>.RowStructPath => \"{value.Descriptor[7..]}\";");
+                if (layout != null)
+                    code.AppendLine($"    static string {Bindings}ITableRow<{name}>.RowStructLayout => \"{layout}\";");
                 code.AppendLine($"    static {name} {Bindings}IScriptStructCodec<{name}>.Read(ref {Bindings}ScriptStructReader reader) => reader.NativeField<{name}, {name}>();");
                 code.AppendLine($"    static void {Bindings}IScriptStructCodec<{name}>.Write({Bindings}ScriptStructWriter writer, {name} value) => writer.NativeField<{name}, {name}>(value);");
             }
             foreach (var field in fields)
-                code.AppendLine($"    public {NativeCodec(field.Type).Type} {Member(field.Name)} {{ get; set; }}");
+                code.AppendLine($"    public {NativeCodec(field.Type, referenceKind).Type} {Member(field.Name)} {{ get; set; }}");
             code.AppendLine($"    static bool {contract}.SupportsWriterReuse => true;");
             code.AppendLine($"    static {name} {contract}.Read(ref {Bindings}ScriptStructReader reader)\n    {{");
             code.AppendLine("        reader.BeginNativeRecord();\n        return new()\n        {");
             foreach (var field in fields)
             {
-                var f = NativeCodec(field.Type);
+                var f = NativeCodec(field.Type, referenceKind);
                 code.AppendLine($"            {Member(field.Name)} = reader.NativeField<{f.Type}, {f.Element}>(),");
             }
             code.AppendLine("        };\n    }");
@@ -168,7 +174,7 @@ internal static class ManagedEmitter
             code.AppendLine("        writer.BeginNativeRecord();");
             foreach (var field in fields)
             {
-                var f = NativeCodec(field.Type);
+                var f = NativeCodec(field.Type, referenceKind);
                 code.AppendLine($"        writer.NativeField<{f.Type}, {f.Element}>(value.{Member(field.Name)});");
             }
             code.AppendLine("    }");

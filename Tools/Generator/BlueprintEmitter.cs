@@ -7,7 +7,7 @@ namespace Orbit.Generator;
 
 internal static class BlueprintEmitter
 {
-    private sealed record Asset(string Path, NativeMember[]? Members, string? Kind, NativeParameter[]? Fields, EnumValue[]? Values)
+    private sealed record Asset(string Path, NativeMember[]? Members, string? Kind, NativeParameter[]? Fields, EnumValue[]? Values, string? Layout)
     {
         public string Descriptor => Kind + ":" + Path;
     }
@@ -27,6 +27,10 @@ internal static class BlueprintEmitter
             .Concat(model.Components.Select(c => $"component:/Script/{c.Module ?? "Engine"}.{c.Name[1..]}"))
             .Concat(assets.Where(a => a.Kind is "actor" or "object" && a.Members != null).Select(a => a.Descriptor))
             .ToHashSet(StringComparer.Ordinal);
+        string? ReferenceKind(string path) =>
+            known.Contains("actor:" + path) ? "actor" : known.Contains("object:" + path) ? "object" :
+            known.Contains("component:" + path) ? "component" : null;
+
         // A path wrapper must keep its exact class constraint. Never fall back to UObject
         // when the required Blueprint or native proxy is absent from this project.
         bool KnownPin(string pin)
@@ -37,15 +41,14 @@ internal static class BlueprintEmitter
             string path = pin[(colon + 1)..];
             return path is "/Script/Engine.Actor" or "/Script/CoreUObject.Object" or
                        "/Script/Engine.ActorComponent" or "/Script/Engine.SceneComponent" ||
-                   known.Contains("object:" + path) ||
-                   (path.StartsWith("/Game/", StringComparison.Ordinal) && known.Contains("actor:" + path));
+                   ReferenceKind(path) != null;
         }
         string? ConvertType(string descriptor)
         {
             // Reflected object pins must name a view present in this particular project's generated assembly.
             if (descriptor.Contains(':') && !descriptor.Split('<', '>', ',').All(KnownPin))
                 return null;
-            return FrameCodec.FromNative(descriptor)?.Type;
+            return FrameCodec.FromNative(descriptor, ReferenceKind)?.Type;
         }
 
         var code = new StringBuilder("#nullable enable\n");
@@ -57,7 +60,7 @@ internal static class BlueprintEmitter
         {
             var ready = values.Where(a => FrameCodec.FromNative(a.Descriptor) != null &&
                 (a.Kind == "enum" ? a.Values is { Length: > 0 } : a.Fields is { Length: > 0 } &&
-                    a.Fields.All(f => ConvertType(f.Type) != null && FrameCodec.FromNative(f.Type) is { } c &&
+                    a.Fields.All(f => ConvertType(f.Type) != null && FrameCodec.FromNative(f.Type, ReferenceKind) is { } c &&
                         (c.IsElement || c.Kind == 32)))).ToArray();
             if (ready.Length == 0) break;
             foreach (var item in ready)
@@ -74,7 +77,7 @@ internal static class BlueprintEmitter
                 }
                 var fields = item.Fields?.Select(f => f with { Name = Unique(f.Name) }).ToArray();
                 var entries = item.Values?.Select(e => e with { Name = Unique(e.Name) }).ToArray();
-                ManagedEmitter.EmitNativeValue(code, new(item.Descriptor, fields, entries));
+                ManagedEmitter.EmitNativeValue(code, new(item.Descriptor, fields, entries), ReferenceKind, item.Layout);
                 known.Add(item.Descriptor);
                 values.Remove(item);
             }

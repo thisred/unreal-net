@@ -1,6 +1,6 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([Parameter(Mandatory)][string] $Project)
+param([Parameter(Mandatory)][string] $Project, [string] $Exporter)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -9,7 +9,11 @@ $sdk = (Resolve-Path -LiteralPath "$PSScriptRoot/../..").Path
 $projectRoot = (Resolve-Path -LiteralPath $Project).Path
 $references = "$projectRoot/Intermediate/UnrealNet/References"
 $surface = "$projectRoot/Intermediate/Bindings/surface.json"
-foreach ($inputFile in $surface, "$references/Orbit.Bindings.dll", "$references/Orbit.Contracts.dll",
+if (!$Exporter) {
+    $cache = & "$sdk/Tools/CLI/BuildCache.ps1" "$projectRoot/Intermediate/UnrealNet/Build"
+    $Exporter = "$cache/bin/Orbit.ScriptExport/release/Orbit.ScriptExport.dll"
+}
+foreach ($inputFile in $surface, $Exporter, "$references/Orbit.Bindings.dll", "$references/Orbit.Contracts.dll",
     "$references/Orbit.BehaviorGenerator.dll") {
     if (!(Test-Path -LiteralPath $inputFile -PathType Leaf)) { throw "Prepare the project first. Missing $inputFile" }
 }
@@ -29,6 +33,9 @@ Copy-Item -LiteralPath $surface -Destination "$root/Intermediate/Bindings/surfac
     {"name":"Tint","type":"FColor","writable":true},
     {"name":"Worker Class","type":"class:/Game/Harvest/BP_Worker.BP_Worker_C","writable":true},
     {"name":"Preview Class","type":"softclass:/Game/Harvest/BP_Worker.BP_Worker_C","writable":true},
+    {"name":"Pawn Class","type":"class:/Script/Engine.Pawn","writable":true},
+    {"name":"Pawn Classes","type":"array<softclass:/Script/Engine.Pawn>","writable":true},
+    {"name":"Holding","type":"map<enum:/Game/Harvest/Resource.Resource,struct:/Game/Harvest/Stock.Stock>","writable":true},
     {"name":"Icon","type":"softobject:/Script/Engine.Texture2D","writable":true},
     {"name":"Palette","type":"array<FColor>","writable":true},
     {"name":"Classes","type":"array<class:/Game/Harvest/BP_Worker.BP_Worker_C>","writable":true},
@@ -52,20 +59,22 @@ Copy-Item -LiteralPath $surface -Destination "$root/Intermediate/Bindings/surfac
     ]}
   ]},
   {"kind":"object","path":"/Game/Harvest/BP_Depot.BP_Depot_C","members":[]},
-  {"kind":"struct","path":"/Game/Harvest/Order.Order","fields":[
+  {"kind":"struct","path":"/Game/Harvest/Order.Order","layout":"11111111111111111111111111111111","fields":[
     {"name":"Cargo","type":"struct:/Game/Harvest/Stock.Stock"},
     {"name":"Ready","type":"bool"}
   ]},
-  {"kind":"struct","path":"/Game/Harvest/Stock.Stock","fields":[
+  {"kind":"struct","path":"/Game/Harvest/Stock.Stock","layout":"22222222222222222222222222222222","fields":[
     {"name":"Amounts","type":"map<enum:/Game/Harvest/Resource.Resource,int32>"},
     {"name":"Default Resource","type":"enum:/Game/Harvest/Resource.Resource"},
     {"name":"Max Count","type":"int32"},
     {"name":"Tab Col","type":"FColor"},
     {"name":"Type","type":"class:/Game/Harvest/BP_Worker.BP_Worker_C"},
     {"name":"Target Class","type":"softclass:/Game/Harvest/BP_Worker.BP_Worker_C"},
+    {"name":"Worker Pawn","type":"class:/Script/Engine.Pawn"},
+    {"name":"Worker Options","type":"array<softclass:/Script/Engine.Pawn>"},
     {"name":"UI Icon","type":"softobject:/Script/Engine.Texture2D"}
   ]},
-  {"kind":"enum","path":"/Game/Harvest/Resource.Resource","values":[
+  {"kind":"enum","path":"/Game/Harvest/Resource.Resource","layout":"33333333333333333333333333333333","values":[
     {"name":"Wood","value":0},{"name":"Iron Ore","value":3}
   ]},
   {"kind":"struct","path":"/Game/Harvest/InvalidRecord.InvalidRecord","fields":[
@@ -91,6 +100,7 @@ if ($generated -match 'InvalidRecord|InvalidWrapper|ValidPrefix|BrokenProperty|B
 @'
 using Orbit.Bindings;
 using Orbit.Blueprints.Harvest;
+using APawnProxy = Orbit.Bindings.Native.Engine.APawnProxy;
 using UTexture2DProxy = Orbit.Bindings.Native.Engine.UTexture2DProxy;
 
 internal static class CheckBlueprint
@@ -105,6 +115,8 @@ internal static class CheckBlueprint
         worker.Tint = new FColor(1, 3, 7, 15);
         worker.Worker_Class = TSubclassOf<BP_WorkerProxy>.FromPath(workerPath);
         worker.Preview_Class = TSoftClassPtr<BP_WorkerProxy>.FromPath(workerPath);
+        worker.Pawn_Class = TSubclassOf<APawnProxy>.FromPath("/Script/Engine.Character");
+        worker.Pawn_Classes = [TSoftClassPtr<APawnProxy>.FromPath("/Script/Engine.Character")];
         worker.Icon = TSoftObjectPtr<UTexture2DProxy>.FromPath("/Game/Harvest/T_Iron.T_Iron");
         var stock = new Stock
         {
@@ -114,11 +126,14 @@ internal static class CheckBlueprint
             Tab_Col = worker.Tint,
             Type = worker.Worker_Class,
             Target_Class = worker.Preview_Class,
+            Worker_Pawn = worker.Pawn_Class,
+            Worker_Options = worker.Pawn_Classes,
             UI_Icon = worker.Icon
         };
         worker.Orders = [new Order { Cargo = stock, Ready = true }];
         Order[] orders = worker.Orders;
         Stock cargo = orders[0].Cargo;
+        worker.Holding = new Dictionary<Resource, Stock> { [Resource.Iron_Ore] = cargo };
         worker.Palette = [cargo.Tab_Col];
         worker.Classes = [cargo.Type];
         worker.Previews = [cargo.Target_Class];
@@ -159,15 +174,47 @@ $worker = Get-Content -LiteralPath "$root/scan.json" -Raw | ConvertFrom-Json | W
 $proxy = Get-ChildItem -LiteralPath "$root/Generated" -Recurse -File -Filter '*BP_WorkerProxy.Proxy.g.cs'
 if (@($proxy).Count -ne 1) { throw "Missing unique worker proxy source in $root/Generated." }
 $source = Get-Content -LiteralPath $proxy.FullName -Raw
-foreach ($field in $worker.members | Where-Object name -in 'Tint','Worker Class','Preview Class','Icon','Palette','Classes','Previews','Icons') {
+if (!$generated.Contains('ITableRow<@Order>.RowStructLayout => "11111111111111111111111111111111"')) {
+    throw 'Missing data table row layout.'
+}
+foreach ($field in $worker.members | Where-Object name -in 'Tint','Worker Class','Preview Class','Pawn Class','Pawn Classes','Icon','Palette','Classes','Previews','Icons','Orders','Holding') {
+    $constraint = $field.type.Replace('Order.Order', 'Order.Order:layout=11111111111111111111111111111111').
+        Replace('Stock.Stock', 'Stock.Stock:layout=22222222222222222222222222222222').
+        Replace('Resource.Resource', 'Resource.Resource:layout=33333333333333333333333333333333')
     foreach ($operation in 1,2) {
-        $call = 'OpenMember({0}, "{1}", [32], "{2}")' -f $operation,$field.name,$field.type
+        $call = 'OpenMember({0}, "{1}", [32], "{2}")' -f $operation,$field.name,$constraint
         if (!$source.Contains($call)) { throw "Wrong Blueprint packet constraint. Expected $call in $($proxy.FullName)." }
     }
+}
+if (!$source.Contains('struct:/Game/Harvest/Order.Order:layout=11111111111111111111111111111111|enum:/Game/Harvest/Resource.Resource:layout=33333333333333333333333333333333"')) {
+    throw 'Missing layout constraints for a function parameter or return value.'
 }
 $method = $worker.members | Where-Object name -eq 'Describe Worker'
 $signature = (@($method.parameters.type) + $method.type) -join '|'
 if (!$source.Contains('OpenMember(3, "Describe Worker", [32, 96, 160, 32], "' + $signature + '")')) {
     throw "Wrong Blueprint value/ref/out signature in $($proxy.FullName)."
 }
-Write-Host 'PASS Blueprint rows, FColor, typed class and soft references, arrays, maps, ref/out constraints and unsupported record exclusions.'
+
+# Even a module without any UClass declarations must mark a changed layout as
+# incompatible with the previous editor index and the standalone patch target.
+function Get-LayoutStamp([string] $Version) {
+    $output = "$root/$Version"
+    dotnet $Exporter --assembly "$root/Build/bin/CheckBlueprint/release/Orbit.Game.dll" $output | Out-Host
+    if ($LASTEXITCODE) { throw "Could not export the $Version layout." }
+    $header = "$output/Plugins/OrbitBridge/Source/OrbitBridge/Public/OrbitScriptTypes.h"
+    $types = Get-Content -LiteralPath "$output/Intermediate/UnrealNet/EditorTypes.json" -Raw | ConvertFrom-Json
+    return @{ Header = (Get-FileHash -LiteralPath $header).Hash; Editor = $types.staticHash }
+}
+$first = Get-LayoutStamp Before
+$scan = Get-Content -LiteralPath "$root/scan.json" -Raw
+$scan.Replace('33333333333333333333333333333333', '44444444444444444444444444444444') |
+    Set-Content -LiteralPath "$root/scan.json"
+dotnet "$root/Tools/bin/Orbit.Generator/release/Orbit.Generator.dll" $root --blueprints "$root/scan.json"
+if ($LASTEXITCODE) { throw "Could not regenerate the changed enum." }
+dotnet build "$root/Managed/CheckBlueprint.csproj" -c Release "-p:BindingDir=$references" --artifacts-path "$root/Build"
+if ($LASTEXITCODE) { throw "Could not compile the changed enum." }
+$second = Get-LayoutStamp After
+if ($first.Header -ceq $second.Header -or $first.Editor -ceq $second.Editor) {
+    throw "A different enum layout passed the standalone or editor compatibility check."
+}
+Write-Host 'PASS Blueprint layout constraints, typed Blueprint and native class references, arrays, maps, ref/out and unsupported record exclusions.'

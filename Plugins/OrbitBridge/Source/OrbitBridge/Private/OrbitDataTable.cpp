@@ -1,6 +1,7 @@
 #include "OrbitActors.h"
 
 #include "Engine/DataTable.h"
+#include "OrbitBlueprintInspection.h"
 #include "OrbitScriptBuffer.h"
 #include "StructUtils/UserDefinedStruct.h"
 
@@ -41,13 +42,18 @@ int32 CDECL ReadDataTable(uint64 Key, const TCHAR* Type, int32 TypeLength, const
     else
     {
         int32 NullIndex;
-        if (!Type || TypeLength <= 0 || TypeLength >= 2 * NAME_SIZE || !Name || NameLength <= 0 ||
+        if (!Type || TypeLength <= 0 || TypeLength >= 2 * NAME_SIZE + 40 || !Name || NameLength <= 0 ||
             NameLength >= NAME_SIZE || FStringView(Type, TypeLength).FindChar(0, NullIndex) ||
             FStringView(Name, NameLength).FindChar(0, NullIndex))
             return -2;
         const FString Expected(TypeLength, Type);
         const UScriptStruct* RowType = Table->GetRowStruct();
-        if (!IsValid(RowType) || !RowType->GetPathName().Equals(Expected, OrbitNative::ReflectedNameCase))
+        if (!IsValid(RowType))
+            return -4;
+        FString Actual = RowType->GetPathName();
+        if (Expected.Contains(TEXT(":layout=")) && RowType->IsA<UUserDefinedStruct>())
+            Actual += TEXT(":layout=") + BlueprintProxy::ValueLayout(RowType);
+        if (!Actual.Equals(Expected, OrbitNative::ReflectedNameCase))
             return -4;
         // UE accepts Blueprint user-defined rows without a native FTableRowBase superclass.
         const bool bBlueprintRow = Expected.StartsWith(TEXT("/Game/")) && RowType->IsA<UUserDefinedStruct>();

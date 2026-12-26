@@ -177,9 +177,11 @@ float progress = lift.Drive(.125f, true, false, false);
 
 资产注册表中的 `/Game` 用户枚举按 UE 整数值生成。用户结构体按 UE 字段名排序，只有全部字段都能编码与解码时才生成。数组、字典、集合以及已扫描的蓝图 Actor 和 UObject 引用可以出现在支持的成员签名中。缺少依赖、字段类型不支持时跳过整个结构体及其依赖项，并在生成日志中列出。字段名、枚举名称或类型更改后需要重新生成。
 
-代理类按蓝图文件夹分命名空间，公开符合运行时访问规则的实例属性和同步函数，包含游戏父类的成员。读写权限、参数方向、对象约束仍由调用帧复核。原有 UObject、AActor、UActorComponent 和 USceneComponent 的直接类选择器继续使用专用槽位。蓝图结构体字段还可使用 FColor、TSubclassOf、TSoftClassPtr 和 TSoftObjectPtr。目标可以是已扫描的蓝图 Actor、蓝图对象或已生成的原生 UObject 代理。缺少可用代理时会跳过该类型。未启用的模块、蓝图私有成员、网络和 Latent 函数不自动导出。蓝图数据类型或命名冲突造成生成失败时，修复后重新扫描。
+代理类按蓝图文件夹分命名空间，公开符合运行时访问规则的实例属性和同步函数，包含游戏父类的成员。读写权限、参数方向、对象约束仍由调用帧复核。原有 UObject、AActor、UActorComponent 和 USceneComponent 的直接类选择器继续使用专用槽位。蓝图结构体字段还可使用 FColor、TSubclassOf、TSoftClassPtr 和 TSoftObjectPtr。目标可以是已扫描的蓝图 Actor、蓝图对象、已生成的原生 Actor 或 UObject 代理以及已登记组件。例如，原生 Pawn 软类引用会生成 `TSoftClassPtr<APawnProxy>`。缺少可用代理时会跳过该类型。未启用的模块、蓝图私有成员、网络和 Latent 函数不自动导出。蓝图数据类型或命名冲突造成生成失败时，修复后重新扫描。
 
-生成的用户结构体可直接用于 `UDataTable.TryGetRow<T>`，行结构体的资产路径必须与表一致。原生 FTableRowBase 行的读取方式保持不变。`Tools/Tests/Test-BlueprintEmitter.ps1 -Project <工程目录>` 可验证绑定生成、类型约束和依赖缺失的跳过行为。
+生成的用户结构体可直接用于 `UDataTable.TryGetRow<T>`。扫描会为蓝图结构体和枚举生成布局指纹，覆盖字段顺序、内部名称、类型、软引用目标、嵌套值和枚举项。读取表行、读写蓝图属性或调用函数前，运行时核对路径和布局，空容器也会检查。布局不一致时，表行查询抛出 `InvalidCastException`，属性或函数操作被拒绝。原生 FTableRowBase 行的读取方式保持不变。
+
+旧版生成文件可用于首次编译。升级后运行 `blueprints` 重扫并重新编译，生成带指纹的快照。布局变化需要重建对应的编辑器模块和发布包，热更会拒绝混用两版布局。`Tools/Tests/Test-BlueprintEmitter.ps1 -Project <已准备的工程目录>` 验证绑定生成、类型约束、布局变化和依赖缺失的跳过行为。
 
 `Test-ShiftProxies.ps1 -Scan` 在已准备的 PowerShiftManaged 副本上检查地图和蓝图哈希，动态编译测试 Actor，验证 BP_Calibration、BP_Rules、BP_Lift 的类选择、属性读写、函数返回和错误签名拒绝。另建的 K2 图仅驻留内存，继续使用手工代理覆盖未保存的蓝图场景。
 

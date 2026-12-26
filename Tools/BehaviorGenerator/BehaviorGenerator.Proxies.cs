@@ -51,38 +51,40 @@ public sealed partial class BehaviorGenerator
                     "Orbit.Bindings.UObject" => "/Script/CoreUObject.Object",
                     "Orbit.Bindings.UActorComponent" => "/Script/Engine.ActorComponent",
                     "Orbit.Bindings.USceneComponent" => "/Script/Engine.SceneComponent",
-                    _ => NativeReferencePath(target)
+                    _ => null
                 };
-                return path == null ? null : Interop.FrameCodec.FromNative(prefix + path);
+                if (path != null) return Interop.FrameCodec.FromNative(prefix + path);
+                var reference = NativeReference(target);
+                if (reference?.ConstructorArguments is not [{ Value: string descriptor }]) return null;
+                int separator = descriptor.IndexOf(':');
+                if (separator <= 0 || descriptor[..separator] is not ("object" or "actor" or "component")) return null;
+                return Interop.FrameCodec.FromNative(prefix + descriptor[(separator + 1)..], _ => descriptor[..separator]);
             }
             if (type is IArrayTypeSymbol { Rank: 1 } array && ProxyCodec(array.ElementType, true) is { IsElement: true } item)
-                return Interop.FrameCodec.FromNative($"array<{item.Native}>");
+                return Interop.FrameCodec.ArrayOf(item);
             if (type is INamedTypeSymbol { IsGenericType: true } generic &&
                 generic.ContainingNamespace.ToDisplayString() == "System.Collections.Generic")
             {
                 var arguments = generic.TypeArguments;
                 if (generic.Name == "HashSet" && arguments.Length == 1 && ProxyCodec(arguments[0]) is { IsKey: true } element)
-                    return Interop.FrameCodec.FromNative($"set<{element.Native}>");
+                    return Interop.FrameCodec.SetOf(element);
                 if (generic.Name == "Dictionary" && arguments.Length == 2 && ProxyCodec(arguments[0]) is { IsKey: true } key &&
                     ProxyCodec(arguments[1], true) is { IsElement: true } value)
-                    return Interop.FrameCodec.FromNative($"map<{key.Native},{value.Native}>");
+                    return Interop.FrameCodec.MapOf(key, value);
             }
             if (!type.IsValueType) return null;
         }
-        var attribute = type.GetAttributes().FirstOrDefault(a =>
-            a.AttributeClass?.ToDisplayString() == "Orbit.Bindings.NativeReferenceAttribute");
-        return attribute?.ConstructorArguments is [{ Value: string descriptor }]
-            ? Interop.FrameCodec.FromNative(descriptor) : null;
+        var attribute = NativeReference(type);
+        if (attribute?.ConstructorArguments is not [{ Value: string native }]) return null;
+        var codec = Interop.FrameCodec.FromNative(native);
+        if (attribute.NamedArguments.FirstOrDefault(p => p.Key == "Layout").Value.Value is not string layout)
+            return codec;
+        return codec is { Kind: 32 } && layout.Length == 32 && layout.All(char.IsAsciiHexDigit)
+            ? codec with { Path = native + ":layout=" + layout } : null;
     }
 
-    private static string? NativeReferencePath(ITypeSymbol type)
-    {
-        var attribute = type.GetAttributes().FirstOrDefault(a =>
-            a.AttributeClass?.ToDisplayString() == "Orbit.Bindings.NativeReferenceAttribute");
-        if (attribute?.ConstructorArguments is not [{ Value: string descriptor }]) return null;
-        return descriptor.StartsWith("object:", StringComparison.Ordinal) ? descriptor[7..] :
-            descriptor.StartsWith("actor:/Game/", StringComparison.Ordinal) ? descriptor[6..] : null;
-    }
+    private static AttributeData? NativeReference(ITypeSymbol type) => type.GetAttributes().FirstOrDefault(a =>
+        a.AttributeClass?.ToDisplayString() == "Orbit.Bindings.NativeReferenceAttribute");
 
     private static int ProxyKind(ITypeSymbol type) => ProxyCodec(type)?.Kind ?? -1;
 

@@ -195,7 +195,7 @@ internal sealed class EditorSchema
     private static Dictionary<string, object>? DescribeDefaults(ScriptOverrides? defaults) =>
         defaults?.Values.ToDictionary(entry => JsonNamingPolicy.CamelCase.ConvertName(entry.Key), entry => entry.Value);
 
-    internal string Serialize(IEnumerable<Type> scripts)
+    internal string Serialize(IEnumerable<Type> scripts, string blueprintLayouts = "")
     {
         var contracts = DynamicContracts();
         var native = NativeClosure(contracts);
@@ -212,7 +212,7 @@ internal sealed class EditorSchema
         string header = Program.Generate(scripts.Where(type =>
             !type.IsEnum && type.GetCustomAttribute<UStructAttribute>() is not { DataTableRow: false } &&
             !contracts.Contains(type) && !dynamicClasses.ContainsKey(type)), report: false);
-        string staticHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header)));
+        string staticHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(header + blueprintLayouts)));
         // Blueprint pins, struct members and containers must reference the same persistent
         // asset. Match complete tokens so renaming FItem never rewrites FItemStack.
         var aliases = dynamicClasses.Values.SelectMany(surface => surface.Structures.Values)

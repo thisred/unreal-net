@@ -5,6 +5,7 @@
 #include "Components/ActorComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
+#include "Engine/UserDefinedEnum.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/SaveGame.h"
 #include "Kismet/GameplayStatics.h"
@@ -15,9 +16,11 @@
 #include "OrbitBlueprintInspection.h"
 #include "OrbitCallFrame.h"
 #include "UObject/EnumProperty.h"
+#include "UObject/Package.h"
 #include "UObject/ScriptInterface.h"
 #include "UObject/StructOnScope.h"
 #include "StructUtils/InstancedStruct.h"
+#include "StructUtils/UserDefinedStruct.h"
 #include "UObject/UnrealType.h"
 
 namespace OrbitNative
@@ -93,14 +96,21 @@ bool CopyObject(const FProperty& Field, void* Container, FOrbitCallFrame& Frame,
 }
 
 // Collection arguments are checked even when the actual collection is empty.
-FString NativeShape(const FProperty* Field, bool bElement = false, bool bColorAlias = true)
+FString NativeShape(const FProperty* Field, bool bElement = false, bool bColorAlias = true, bool bLayout = false)
 {
     if (!Field || Field->ArrayDim != 1 || Field->HasSetterOrGetter() || Field->HasAnyPropertyFlags(CPF_Deprecated | CPF_EditorOnly))
         return {};
+    auto DescribeEnum = [bLayout](const UEnum* Enum)
+    {
+        FString Type = TEXT("enum:") + Enum->GetPathName();
+        if (bLayout && Enum->IsA<UUserDefinedEnum>())
+            Type += TEXT(":layout=") + ValueLayout(Enum);
+        return Type;
+    };
     if (const auto* Enum = CastField<FEnumProperty>(Field); Enum && Enum->GetEnum())
-        return TEXT("enum:") + Enum->GetEnum()->GetPathName();
+        return DescribeEnum(Enum->GetEnum());
     if (const auto* Byte = CastField<FByteProperty>(Field))
-        return Byte->Enum ? TEXT("enum:") + Byte->Enum->GetPathName() : FString(TEXT("uint8"));
+        return Byte->Enum ? DescribeEnum(Byte->Enum.Get()) : FString(TEXT("uint8"));
     if (Field->IsA<FDoubleProperty>()) return TEXT("double");
     if (Field->IsA<FInt64Property>()) return TEXT("int64");
     if (const auto* Soft = CastField<FSoftObjectProperty>(Field))
@@ -131,6 +141,8 @@ FString NativeShape(const FProperty* Field, bool bElement = false, bool bColorAl
         if (Type == FInstancedStruct::StaticStruct()) return TEXT("FInstancedStruct");
         if ((!Path.StartsWith(TEXT("/Script/")) && !Path.StartsWith(TEXT("/Game/"))) ||
             Path == TEXT("/Script/Engine.LatentActionInfo")) return {};
+        if (bLayout && Type->IsA<UUserDefinedStruct>())
+            return TEXT("struct:") + Path + TEXT(":layout=") + ValueLayout(Type);
         return TEXT("struct:") + Path;
     }
     if (bElement)
@@ -154,21 +166,93 @@ FString NativeShape(const FProperty* Field, bool bElement = false, bool bColorAl
     }
     if (const auto* Array = CastField<FArrayProperty>(Field))
     {
-        const FString Item = NativeShape(Array->Inner, true, bColorAlias);
+        const FString Item = NativeShape(Array->Inner, true, bColorAlias, bLayout);
         if (!Item.IsEmpty()) return TEXT("array<") + Item + TEXT(">");
     }
     if (const auto* Set = CastField<FSetProperty>(Field))
     {
-        const FString Item = NativeShape(Set->ElementProp, true, bColorAlias);
+        const FString Item = NativeShape(Set->ElementProp, true, bColorAlias, bLayout);
         if (!Item.IsEmpty()) return TEXT("set<") + Item + TEXT(">");
     }
     if (const auto* Map = CastField<FMapProperty>(Field))
     {
-        const FString Key = NativeShape(Map->KeyProp, true, bColorAlias);
-        const FString Item = NativeShape(Map->ValueProp, true, bColorAlias);
+        const FString Key = NativeShape(Map->KeyProp, true, bColorAlias, bLayout);
+        const FString Item = NativeShape(Map->ValueProp, true, bColorAlias, bLayout);
         if (!Key.IsEmpty() && !Item.IsEmpty()) return TEXT("map<") + Key + TEXT(",") + Item + TEXT(">");
     }
     return {};
+}
+
+// The packet is ordinal, so names, enum meanings and nested target classes must
+// match before any field is copied. Cooked FNames may have different casing.
+// Use internal field names (including UDS GUIDs), never editor-only display names.
+struct FValueLayout
+{
+    FString Text;
+    TSet<const UObject*> Seen;
+    TSet<FName>* Dependencies = nullptr;
+
+    void Append(const FString& Part)
+    {
+        Text.AppendInt(Part.Len());
+        Text += TEXT(":");
+        Text += Part;
+    }
+
+    void VisitField(const FProperty* Field)
+    {
+        if (const auto* Array = CastField<FArrayProperty>(Field)) VisitField(Array->Inner);
+        else if (const auto* Set = CastField<FSetProperty>(Field)) VisitField(Set->ElementProp);
+        else if (const auto* Map = CastField<FMapProperty>(Field))
+        {
+            VisitField(Map->KeyProp);
+            VisitField(Map->ValueProp);
+        }
+        else if (const auto* Struct = CastField<FStructProperty>(Field)) Visit(Struct->Struct.Get());
+        else if (const auto* Enum = CastField<FEnumProperty>(Field)) Visit(Enum->GetEnum());
+        else if (const auto* Byte = CastField<FByteProperty>(Field)) Visit(Byte->Enum.Get());
+    }
+
+    void Visit(const UObject* Type)
+    {
+        if (!Type || Seen.Contains(Type)) return;
+        Seen.Add(Type);
+        if (Dependencies) Dependencies->Add(Type->GetOutermost()->GetFName());
+        Append(Type->GetPathName().ToUpper());
+        if (const auto* Enum = Cast<UEnum>(Type))
+        {
+            const bool bUser = Enum->IsA<UUserDefinedEnum>();
+            const int32 Count = Enum->NumEnums() - (bUser ? 1 : 0);
+            Append(LexToString(Count));
+            for (int32 Index = 0; Index < Count; ++Index)
+            {
+                Append(Enum->GetNameStringByIndex(Index).ToUpper());
+                if (bUser) Append(Enum->GetAuthoredNameStringByIndex(Index));
+                Append(LexToString(Enum->GetValueByIndex(Index)));
+            }
+        }
+        else if (const auto* Struct = Cast<UScriptStruct>(Type))
+        {
+            TArray<const FProperty*> Fields;
+            for (TFieldIterator<FProperty> It(Struct); It; ++It) Fields.Add(*It);
+            Fields.Sort([](const FProperty& A, const FProperty& B) { return A.GetName().ToUpper() < B.GetName().ToUpper(); });
+            Append(LexToString(Fields.Num()));
+            for (const FProperty* Field : Fields)
+            {
+                Append(Field->GetName().ToUpper());
+                Append(NativeShape(Field, true).ToUpper());
+                VisitField(Field);
+            }
+        }
+    }
+};
+
+FString ValueLayout(const UObject* Value, TSet<FName>* Dependencies)
+{
+    FValueLayout Layout;
+    Layout.Dependencies = Dependencies;
+    Layout.Visit(Value);
+    return FGuid::NewDeterministicGuid(Layout.Text).ToString(EGuidFormats::Digits);
 }
 
 #if WITH_EDITOR
@@ -288,7 +372,8 @@ FCopy FindCodec(const FProperty* Field, uint8 Kind, FStringView Constraint)
     {
         // UHT also publishes Color under its reflected path. Both names use exactly the same packet.
         const bool bColorAlias = !Constraint.Contains(TEXT("struct:/Script/CoreUObject.Color"));
-        return !Constraint.IsEmpty() && Constraint.Equals(NativeShape(Field, false, bColorAlias),
+        const bool bLayout = Constraint.Contains(TEXT(":layout="));
+        return !Constraint.IsEmpty() && Constraint.Equals(NativeShape(Field, false, bColorAlias, bLayout),
             OrbitNative::ReflectedNameCase) ? CopyNative : nullptr;
     }
     if (Kind >= 29 && Kind <= 31)
@@ -600,7 +685,8 @@ int32 CDECL BlueprintMember(uint64 Key, int32 TargetKind, const TCHAR* ClassPath
     const FString Exact(NameLength, Name);
     // Empty fields correspond to unconstrained pins. The last field describes the return.
     FStringView Types[ReturnSlot + 1];
-    if (ConstraintLength < 0 || ConstraintLength > Count * 2 * NAME_SIZE) return -2;
+    // A map can have two Blueprint values, each with a 32-digit layout suffix.
+    if (ConstraintLength < 0 || ConstraintLength > Count * (2 * NAME_SIZE + 80)) return -2;
     if (ConstraintLength)
     {
         if (!Constraints) return -2;

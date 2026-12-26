@@ -8,13 +8,15 @@ param(
     [switch] $Restore,
     [string] $ActorName,
     [ValidatePattern('^[A-Fa-f0-9]{32}$')] [string] $Candidate,
-    [switch] $Open
+    [switch] $Open,
+    [switch] $Snapshot
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $sdkRoot = $PSScriptRoot
 . "$sdkRoot/Tools/CLI/Project.ps1"
 if ($Restore -and $Command -ne 'hotfix') { throw '-Restore applies to hotfix only.' }
+if ($Snapshot -and $Command -ne 'blueprints') { throw '-Snapshot applies to blueprints only.' }
 if ($Open -and ($Command -notin 'prepare','compile' -or $Candidate)) { throw '-Open applies to offline compile or prepare.' }
 if ($ActorName -and $Command -ne 'actor') { throw '-ActorName applies to actor only.' }
 if ($Candidate -and $Command -notin 'actor','compile','patch') { throw 'Only the editor compiler can stage candidates.' }
@@ -81,8 +83,14 @@ try {
             Build-UnrealNetEditor
         }
         blueprints {
-            Assert-UnrealNetPackage
-            Export-UnrealNetBlueprints
+            try { Assert-UnrealNetPackage }
+            catch {
+                if ($_.Exception.Data['UnrealNetReason'] -ne 'Prepare' -or ![IO.File]::Exists($blueprintSnapshot)) { throw }
+                . "$sdkRoot/Tools/CLI/Build.ps1"
+                . "$sdkRoot/Tools/CLI/Editor.ps1"
+                Build-UnrealNetEditor
+            }
+            Export-UnrealNetBlueprints -SaveSnapshot:$Snapshot
         }
         compile {
             if ($Candidate) {
@@ -103,12 +111,14 @@ try {
             if (Get-UnrealNetSession) { throw 'Stop the running dedicated server before rebuilding.' }
             New-UnrealNetServerTarget
             New-UnrealNetBindings
+            Assert-UnrealNetBlueprintSnapshot
             Build-UnrealNetGame -Server
         }
         build {
             if (Get-UnrealNetSession) { throw 'Stop the running game before rebuilding.' }
             . "$sdkRoot/Tools/CLI/Build.ps1"
             New-UnrealNetBindings
+            Assert-UnrealNetBlueprintSnapshot
             Build-UnrealNetGame
         }
         run { Start-UnrealNetGame | Out-Null }

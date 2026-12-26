@@ -7,6 +7,7 @@ namespace Orbit.Bindings;
 public interface ITableRow<T> : IScriptStructCodec<T> where T : struct
 {
     static virtual string RowStructPath => "/Script/OrbitBridge." + typeof(T).Name[1..];
+    static virtual string RowStructLayout => "";
 }
 
 public sealed unsafe partial class UDataTable
@@ -43,7 +44,8 @@ public sealed unsafe partial class UDataTable
     {
         value = default;
         if (name.IsNone) return false;
-        var data = ReadTable(T.RowStructPath, name.ToString(), out int count);
+        string expected = T.RowStructLayout.Length == 0 ? T.RowStructPath : T.RowStructPath + ":layout=" + T.RowStructLayout;
+        var data = ReadTable(expected, name.ToString(), out int count);
         try
         {
             if (count == 0) return false;

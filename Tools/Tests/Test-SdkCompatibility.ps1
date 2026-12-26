@@ -139,6 +139,7 @@ function Invoke-SdkTests([string] $Sdk) {
     $argsBuild = @('-c','Release','--nologo','-v:q','--artifacts-path',"$work/build")
     & dotnet build "$Sdk/Tools/Generator" @argsBuild
     if ($LASTEXITCODE) { throw 'Packaged generator failed to compile.' }
+    & "$Root/Tools/Tests/Test-BlueprintSnapshot.ps1" -Sdk $Sdk -Artifacts "$work/build"
     & dotnet build "$Sdk/Managed/Host" @argsBuild -p:OrbitStandalone=true -p:OrbitServer=true "-p:OrbitBindingsFile=$bindings"
     if ($LASTEXITCODE) { throw 'Packaged server host failed to compile.' }
 

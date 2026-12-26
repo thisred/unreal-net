@@ -39,7 +39,7 @@ function Get-UnrealNetEditorInputs {
 }
 
 function Assert-UnrealNetEditorIdle {
-    foreach ($dll in $player,"$bridge/Binaries/Win64/UnrealEditor-UnrealNetEditor.dll") {
+    foreach ($dll in "$bridge/Binaries/Win64/UnrealEditor-OrbitBridge.dll","$bridge/Binaries/Win64/UnrealEditor-UnrealNetEditor.dll") {
         if (![IO.File]::Exists($dll)) { continue }
         try {
             $check = [IO.File]::Open($dll,'Open','ReadWrite','None')
@@ -95,6 +95,9 @@ function Invoke-UnrealNetCompile {
     Assert-UnrealNetEditorIdle
     try {
         Assert-UnrealNetPackage
+        if (![IO.File]::Exists($blueprintSource) -and [IO.File]::Exists($blueprintSnapshot)) {
+            Stop-UnrealNetBuild 'Recreating missing Blueprint proxies from the project snapshot.'
+        }
         $stamp = "$work/CompileInputs.txt"
         if (![IO.File]::Exists($stamp) -or ![IO.File]::Exists("$bridge/Binaries/Win64/UnrealEditor-UnrealNetEditor.dll") -or
             [IO.File]::ReadAllText($stamp) -cne (Get-UnrealNetEditorInputs)) {
@@ -113,20 +116,24 @@ function Invoke-UnrealNetCompile {
     }
 }
 
-function Build-UnrealNetEditor {
+function Build-UnrealNetEditorModules([switch] $Generate) {
     $build = "$Engine/Engine/Build/BatchFiles/Build.bat"
     $editor = "$Engine/Engine/Binaries/Win64/UnrealEditor.exe"
     if (!(Test-Path -LiteralPath $build) -or !(Test-Path -LiteralPath $editor)) {
         throw "Expected a UE installation at $Engine. Specify -Engine <UE root>."
     }
     Assert-UnrealNetEditorIdle
-    New-UnrealNetBindings
+    if ($Generate) { New-UnrealNetBindings }
     # Different engine versions can build concurrently but otherwise rotate the same per-user UBT log.
     & $build "$($name)Editor" Win64 Development "-Project=$($uproject.FullName)" "-Log=$work/EditorBuild.txt" -WaitMutex -NoHotReloadFromIDE
-    if ($LASTEXITCODE -or ![IO.File]::Exists($player) -or
+    if ($LASTEXITCODE -or ![IO.File]::Exists("$bridge/Binaries/Win64/UnrealEditor-OrbitBridge.dll") -or
         ![IO.File]::Exists("$bridge/Binaries/Win64/UnrealEditor-UnrealNetEditor.dll")) {
         throw "Failed to build the $name editor modules."
     }
+}
+
+function Build-UnrealNetEditor {
+    Build-UnrealNetEditorModules -Generate
     Install-UnrealNetHost
     Copy-Item -LiteralPath "$work/EditorTypes.json" -Destination "$managed/NativeTypes.json" -Force
     Copy-Item -LiteralPath "$work/EditorTypes.json","$work/EditorIndex.json" -Destination $managed -Force
